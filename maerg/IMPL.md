@@ -2117,6 +2117,23 @@ atomic refusal and stale revisions. The
 regression checks both calls' rejection feedback, the next turn's corrected
 results and final bytes, and the original attempt's pending human disposition.
 
+The write admission and edit composition paths do not count Rust braces.
+Match failures distinguish absent and ambiguous text in the evolving image.
+The regression in [`src/authoring/apply.rs`](src/authoring/apply.rs) asserts that
+the broker admits one effect and that it writes the expected bytes for both a
+whole-file write and a two-edit batch containing braces in a Rust character
+literal and an inline comment.
+The protected loop's second generation correction restarts conversation and
+compaction history, retaining the original task, latest guidance, and up to
+four bounded tool-result excerpts. It does not renew the correction allowance.
+A terminal stall includes the last known no-write file rejection when present.
+[`tests/live_runtime/generation.rs`](tests/live_runtime/generation.rs) asserts
+the fresh request drops the old approach, keeps a tool observation and the
+original task, and preserves cumulative known usage. The guidance case checks
+that correction two retains operator guidance without the first correction.
+Another case asserts a persistent stall is not a decision or success and
+identifies the last rejected file and match failure.
+
 ### Redaction and live records
 
 Streaming redaction scans at UTF-8 character boundaries and chooses the longest

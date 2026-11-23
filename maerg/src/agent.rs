@@ -1588,7 +1588,58 @@ fn execute_agent_inner(
         let mut progress_since_rollover = true;
         let mut focus = progress::Focus::new(Instant::now());
         let mut last_tool_feedback = None;
+        let mut last_file_rejection = None;
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let mut correct_generation = |report: sav::loop_detection::RepetitionReport,
+                                      conversation: &mut sav::runtime::AgentSession,
+                                      context: &mut sav::runtime::ContextManager,
+                                      reserve: u32,
+                                      last_file_rejection: Option<&str>|
+         -> Result<Option<TurnFailure>> {
+            let Some(step) = recovery.take() else {
+                live.record(
+                    &serde_json::json!({"type":"generation_stalled","data":{
+                        "report":report,"proposals_executed":false
+                    }}),
+                    true,
+                )?;
+                let mut reason = format!(
+                    "Generation stalled after in-context steering and a fresh-context correction ({report}). No discarded tool calls ran; earlier confirmed changes are retained. Before retrying, inspect the last failed tool or verification result and narrow the next step, or select a different authorized model."
+                );
+                if let Some(rejection) = last_file_rejection {
+                    reason.push_str("\nLast file proposal rejected before writing: ");
+                    reason.push_str(rejection);
+                }
+                return Ok(Some(TurnFailure {
+                    stop_reason: sav::runtime::StopReason::Stalled,
+                    reason,
+                    timed_out: false,
+                    output_limit_exceeded: false,
+                    cancelled: false,
+                }));
+            };
+            let fresh_context = step.attempt == step.limit;
+            let mut feedback = report.feedback(step);
+            if fresh_context {
+                conversation.restart_context(request.prompt, None);
+                context.clear_history();
+                feedback.push_str(
+                    " Fresh context: verify the latest relevant observation and take one concrete authorized step. For a rejected edit, reread only the affected file range and use a small exact replacement.",
+                );
+            }
+            *corrections_used = corrections_used.saturating_add(1);
+            live.record(
+                &serde_json::json!({"type":"generation_recovery","data":{
+                    "report":report,"attempt":step.attempt,"limit":step.limit,
+                    "proposals_executed":false,"response_reserve":reserve,
+                    "fresh_context":fresh_context,"feedback":feedback
+                }}),
+                true,
+            )?;
+            eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
+            conversation.push_user(feedback);
+            Ok(None)
+        };
 
         loop {
             if let Some(turn) = current_turn.take() {
@@ -1781,33 +1832,15 @@ fn execute_agent_inner(
                     continue;
                 }
                 Err(KvistError::Sav(ModelError::RepetitiveGeneration { report })) => {
-                    let Some(step) = recovery.take() else {
-                        live.record(
-                            &serde_json::json!({"type":"generation_stalled","data":{
-                                "report":report,"proposals_executed":false
-                            }}),
-                            true,
-                        )?;
-                        return Ok(Some(TurnFailure {
-                            stop_reason: sav::runtime::StopReason::Stalled,
-                            reason: report.exhausted_message(),
-                            timed_out: false,
-                            output_limit_exceeded: false,
-                            cancelled: false,
-                        }));
-                    };
-                    let feedback = report.feedback(step);
-                    *corrections_used = corrections_used.saturating_add(1);
-                    live.record(
-                        &serde_json::json!({"type":"generation_recovery","data":{
-                            "report":report,"attempt":step.attempt,"limit":step.limit,
-                            "proposals_executed":false,"response_reserve":reserve,
-                            "feedback":feedback
-                        }}),
-                        true,
-                    )?;
-                    eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
-                    conversation.push_user(feedback);
+                    if let Some(failure) = correct_generation(
+                        report,
+                        &mut conversation,
+                        &mut context,
+                        reserve,
+                        last_file_rejection.as_deref(),
+                    )? {
+                        return Ok(Some(failure));
+                    }
                     model_attempts = 0;
                     last_action_label = "generation correction".into();
                     continue;
@@ -1978,32 +2011,15 @@ fn execute_agent_inner(
                 if controls.has_pending() {
                     continue;
                 }
-                let Some(step) = recovery.take() else {
-                    live.record(
-                        &serde_json::json!({"type":"generation_stalled","data":{
-                            "report":report,"proposals_executed":false
-                        }}),
-                        true,
-                    )?;
-                    return Ok(Some(TurnFailure {
-                        stop_reason: sav::runtime::StopReason::Stalled,
-                        reason: report.exhausted_message(),
-                        timed_out: false,
-                        output_limit_exceeded: false,
-                        cancelled: false,
-                    }));
-                };
-                let feedback = report.feedback(step);
-                *corrections_used = corrections_used.saturating_add(1);
-                live.record(
-                    &serde_json::json!({"type":"generation_recovery","data":{
-                        "report":report,"attempt":step.attempt,"limit":step.limit,
-                        "proposals_executed":false,"response_reserve":reserve,"feedback":feedback
-                    }}),
-                    true,
-                )?;
-                eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
-                conversation.push_user(feedback);
+                if let Some(failure) = correct_generation(
+                    report,
+                    &mut conversation,
+                    &mut context,
+                    reserve,
+                    last_file_rejection.as_deref(),
+                )? {
+                    return Ok(Some(failure));
+                }
                 last_action_label = "generation correction".into();
                 continue;
             }
@@ -2059,6 +2075,9 @@ fn execute_agent_inner(
                     cancelled: false,
                 };
                 if outcome.failed() {
+                    if matches!(read.tool.as_str(), "edit_file" | "write_file") {
+                        last_file_rejection = Some(redact_bounded(&read.content, &redactions, 768));
+                    }
                     failure::record(
                         &live,
                         &read.tool,
@@ -2226,6 +2245,9 @@ fn execute_agent_inner(
                 }
                 if record.changed {
                     focus.reset(Instant::now());
+                }
+                if !record.applied && !record.uncertain {
+                    last_file_rejection = Some(redact_bounded(&record.detail, &redactions, 768));
                 }
                 let content = if record.applied {
                     "applied. (Note: Kvist runs `cargo test` automatically in the verification sandbox after you finish. Once all required file edits are applied, reply with a brief final summary and NO tool calls.)".to_owned()

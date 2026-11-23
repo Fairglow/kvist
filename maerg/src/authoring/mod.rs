@@ -431,22 +431,25 @@ pub fn authorize_turn(
     let mut retained_drops = Vec::new();
     for dropped in plan.dropped.drain(..) {
         if matches!(dropped.tool.as_str(), "edit_file" | "write_file") {
-            let path = if dropped.reason.contains("names a protected intent document")
-                || dropped.reason.contains("is not under a writable root")
-            {
-                "write-scope-error"
+            let scope_error = dropped.reason.contains("names a protected intent document")
+                || dropped.reason.contains("is not under a writable root");
+            let (path, guidance) = if scope_error {
+                (
+                    "write-scope-error",
+                    "Protected intent documents are read-only. Use an approved source or test destination.",
+                )
             } else {
-                "edit-error"
+                (
+                    "edit-error",
+                    "Reread the target with `read_file`. For a batch, submit the corrected edits in order; no edit in the rejected batch was written.",
+                )
             };
             plan.reads.push(ReadRecord {
                 outcome: ReadOutcome::Failed,
                 call_id: dropped.call_id,
                 tool: dropped.tool,
                 path: path.to_owned(),
-                content: format!(
-                    "error: {} (not applied). Protected documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`, `IMPL.md`) are read-only; only files under `src/` and `tests/` may be modified. For `edit_file`, each non-empty `replace` must occur once after the preceding edits to that file. Reread the file with `read_file` and submit corrected changes if work remains.",
-                    dropped.reason
-                ),
+                content: format!("error: {} (not applied). {guidance}", dropped.reason),
             });
         } else {
             retained_drops.push(dropped);
@@ -902,7 +905,8 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "list_files".to_owned(),
             description: "List existing files and directories inside the component (excluding \
-             .kvist, .git, and target). Call this first to discover existing source and test files."
+             .kvist, .git, and target). Use this when the target path is unknown. \
+             If you know the path, read the relevant lines directly."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -938,8 +942,9 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "edit_file".to_owned(),
-            description: "Replace exactly one occurrence of an exact substring in an \
-             existing file under src/ or tests/ with new content."
+            description: "Replace one exact substring in an existing file under src/ or tests/. \
+             Use a short, unique excerpt from a focused read. Same-file edits in one turn \
+             apply in order as one batch; a rejected batch writes nothing."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -1261,7 +1266,6 @@ fn authorize_edit_batch(
         .map_err(|source| format!("edit destination `{destination}` cannot be read: {source}"))?;
     let (starting_revision, _) = content_identity(&image, policy)?;
     let rust = resolved.extension().is_some_and(|ext| ext == "rs");
-    let was_balanced = rust && rust_brace_balance(&image) == 0;
     let mut work_bytes = 0usize;
     for (index, call) in calls.iter().enumerate() {
         let obj = call
@@ -1281,17 +1285,21 @@ fn authorize_edit_batch(
         warn_extra_tool_arguments(&call.name, obj);
         let replacement = string_arg(obj, "replace", false)?;
         let content = string_arg(obj, "content", true)?;
-        let not_unique = || {
+        let match_error = |detail: &str| {
             format!(
-                "edit {} on `{destination}`: `replace` must occur exactly once after preceding edits",
+                "edit {} on `{destination}`: `replace` must occur exactly once after preceding edits; {detail}",
                 index + 1
             )
         };
-        let start = image.find(&replacement).ok_or_else(not_unique)?;
+        let start = image.find(&replacement).ok_or_else(|| match_error(
+            "found no match; copy the exact text, including whitespace, from the current file or from the result of an earlier edit",
+        ))?;
         // Start the second search one character later to catch overlapping matches.
         let next = image.ceil_char_boundary(start + 1);
         if image[next..].contains(&replacement) {
-            return Err(not_unique());
+            return Err(match_error(
+                "found multiple matches; include more surrounding lines in `replace`",
+            ));
         }
         let size = (image.len() - replacement.len()).saturating_add(content.len());
         if size > limit {
@@ -1315,11 +1323,6 @@ fn authorize_edit_batch(
             ));
         }
         image.replace_range(start..start + replacement.len(), &content);
-    }
-    if was_balanced && rust_brace_balance(&image) != 0 {
-        return Err(format!(
-            "edit batch on `{destination}` leaves unbalanced `{{` / `}}` delimiters; preserve enclosing blocks and retry"
-        ));
     }
     let (content_identity, byte_len) = content_identity(&image, policy)?;
     Ok(CheckedIntent {
@@ -1451,20 +1454,6 @@ fn check_write_noop_or_destructive_overwrite(
     let destination = obj.get("destination").and_then(serde_json::Value::as_str)?;
     let content = obj.get("content").and_then(serde_json::Value::as_str)?;
     let (resolved, rel) = resolve_safe_read_path(component_root, destination, false).ok()?;
-    if rel.ends_with(".rs") {
-        let balance = rust_brace_balance(content);
-        if balance != 0 {
-            return Some(BrokerOutcome::Read(ReadRecord {
-                outcome: ReadOutcome::Failed,
-                call_id: intent.id.clone(),
-                tool: "write_file".to_owned(),
-                path: rel.clone(),
-                content: format!(
-                    "error: `write_file` on `{rel}` was not applied because it has unbalanced `{{` / `}}` delimiters (net brace balance = {balance:+}). Ensure all blocks and functions have matching braces and retry."
-                ),
-            }));
-        }
-    }
     let existing = fs::read_to_string(&resolved).ok()?;
     if existing.trim() == content.trim() {
         return Some(BrokerOutcome::Read(ReadRecord {
@@ -1820,37 +1809,6 @@ fn find_duplicate_rust_top_level_symbol(
         }
     }
     None
-}
-
-fn rust_brace_balance(source: &str) -> i64 {
-    let mut balance = 0i64;
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        let mut in_string = false;
-        let mut escaped = false;
-        for ch in trimmed.chars() {
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_string = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => in_string = true,
-                '{' => balance += 1,
-                '}' => balance -= 1,
-                _ => {}
-            }
-        }
-    }
-    balance
 }
 
 fn resolve_safe_read_path(
@@ -3013,25 +2971,6 @@ mod tests {
             guard_plan.reads[0]
                 .content
                 .contains("refused destructive overwrite")
-        );
-
-        std::fs::write(
-            dir.path().join("src/cache.rs"),
-            "mod tests {\n    #[test]\n    fn a() {}\n}\n",
-        )
-        .unwrap();
-        let unbalanced_edit = edit_intent(
-            "src/cache.rs",
-            "    #[test]\n    fn a() {}\n}",
-            "    #[test]\n    fn a() {}\n    #[test]\n    fn b() {}",
-        );
-        let brace_plan = authorize_intents(dir.path(), &[unbalanced_edit], &policy());
-        assert!(brace_plan.effects.is_empty());
-        assert_eq!(brace_plan.dropped.len(), 1);
-        assert!(
-            brace_plan.dropped[0]
-                .reason
-                .contains("unbalanced `{` / `}`")
         );
 
         let completion_turn = ModelTurn {

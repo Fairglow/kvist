@@ -677,6 +677,9 @@ confirmed starting revision rejection MUST produce no write for that file and
 steer the model in the same attempt. An uncertain dispatch MUST NOT be retried
 automatically.
 
+The file broker MUST NOT reject Rust source based on a heuristic brace count.
+The approved verification command supplies authoritative syntax diagnostics.
+
 ### REQ-DEPENDENCY-ACQUISITION
 
 Dependency acquisition MUST be a distinct approved phase. Cargo MUST be able to

@@ -655,15 +655,50 @@ mod tests {
     }
 
     #[test]
+    fn rust_literals_and_comments_do_not_block_an_authorized_write_or_edit_batch() {
+        let root = component();
+        let path = root.path().join("tests/a.rs");
+        fs::write(&path, "const OPEN: bool = false;\nconst VALUE: u8 = 1;\n").unwrap();
+        let valid = "const OPEN: bool = '{' == 'x'; // {\nconst VALUE: u8 = 2;\n";
+        let edits = [
+            raw_edit("first", "tests/a.rs", "false;", "'{' == 'x'; // {"),
+            raw_edit("second", "tests/a.rs", "u8 = 1", "u8 = 2"),
+        ];
+        let writes = [raw_write("whole", "tests/a.rs", valid)];
+        for (index, calls) in [&edits[..], &writes[..]].into_iter().enumerate() {
+            fs::write(&path, "const OPEN: bool = false;\nconst VALUE: u8 = 1;\n").unwrap();
+            let plan =
+                super::super::authorize_intents(root.path(), calls, &BrokerPolicy::default());
+            assert_eq!(plan.effects.len(), 1, "{plan:?}");
+            let staged =
+                stage_intent(root.path(), &index.to_string(), &plan.effects[0], &calls[0]).unwrap();
+            apply_intent(root.path(), &staged).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), valid);
+        }
+    }
+
+    #[test]
     fn invalid_same_file_batch_authorizes_no_partial_effect() {
         let root = component();
         let path = root.path().join("tests/a.txt");
         fs::write(&path, "alpha\nomega\n").unwrap();
-        for invalid in [
-            raw_edit("second", "tests/a.txt", "alpha", "end"),
-            raw_edit("second", "tests/a.txt", "omega", "alpha"),
-            raw_edit("second", "tests/a.txt", "", "alpha"),
-            raw_write("second", "tests/a.txt", "overwritten"),
+        for (invalid, reason) in [
+            (
+                raw_edit("second", "tests/a.txt", "alpha", "end"),
+                "found no match",
+            ),
+            (
+                raw_edit("second", "tests/a.txt", "omega", "alpha"),
+                "found multiple matches",
+            ),
+            (
+                raw_edit("second", "tests/a.txt", "", "alpha"),
+                "must be a non-empty string",
+            ),
+            (
+                raw_write("second", "tests/a.txt", "overwritten"),
+                "mixes `write_file` and `edit_file`",
+            ),
         ] {
             let first = raw_edit("first", "tests/a.txt", "alpha", "omega");
             let plan = super::super::authorize_intents(
@@ -673,6 +708,10 @@ mod tests {
             );
             assert!(plan.effects.is_empty());
             assert_eq!(plan.dropped.len(), 2);
+            assert!(
+                plan.dropped.iter().all(|drop| drop.reason.contains(reason)),
+                "{plan:?}"
+            );
             assert_eq!(fs::read_to_string(&path).unwrap(), "alpha\nomega\n");
         }
     }

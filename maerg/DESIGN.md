@@ -896,6 +896,16 @@ tracking for a dispatched batch uses its destination, starting revision, and
 approved result so a new revision is not confused with an unchanged replay.
 No-write results are not progress; broker refusals without an authorized
 image continue through existing failed-tool tracking.
+Replacement diagnostics distinguish a missing match from multiple matches in
+the evolving image. Rust delimiter validation belongs to the approved verifier,
+not a lexical guess in the file broker.
+
+Both streaming and completed-turn repetition use the same recovery path.
+Correction two calls the existing conversation handoff before sending focused
+steering, and clears old context-compaction history. This does not renew budgets,
+clear retained effects, or replay any proposal. A terminal stall includes any
+recent confirmed file rejection as bounded, redacted context, not as the cause
+of the stop.
 
 The model is advertised exactly these tools, with schemas and the scope and
 protected-document notice, by [`authoring_tool_definitions`](src/authoring/mod.rs)

@@ -691,8 +691,12 @@ certification.
 Protected streaming uses Sav's `StreamLoopDetector` and transport
 `RepetitiveGeneration` report. Repetitive generation has two autonomous
 corrections across authoring and repair, with no reset on guidance, progress or
-compaction. Generation recovery discards incomplete proposals and cancels only
-the model operation; exhaustion may terminate as stalled, never as completion.
+compaction. The first correction steers in context; the second starts a fresh
+conversation for the same attempt and carries forward the original task,
+latest operator guidance and bounded recent tool observations. Generation
+recovery discards incomplete proposals and cancels only the model operation.
+Repetition after the fresh-context correction may terminate as stalled, never
+as completion or a human decision.
 Repeated tool proposals, observations, failures and cycles instead receive
 in-run steering without a correction-count cutoff. The host records why it
 intervened and what the model should do next, shows periodic progress notices,
@@ -1517,6 +1521,9 @@ its request before reporting completion on a later turn. Other files are
 independently eligible for application under the same turn-wide limits and
 decision gates. There is no multi-file transaction or guarantee against
 concurrent independent writers.
+The broker does not count Rust braces to decide whether to apply an otherwise
+authorized write. The approved verifier reports syntax errors through normal
+verification and repair.
 `request_dependency` is evaluated by the broker's dependency-origin policy rather
 than executed inline: a request whose origin is an exact, pinned registry
 revision or a public VCS origin with an exact pinned revision (never a private,

@@ -310,21 +310,94 @@ fn generation_unary_length_is_checked_before_reserve_growth() {
 }
 
 #[test]
-fn generation_recovery_is_bounded_and_stalled_is_not_success() {
+fn generation_second_correction_leaves_the_stalled_conversation_behind() {
     let dir = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/file.rs"), "// retained observation\n").unwrap();
     let (result, calls) = run(
         dir.path(),
         false,
         None,
         &sav::CancellationToken::new(),
-        |_, _, stream| {
-            loop_response(stream, 100, false, false, false, serde_json::json!([]));
+        |call, request, stream| match call {
+            1 => respond_with_tools_and_text(
+                stream,
+                10,
+                4,
+                serde_json::json!([
+                    {"function":{"name":"read_file","arguments":{"path":"src/file.rs"}}}
+                ]),
+                "Old assistant approach",
+            ),
+            2 | 3 => {
+                assert!(request.to_string().contains("Old assistant approach"));
+                loop_response(stream, 100, false, false, false, serde_json::json!([]));
+            }
+            4 => {
+                correction(request, 2);
+                let text = request.to_string();
+                assert!(!text.contains("Old assistant approach"), "{text}");
+                assert!(text.contains("retained observation"), "{text}");
+                respond(stream, 10, 4);
+            }
+            _ => panic!("unexpected extra generation"),
+        },
+    );
+    let result = result.unwrap();
+    assert!(result.success, "{}", result.stderr);
+    assert_eq!(calls, 4);
+    assert_eq!(result.tokens_input, Some(40));
+    let events = events(dir.path());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_dispatch")
+            .count(),
+        1
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "generation_recovery"
+                && event["data"]["attempt"] == 2
+                && event["data"]["fresh_context"] == true)
+    );
+}
+
+#[test]
+fn generation_recovery_is_bounded_and_stalled_is_not_success() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/file.rs"), "// unchanged\n").unwrap();
+    let (result, calls) = run(
+        dir.path(),
+        false,
+        None,
+        &sav::CancellationToken::new(),
+        |call, _, stream| {
+            if call == 1 {
+                respond_with_tools(
+                    stream,
+                    10,
+                    4,
+                    serde_json::json!([
+                        {"function":{"name":"edit_file","arguments":{
+                            "destination":"src/file.rs","replace":"missing","content":"replacement"
+                        }}}
+                    ]),
+                );
+            } else {
+                loop_response(stream, 100, false, false, false, serde_json::json!([]));
+            }
         },
     );
     let result = result.unwrap();
     assert!(!result.success, "loop became completion: {}", result.stdout);
     assert!(!result.surfaced_decision);
-    assert_eq!(calls, 3, "must permit exactly two corrections");
+    assert_eq!(
+        calls, 4,
+        "must permit exactly two corrections after the initial edit turn"
+    );
     assert!(result.stderr.contains("stalled"), "{}", result.stderr);
     assert!(
         result.stderr.contains("100"),
@@ -332,6 +405,18 @@ fn generation_recovery_is_bounded_and_stalled_is_not_success() {
         result.stderr
     );
     assert!(result.stderr.contains("answer"), "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("Last file proposal rejected before writing:"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("`src/file.rs`") && result.stderr.contains("found no match"),
+        "{}",
+        result.stderr
+    );
     assert_eq!(
         events(dir.path())
             .iter()
@@ -555,9 +640,11 @@ fn generation_feedback_survives_guidance_and_records_two_distinct_opportunities(
                 assert_eq!(stream.read(&mut [0]).unwrap(), 0);
             }
             4 => {
-                correction(request, 1);
                 correction(request, 2);
-                assert!(request.to_string().contains("new human guidance"));
+                let text = request.to_string();
+                assert!(text.contains("Most recent operator guidance:"), "{text}");
+                assert!(text.contains("new human guidance"), "{text}");
+                assert!(!text.contains("Recovery 1/2"), "{text}");
                 respond(stream, 10, 4);
             }
             _ => panic!("unexpected recovery request {call}"),

@@ -7321,3 +7321,55 @@ tasks:
     timestamps: {created_at: "2026-11-23T21:27:13Z", updated_at: "2026-11-23T21:27:13Z", completed_at: null}
     blocked_reason: null
     recovery_state: null
+  - id: "verification-syntax-recovery-write-tests"
+    title: "write_tests: reproduce false delimiter rejection and repeated generation"
+    description: "Apply valid delimiter-containing Rust and exercise the second generation correction through the model loop."
+    context: "See the protected resilience contract and REQ-COMPONENT-WRITING-SCOPE. The advisory receipt mechanism is unavailable; this increment does not waive verification or acceptance."
+    purpose: "Catch incorrect file rejections and retries that reuse the looping context."
+    expected_outcome: "Both write tools admit valid Rust; correction two retains task and observations in a fresh context."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE", "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
+    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-syntax-recovery-implement-code"
+    title: "implement_code: defer syntax to verification and change recovery context"
+    description: "Remove the brace heuristic, clarify exact-match failures, and use the existing context handoff at correction two."
+    context: "The broker still owns file scope, identity and bounds; verification owns syntax."
+    purpose: "Give the model actionable feedback without repeatedly presenting the same stalled context."
+    expected_outcome: "No brace-only refusal or automatic replay; shared correction and resource budgets are unchanged."
+    kind: implementation
+    status: pending
+    depends_on: ["verification-syntax-recovery-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE", "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
+    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-syntax-recovery-security-audit"
+    title: "security_audit: review unchanged execution authority"
+    description: "Review the write-scope and verification boundaries, handoff provenance, and treatment of discarded proposals."
+    context: "No fresh attempt, grant, or tool execution follows from generation recovery."
+    purpose: "Preserve the existing authorization and uncertainty boundaries."
+    expected_outcome: "Report any privilege or effect-dispatch changes outside the approved contract."
+    kind: security-audit
+    status: pending
+    depends_on: ["verification-syntax-recovery-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE"]
+    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-syntax-recovery-compliance-review"
+    title: "compliance_review: compare syntax and recovery evidence"
+    description: "Compare independent observations and focused tests with the writing scope and protected resilience contract."
+    context: "A successful scripted run is evidence, not human acceptance."
+    purpose: "Expose mismatches in continuation, stopping, and verification behavior."
+    expected_outcome: "Report discrepancies or limits without claiming broader coverage."
+    kind: compliance-review
+    status: pending
+    depends_on: ["verification-syntax-recovery-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE", "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
+    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
