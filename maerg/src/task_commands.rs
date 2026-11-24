@@ -4381,7 +4381,7 @@ fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
          component-relative destinations (for example `src/main.rs`).\n\
          - Do not write at the component root or anywhere outside those directories; \
          the sandbox rejects any other destination. Use `read_file` to read `Cargo.toml` and `request_dependency` to request dependencies.\n\
-         - This task is ALREADY approved by the user: do NOT call `propose_decision` to report task completion, summarize your work, or ask for approval of normal implementation/test details.\n\
+         - This task is ALREADY approved by the user. If local intent settles an issue, keep working within it. Use `propose_decision` only for a material uncovered choice that blocks safe progress; cite local intent and explain the consequences of each alternative. Do not use it for progress, completion, or normal implementation/test details.\n\
          - There is no shell or `cargo` tool during authoring: Kvist runs the Rust formatter check, Clippy, build, and tests in a separate Galla verification sandbox after your final text summary with NO tool calls. Tests must pass against the resulting code; if a test-first change intentionally fails, surface it for human review rather than declaring the task complete.\n\
          - Do not launch Galla from protected tests: the verifier is already inside Galla and nesting is refused. Run portable assertions directly; put assertions that genuinely need a fresh sandbox in the project's explicit outer-host test lane. Do not hide a failed prerequisite behind an early return. No tool runs tests on the host.\n",
         list.join(", ")

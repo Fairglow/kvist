@@ -267,12 +267,9 @@ the opened descriptor as regular before reading. A substitution with a FIFO
 must fail rather than wait indefinitely for a writer. This does not promise
 preemption of unavoidable regular-file/kernel I/O or an atomic namespace.
 
-Share explicit incomplete-report and alternatives checks between completion
-and routine-note classification. Inspect all proposal fields for blockers and
-recognized alternatives rather than discarding a contradictory optional patch.
 On tool-free final output, reject clear current incomplete/blocker declarations
-while excluding fenced/quoted prior diagnostics. These bounded lexical checks
-are conservative operational evidence, not semantic completion certification.
+while excluding fenced/quoted prior diagnostics. This bounded lexical check is
+operational evidence, not semantic completion certification.
 
 Mock gateways route capacity metadata before passing inference bodies to
 generation callbacks. Count generation callbacks, not metadata requests, when
@@ -844,8 +841,15 @@ decision ([`ProposedDecision`]), an accepted dependency request
 [`AuthoringPlan`](src/authoring/mod.rs) now carries `decisions` and
 `dependency_requests` alongside `effects` and `dropped`.
 
-`propose_decision` takes `summary`, `why`, and an optional `patch`. It never
-writes a protected intent document; instead the maerg records a bounded,
+`authoring/decision.rs` owns the model tool schema and validates proposal
+fields before rendering the human brief into the existing evidence envelope.
+Do not guess at decisions, alternatives or completion from prose keywords.
+Return invalid proposals through failed tool observations so normal
+loop steering applies; defer all same-turn writes and acquisitions without
+replaying them. A valid decision or a host-generated policy escalation still
+takes precedence. The model must send a separate tool-free final report to
+enter verification. A proposal never writes a protected intent document;
+instead the maerg records a bounded,
 redacted proposal as durable, inspectable evidence under
 `<component>/.kvist/authoring/proposals/<id>.json`. When a turn contains a
 surfaced decision the loop stops before applying that turn's write effects, sets
@@ -1628,9 +1632,9 @@ history; per-submission tracking prevents reinsertion after deletion/undo.
 ### Human decision and blocker presentation
 
 Keep JSON evidence for machines and persist same-stem Markdown review companions
-from the model's existing report. Review instructions and `propose_decision`'s
-`why` field request a human brief: situation, design implications, alternatives
-with consequences, recommendation and rationale, missing evidence. Do not mix
+from the model's existing report. Render the validated local reference,
+reason to pause, alternatives with consequences, and recommendation as
+separate sections of the advisory brief. Do not mix
 authoring intent into source-only review or request an extra model generation
 just to explain a failed model call. Host-authored resolution steps use only
 existing commands, never invented approval or response APIs.

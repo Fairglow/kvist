@@ -1347,6 +1347,17 @@ decisions already covered by the existing intent — MUST NOT block the run. The
 are recorded and left for the post-hoc advisory comparison of the independently
 generated `IMPL.md` with the existing intent.
 
+Before a model's `propose_decision` may pause work, it MUST identify the choice,
+cite local intent, explain the uncovered impact and why work cannot safely
+continue, and give distinct alternatives with consequences and an advisory
+recommendation. The host MUST return a correctable tool result for incomplete
+proposals, withhold that turn's mutations and acquisitions, and continue the
+same attempt. A decision tool call MUST NOT serve as a completion report.
+Tests MUST exercise a status report followed by ordinary completion and a
+corrected genuine decision that pauses before effects. Existing host policy
+escalations remain separate. This increment uses a scoped advisory exception
+while review receipts are unavailable; it does not accept intent.
+
 The agent MUST understand the purpose and policy of the Kvist-controlled intent
 documents so it can judge coverage correctly. A proposal for a worthy decision
 MUST be a no-clobber draft describing the decision and the proposed change, and

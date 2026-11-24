@@ -3692,7 +3692,13 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
                     "name":"propose_decision",
                     "arguments":serde_json::json!({
                         "summary":"Choose the supported approach",
-                        "why":"## Situation\nA design choice is uncovered.\n\n## Design implications\nPublic behavior changes.\n\n## Alternatives\nA preserves the contract; B changes it.\n\n## Recommendation\nA, because it preserves guarantees.\n\n## Missing evidence\nConfirm consumer expectations."
+                        "intent_reference":"CONTRACT.md#public-behavior",
+                        "why":"Neither design is specified and both affect consumers. Safe implementation needs a choice.",
+                        "alternatives":[
+                            {"action":"Preserve public behavior","consequence":"The new operation needs a compatibility layer."},
+                            {"action":"Change public behavior","consequence":"Existing consumers must migrate."}
+                        ],
+                        "recommendation":"Preserve public behavior to avoid migrating existing consumers."
                     }).to_string()
                 }
             }]
@@ -3714,7 +3720,9 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
     .unwrap();
     for text in [
         "Choose the supported approach",
+        "CONTRACT.md#public-behavior",
         "## Alternatives",
+        "Existing consumers must migrate.",
         "## Recommendation",
         "## Ask for clarification",
     ] {
@@ -5533,7 +5541,13 @@ fn resilience_repair_fixture(mode: &'static str) -> (TempDir, MockGateway) {
                     "id":"decision","type":"function","function":{
                         "name":"propose_decision","arguments":serde_json::json!({
                             "summary":"Verification requires an uncovered architecture choice",
-                            "why":"## Alternatives\nA: change public API.\nB: change approved requirement.\nNeither is covered by the current task."
+                            "intent_reference":"REQUIREMENTS.md#response-bounds",
+                            "why":"Neither change is covered by the current task, which cannot meet the response bound without an approved change.",
+                            "alternatives":[
+                                {"action":"Change public API","consequence":"Consumers need to migrate."},
+                                {"action":"Change approved requirement","consequence":"The old bound no longer applies."}
+                            ],
+                            "recommendation":"Revise the bound if preserving the public API is more important."
                         }).to_string()
                     }
                 }]}}]

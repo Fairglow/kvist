@@ -1530,12 +1530,25 @@ revision or a public VCS origin with an exact pinned revision (never a private,
 link-local, loopback, or unverified production address, and never a wildcard or
 unpinned range) is recorded and accepted so the agent continues without
 interruption and acquires the revision through the build/verification step; a
-request outside that policy is surfaced as a decision. `propose_decision`
-records an impactful, uncovered decision for the user as a redacted proposal under
+request outside that policy is surfaced as a decision. `propose_decision` takes
+`summary` (the choice), `intent_reference` (a local `REQUIREMENTS.md`,
+`CONTRACT.md`, `DESIGN.md`, or `TODOS.yaml` path with `#section-or-task`),
+`why` (what intent leaves open, material impact, and why work cannot safely
+proceed), two to four `alternatives` (each with a distinct `action` and its
+`consequence`), `recommendation` (one alternative and why), and optional
+`patch` (a draft, never applied). The broker validates structure and citation
+scope, not whether the cited intent actually leaves the choice open.
+Incomplete or malformed proposals return actionable failure feedback in the
+same attempt; no writes or dependency acquisitions from that turn are dispatched.
+A later tool-free final report is required to enter verification.
+
+A qualifying proposal records an impactful, uncovered decision for the user as a redacted proposal under
 the component state directory and ends the run by placing the component in an
 awaiting-decision state; the run harness transitions the task to that state and
 never runs verification or jumps to completed. A decision never writes a protected
-intent document, and it never blocks on a trivial matter. A run succeeds only when
+intent document. The human evaluates the actual significance and cited rationale.
+Host-generated manifest and dependency policy escalations remain unchanged.
+A run succeeds only when
 the agent reports completion, no decision worthy of intervention remains surfaced,
 and no dispatched effect has an unconfirmed outcome. Once such a decision is
 accepted, `TODOS.yaml` MUST gain the tasks needed

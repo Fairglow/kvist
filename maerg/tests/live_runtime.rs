@@ -697,7 +697,13 @@ fn resilience_repeated_reads_can_still_surface_a_genuine_decision() {
         }
         serde_json::json!([{"function":{"name":"propose_decision","arguments":{
             "summary":"Choose whether to change the public API or revise the requirement.",
-            "why":"The two approved constraints conflict. Option A changes the public API; Option B revises the requirement. Neither change is authorized."
+            "intent_reference":"CONTRACT.md#list-results",
+            "why":"The two approved constraints conflict. Neither change is authorized.",
+            "alternatives":[
+                {"action":"Change the public API","consequence":"Existing clients must upgrade."},
+                {"action":"Revise the requirement","consequence":"The original performance target no longer applies."}
+            ],
+            "recommendation":"Revise the requirement to preserve API compatibility."
         }}}])
     });
     assert!(result.surfaced_decision, "{}", result.stderr);
@@ -706,21 +712,114 @@ fn resilience_repeated_reads_can_still_surface_a_genuine_decision() {
     assert!(result.stdout.contains("Neither change is authorized"));
 }
 
+fn api_decision(summary: &str) -> serde_json::Value {
+    serde_json::json!({
+        "summary":summary,
+        "intent_reference":"CONTRACT.md#list-results",
+        "why":"The contract does not settle the bound on results. The task cannot meet both the current API and the request for bounded results without an approved choice.",
+        "alternatives":[
+            {"action":"Use a cursor","consequence":"Clients must follow the cursor to get every result."},
+            {"action":"Keep unbounded results","consequence":"Clients need not change, but the memory target must be revised."}
+        ],
+        "recommendation":"Use a cursor to meet the memory target with a predictable migration."
+    })
+}
+
+fn decision_tool_feedback(request: &serde_json::Value) -> Vec<&str> {
+    request["messages"]
+        .as_array()
+        .expect("model messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].as_str().expect("tool result text"))
+        .collect()
+}
+
 #[test]
-fn resilience_explicit_tool_only_completion_preserves_the_models_report() {
+fn decision_status_report_gets_steering_then_completes_without_edits() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let report = "Implementation complete: the approved task has been completed.";
-    let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| {
-        serde_json::json!([{
-            "function":{"name":"propose_decision","arguments":{
-                "summary":report,
-                "why":"All required work is complete."
-            }}
-        }])
-    });
+    let report = "The existing portable tests cover the task; no changes are needed.";
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, request| match index {
+            1 => (
+                serde_json::json!([{"function":{"name":"propose_decision","arguments":{
+                    "summary":"Test-lane work appears complete; no unmet requirement identified",
+                    "why":"All test lane obligations appear satisfied. If there is a specific gap I should address, please clarify which assertion or behavior is missing."
+                }}}]),
+                report.into(),
+            ),
+            2 => {
+                let feedback = decision_tool_feedback(request);
+                assert_eq!(feedback.len(), 1, "{feedback:?}");
+                assert!(feedback[0].contains("`intent_reference`"), "{feedback:?}");
+                assert!(feedback[0].contains("without tool calls"), "{feedback:?}");
+                (serde_json::json!([]), report.into())
+            }
+            _ => panic!("unexpected turn {index}"),
+        },
+        None,
+    );
     assert!(result.success, "{}", result.stderr);
+    assert!(!result.surfaced_decision);
     assert_eq!(result.stdout, report);
-    assert_eq!(calls, 1);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join(".kvist/authoring/proposals").exists());
+}
+
+#[test]
+fn decision_correction_can_pause_without_dispatching_either_turns_effects() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let gate = EffectGate::new(dir.path());
+    let (result, calls) = resilience_run_with_authority(
+        dir.path(),
+        "",
+        |index, request| {
+            let proposal = match index {
+                1 => serde_json::json!({
+                    "summary":"Choose whether to add pagination",
+                    "why":"An API choice is required.",
+                    "intent_reference":"CONTRACT.md#list-results",
+                    "recommendation":"Bound the list using pagination.",
+                    "alternatives":[{"action":"Use a cursor","consequence":"Clients must follow the cursor."}]
+                }),
+                2 => {
+                    let feedback = decision_tool_feedback(request);
+                    assert_eq!(feedback.len(), 3, "{feedback:?}");
+                    assert!(feedback[0].contains("2 to 4"), "{feedback:?}");
+                    assert!(
+                        feedback[1..]
+                            .iter()
+                            .all(|result| result.contains("not executed")),
+                        "{feedback:?}"
+                    );
+                    assert!(!dir.path().join("src/withheld.rs").exists());
+                    api_decision("Choose whether to add pagination")
+                }
+                _ => panic!("unexpected turn {index}"),
+            };
+            let mut tools = serde_json::json!([
+                {"function":{"name":"propose_decision","arguments":proposal}},
+                {"function":{"name":"write_file","arguments":{
+                    "destination":"src/withheld.rs","content":"pub fn withheld() {}\n"
+                }}}
+            ]);
+            if index == 1 {
+                tools.as_array_mut().unwrap().push(serde_json::json!(
+                    {"function":{"name":"request_dependency","arguments":{"name":"serde","origin":"1.0.200"}}}
+                ));
+            }
+            tools
+        },
+        Some(&gate),
+    );
+    assert!(!result.success);
+    assert!(result.surfaced_decision, "{}", result.stderr);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join("src/withheld.rs").exists());
+    assert!(!dir.path().join(".kvist/authoring/dependencies").exists());
+    assert!(result.stdout.contains("CONTRACT.md#list-results"));
+    assert!(result.stdout.contains("Clients must follow the cursor"));
 }
 
 #[test]
@@ -879,18 +978,32 @@ fn resilience_duplicate_feedback_describes_only_observed_bytes_without_forcing_w
 #[test]
 fn resilience_conditional_completion_proposal_does_not_finish_authoring() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let (result, _) = resilience_run(dir.path(), |_, _| {
-        serde_json::json!([{
-            "function":{"name":"propose_decision","arguments":{
-                "summary":"Need to verify before implementation complete",
-                "why":"If tests have been added, I still need to inspect src and finish implementation."
-            }}
-        }])
-    });
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, _| match index {
+            1 => (
+                serde_json::json!([{
+                "function":{"name":"propose_decision","arguments":{
+                    "summary":"Need to verify before implementation complete",
+                    "why":"If tests have been added, I still need to inspect src and finish implementation."
+                }}
+                }]),
+                String::new(),
+            ),
+            2 => (
+                serde_json::json!([]),
+                "Verification is incomplete; the tests still need to be inspected.".into(),
+            ),
+            _ => panic!("unexpected turn {index}"),
+        },
+        None,
+    );
     assert!(
         !result.success,
         "a conditional completion phrase is not completion"
     );
+    assert!(!result.surfaced_decision);
+    assert_eq!(calls, 2);
 }
 
 #[test]
@@ -938,53 +1051,48 @@ fn resilience_review_failed_read_and_edit_trajectory_results_are_faithful() {
 }
 
 #[test]
-fn resilience_review_later_turn_choices_without_a_heading_stop_before_effects() {
-    for alternative in ["Option A", "Option 1", "Alternative 1"] {
-        let dir = tempfile::tempdir_in(".").expect("workspace");
-        let gate = EffectGate::new(dir.path());
-        fs::write(dir.path().join("src/file.rs"), "// unchanged\n").expect("file");
-        let (result, calls) = resilience_run_with_authority(
-            dir.path(),
-            "observed answer",
-            |index, _| {
-                if index == 1 {
-                    return read_call("src/file.rs");
-                }
-                serde_json::json!([
-                    {"function":{"name":"propose_decision","arguments":{
-                        "summary":"An uncovered API choice requires human arbitration",
-                        "why":format!("{alternative}: change the public API. Another choice: change the requirement. Neither is authorized.")
-                    }}},
-                    {"function":{"name":"write_file","arguments":{
-                        "destination":"src/unauthorized.rs", "content":"pub fn forbidden() {}\n"
-                    }}}
-                ])
-            },
-            Some(&gate),
-        );
-        assert!(result.surfaced_decision, "{alternative}: {}", result.stderr);
-        assert!(!result.success);
-        assert_eq!(calls, 2);
-        assert!(!dir.path().join("src/unauthorized.rs").exists());
-        let journal = fs::read_dir(dir.path().join(".kvist/runs"))
-            .expect("runs")
-            .map(|entry| entry.expect("entry").path())
-            .find(|path| path.to_string_lossy().ends_with(".events.jsonl"))
-            .expect("journal");
-        let records = fs::read_to_string(journal).expect("records");
-        assert!(
-            !records.lines().any(|line| {
-                let record = serde_json::from_str::<serde_json::Value>(line).expect("event");
-                let event = &record["event"];
-                event["type"] == "tool_dispatch"
-                    && matches!(
-                        event["data"]["name"].as_str().expect("dispatch name"),
-                        "write_file" | "edit_file"
-                    )
-            }),
-            "{records}"
-        );
-    }
+fn resilience_review_later_turn_choice_stops_before_effects() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let gate = EffectGate::new(dir.path());
+    fs::write(dir.path().join("src/file.rs"), "// unchanged\n").expect("file");
+    let (result, calls) = resilience_run_with_authority(
+        dir.path(),
+        "observed answer",
+        |index, _| {
+            if index == 1 {
+                return read_call("src/file.rs");
+            }
+            serde_json::json!([
+                {"function":{"name":"propose_decision","arguments":api_decision("An uncovered API choice requires human arbitration")}},
+                {"function":{"name":"write_file","arguments":{
+                    "destination":"src/unauthorized.rs", "content":"pub fn forbidden() {}\n"
+                }}}
+            ])
+        },
+        Some(&gate),
+    );
+    assert!(result.surfaced_decision, "{}", result.stderr);
+    assert!(!result.success);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join("src/unauthorized.rs").exists());
+    let journal = fs::read_dir(dir.path().join(".kvist/runs"))
+        .expect("runs")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| path.to_string_lossy().ends_with(".events.jsonl"))
+        .expect("journal");
+    let records = fs::read_to_string(journal).expect("records");
+    assert!(
+        !records.lines().any(|line| {
+            let record = serde_json::from_str::<serde_json::Value>(line).expect("event");
+            let event = &record["event"];
+            event["type"] == "tool_dispatch"
+                && matches!(
+                    event["data"]["name"].as_str().expect("dispatch name"),
+                    "write_file" | "edit_file"
+                )
+        }),
+        "{records}"
+    );
 }
 
 #[test]
@@ -1008,15 +1116,29 @@ fn resilience_review_partial_or_blocked_reports_are_not_completion() {
         ),
     ] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        let (result, _) = resilience_run_with_text(dir.path(), "", |_, _| {
-            serde_json::json!([{
-                "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
-            }])
-        });
+        let (result, calls) = resilience_run_scripted(
+            dir.path(),
+            |index, _| match index {
+                1 => (
+                    serde_json::json!([{
+                        "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
+                    }]),
+                    String::new(),
+                ),
+                2 => (
+                    serde_json::json!([]),
+                    "Required work remains unfinished.".into(),
+                ),
+                _ => panic!("unexpected turn {index}"),
+            },
+            None,
+        );
         assert!(
             !result.success,
             "partial report completed authoring: {summary}"
         );
+        assert!(!result.surfaced_decision);
+        assert_eq!(calls, 2);
     }
 }
 
@@ -1033,15 +1155,24 @@ fn resilience_review_legitimate_whole_task_and_test_task_reports_still_complete(
         ),
     ] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| {
-            serde_json::json!([{
-                "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
-            }])
-        });
+        let (result, calls) = resilience_run_scripted(
+            dir.path(),
+            |index, _| match index {
+                1 => (
+                    serde_json::json!([{
+                        "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
+                    }]),
+                    String::new(),
+                ),
+                2 => (serde_json::json!([]), summary.into()),
+                _ => panic!("unexpected turn {index}"),
+            },
+            None,
+        );
         assert!(result.success, "{}", result.stderr);
         assert!(!result.surfaced_decision);
         assert_eq!(result.stdout, summary);
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2);
     }
 }
 
@@ -1087,57 +1218,30 @@ fn resilience_review_explicit_final_blockers_fail_but_quoted_prior_errors_do_not
 }
 
 #[test]
-fn resilience_review_summary_only_alternatives_retain_the_decision_pause() {
-    for alternative in [
-        "Option A",
-        "Option 1",
-        "Alternative 1",
-        "Option B",
-        "Option 2",
-        "Alternative 2",
-    ] {
-        let dir = tempfile::tempdir_in(".").expect("workspace");
-        let gate = EffectGate::new(dir.path());
-        fs::write(dir.path().join("src/file.rs"), "// unchanged\n").expect("file");
-        let (result, calls) = resilience_run_with_authority(
-            dir.path(),
-            "observed answer",
-            |index, _| {
-                if index == 1 {
-                    return read_call("src/file.rs");
-                }
-                serde_json::json!([
-                    {"function":{"name":"propose_decision","arguments":{
-                        "summary":format!("{alternative}: change the public API. Another choice: change the requirement."),
-                        "why":"Need to verify public API; neither alternative is authorized."
-                    }}},
-                    {"function":{"name":"write_file","arguments":{
-                        "destination":"src/unauthorized.rs", "content":"pub fn forbidden() {}\n"
-                    }}}
-                ])
-            },
-            Some(&gate),
-        );
-        assert!(result.surfaced_decision, "{alternative}: {}", result.stderr);
-        assert!(!result.success);
-        assert_eq!(calls, 2);
-        assert!(!dir.path().join("src/unauthorized.rs").exists());
-    }
-}
-
-#[test]
 fn resilience_review_patch_blockers_cannot_be_discarded_as_completion() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| {
-        serde_json::json!([{"function":{"name":"propose_decision","arguments":{
-            "summary":"Implementation complete",
-            "why":"The approved task has been completed.",
-            "patch":"Implementation remains unfinished."
-        }}}])
-    });
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, _| match index {
+            1 => (
+                serde_json::json!([{"function":{"name":"propose_decision","arguments":{
+                    "summary":"Implementation complete",
+                    "why":"The approved task has been completed.",
+                    "patch":"Implementation remains unfinished."
+                }}}]),
+                "Implementation complete".into(),
+            ),
+            2 => (
+                serde_json::json!([]),
+                "Implementation remains unfinished.".into(),
+            ),
+            _ => panic!("unexpected turn {index}"),
+        },
+        None,
+    );
     assert!(!result.success, "{}", result.stderr);
-    assert!(result.surfaced_decision, "{}", result.stderr);
-    assert_eq!(calls, 1);
+    assert!(!result.surfaced_decision, "{}", result.stderr);
+    assert_eq!(calls, 2);
 }
 
 #[test]

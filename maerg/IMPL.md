@@ -105,6 +105,39 @@ shared-budget run passed 56 selected tests; the task-view and tightened
 model-feedback assertions passed separately. The formal audit and compliance
 gates remain pending; this observation is not acceptance.
 
+## Scoped authoring decision observation - 2026-11-24
+
+An independent source-only observer read the broker, protected loop, evidence
+writer and test assertions without reading intent, the queue or prior records.
+It did not run the tests.
+
+[`authoring/decision.rs`](src/authoring/decision.rs) checks bounded nonblank
+fields, the local document and fragment form, and two to four alternatives
+with distinct normalized actions and nonblank consequences. It formats the
+reference, rationale, alternatives and recommendation into the proposal brief.
+The existing evidence writer redacts the brief and optional patch before
+publishing JSON and Markdown companions under `.kvist/authoring/proposals`.
+The patch is advisory and is not applied.
+
+An invalid model proposal produces a failed tool observation.
+[`agent.rs`](src/agent.rs) skips same-turn acquisition and returns remaining
+undispatched calls to the model before continuing; a valid decision is recorded
+before effect dispatch and yields an unsuccessful controlled pause, not task
+completion. The scripted [`live_runtime`](tests/live_runtime.rs) assertions
+cover a status proposal followed by steering and a tool-free final answer in
+the same attempt, with no pause or proposal file. A separate case follows an
+invalid proposal with a valid decision and checks for no same-turn writes or
+acquisitions.
+The [`agent`](tests/agent.rs) fixtures check both evidence formats and patch
+redaction. This does not establish that the cited intent leaves a choice open,
+that a live model always follows the feedback, or that a human accepted the
+result.
+
+A separate source-blind comparison supported the structural gate and effect
+ordering, and noted that neither the observation nor scripted cases establishes
+whether a citation actually leaves a choice open. The comparison did not cover
+the full decision-brief persistence and resolution surface. It is not approval.
+
 ## Scoped Skott workspace observation - 2026-11-23
 
 An independent source-only observer read the workspace and Skott

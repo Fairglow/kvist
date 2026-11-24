@@ -142,14 +142,34 @@ pub(super) fn interrupt_batch(
     steering: &RunControls<'_>,
     session: &mut AgentSession,
 ) -> Result<()> {
+    skip_remaining_batch(
+        turn,
+        steering,
+        session,
+        "not executed: remaining batch interrupted before dispatch; reconcile completed results before proposing a different safe strategy",
+    )
+}
+
+pub(super) fn skip_remaining_batch(
+    turn: &RunTurn,
+    steering: &RunControls<'_>,
+    session: &mut AgentSession,
+    reason: &str,
+) -> Result<()> {
     steering.skip_calls_with_reason(
         turn.turn.tool_intents.iter().filter(|intent| {
             !turn.reads.iter().any(|read| read.call_id == intent.id)
-                && !turn.effects.iter().any(|effect| effect.call_id == intent.id)
-                && !turn.accepted_requests.iter().any(|request| request.call_id == intent.id)
+                && !turn
+                    .effects
+                    .iter()
+                    .any(|effect| effect.call_id == intent.id)
+                && !turn
+                    .accepted_requests
+                    .iter()
+                    .any(|request| request.call_id == intent.id)
         }),
         session,
-        "not executed: remaining batch interrupted before dispatch; reconcile completed results before proposing a different safe strategy",
+        reason,
     )
 }
 

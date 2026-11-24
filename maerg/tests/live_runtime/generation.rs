@@ -445,7 +445,7 @@ fn generation_discarded_unary_tools_never_reach_the_broker() {
                     false,
                     serde_json::json!([
                         {"function":{"name":"write_file","arguments":{"destination":"src/rejected.rs","content":"forbidden"}}},
-                        {"function":{"name":"propose_decision","arguments":{"summary":"Option A: change scope; Option B: change contract","why":"choose"}}}
+                        {"function":{"name":"propose_decision","arguments":super::api_decision("Choose the scope of returned results")}}
                     ]),
                 );
             } else {

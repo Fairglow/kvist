@@ -7373,3 +7373,55 @@ tasks:
     timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
     blocked_reason: null
     recovery_state: null
+  - id: "actionable-decision-gate-write-tests"
+    title: "write_tests: reproduce non-decision pauses"
+    description: "Script the Galla status proposal and a corrected real choice in the protected authoring loop."
+    context: "See REQ-DECISION-SURFACING and the Maerg authoring contract."
+    purpose: "Prove a status report does not pause or certify the attempt and an actionable choice still stops before effects."
+    expected_outcome: "The same attempt receives steering, then a real completion or a pre-effect pause with actionable evidence."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
+    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "actionable-decision-gate-implement-code"
+    title: "implement_code: validate actionable authoring decisions"
+    description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch."
+    context: "Keep the existing proposal evidence envelope and host-generated policy escalations."
+    purpose: "Require enough information to make a choice without treating free-form status as a decision."
+    expected_outcome: "Only a qualifying choice pauses; incomplete calls get corrective feedback without writes, acquisitions or completion."
+    kind: implementation
+    status: pending
+    depends_on: ["actionable-decision-gate-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
+    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "actionable-decision-gate-security-audit"
+    title: "security_audit: inspect decision and effect authority"
+    description: "Check bounds, proposal redaction, mutation ordering and separate manifest/dependency policy gates."
+    context: "Model proposals and the decision brief are advisory and do not confer authority."
+    purpose: "Preserve the no-effect boundary for proposals requiring correction or arbitration."
+    expected_outcome: "Report any unauthorized dispatch or leak of model-provided evidence."
+    kind: security-audit
+    status: pending
+    depends_on: ["actionable-decision-gate-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
+    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "actionable-decision-gate-compliance-review"
+    title: "compliance_review: compare decision gate evidence"
+    description: "Compare independent observed behavior and tests with local intent."
+    context: "Use the scoped advisory exception while review receipts are unavailable; it is not acceptance."
+    purpose: "Expose differences between the intended pause and continuation boundaries and the observed behavior."
+    expected_outcome: "Report mismatches or limits without certifying implementation acceptance."
+    kind: compliance-review
+    status: pending
+    depends_on: ["actionable-decision-gate-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
+    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null

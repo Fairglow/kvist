@@ -28,7 +28,7 @@
 //!   and `replace` must occur exactly once after preceding same-file edits; it is replaced
 //!   with `content` (empty content deletes it). The identity of the resulting bytes
 //!   is bound into the [`CheckedIntent`] so the applier can prove the result.
-//! - `propose_decision`: `summary` + `why` + optional `patch`. Surfaces an
+//! - `propose_decision`: validates a structured choice and alternatives before surfacing an
 //!   impactful, uncovered decision for the user. It never writes a protected
 //!   document; the maerg records a redacted proposal under the component state
 //!   directory and ends the run in the awaiting-decision state.
@@ -39,6 +39,7 @@
 //!   the awaiting-decision state.
 
 pub mod apply;
+mod decision;
 
 use std::{
     fs,
@@ -227,13 +228,16 @@ pub enum ReadOutcome {
     TimedOut,
     /// An authorized no-op or routine status note, not inspection progress.
     Advisory,
-    /// An explicit, valid completion report from the model.
-    Completion,
+    /// A decision proposal needs correction before any same-turn effects.
+    DecisionRevision,
 }
 
 impl ReadOutcome {
     pub(crate) fn exit_code(self) -> i32 {
-        i32::from(matches!(self, Self::Failed | Self::TimedOut))
+        i32::from(matches!(
+            self,
+            Self::Failed | Self::TimedOut | Self::DecisionRevision
+        ))
     }
 }
 
@@ -404,29 +408,6 @@ pub fn authorize_turn(
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
     let mut plan = authorize_intents(component_root, &turn.tool_intents, policy);
-    let mut retained_decisions = Vec::new();
-    for decision in plan.decisions.drain(..) {
-        if is_completion_report_proposal(&decision) {
-            plan.reads.push(ReadRecord {
-                outcome: ReadOutcome::Completion,
-                call_id: decision.call_id,
-                tool: "propose_decision".to_owned(),
-                path: "completion-note".to_owned(),
-                content: decision.summary,
-            });
-        } else if is_routine_internal_proposal(&decision) {
-            plan.reads.push(ReadRecord {
-                outcome: ReadOutcome::Advisory,
-                call_id: decision.call_id,
-                tool: "propose_decision".to_owned(),
-                path: "auto-resolved-decision".to_owned(),
-                content: "This routine status note is not a blocking human decision. Within the approved task, choose a useful inspection or justified next step, make authorized edits only where needed, explicitly report completion with no tool calls only when all required work is complete, or describe a genuine blocker with concrete alternatives. No edit is required merely to continue.".to_owned(),
-            });
-        } else {
-            retained_decisions.push(decision);
-        }
-    }
-    plan.decisions = retained_decisions;
 
     let mut retained_drops = Vec::new();
     for dropped in plan.dropped.drain(..) {
@@ -526,25 +507,13 @@ pub fn authorize_intents(
     plan
 }
 
-/// Bounds a non-secret, user-facing string into bounded, redactable evidence.
-fn bounded_text(value: &str, max: usize, label: &str) -> Result<String, String> {
-    if value.is_empty() {
-        return Err(format!("argument `{label}` must be non-empty"));
-    }
-    if value.len() > max {
-        return Err(format!("argument `{label}` exceeds the {max}-byte bound"));
-    }
-    Ok(value.to_owned())
-}
-
 /// Reduce a single untrusted intent to a brokered outcome or a drop reason.
 ///
 /// Deny-by-default: the tool name must be in [`ALLOWED_TOOLS`]; arguments must be a
 /// JSON object. Write tools additionally require a normalized destination and
-/// bounded content; the decision tool requires bounded summary and `why`; the
-/// dependency tool validates its identity and origin against the dependency
-/// policy. Any failure is a drop reason, never a panic, so a hostile or buggy
-/// model cannot wedge the broker.
+/// bounded content; the decision tool validates a structured arbitration
+/// request; the dependency tool validates its identity and origin against the
+/// dependency policy. Failure is a drop reason or a failed tool observation.
 fn classify_intent(
     component_root: &Path,
     intent: &ToolIntent,
@@ -558,6 +527,12 @@ fn classify_intent(
             "tool `{}` is not in the authorized authoring set {:?}",
             intent.name, ALLOWED_TOOLS
         ));
+    }
+    if intent.name == "propose_decision" {
+        return match decision::validate(intent) {
+            Ok(proposal) => BrokerOutcome::Decision(proposal),
+            Err(reason) => BrokerOutcome::Read(decision::revision(intent, &reason)),
+        };
     }
     let Some(obj) = intent.arguments.as_object() else {
         return BrokerOutcome::Drop(format!(
@@ -617,10 +592,6 @@ fn classify_intent(
                 .and_then(|path| authorize_edit_batch(component_root, &path, &[intent], policy));
             result.map_or_else(BrokerOutcome::Drop, BrokerOutcome::Effect)
         }
-        "propose_decision" => match classify_propose(intent, obj) {
-            Ok(decision) => BrokerOutcome::Decision(decision),
-            Err(reason) => BrokerOutcome::Drop(reason),
-        },
         "request_dependency" => classify_dependency(intent, obj),
         // The allowlist check above makes this arm unreachable; it is kept as a
         // fail-closed default rather than a panic.
@@ -629,39 +600,6 @@ fn classify_intent(
             intent.name, ALLOWED_TOOLS
         )),
     }
-}
-
-/// Authorizes a `propose_decision` intent into a surfaced decision. A malformed
-/// proposal is dropped (the model misused the tool); a well-formed one is recorded
-/// as durable evidence and will end the run in the awaiting-decision state.
-fn classify_propose(
-    intent: &ToolIntent,
-    obj: &serde_json::Map<String, serde_json::Value>,
-) -> Result<ProposedDecision, String> {
-    let summary = bounded_text(
-        obj.get("summary")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default(),
-        MAX_DECISION_BYTES,
-        "summary",
-    )?;
-    let why = bounded_text(
-        obj.get("why")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default(),
-        MAX_DECISION_BYTES,
-        "why",
-    )?;
-    let patch = match obj.get("patch").and_then(serde_json::Value::as_str) {
-        None | Some("") => None,
-        Some(value) => Some(bounded_text(value, MAX_PATCH_BYTES, "patch")?),
-    };
-    Ok(ProposedDecision {
-        call_id: intent.id.clone(),
-        summary,
-        why,
-        patch,
-    })
 }
 
 /// The set of host substrings that mark an origin private, link-local, loopback,
@@ -966,35 +904,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
-        ToolDefinition {
-            name: "propose_decision".to_owned(),
-            description: "Surface an irreconcilable architectural contradiction that is not \
-             covered by REQUIREMENTS.md, CONTRACT.md, DESIGN.md, or TODOS.yaml and prevents \
-             completing the task without human choice between concrete alternatives. NEVER \
-             call this to report task completion, summarize implemented tests/code, or \
-             confirm that no manifest changes are needed — when your work is done, simply \
-             reply with plain text and NO tool calls."
-                .to_owned(),
-            parameters: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "summary": {
-                        "type": "string",
-                        "description": "Non-secret summary of the uncovered, impactful decision"
-                    },
-                    "why": {
-                        "type": "string",
-                        "description": "Human-readable Markdown brief (at most 8192 bytes): situation and why human input is necessary, design implications, alternatives with tradeoffs, recommended approach and rationale, and missing evidence/questions. Recommendations are advisory, not approval; distinguish assumptions from facts."
-                    },
-                    "patch": {
-                        "type": "string",
-                        "description": "Optional proposed change as a redacted draft; never bytes for a protected document"
-                    }
-                },
-                "required": ["summary", "why"],
-                "additionalProperties": false
-            }),
-        },
+        decision::definition(),
         ToolDefinition {
             name: "request_dependency".to_owned(),
             description: "Request a new or changed dependency mid-task. An exact, pinned \
@@ -1587,149 +1497,12 @@ pub(crate) fn explicit_incomplete_report(report: &str) -> bool {
     false
 }
 
-fn has_arbitration_alternatives(decision: &ProposedDecision) -> bool {
-    [decision.summary.as_str(), decision.why.as_str()]
-        .into_iter()
-        .chain(decision.patch.as_deref())
-        .any(|field| {
-            let lower = field.to_ascii_lowercase();
-            if lower.contains("# alternatives") {
-                return true;
-            }
-            let mut words = lower.split_whitespace().peekable();
-            while let Some(word) = words.next() {
-                if !matches!(
-                    word.trim_matches(|ch: char| ch.is_ascii_punctuation()),
-                    "option" | "alternative"
-                ) {
-                    continue;
-                }
-                if let Some(raw_label) = words.peek() {
-                    let label = raw_label.trim_matches(|ch: char| ch.is_ascii_punctuation());
-                    if !label.is_empty()
-                        && ((label.len() == 1 && label.as_bytes()[0].is_ascii_alphabetic())
-                            || label.bytes().all(|byte| byte.is_ascii_digit())
-                            || raw_label.ends_with(':'))
-                    {
-                        return true;
-                    }
-                }
-            }
-            false
-        })
-}
-
-fn is_completion_report_proposal(decision: &ProposedDecision) -> bool {
-    let summary_lower = decision.summary.to_ascii_lowercase();
-    let why_lower = decision.why.to_ascii_lowercase();
-    let report = format!(
-        "{summary_lower}\n{why_lower}\n{}",
-        decision
-            .patch
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-    );
-    if explicit_incomplete_report(&report)
-        || [
-            "if ",
-            "when ",
-            "not ",
-            "incomplete",
-            "pending",
-            "still need",
-            "need to",
-            "must ",
-            "will ",
-            "unfinished",
-            "except for",
-        ]
-        .iter()
-        .any(|phrase| report.contains(phrase))
-    {
-        return false;
-    }
-    let completion_phrases = [
-        "task has been completed",
-        "tests have been added",
-        "tests implemented",
-        "implementation complete",
-        "successfully added",
-        "successfully implemented",
-        "no additional manifest changes",
-        "no manifest changes needed",
-        "no changes needed",
-        "all tests follow",
-    ];
-    let has_completion_phrase = completion_phrases
-        .iter()
-        .any(|phrase| summary_lower.contains(phrase) || why_lower.contains(phrase));
-    has_completion_phrase && !has_arbitration_alternatives(decision)
-}
-
-/// True when a `propose_decision` call is a routine internal developer note,
-/// code/test verification question, or status update rather than a genuine
-/// architectural contradiction presenting alternatives for human arbitration.
-pub fn is_routine_internal_proposal(decision: &ProposedDecision) -> bool {
-    if decision.summary == "Proposed modification to component Cargo.toml"
-        || decision.summary.starts_with("dependency `")
-    {
-        return false;
-    }
-    let summary_lower = decision.summary.to_ascii_lowercase();
-    let why_lower = decision.why.to_ascii_lowercase();
-    let patch_lower = decision
-        .patch
-        .as_deref()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if has_arbitration_alternatives(decision) {
-        return false;
-    }
-    let internal_phrases = [
-        "need to verify",
-        "need to check",
-        "i need to",
-        "let me check",
-        "check if",
-        "verify public",
-        "public api",
-        "pub export",
-        "publicly exported",
-        "test file",
-        "in src/",
-        "in tests/",
-        "check src/",
-        "cargo test",
-        "cargo check",
-        "whether these are pub",
-        "add pub exports",
-        "compile",
-    ];
-    let has_internal_phrase = internal_phrases.iter().any(|phrase| {
-        summary_lower.contains(phrase) || why_lower.contains(phrase) || patch_lower.contains(phrase)
-    });
-    let comment_only_patch = decision.patch.as_deref().is_some_and(|patch| {
-        let trimmed = patch.trim();
-        !trimmed.is_empty()
-            && trimmed
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .all(|line| {
-                    let t = line.trim_start();
-                    t.starts_with("//") || t.starts_with('#')
-                })
-    });
-    has_internal_phrase || comment_only_patch
-}
-
 fn warn_extra_tool_arguments(tool: &str, obj: &serde_json::Map<String, serde_json::Value>) {
     let known: &[&str] = match tool {
         "read_file" => &["path", "start_line", "end_line", "search"],
         "list_files" => &["path"],
         "write_file" => &["destination", "content"],
         "edit_file" => &["destination", "replace", "content"],
-        "propose_decision" => &["summary", "why", "patch"],
         "request_dependency" => &["name", "origin", "reason"],
         _ => &[],
     };
@@ -2659,7 +2432,16 @@ mod tests {
     fn propose_intent(summary: &str, why: &str) -> ToolIntent {
         intent(
             "propose_decision",
-            serde_json::json!({ "summary": summary, "why": why }),
+            serde_json::json!({
+                "summary": summary,
+                "why": why,
+                "intent_reference": "CONTRACT.md#list-results",
+                "alternatives": [
+                    {"action":"Paginate the API","consequence":"Clients must handle pages."},
+                    {"action":"Keep the API","consequence":"Revise the response size guarantee."}
+                ],
+                "recommendation": "Paginate to preserve the response size guarantee."
+            }),
         )
     }
 
@@ -2675,8 +2457,8 @@ mod tests {
         let plan = authorize_intents(
             tempdir().unwrap().path(),
             &[propose_intent(
-                "use a different crate",
-                "the recorded fit is worse",
+                "Choose a result size guarantee",
+                "The existing contract leaves these guarantees in conflict.",
             )],
             &policy(),
         );
@@ -2684,8 +2466,14 @@ mod tests {
         assert_eq!(plan.decision_count(), 1);
         assert!(plan.effects.is_empty());
         assert_eq!(plan.dropped_count(), 0);
-        assert_eq!(plan.decisions[0].summary, "use a different crate");
-        assert_eq!(plan.decisions[0].why, "the recorded fit is worse");
+        assert_eq!(plan.decisions[0].summary, "Choose a result size guarantee");
+        for detail in [
+            "CONTRACT.md#list-results",
+            "Clients must handle pages.",
+            "## Recommendation",
+        ] {
+            assert!(plan.decisions[0].why.contains(detail));
+        }
     }
 
     fn propose_intent_raw(args: serde_json::Value) -> ToolIntent {
@@ -2694,15 +2482,12 @@ mod tests {
 
     #[test]
     fn propose_with_a_patch_records_the_patch_only() {
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[propose_intent_raw(serde_json::json!({
-                "summary": "refactor",
-                "why": "style",
-                "patch": "s/old/new",
-            }))],
-            &policy(),
+        let mut call = propose_intent(
+            "Choose the result size guarantee",
+            "Neither choice is authorized.",
         );
+        call.arguments["patch"] = serde_json::json!("s/old/new");
+        let plan = authorize_intents(tempdir().unwrap().path(), &[call], &policy());
         assert_eq!(plan.decision_count(), 1);
         assert_eq!(plan.decisions[0].patch.as_deref(), Some("s/old/new"));
     }
@@ -2711,7 +2496,10 @@ mod tests {
     fn propose_without_a_patch_leaves_patch_none() {
         let plan = authorize_intents(
             tempdir().unwrap().path(),
-            &[propose_intent("refactor", "style")],
+            &[propose_intent(
+                "Choose the result size guarantee",
+                "Neither choice is authorized.",
+            )],
             &policy(),
         );
         assert_eq!(plan.decision_count(), 1);
@@ -2719,41 +2507,47 @@ mod tests {
     }
 
     #[test]
-    fn propose_missing_summary_is_dropped() {
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[intent(
-                "propose_decision",
-                serde_json::json!({ "why": "style" }),
-            )],
-            &policy(),
+    fn invalid_decisions_return_specific_failed_feedback() {
+        let dir = tempdir().unwrap();
+        let valid = propose_intent(
+            "Choose the result size guarantee",
+            "Neither choice is authorized.",
         );
-        assert!(plan.decisions.is_empty());
-        assert_eq!(plan.dropped_count(), 1);
-    }
-
-    #[test]
-    fn propose_missing_why_is_dropped() {
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[intent(
-                "propose_decision",
-                serde_json::json!({ "summary": "x" }),
-            )],
-            &policy(),
-        );
-        assert_eq!(plan.dropped_count(), 1);
-    }
-
-    #[test]
-    fn propose_summary_over_the_bound_is_dropped() {
-        let huge = "a".repeat(MAX_DECISION_BYTES + 1);
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[propose_intent(&huge, "ok")],
-            &policy(),
-        );
-        assert_eq!(plan.dropped_count(), 1);
+        for (pointer, invalid, diagnostic) in [
+            ("/summary", serde_json::Value::Null, "`summary`"),
+            ("/why", serde_json::json!("  "), "`why`"),
+            (
+                "/intent_reference",
+                serde_json::json!("../CONTRACT.md#list-results"),
+                "local intent",
+            ),
+            (
+                "/alternatives/0/consequence",
+                serde_json::json!("  "),
+                "`consequence`",
+            ),
+            (
+                "/alternatives/1/action",
+                serde_json::json!("paginate  THE API"),
+                "distinct actions",
+            ),
+            (
+                "/recommendation",
+                serde_json::json!("a".repeat(MAX_DECISION_BYTES + 1)),
+                "byte bound",
+            ),
+        ] {
+            let mut call = valid.clone();
+            *call.arguments.pointer_mut(pointer).unwrap() = invalid;
+            let plan = authorize_intents(dir.path(), &[call], &policy());
+            assert!(plan.decisions.is_empty());
+            assert!(plan.dropped.is_empty());
+            let [read] = &plan.reads[..] else {
+                panic!("expected one failed tool result: {plan:?}");
+            };
+            assert_eq!(read.outcome, ReadOutcome::DecisionRevision);
+            assert!(read.content.contains(diagnostic), "{}", read.content);
+        }
     }
 
     #[test]
@@ -2992,7 +2786,7 @@ mod tests {
         let turn_plan = authorize_turn(dir.path(), &completion_turn, &policy());
         assert_eq!(turn_plan.decision_count(), 0);
         assert_eq!(turn_plan.reads.len(), 1);
-        assert_eq!(turn_plan.reads[0].path, "completion-note");
+        assert_eq!(turn_plan.reads[0].outcome, ReadOutcome::DecisionRevision);
 
         let internal_note_turn = ModelTurn {
             text: String::new(),
@@ -3013,7 +2807,10 @@ mod tests {
         let internal_plan = authorize_turn(dir.path(), &internal_note_turn, &policy());
         assert_eq!(internal_plan.decision_count(), 0);
         assert_eq!(internal_plan.reads.len(), 1);
-        assert_eq!(internal_plan.reads[0].path, "auto-resolved-decision");
+        assert_eq!(
+            internal_plan.reads[0].outcome,
+            ReadOutcome::DecisionRevision
+        );
 
         std::fs::write(
             dir.path().join("src/cache.rs"),

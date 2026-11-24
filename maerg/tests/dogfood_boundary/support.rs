@@ -126,7 +126,7 @@ impl TargetProject {
 /// tool calls so the multi-turn loop completes.
 #[derive(Clone)]
 pub enum ScriptedProposal {
-    /// Propose `propose_decision` with the given `summary` and `why`.
+    /// Propose a fixture layout decision with the given `summary` and `why`.
     Decision {
         summary: &'static str,
         why: &'static str,
@@ -249,6 +249,12 @@ impl LocalModel {
                             let arguments = serde_json::json!({
                                 "summary": summary,
                                 "why": why,
+                                "intent_reference": "CONTRACT.md#crate-layout",
+                                "alternatives": [
+                                    {"action":"Preserve the public layout","consequence":"The proposed feature needs an adapter."},
+                                    {"action":"Change the crate layout","consequence":"Callers must change their imports."}
+                                ],
+                                "recommendation": "Preserve the layout to avoid breaking callers."
                             });
                             let body = serde_json::json!({
                                 "model": "kvist-test-mock",

@@ -552,10 +552,12 @@ mistaken for a position.
 **Already-implemented work.** When a task's work already exists — because it was
 done outside Kvist, or a previous run finished it — the supervised agent verifies
 the existing code and tests satisfy the task and closes it with a plain summary
-and no further edits; it does not redo the work. A routine `propose_decision`
-that carries no real alternatives is auto-resolved rather than surfaced, so an
-"already done" task does not produce an empty decision. A genuine decision pauses
-the affected task and its dependent work for arbitration.
+and no further edits; it does not redo the work. A status report or incomplete
+`propose_decision` gets steering, not a human approval prompt or completion.
+Only a separate final response without tool calls advances to verification.
+A genuine decision pauses the task and its dependent work. Its brief names the
+choice, cites local intent, explains why authorized work cannot continue, and
+compares alternatives and their consequences.
 
 ### Decisions and blockers
 

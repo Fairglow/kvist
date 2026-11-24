@@ -1916,8 +1916,16 @@ fn execute_agent_inner(
             // 2b. In-policy dependency requests are recorded as durable evidence and
             //     immediately trigger the acquisition phase. The agent continues
             //     without interruption after the new dependency is available.
+            let decision_revision = plan
+                .reads
+                .iter()
+                .any(|read| read.outcome == ReadOutcome::DecisionRevision);
             let mut accepted_requests = Vec::with_capacity(plan.dependency_requests.len());
-            for dep_request in &plan.dependency_requests {
+            for dep_request in plan
+                .dependency_requests
+                .iter()
+                .filter(|_| !decision_revision)
+            {
                 let path =
                     record_dependency_evidence(request.target_dir, dep_request, &redactions)?;
                 tracing::info!(
@@ -2117,14 +2125,12 @@ fn execute_agent_inner(
                     }}),
                     true,
                 )?;
-                if read.outcome != ReadOutcome::Completion {
-                    tool_report = tool_tracker.observe(
-                        raw,
-                        &outcome,
-                        repeatable,
-                        sav::loop_detection::ProgressEvidence::None,
-                    );
-                }
+                tool_report = tool_tracker.observe(
+                    raw,
+                    &outcome,
+                    repeatable,
+                    sav::loop_detection::ProgressEvidence::None,
+                );
                 if tool_report.is_some() {
                     break;
                 }
@@ -2152,28 +2158,21 @@ fn execute_agent_inner(
                 last_action_label = "tool steering".into();
                 continue;
             }
+            if decision_revision {
+                progress::skip_remaining_batch(
+                    current,
+                    &steering,
+                    &mut conversation,
+                    "not executed: a decision proposal in this turn needs correction. Resubmit only actions that remain authorized and necessary.",
+                )?;
+                continue;
+            }
 
             // No write effects: if reads or dependency requests occurred, continue
             // the conversation so the model can act on those results; otherwise
             // the model produced a final answer and the run completes.
             if plan.effects.is_empty() {
-                let only_completion_note = !plan.reads.is_empty()
-                    && plan
-                        .reads
-                        .iter()
-                        .all(|read| read.outcome == ReadOutcome::Completion)
-                    && accepted_requests.is_empty();
-                if only_completion_note && turn.text.trim().is_empty() {
-                    current.turn.text = plan
-                        .reads
-                        .iter()
-                        .map(|read| read.content.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                }
-                if (!plan.reads.is_empty() && !only_completion_note)
-                    || !accepted_requests.is_empty()
-                {
+                if !plan.reads.is_empty() || !accepted_requests.is_empty() {
                     continue;
                 }
                 if !controls.finish_if_idle()? {

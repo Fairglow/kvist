@@ -262,7 +262,7 @@ fn execute_agent_surfaces_a_proposed_decision_and_pauses() {
             "type": "function",
             "function": {
                 "name": "propose_decision",
-                "arguments": { "summary": "use a different crate", "why": "recorded fit is worse" }
+                "arguments": decision_fixture()
             }
         }
     ]);
@@ -371,6 +371,20 @@ fn execute_agent_surfaces_a_proposed_decision_and_pauses() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn decision_fixture() -> serde_json::Value {
+    serde_json::json!({
+        "summary":"use a different crate",
+        "intent_reference":"CONTRACT.md#serialization",
+        "why":"The current format cannot satisfy both compatibility targets. The contract does not authorize choosing one.",
+        "alternatives":[
+            {"action":"Retain the existing serializer","consequence":"New records will not carry the expanded format."},
+            {"action":"Use a different crate","consequence":"Existing consumers need a compatibility adapter."}
+        ],
+        "recommendation":"Keep the existing serializer to avoid breaking consumers."
+    })
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn execute_agent_redacts_the_decision_patch_in_the_recorded_evidence() {
@@ -381,17 +395,15 @@ fn execute_agent_redacts_the_decision_patch_in_the_recorded_evidence() {
     // configured secret; the brokered run must record the proposal with the
     // secret redacted, never the raw value.
     let secret = "sk-live-9f8e7d6c5b4a3secret";
+    let mut proposal = decision_fixture();
+    proposal["patch"] = serde_json::json!(format!("token = \"{secret}\""));
     let tool_calls = serde_json::json!([
         {
             "id": "call_1",
             "type": "function",
             "function": {
                 "name": "propose_decision",
-                "arguments": {
-                    "summary": "use a different crate",
-                    "why": "recorded fit is worse",
-                    "patch": format!("token = \"{secret}\"")
-                }
+                "arguments": proposal
             }
         }
     ]);
