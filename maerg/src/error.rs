@@ -553,6 +553,24 @@ pub enum KvistError {
         /// Bounded, redacted failure diagnostic.
         reason: String,
     },
+    /// An observed verification failure with a durably blocked task.
+    #[error("task `{task_id}` failed: {reason}")]
+    TaskVerificationBlocked {
+        /// The blocked task.
+        task_id: String,
+        /// Bounded, redacted failure diagnostic.
+        reason: String,
+    },
+    /// An authenticated retained run cannot adopt the current definitions.
+    #[error(
+        "cannot resume `{component}`: task definitions changed during continuous work; inspect retained ledger {ledger} before resuming"
+    )]
+    ContinuousDefinitionMismatch {
+        /// Component-root-relative component path.
+        component: PathBuf,
+        /// Retained ledger path.
+        ledger: PathBuf,
+    },
     /// A task requires verification but the test-command policy has changed or is not approved.
     #[error(
         "unapproved test-command policy has changed or has not been approved. Run `kvist task approve-policy` to approve it. Current hash: {current_hash}, expected: {expected_hash:?}"

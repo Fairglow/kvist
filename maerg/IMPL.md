@@ -3161,3 +3161,43 @@ does not provide a host execution path or certify task acceptance.
 The separate source-blind comparison found correspondence for the scoped
 recovery cases. It identified the absence of a combined process-limit and
 nesting test in one attempt, and of live-model evidence. Neither is claimed.
+
+## Continuous runs with interleaved or blocked work
+
+The independent source-only observation found that `continuous::item_groups`
+assigns tasks to lifecycle items without requiring adjacent queue entries.
+When the active group has no ready task but another group does, `run_locked`
+persists checkpoint deferral before switching. The original component
+baseline remains available for one checkpoint after the full queue completes.
+When a paused ledger adopts revised definitions with no pending checkpoint,
+it clears any active group and persists deferral if one had been active.
+
+Continuous selection accepts current components and components blocked only
+by tasks, not those with artifact recovery blockers. `isolated_verification_failure`
+excludes cancellation, resource limits, nested-sandbox diagnostics, and
+ambiguous runner exit codes. The attempt must be durably blocked and pass
+recovery checks before `run_locked` continues. Explicit task execution still
+returns its ordinary failure. An authenticated retained-definition mismatch
+is a component error; workspace selection reports it and skips that component
+for this invocation and includes that component's decisions in the count.
+Neither path clears the retained ledger.
+
+The `tests/task_commands.rs` regressions cover interleaved stages with a
+cross-item dependency and one deferred checkpoint, and revised paused
+definitions that unblock a new item without checkpointing the waiting item
+under its name. For both item and per-task policies, the verification-failure
+fixtures leave dependents pending, complete independent work in the same
+component and a peer, and assert exactly one additional component checkpoint
+after an explicit unblock and resumption. A retained definition mismatch fails
+an explicit run but leaves the queue and ledger unchanged while a project-wide
+run completes its peer. JSON still reports the skipped component's decisions
+when no other component runs. Classifier unit tests cover ambiguous exit codes
+and known interruption or limit outcomes. These are fixture observations,
+not evidence of a live model run or human acceptance.
+
+The separate source-blind comparison found correspondence in the covered
+paths, including the amended checkpoint and reporting contract. It noted no
+dedicated blocked-and-resumed scenarios for component/manual policy, no
+injected persistence or crash failures at the new deferral boundary, and only
+unit-level coverage for the new negative verifier classification. These remain
+evidence limits, not approvals or review receipts.

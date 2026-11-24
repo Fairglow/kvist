@@ -1507,13 +1507,18 @@ and evidence guarantees. It never auto-resolves a decision or unblocks a blocked
 task. It reports remaining work when no further task is ready, leaving durable
 task state for explicit decision resolution, finalization or recovery.
 
-Project-wide `task run` walks the current components in sorted discovery path order and
-uses the component scheduler's readiness predicate on each queue. It delegates
-each selected component to the existing locked executor and advances when its
-queue is complete or has decisions but no ready work. Other unfinished task
-states are still reported; new execution failures and unresolved
-effects propagate as errors. It checks cancellation between components and
-does not write a project-wide ledger. After a pass that ran work, rescan so
+Project-wide `task run` walks components with current intent in sorted discovery
+path order and uses the component scheduler's readiness predicate on each queue.
+Task-level blockers are not component artifact recovery fences. The locked
+executor advances when its queue is complete or has decisions or blockers but
+no ready work. A nonzero verification exit may allow independent work to
+continue only after a durable blocked disposition and recovered attempt check.
+Exclude cancellation, resource limits, nested-sandbox failures, and ambiguous
+runner or shell exit codes from this disposition. Other execution errors
+propagate. Project scope excludes a retained-definition mismatch for the
+current invocation and reports it without mutating that ledger. It checks
+cancellation between components and does not write a project-wide ledger.
+After a pass that ran work, rescan so
 an earlier component made ready in the meantime is not missed. Count decisions
 directly from durable queues during the final, no-work pass. The TUI uses its
 existing queue refresh for the live count.
@@ -1541,7 +1546,13 @@ do, persist checkpoint deferral before crossing the group boundary. A
 decision in a mixed-state item therefore cannot prevent independent work.
 Preserve the original baseline and make a single deferred checkpoint
 when the component is complete; individual groups can no longer be attributed
-exactly from a common worktree and queue snapshot.
+exactly from a common worktree and queue snapshot. Item grouping derives
+ownership, not queue contiguity: a dependency may lie between stages of an
+item, and the same deferral rule applies when it must run before the item
+can finish.
+Adopting revised definitions while paused clears the old active group. If
+there was one, defer checkpoints: its retained effects must not be attributed
+to a newly selected group.
 
 The continuous ledger captures a bounded, no-link inventory of approved
 `src/` and `tests/`, `TODOS.yaml`, `IMPL.md` and host review reports. Item IDs

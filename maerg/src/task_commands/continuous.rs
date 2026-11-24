@@ -60,7 +60,7 @@ fn run_inner(
     allow_control: bool,
 ) -> Result<String> {
     sav::install_handler();
-    let context = validate_context(project_dir, component_path)?;
+    let context = validate_continuous_context(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
     check_policy_approved(project_dir, &config)?;
     let (approval, secret) = load_authenticated_execution_approval(project_dir, &config)?;
@@ -76,9 +76,34 @@ fn run_inner(
         allow_control,
     );
     match (result, lock.release()) {
-        (Ok(output), Ok(())) => Ok(output),
+        (result, Ok(())) => result,
+        (Err(KvistError::ContinuousDefinitionMismatch { .. }), Err(error)) => Err(error),
         (Ok(_), Err(error)) | (Err(error), _) => Err(error),
     }
+}
+
+pub(super) fn run_workspace_component(
+    context: &TaskContext,
+    stream: bool,
+    allow_control: bool,
+) -> Result<String> {
+    run_inner(
+        &context.project_dir,
+        &context.component_path,
+        stream,
+        allow_control,
+    )
+    .map_err(|error| match error {
+        KvistError::ContinuousDefinitionMismatch { .. } => error,
+        error => attention::failure(
+            &context.project_dir,
+            &context.component_path,
+            None,
+            error,
+            None,
+            None,
+        ),
+    })
 }
 
 fn run_locked(
@@ -124,13 +149,16 @@ fn run_locked(
             }
             if ledger.definition_digest != definition {
                 if ledger.phase != Phase::Paused || ledger.pending.is_some() {
-                    return Err(error(
-                        context,
-                        "task definitions changed during continuous work; review retained effects and resolve the paused item before continuing",
-                    ));
+                    return Err(KvistError::ContinuousDefinitionMismatch {
+                        component: context.component_path.clone(),
+                        ledger: context.component_dir.join(LEDGER_PATH),
+                    });
                 }
                 ledger.definition_digest = definition;
-                ledger.active_item = None;
+                if ledger.active_item.take().is_some() {
+                    // A revised grouping cannot safely own the old group's effects.
+                    ledger.defer_checkpoints = true;
+                }
                 ledger.completed_items.retain(|item| {
                     groups
                         .as_ref()
@@ -349,11 +377,21 @@ fn run_locked(
                 .collect::<Vec<_>>()
                 .join("\n");
             let awaiting = crate::task_queue::awaiting_decision_count(&queue.tasks);
-            if awaiting > 0 {
+            if awaiting > 0
+                || queue
+                    .tasks
+                    .iter()
+                    .any(|task| task.status == TaskStatus::Blocked)
+            {
+                let component = decisions::component_argument(&context.component_path);
+                let guidance = if awaiting > 0 {
+                    format!("Use `kvist decision {component}` to review queued decisions.")
+                } else {
+                    format!("Use `kvist status {component} --unfinished` to inspect blocked tasks.")
+                };
                 return Ok(format!(
-                    "Component `{}` has no ready tasks. Tasks awaiting decisions: {awaiting}.\nRemaining work:\n{waiting}\nUse `kvist decision {}` to review queued decisions. Run `kvist task run` for ready work across the project.",
+                    "Component `{}` has no ready tasks. Tasks awaiting decisions: {awaiting}.\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
                     context.component_path.display(),
-                    decisions::component_argument(&context.component_path),
                 ));
             }
             return Err(error(
@@ -402,6 +440,14 @@ fn run_locked(
             Phase::Paused
         };
         save(context, &mut ledger, secret)?;
+        if let Err(diagnostic @ KvistError::TaskVerificationBlocked { .. }) = &outcome
+            && status == TaskStatus::Blocked
+            && !sav::take_interrupted()
+        {
+            ensure_component_attempts_recovered_except(&context.component_dir, &after, None)?;
+            eprintln!("{diagnostic}\nContinuing with independent ready work.");
+            continue;
+        }
         let output = outcome?;
         eprintln!("{output}");
         match status {
@@ -650,32 +696,6 @@ pub(super) fn item_groups(tasks: &[Task]) -> Result<BTreeMap<String, Vec<String>
             reason: "cannot infer a complete lifecycle item; use a shared ID prefix ending in write-tests, implement-code, security-audit, compliance-review, or set task_run.commit to task/component/manual and reapprove policy".into(),
         })?;
         groups.entry(stem).or_default().push(task.id.clone());
-    }
-    for (item, ids) in &groups {
-        let members = ids
-            .iter()
-            .filter_map(|id| task_by_id(tasks, id))
-            .collect::<Vec<_>>();
-        if members
-            .iter()
-            .all(|task| task.status == TaskStatus::Completed)
-        {
-            continue;
-        }
-        let positions = tasks
-            .iter()
-            .enumerate()
-            .filter(|(_, task)| ids.contains(&task.id))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if let (Some(first), Some(last)) = (positions.first(), positions.last())
-            && tasks[*first..=*last]
-                .iter()
-                .any(|task| task.status != TaskStatus::Completed && !ids.contains(&task.id))
-        {
-            return Err(KvistError::TaskRunFailed { task_id: item.clone(),
-                reason: "active item tasks are interleaved with another item; use component/manual commits rather than mixing item changes".into() });
-        }
     }
     Ok(groups)
 }

@@ -456,10 +456,10 @@ An exact `TASK` runs only that task if its prerequisites are fulfilled.
 A bare positive integer `N` runs the Nth ready task (1-based, the same
 ordering the `tasks` listing numbers), so `kvist task run . 1` runs the next
 ready task without typing its ID. Omit the target for continuous execution
-without confirmation. Omit the component as well to visit current components
-with ready tasks in path order. Decisions hold only the waiting task and its
-dependents; independent work can continue in the same or another component.
-Execution failures still stop the run.
+without confirmation. Omit the component as well to visit components with
+current intent and ready tasks in path order. Decisions and confirmed
+task-local verification failures leave only the affected task and its
+dependents waiting. Independent work continues in the same or another component.
 
 In a locked Rust project, test and implementation tasks must pass Rustfmt,
 strict Clippy, build, and tests in that order. Install Rustfmt and Clippy for
@@ -482,13 +482,14 @@ commit = "item" # default; alternatives: "task", "component", or "manual"
 
 Each default checkpoint waits for every queued stage of its item, including
 its tests, implementation and any reviews. Items use a shared task-ID prefix
-before the lifecycle suffix and must be contiguous in the queue. Automatic
-commits require an existing attached Git HEAD and clean overlapping paths;
+before the lifecycle suffix. Dependencies can span items, and stages of
+different items can be interleaved. Automatic commits require an existing
+attached Git HEAD and clean overlapping paths;
 unrelated staged work is preserved and nothing is pushed. Commits are
 **unaccepted checkpoints**, not human approval.
 Use `task` to checkpoint every completed task, `component` to checkpoint
 once at the end, or `manual` to disable automatic commits.
-If independent work passes an unfinished decision-blocked item or task, its
+If work passes an unfinished item or task, its
 automatic checkpoints are deferred until the component is complete.
 If Git signing is enabled, prepare the signing helper for unattended use.
 Git/signing commands honor cancellation and stop after five minutes instead of
@@ -501,13 +502,15 @@ tasks await decisions, including decisions from earlier runs; dependents
 do not inflate the count. Use `kvist decision COMPONENT_DIR` to review a
 component's queued decisions and `kvist status --unfinished` to inspect
 remaining work. Omit the component from `task run` to include work and count
-decisions across current components. In the shell, remove the editable
+decisions across components with current intent. In the shell, remove the editable
 component prefill to run project-wide.
 
-Work stops when nothing else is ready, or on an execution failure,
-cancellation, or failed checkpoint. Fix a reported signing/Git failure and
-repeat the same bare run to retry the checkpoint without rerunning completed tasks. Failed or
-interrupted effects retain existing explicit recovery/disposition requirements.
+A project-wide run reports and skips a component whose retained run cannot
+adopt changed task definitions. It leaves the ledger intact. Naming that
+component still reports the error. Cancellation, shared execution failures,
+uncertain effects, and failed checkpoints still stop execution. Fix a reported
+signing/Git failure, then run `kvist task run COMPONENT_DIR` to retry the
+checkpoint without rerunning completed tasks.
 Changing commit policy requires `kvist task approve-policy`.
 The final pending-approval record and independent review reports are included
 in the last checkpoint. `component accept` still accepts intent only.

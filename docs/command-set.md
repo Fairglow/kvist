@@ -358,12 +358,15 @@ raised/selected surfaces and Blad with measured contrast.
 
 **Run the whole component.** Bare `task run COMPONENT_DIR` iterates the
 component's tasks in dependency order, running each ready task. A task awaiting
-a decision and its dependents remain paused; unrelated ready work continues.
+a decision or blocked by a confirmed task-local verification failure, and its
+dependents, remain paused; unrelated ready work continues.
 Kvist leaves durable state for explicit decision resolution or recovery.
-With no component, `task run` visits current components with ready work in
-path order. It proceeds when a component finishes or has queued decisions
-and no ready work, and stops on execution failure or cancellation. `.` targets
-only the root component. The result and live TUI header count tasks awaiting
+With no component, `task run` visits components with current intent and ready
+work in path order. It reports and skips a component whose authenticated
+retained run cannot adopt changed task definitions. Naming that component
+still returns an error. Cancellation, shared execution failures, unresolved
+effects and failed checkpoints still stop the run. `.` targets only the root
+component. The result and live TUI header count tasks awaiting
 decisions in the run's scope, not dependents or other blockers. The project-wide
 result lists where to review queued decisions, even if no component ran.
 
@@ -378,17 +381,17 @@ ID is never mistaken for a position.
 
 The default `[task_run] commit = "item"` checkpoints each complete TODO
 item, waiting for all its queued test, implementation and review stages. Item IDs use
-the shared prefix before those lifecycle suffixes, and item tasks must be
-contiguous. `"task"` checkpoints each completed task before starting the next;
+the shared prefix before those lifecycle suffixes. Dependencies can span
+items and their stages need not be contiguous. `"task"` checkpoints each
+completed task before starting the next;
 `"component"` checkpoints once at the end; `"manual"` leaves commits to the
 operator. In the TUI, press Esc and open **Auto-commit** to see or change the
 setting. The header shows the setting, executing component, task ID and queue
 position, and component completion. Policy changes require `kvist task approve-policy`;
 the menu never approves the change. A retained nonterminal run keeps its
 original checkpoint frequency.
-If an unfinished item or task is waiting on a decision and independent work
-continues past it, automatic checkpoints in that component are deferred
-until all its work completes.
+If independent work continues past an unfinished item or task, automatic
+checkpoints in that component are deferred until all its work completes.
 Automatic commits require an attached Git branch, existing HEAD, configured
 identity/signing and clean overlapping paths. Unrelated staged/unstaged changes
 are preserved. Commits are local unaccepted checkpoints, never pushes.

@@ -2209,6 +2209,246 @@ fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn continuous_run_handles_interleaved_item_dependencies_without_misattributing_commits() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[4].depends_on.clear();
+    queue.tasks[3].depends_on = vec!["one-security-audit".into(), "two-compliance-review".into()];
+    let first_review = queue.tasks.remove(3);
+    queue.tasks.push(first_review);
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let commit = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-am",
+            "Interleave lifecycle prerequisites",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    let output = run_kvist(&project, &["task", "run", "."]);
+    assert!(output.status.success(), "{output:?}");
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(log.matches("checkpoint(").count(), 1, "{log}");
+    assert!(
+        log.contains("checkpoint(.): complete component execution"),
+        "{log}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_continues_after_an_observed_verification_failure() {
+    assert_workspace_run_isolates_verification_failure("item", 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_does_not_checkpoint_past_a_blocked_task() {
+    assert_workspace_run_isolates_verification_failure("task", 1);
+}
+
+#[cfg(target_os = "linux")]
+fn assert_workspace_run_isolates_verification_failure(frequency: &str, prior_checkpoints: usize) {
+    use maerg::task_queue::TaskStatus;
+
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, frequency);
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks.truncate(5);
+    queue.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let config = project.path().join("kvist.toml");
+    let original_config = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        original_config.replacen(
+            &format!("command = \"{}\"", fake_backend().display()),
+            "command = \"/usr/bin/bash -c false\"",
+            1,
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let commit = Command::new("git")
+        .args(["commit", "--quiet", "-am", "Fail verification only in src"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+    assert!(
+        queue.tasks[1]
+            .blocked_reason
+            .as_ref()
+            .unwrap()
+            .contains("verification failed")
+    );
+    assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("one-implement-code") && stdout.contains("blocked"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(
+        log.matches("checkpoint(src)").count(),
+        prior_checkpoints,
+        "{log}"
+    );
+
+    fs::write(&config, original_config).unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let transition = run_kvist(
+        &project,
+        &["task", "transition", "src", "one-implement-code", "pending"],
+    );
+    assert!(transition.status.success(), "{transition:?}");
+    let resumed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    let stdout = String::from_utf8(resumed.stdout).unwrap();
+    assert!(
+        stdout.contains("Component `src` execution is complete"),
+        "{stdout}"
+    );
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(
+        log.matches("checkpoint(src)").count(),
+        prior_checkpoints + 1,
+        "{log}"
+    );
+    assert!(
+        log.contains("checkpoint(src): complete component execution"),
+        "{log}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    for (key, value) in [
+        ("commit.gpgsign", "true"),
+        ("gpg.program", "/nonexistent-kvist-signing-fixture"),
+    ] {
+        assert!(
+            Command::new("git")
+                .args(["config", key, value])
+                .current_dir(project.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let failed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("signing"),
+        "{failed:?}"
+    );
+    assert!(
+        Command::new("git")
+            .args(["config", "commit.gpgsign", "false"])
+            .current_dir(project.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[4].title.push_str(" (revised)");
+    let mut waiting = queue.tasks[3].clone();
+    waiting.id = "waiting-compliance-review".into();
+    waiting.status = maerg::task_queue::TaskStatus::AwaitingDecision;
+    waiting.timestamps.completed_at = None;
+    waiting.blocked_reason = Some("Awaiting operator disposition.".into());
+    queue.tasks.push(waiting);
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    let before = fs::read(&ledger).unwrap();
+    let queue_before = fs::read(&path).unwrap();
+
+    let explicit = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!explicit.status.success(), "{explicit:?}");
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr).contains("definitions changed"),
+        "{explicit:?}"
+    );
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("Skipped component `src`") && stdout.contains("definitions changed"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    let skipped_only = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(skipped_only.status.success(), "{skipped_only:?}");
+    let response: serde_json::Value = serde_json::from_slice(&skipped_only.stdout).unwrap();
+    assert!(response["component_dir"].is_null());
+    assert!(response["task_id"].is_null());
+    let message = response["message"].as_str().unwrap();
+    assert!(
+        message.contains("Skipped component `src`")
+            && message.contains("Project tasks awaiting decisions: 1.")
+            && message.contains("kvist decision src"),
+        "{message}"
+    );
+    assert_eq!(fs::read(ledger).unwrap(), before);
+    assert_eq!(fs::read(path).unwrap(), queue_before);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks() {
     use maerg::task_queue::TaskStatus;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -3779,7 +4019,7 @@ fn continuous_run_commit_policy_and_overlap_refusal() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn continuous_run_pauses_on_review_decision_without_running_later_items() {
+fn continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item() {
     let gateway = MockGateway::serve(
         move |body| {
             let comparison = String::from_utf8_lossy(body).contains("independent-comparison");
@@ -3796,7 +4036,7 @@ fn continuous_run_pauses_on_review_decision_without_running_later_items() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let tasks = maerg::task_queue::parse(
+    let mut tasks = maerg::task_queue::parse(
         &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
     )
     .unwrap();
@@ -3852,6 +4092,32 @@ fn continuous_run_pauses_on_review_decision_without_running_later_items() {
         fs::read(project.path().join("src/TODOS.yaml")).unwrap(),
         before
     );
+
+    let path = project.path().join("src/TODOS.yaml");
+    tasks.tasks.truncate(5);
+    let mut independent = tasks.tasks.pop().unwrap();
+    independent.depends_on.clear();
+    tasks.tasks.insert(3, independent);
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+    let resumed = run_kvist(&project, &["task", "run", "."]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    let tasks = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        tasks.tasks[3].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    assert_eq!(
+        tasks.tasks[4].status,
+        maerg::task_queue::TaskStatus::AwaitingDecision
+    );
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert!(!log.contains("checkpoint("), "{log}");
 }
 
 #[test]

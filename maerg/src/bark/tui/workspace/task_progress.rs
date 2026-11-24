@@ -8,7 +8,8 @@ use crate::{
     Result,
     context::ProjectContext,
     task_commands::{
-        TaskContext, read_queue, resolve_task_spec, validate_context, workspace_run_components,
+        TaskContext, read_queue, resolve_task_spec, validate_context, validate_continuous_context,
+        workspace_run_components,
     },
     task_queue::{Task, TaskStatus, awaiting_decision_count},
 };
@@ -113,7 +114,12 @@ impl TaskProgress {
             project_dir: project.to_path_buf(),
         }
         .resolve_component(Some(component))?;
-        Self::for_context(validate_context(project, &component)?, spec)
+        let context = if spec.is_some() {
+            validate_context(project, &component)?
+        } else {
+            validate_continuous_context(project, &component)?
+        };
+        Self::for_context(context, spec)
     }
 
     fn for_context(context: TaskContext, spec: Option<&str>) -> Result<Self> {

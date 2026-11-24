@@ -103,6 +103,7 @@ pub(super) fn failure(
     inherited_lock: Option<&TaskLock>,
 ) -> KvistError {
     // No queue/ledger mutation or model call: even preflight failures can be explained.
+    let task_only = matches!(error, KvistError::TaskVerificationBlocked { .. });
     let (component, config) = match context::normalize_component_path(component_path).and_then(
         |component| {
             let config = crate::config::load(project_dir)?;
@@ -184,9 +185,14 @@ pub(super) fn failure(
          Replace `{component}` with the component path and `{task_id}` with the task ID.\n\n"
     );
 
+    let title = if task_only {
+        "Task blocked"
+    } else {
+        "Work stopped"
+    };
     let text = format!(
-        "# Work stopped\n\n\
-         Scope: {}. This is a historical stop diagnostic; inspect current task state \
+        "# {title}\n\n\
+         Scope: {}. This is a historical diagnostic; inspect current task state \
          before acting. No completion or approval is implied.\n\n\
          ## Situation - Host diagnostic\n\n{cause}\n\n\
          {agent}\n\n\
@@ -206,19 +212,26 @@ pub(super) fn failure(
         actions,
         resolution(&context.component_path, task, false)
     );
-    let reason = match persist(&context, task, &text, &redactions, inherited_lock) {
-        Ok(path) => format!(
-            "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
-            path.display()
-        ),
-        Err(recording) => format!(
-            "{cause}\nMarkdown brief persistence also failed: {recording}. \
-             Retained effects and recovery evidence were not cleared."
-        ),
-    };
-    KvistError::TaskRunFailed {
-        task_id: task.unwrap_or("continuous-run").to_owned(),
-        reason,
+    let task_id = task_id.to_owned();
+    match persist(&context, task, &text, &redactions, inherited_lock) {
+        Ok(path) => {
+            let reason = format!(
+                "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
+                path.display()
+            );
+            if task_only {
+                KvistError::TaskVerificationBlocked { task_id, reason }
+            } else {
+                KvistError::TaskRunFailed { task_id, reason }
+            }
+        }
+        Err(recording) => KvistError::TaskRunFailed {
+            task_id,
+            reason: format!(
+                "{cause}\nMarkdown brief persistence also failed: {recording}. \
+                 Retained effects and recovery evidence were not cleared."
+            ),
+        },
     }
 }
 

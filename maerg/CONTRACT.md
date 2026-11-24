@@ -438,15 +438,23 @@ the task awaiting it and its dependents. Unresolved effects and failed
 checkpoints stop the run; nothing is automatically unblocked or accepted.
 An all-completed queue durably awaits component approval.
 Explicit single-task implementation runs retain their finalization surface.
-Project-wide execution visits current components with ready work in path
-order. It proceeds to the next component when the current one completes or
-has queued decisions and no ready work, even if other tasks there are still
-unfinished. It checks for newly ready work before reporting project-wide
-exhaustion. A new execution failure or unresolved effects still stop the run.
+Project-wide execution visits components with current intent and ready work
+in path order, including those with task-level blockers. It proceeds to the
+next component when the current one completes or has no ready work because
+of decisions or blocked tasks. It checks for newly ready work before reporting
+project-wide exhaustion. A durably blocked task after an ordinary, fully observed
+verification failure does not stop independent work; the run reports the
+blocked task without marking it complete or retrying it. Shared execution
+failures, cancellation and uncertain effects still stop execution. Project
+scope skips and explicitly reports a component fenced by a retained ledger
+definition mismatch; naming that component still returns the error. A ledger
+that fails authentication is an error in either scope. A continuous run that
+exhausts runnable work after reporting these task-local blocks or skips exits
+zero, not as evidence of completion. JSON includes these reports in `message`.
 Results count tasks awaiting decisions in the selected scope, not dependent
-tasks or other blockers. Project-wide results include decisions in current
-components skipped because they had no ready work and name the corresponding
-`kvist decision COMPONENT_DIR` commands. Decision resolutions are explicit
+tasks or other blockers. Project-wide results include decisions in eligible
+components skipped because they had no ready or runnable work and name the
+corresponding `kvist decision COMPONENT_DIR` commands. Decision resolutions are explicit
 and still require the component operation lock. With `--json`,
 `component_dir` and `task_id` are `null`
 for a project-wide run. To retry a retained checkpoint in a component with no
@@ -478,9 +486,13 @@ lifecycle ordering still applies. Automatic item commits wait for every task
 of that item, and implementation verification must pass before execution completion.
 Ambiguous/non-lifecycle IDs require correction or a non-item commit policy.
 Checkpoints are local, unaccepted work, never pushes or intent acceptance.
-When continuing independent work would mix changes from an unfinished
-checkpoint group with other groups, item/task checkpoints
-are deferred into one local checkpoint once that component completes.
+When continuing independent work or adopting changed definitions would make
+changes from an unfinished checkpoint group unattributable, item/task
+checkpoints are deferred into one local checkpoint once that component
+completes.
+While unfinished, the ledger stays paused with its baseline and deferral
+retained; independent completed tasks are not replayed or checkpointed
+separately on resumption.
 The host retains a bounded run ledger under component `.kvist/continuous.json`
 with baseline files, pending checkpoint and final awaiting-approval state.
 Only changed approved source/test paths and host-owned workflow evidence enter
@@ -778,8 +790,9 @@ progress: a notice and diagnostic event explicitly discard the incomplete
 response, whose proposals were never executable. No retry replays effects,
 verification, or an entire task.
 
-Execution/verification failures return nonzero, retain the cause in the blocked
-task and report the attempt, log and explicit retry command. A failure to
+Explicit task execution/verification failures return nonzero. A blocked task
+retains the cause and reports the attempt, log and explicit retry command.
+Continuous execution uses the scoped reporting rules above. A failure to
 persist that disposition instead reports the unresolved attempt and retains
 its fence. Separate attempts retain distinct evidence even when started within
 one clock second. `task next` and automatic selection refuse unresolved attempts.

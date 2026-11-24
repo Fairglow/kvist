@@ -54,7 +54,7 @@ fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
 #[test]
 fn repository_queue_has_unambiguous_complete_lifecycle_items() {
     let queue = parse(include_str!("../../../TODOS.yaml")).expect("repository queue");
-    let groups = item_groups(&queue.tasks).expect("complete contiguous lifecycle items");
+    let groups = item_groups(&queue.tasks).expect("unambiguous lifecycle items");
     assert!(groups.len() > 10);
 }
 

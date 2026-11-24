@@ -177,6 +177,18 @@ pub(crate) fn validate_context(project_dir: &Path, component_path: &Path) -> Res
     validate_context_with_blocked(project_dir, component_path, false)
 }
 
+fn runnable_component(component: &project_state::ComponentInspection) -> bool {
+    component.state == ComponentState::Current
+        || (component.state == ComponentState::Blocked && component.recovery_blockers.is_empty())
+}
+
+pub(crate) fn validate_continuous_context(
+    project_dir: &Path,
+    component_path: &Path,
+) -> Result<TaskContext> {
+    validate_context_where(project_dir, component_path, runnable_component)
+}
+
 fn validate_transition_context(project_dir: &Path, component_path: &Path) -> Result<TaskContext> {
     validate_context_with_blocked(project_dir, component_path, true)
 }
@@ -210,6 +222,16 @@ fn validate_context_in_states(
     project_dir: &Path,
     component_path: &Path,
     allowed: &[ComponentState],
+) -> Result<TaskContext> {
+    validate_context_where(project_dir, component_path, |component| {
+        allowed.contains(&component.state)
+    })
+}
+
+fn validate_context_where(
+    project_dir: &Path,
+    component_path: &Path,
+    allowed: impl FnOnce(&project_state::ComponentInspection) -> bool,
 ) -> Result<TaskContext> {
     let component_path = context::normalize_component_path(component_path)?;
     let inspection = project_state::inspect(project_dir)?;
@@ -277,7 +299,7 @@ fn validate_context_in_states(
             state: "not a discovered component".to_owned(),
             hint: context::component_not_found_hint(&component_path),
         })?;
-    if !allowed.contains(&component.state) {
+    if !allowed(component) {
         return Err(KvistError::TaskComponentNotCurrent {
             component: component_path.clone(),
             state: component.state.name().to_owned(),
@@ -4918,8 +4940,8 @@ fn run_task_under_lock(
         continuous,
         inherited_lock,
         &mut explanation,
-    )
-    .map_err(|error| {
+    );
+    let result = result.map_err(|error| {
         attention::failure(
             project_dir,
             component_path,
@@ -4953,7 +4975,12 @@ fn execute_task_under_lock(
         stream,
         allow_control,
     } = controls;
-    let context = validate_context(project_dir, component_path)?;
+    let validate = if continuous {
+        validate_continuous_context
+    } else {
+        validate_context
+    };
+    let context = validate(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
     if config.sandbox.is_none() {
         return Err(KvistError::UnapprovedExecutionPolicy {
@@ -5025,7 +5052,7 @@ fn execute_task_under_lock(
     lock.revalidate()?;
     let mut active_attempt = None;
     let result = (|| {
-        let context = validate_context(project_dir, component_path)?;
+        let context = validate(project_dir, component_path)?;
         ensure_component_attempts_recovered(&context.component_dir)?;
         let mut queue = read_queue(&context.component_dir)?;
 
@@ -5639,12 +5666,15 @@ fn execute_task_under_lock(
                                     &recording,
                                 )
                             })?;
-                            Err(blocked_run_error(
+                            Err(blocked_run_error_with_disposition(
                                 &context,
                                 task_id,
                                 &attempt_id,
                                 &blocker_reason,
                                 Some(&run_result.log_path),
+                                continuous
+                                    && agent_outcome::isolated_verification_failure(&verify_res)
+                                    && !sequence.cancellation().is_cancelled(),
                             ))
                         }
                     }
@@ -5769,7 +5799,12 @@ fn execute_task_under_lock(
         }
     })();
     let result = match (result, active_attempt) {
-        (Err(error), Some(attempt_id)) if !matches!(error, KvistError::TaskRunFailed { .. }) => {
+        (Err(error), Some(attempt_id))
+            if !matches!(
+                error,
+                KvistError::TaskRunFailed { .. } | KvistError::TaskVerificationBlocked { .. }
+            ) =>
+        {
             Err(KvistError::TaskRunFailed {
                 task_id: task_id.to_owned(),
                 reason: redact_bounded(
@@ -5827,21 +5862,35 @@ fn blocked_run_error(
     cause: &str,
     log_path: Option<&Path>,
 ) -> KvistError {
+    blocked_run_error_with_disposition(context, task_id, attempt_id, cause, log_path, false)
+}
+
+fn blocked_run_error_with_disposition(
+    context: &TaskContext,
+    task_id: &str,
+    attempt_id: &str,
+    cause: &str,
+    log_path: Option<&Path>,
+    observed_verification_failure: bool,
+) -> KvistError {
     let log = log_path.map_or_else(String::new, |path| {
         format!("\nLogs written to: {}", path.display())
     });
-    KvistError::TaskRunFailed {
-        task_id: task_id.to_owned(),
-        reason: format!(
-            "attempt `{attempt_id}` failed and transitioned to blocked; it was not completed or deferred.\n\
+    let reason = format!(
+        "attempt `{attempt_id}` failed and transitioned to blocked; it was not completed or deferred.\n\
              {cause}{log}\nAttempt journal: {}\n\
              hint: inspect `kvist task log {} {task_id}`; after resolving the cause and reviewing retained effects, \
              run `kvist task transition {} {task_id} pending` then `kvist task run {} {task_id}`. No whole-task replay was attempted.",
-            existing_attempt_path(&context.component_dir, task_id).display(),
-            context.component_path.display(),
-            context.component_path.display(),
-            context.component_path.display(),
-        ),
+        existing_attempt_path(&context.component_dir, task_id).display(),
+        context.component_path.display(),
+        context.component_path.display(),
+        context.component_path.display(),
+    );
+    let task_id = task_id.to_owned();
+    if observed_verification_failure {
+        KvistError::TaskVerificationBlocked { task_id, reason }
+    } else {
+        KvistError::TaskRunFailed { task_id, reason }
     }
 }
 
@@ -5900,6 +5949,7 @@ pub(crate) fn run_selection(
     sav::install_handler();
     let mut reports = Vec::new();
     let contexts = workspace_run_components(&project.project_dir)?;
+    let mut skipped = BTreeSet::new();
     let (awaiting, components) = loop {
         let mut ran = false;
         let mut awaiting = 0;
@@ -5913,35 +5963,49 @@ pub(crate) fn run_selection(
                 });
             }
             let queue = read_queue(&context.component_dir)?;
-            if queue
-                .tasks
-                .iter()
-                .any(|task| task_is_ready(task, &queue.tasks))
+            if !skipped.contains(&context.component_path)
+                && queue
+                    .tasks
+                    .iter()
+                    .any(|task| task_is_ready(task, &queue.tasks))
             {
-                reports.push(continuous::run(
-                    &project.project_dir,
-                    &context.component_path,
-                    stream,
-                    allow_control,
-                )?);
-                ran = true;
-            } else {
-                let count = crate::task_queue::awaiting_decision_count(&queue.tasks);
-                if count > 0 {
-                    awaiting += count;
-                    let component = decisions::component_argument(&context.component_path);
-                    components.push(format!("- {count}: `kvist decision {component}`"));
+                match continuous::run_workspace_component(context, stream, allow_control) {
+                    Ok(report) => {
+                        reports.push(report);
+                        ran = true;
+                        continue;
+                    }
+                    Err(error @ KvistError::ContinuousDefinitionMismatch { .. }) => {
+                        let report = format!(
+                            "Skipped component `{}`: {error}",
+                            context.component_path.display()
+                        );
+                        eprintln!("{report}");
+                        reports.push(report);
+                        skipped.insert(context.component_path.clone());
+                    }
+                    Err(error) => return Err(error),
                 }
+            }
+            let count = crate::task_queue::awaiting_decision_count(&queue.tasks);
+            if count > 0 {
+                awaiting += count;
+                let component = decisions::component_argument(&context.component_path);
+                components.push(format!("- {count}: `kvist decision {component}`"));
             }
         }
         if !ran {
             break (awaiting, components);
         }
     };
-    reports.push(
-        "No more ready tasks in current components. Run `kvist status --unfinished` to inspect remaining work."
-            .to_owned(),
-    );
+    let exhaustion = if skipped.is_empty() {
+        "No more ready tasks in eligible components."
+    } else {
+        "No more runnable tasks outside the components skipped above."
+    };
+    reports.push(format!(
+        "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
+    ));
     let mut summary = format!("Project tasks awaiting decisions: {awaiting}.");
     if awaiting > 0 {
         summary.push_str("\n\nReview queued decisions:\n");
@@ -5983,7 +6047,7 @@ pub(crate) fn workspace_run_components(project_dir: &Path) -> Result<Vec<TaskCon
         });
     }
     contexts.extend(inspection.components.into_iter().filter_map(|component| {
-        if component.state == ComponentState::Current
+        if runnable_component(&component)
             && (component.path != Path::new(".") || inspection.conversion.is_none())
         {
             Some(TaskContext {

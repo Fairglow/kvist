@@ -533,8 +533,8 @@ and retry commands. Evidence-persistence failures MUST preserve the unresolved
 attempt and explicitly report that state instead of hiding the original error.
 Attempts started within the same clock second MUST retain distinct logs and
 diagnostic journals without overwriting prior evidence.
-Selection MUST NOT silently skip an unresolved attempt; batch execution MUST
-stop at failures. Decisions and pending human finalization leave the affected
+Selection MUST NOT run new work in a component with an unresolved attempt.
+Failures, decisions and pending human finalization leave the affected
 task incomplete without claiming completion; continuous scheduling is governed
 by REQ-CONTINUOUS-EXECUTION. Existing ambiguous attempts MUST NOT be
 retrospectively certified.
@@ -843,9 +843,10 @@ without confirmation or a task-count ceiling, until ready work is exhausted
 or execution cannot safely proceed. An explicit task ID
 MUST execute only that task and retain prerequisite checks. `all`, item-prefix
 execution and `run-all` MUST NOT be alternate batch interfaces.
-With no component argument, `task run` MUST select current components with
-dependency-ready tasks across the project in stable path order. Each selected
-component MUST use the same supervised continuous execution and checkpoint
+With no component argument, `task run` MUST select components with current
+intent and dependency-ready tasks across the project in stable path order.
+Task-level blockers MUST NOT disqualify an otherwise eligible component.
+Each selected component MUST use the same supervised continuous execution and checkpoint
 rules. A task awaiting a decision MUST NOT run or satisfy a dependency, but
 MUST NOT stop independent ready tasks in the same or later components.
 An active item waiting on a decision MUST NOT strand independent ready tasks
@@ -855,7 +856,12 @@ its selected scope, including decisions already queued before the run.
 Count tasks awaiting decisions, not their dependents or other blockers.
 Project-wide results MUST identify the components with queued decisions so
 operators can review them together later.
-An execution failure, unresolved effects, or cancellation MUST stop the run.
+A task whose ordinary verification failure is fully observed and durably
+blocked MUST NOT stop independent ready work. Do not retry it or publish its
+unfinished item while continuing. Cancellation, unresolved effects, and
+shared execution or checkpoint failures still stop the affected execution.
+A project-wide run MUST report a retained ledger's definition mismatch and
+skip that component, without bypassing the ledger or starving its peers.
 If no component has ready work, report that outcome without starting a task.
 Deleting an editable component prefill MUST restore project scope, not
 implicitly target the focus or cwd.
@@ -875,10 +881,12 @@ still apply, and final review remains separate from checkpoint commits.
 All active tasks sharing that prefix belong to the item; unrecognized IDs MUST fail
 explicitly before automatic item commits rather than guess ownership. Item
 checkpoints MUST wait for all defined item tasks, including every test,
-implementation and review task belonging to that item. Configurable local commit frequency MUST default to per-item, permit
+implementation and review task belonging to that item. Valid dependency order
+MUST take precedence over contiguous item layout. Configurable local commit
+frequency MUST default to per-item, permit
 per-task, per-component or manual commits, and be approval-bound. Per-task
 mode MUST checkpoint each successfully completed task before selecting the
-next. When continuing past an unfinished decision-blocked checkpoint group
+next. When continuing past an unfinished checkpoint group
 would mix its changes with later work, the executor MUST defer those automatic
 checkpoints until the component completes, without publishing unfinished work.
 The TUI MUST expose the current setting and allow an idle operator to

@@ -285,13 +285,25 @@ pub(super) fn verification_cause(result: &VerificationResult) -> String {
     )
 }
 
-pub(super) fn repairable(result: &VerificationResult) -> bool {
+fn observed_nonzero_exit(result: &VerificationResult) -> bool {
     !result.success
         && !result.timed_out
         && !result.output_limit_exceeded
         && !result.cancelled
         && !result.process_limit_exceeded
         && result.exit_code.is_some_and(|code| code != 0)
+}
+
+pub(super) fn isolated_verification_failure(result: &VerificationResult) -> bool {
+    // Galla uses 2 and 3 for runner failures; 126 and above can denote
+    // shell launch failures or signals. Do not treat ambiguous exits as local.
+    observed_nonzero_exit(result)
+        && !result.nested_sandbox
+        && matches!(result.exit_code, Some(1 | 4..=125))
+}
+
+pub(super) fn repairable(result: &VerificationResult) -> bool {
+    observed_nonzero_exit(result)
         && (!result.stdout.trim().is_empty() || !result.stderr.trim().is_empty())
 }
 
@@ -314,6 +326,7 @@ mod tests {
             stderr: String::new(),
         };
         assert!(repairable(&result));
+        assert!(isolated_verification_failure(&result));
         for unsafe_outcome in [
             VerificationResult {
                 cancelled: true,
@@ -345,6 +358,17 @@ mod tests {
             },
         ] {
             assert!(!repairable(&unsafe_outcome));
+            assert!(!isolated_verification_failure(&unsafe_outcome));
+        }
+        assert!(!isolated_verification_failure(&VerificationResult {
+            nested_sandbox: true,
+            ..result.clone()
+        }));
+        for ambiguous_code in [2, 3, 126, 127, 130] {
+            assert!(!isolated_verification_failure(&VerificationResult {
+                exit_code: Some(ambiguous_code),
+                ..result.clone()
+            }));
         }
     }
 }
