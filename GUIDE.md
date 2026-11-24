@@ -496,17 +496,24 @@ hanging indefinitely; signing policy is never bypassed.
 These raw-byte checkpoints disable Git hooks and clean filters; approved task
 verification runs separately.
 
-Work stops at a decision, blocker, cancellation, failed checkpoint, or final
-component approval. Fix a reported signing/Git failure and repeat the same bare
-run to retry the checkpoint without rerunning completed tasks. Failed or
+Decisions queue while independent work continues. The run reports how many
+tasks await decisions, including decisions from earlier runs; dependents
+do not inflate the count. Use `kvist decision COMPONENT_DIR` to review a
+component's queued decisions and `kvist status --unfinished` to inspect
+remaining work. Omit the component from `task run` to include work and count
+decisions across current components. In the shell, remove the editable
+component prefill to run project-wide.
+
+Work stops when nothing else is ready, or on an execution failure,
+cancellation, or failed checkpoint. Fix a reported signing/Git failure and
+repeat the same bare run to retry the checkpoint without rerunning completed tasks. Failed or
 interrupted effects retain existing explicit recovery/disposition requirements.
 Changing commit policy requires `kvist task approve-policy`.
 The final pending-approval record and independent review reports are included
 in the last checkpoint. `component accept` still accepts intent only.
 There is not yet a dedicated component implementation-approval command.
-The component argument is required; shell focus inserts it visibly instead of
-silently supplying it when omitted. Independent reviews retain task logs and
-live diagnostics; their opt-in controls permit cancellation but reject guidance
+Independent reviews retain task logs and live diagnostics; their opt-in
+controls permit cancellation but reject guidance
 to preserve clean-slate review boundaries.
 After manual edits during a pause, inspect verification and review freshness:
 completed reviews are not automatically invalidated or rerun.
@@ -745,7 +752,7 @@ current directory.
 | :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kvist task next [DIR]`                                    | Print the next ready task ID.                                                                                                                                                                                        |
 | `kvist task approve-policy [DIR]`                          | Cryptographically approve the sandbox test-execution policy.                                                                                                                                                         |
-| `kvist task run DIR [TASK\|N]`                             | Run an exact task, the Nth ready task by number (1-based, matching `tasks`), or omit the target for continuous dependency-ready work with configurable checkpoints; stop for approval, decisions or blockers. |
+| `kvist task run [DIR [TASK\|N]]`                           | Run an exact task, the Nth ready task by number (1-based, matching `tasks`), or omit the target for continuous dependency-ready work. Decisions hold only dependent work; omit `DIR` for project-wide execution. |
 | `kvist task log <DIR> <TASK>`                              | Display the execution log of a completed or failed task.                                                                                                                                                             |
 | `kvist task replay <SESSION>`                              | Step through a structured execution trajectory journal.                                                                                                                                                              |
 | `kvist task unlock [DIR]`                                  | Release stale or orphaned component execution locks.                                                                                                                                                                 |

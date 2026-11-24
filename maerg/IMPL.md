@@ -205,6 +205,38 @@ Sources: `src/task_commands.rs`, `src/task_commands/continuous.rs`,
 `project_progress_follows_active_tasks_between_queues`, and
 `bare_kvist_hosts_completion_reports_and_restorable_component_history`.
 
+## Scoped continuous decision backlog observation - 2026-11-24
+
+An independent source-only observer read the selection, ledger, TUI progress
+and test code without reading intent, the queue, prior records or history.
+It did not run the tests.
+
+[`continuous.rs`](src/task_commands/continuous.rs) revalidates the operation
+lock and retains the attempt, ledger and checkpoint checks before selection.
+After recording an awaiting-decision outcome it looks for other ready work.
+Without a ready task it reports queued decisions and the remaining task states.
+The [project dispatcher](src/task_commands.rs) revisits current components
+after a pass that ran work and collects decision counts on the final pass.
+The [TUI](src/bark/tui/workspace/task_progress.rs) refreshes decision counts
+from the queue states, including earlier components in a project run. Only
+tasks marked `AwaitingDecision` count; an unreadable queue is not counted as zero.
+
+The [task command fixtures](tests/task_commands.rs) assert that decision
+dependents stay pending and unrelated work completes without publishing the
+open item's checkpoint. They also check that a skipped component's existing
+decision is counted, and that reopening an earlier component during a peer's
+run makes it eligible in the same project run. The fixtures cover known
+queue outcomes and Git assertions, not every recovery, cancellation or lock
+interleaving. They do not establish human acceptance.
+
+A separate source-blind comparison found no material mismatch in the covered
+cases. Project-wide interruption, failed-checkpoint and unresolved-effect
+combinations were not exercised directly by those fixtures. The existing
+component-run tests covered cancellation, failed-checkpoint retry and
+authentication refusal separately. The project tests also asserted null JSON
+selectors for a no-work run and review commands for both a newly paused
+component and a skipped one. This is scoped evidence, not compliance approval.
+
 ## Scoped task execution and Rust quality observation
 
 An independent source-only observer inspected scoped implementation and test

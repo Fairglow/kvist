@@ -440,8 +440,15 @@ An all-completed queue durably awaits component approval.
 Explicit single-task implementation runs retain their finalization surface.
 Project-wide execution visits current components with ready work in path
 order. It proceeds to the next component when the current one completes or
-has only work waiting on decisions, and stops when ready work is exhausted
-or execution fails. With `--json`, `component_dir` and `task_id` are `null`
+has queued decisions and no ready work, even if other tasks there are still
+unfinished. It checks for newly ready work before reporting project-wide
+exhaustion. A new execution failure or unresolved effects still stop the run.
+Results count tasks awaiting decisions in the selected scope, not dependent
+tasks or other blockers. Project-wide results include decisions in current
+components skipped because they had no ready work and name the corresponding
+`kvist decision COMPONENT_DIR` commands. Decision resolutions are explicit
+and still require the component operation lock. With `--json`,
+`component_dir` and `task_id` are `null`
 for a project-wide run. To retry a retained checkpoint in a component with no
 ready tasks, name that component explicitly.
 Newly authored unfinished work after an awaiting-approval run starts a fresh
@@ -472,7 +479,7 @@ of that item, and implementation verification must pass before execution complet
 Ambiguous/non-lifecycle IDs require correction or a non-item commit policy.
 Checkpoints are local, unaccepted work, never pushes or intent acceptance.
 When continuing independent work would mix changes from an unfinished
-decision-blocked checkpoint group with other groups, item/task checkpoints
+checkpoint group with other groups, item/task checkpoints
 are deferred into one local checkpoint once that component completes.
 The host retains a bounded run ledger under component `.kvist/continuous.json`
 with baseline files, pending checkpoint and final awaiting-approval state.
@@ -483,7 +490,8 @@ retries it without rerunning tasks.
 
 The TUI task header displays the executing component (not transcript focus),
 the task ID and one-based position in `TODOS.yaml`, and completed/total and
-integer percent complete. The header retains component progress during
+integer percent complete. It also shows the number of tasks awaiting
+decisions across the selected run scope. The header retains component progress during
 checkpointing; it clears when the command exits. Embedded free-form `agent`
 sessions remain separate from supervised `task run`.
 
@@ -775,9 +783,9 @@ task and report the attempt, log and explicit retry command. A failure to
 persist that disposition instead reports the unresolved attempt and retains
 its fence. Separate attempts retain distinct evidence even when started within
 one clock second. `task next` and automatic selection refuse unresolved attempts.
-Continuous runs stop at decisions or unresolved evidence, rather than
-calling an unfinished task completed. Diagnostic EOF or a different next-ready
-task is never evidence of completion.
+Continuous runs leave decision-blocked tasks unfinished while independent
+work proceeds, and stop on unresolved evidence. Diagnostic EOF or a different
+next-ready task is never evidence of completion.
 
 `task finalize COMPONENT TASK ATTEMPT block --reason TEXT` can explicitly
 abandon the latest task attempt even while valid intent is stale or another

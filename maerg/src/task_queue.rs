@@ -471,6 +471,13 @@ pub fn next_ready_task_id(tasks: &[Task]) -> Option<String> {
     ready_task_ids(tasks).into_iter().next()
 }
 
+pub(crate) fn awaiting_decision_count(tasks: &[Task]) -> usize {
+    tasks
+        .iter()
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
+        .count()
+}
+
 /// Returns the IDs of every ready task in declared queue order: `pending` with
 /// every recorded dependency `completed`. The first element, when present, is
 /// exactly [`next_ready_task_id`]. This is the single ordering that the `tasks`

@@ -114,7 +114,7 @@ impl Workspace {
             .as_ref()
             .map(|run| format!(" | RUNNING {}s", run.started.elapsed().as_secs()))
             .unwrap_or_default();
-        let stats = if let Some(progress) = task_progress {
+        let mut stats = if let Some(progress) = task_progress {
             match &progress.state {
                 Ok(state) => match &state.active {
                     Some((position, id)) => format!(" Task {position}/{}: {id}{run}", state.total),
@@ -133,6 +133,12 @@ impl Workspace {
                 run,
             )
         };
+        if let Some(progress) = &self.task_progress {
+            let count = progress
+                .awaiting_decisions()
+                .map_or_else(|| "unavailable".into(), |count| count.to_string());
+            stats = format!(" Tasks awaiting decisions: {count} |{}", stats);
+        }
         frame.render_widget(
             Paragraph::new(sanitize(&stats)).style(raised.patch(render::secondary(self.theme))),
             parts[1],

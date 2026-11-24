@@ -361,9 +361,11 @@ component's tasks in dependency order, running each ready task. A task awaiting
 a decision and its dependents remain paused; unrelated ready work continues.
 Kvist leaves durable state for explicit decision resolution or recovery.
 With no component, `task run` visits current components with ready work in
-path order. It proceeds when a component finishes or has only decision-blocked
-work left, and stops on execution failure or cancellation. `.` targets only
-the root component.
+path order. It proceeds when a component finishes or has queued decisions
+and no ready work, and stops on execution failure or cancellation. `.` targets
+only the root component. The result and live TUI header count tasks awaiting
+decisions in the run's scope, not dependents or other blockers. The project-wide
+result lists where to review queued decisions, even if no component ran.
 
 **Ready work and numbered runs.** The shell `tasks` builtin lists only the
 ready (schedulable) tasks, numbered in queue order so row 1 is the next task,

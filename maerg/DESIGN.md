@@ -1504,16 +1504,19 @@ component's tasks in dependency order. Only the ready tasks run; waiting for
 a decision does not make a task a satisfied dependency. It reuses the existing `task run` selection and
 execution path for each task, so it respects the same locking, policy-approval,
 and evidence guarantees. It never auto-resolves a decision or unblocks a blocked
-task; it pauses and reports the exact state and the command that resolves it,
-leaving durable task state for explicit finalize or recovery. The loop is a
-pure function of the queue state and the per-task run result, so the stop
-conditions are unit-testable without a terminal.
+task. It reports remaining work when no further task is ready, leaving durable
+task state for explicit decision resolution, finalization or recovery.
 
 Project-wide `task run` walks the current components in sorted discovery path order and
 uses the component scheduler's readiness predicate on each queue. It delegates
 each selected component to the existing locked executor and advances when its
-queue is complete or only work waiting on decisions remains. It checks cancellation between
-components and does not write a project-wide ledger.
+queue is complete or has decisions but no ready work. Other unfinished task
+states are still reported; new execution failures and unresolved
+effects propagate as errors. It checks cancellation between components and
+does not write a project-wide ledger. After a pass that ran work, rescan so
+an earlier component made ready in the meantime is not missed. Count decisions
+directly from durable queues during the final, no-work pass. The TUI uses its
+existing queue refresh for the live count.
 
 **Ready work and numbered runs.** `task_queue::ready_task_ids` returns every
 ready task — `pending` with every recorded dependency `completed` — in declared
@@ -1533,9 +1536,10 @@ lock rather than reacquiring it. Explicit task execution remains single-task.
 Implementation verification records execution completion and moves continuous
 tasks to completed without creating human acceptance records.
 
-If an active checkpoint group is waiting on a decision and only tasks from
-other groups are ready, persist checkpoint deferral before crossing that group
-boundary. Preserve the original baseline and make a single deferred checkpoint
+If an unfinished active checkpoint group has no ready tasks but other groups
+do, persist checkpoint deferral before crossing the group boundary. A
+decision in a mixed-state item therefore cannot prevent independent work.
+Preserve the original baseline and make a single deferred checkpoint
 when the component is complete; individual groups can no longer be attributed
 exactly from a common worktree and queue snapshot.
 

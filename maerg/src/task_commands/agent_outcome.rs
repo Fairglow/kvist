@@ -231,7 +231,7 @@ impl AgentAttempt<'_> {
             self.lock,
         )?;
         let reason = format!(
-            "one or more impactful, uncovered decisions surfaced and require a human decision before implementation continues. Human-readable summary: {}. Raw proposal evidence: {}.",
+            "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: {}. Raw proposal evidence: {}.",
             summary.display(),
             evidence_dir.display(),
         );
@@ -247,7 +247,7 @@ impl AgentAttempt<'_> {
         )?;
         let component = decisions::component_argument(&self.context.component_path);
         Ok(format!(
-            "# Decision required\n\ntask `{}` paused and transitioned to awaiting-decision. A decision is required before implementation continues.\n\nHuman-readable summary: {}\n\nOpen this Markdown file for alternatives, recommendations and response instructions.\nRaw proposal evidence: {}.\nLogs written to: {}\nNext Step: use `kvist decision {component} show {}` to discuss and stage the complete resolution; inspect its exact approval command before applying.",
+            "# Decision required\n\ntask `{}` paused and transitioned to awaiting-decision. Only this task and its dependents wait for the decision.\n\nHuman-readable summary: {}\n\nOpen this Markdown file for alternatives, recommendations and response instructions.\nRaw proposal evidence: {}.\nLogs written to: {}\nNext Step: use `kvist decision {component} show {}` to discuss and stage the complete resolution; inspect its exact approval command before applying.",
             self.task_id,
             summary.display(),
             evidence_dir.display(),

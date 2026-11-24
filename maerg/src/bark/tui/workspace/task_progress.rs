@@ -10,7 +10,7 @@ use crate::{
     task_commands::{
         TaskContext, read_queue, resolve_task_spec, validate_context, workspace_run_components,
     },
-    task_queue::{Task, TaskStatus},
+    task_queue::{Task, TaskStatus, awaiting_decision_count},
 };
 
 pub(super) enum RunProgress {
@@ -47,6 +47,20 @@ impl RunProgress {
                 components,
                 current,
             } => current.and_then(|index| components.get(index)),
+        }
+    }
+
+    pub(super) fn awaiting_decisions(&self) -> Option<usize> {
+        let count = |progress: &TaskProgress| {
+            progress
+                .state
+                .as_ref()
+                .ok()
+                .map(|state| state.awaiting_decisions)
+        };
+        match self {
+            Self::Component(progress) => count(progress),
+            Self::Project { components, .. } => components.iter().map(count).sum(),
         }
     }
 
@@ -90,6 +104,7 @@ pub(super) struct QueueProgress {
     pub(super) active: Option<(usize, String)>,
     pub(super) completed: usize,
     pub(super) total: usize,
+    awaiting_decisions: usize,
 }
 
 impl TaskProgress {
@@ -167,6 +182,7 @@ fn summarize(
             .filter(|task| task.status == TaskStatus::Completed)
             .count(),
         total: tasks.len(),
+        awaiting_decisions: awaiting_decision_count(tasks),
     }
 }
 
@@ -216,11 +232,11 @@ mod tests {
         assert!(progress.refresh());
         assert_eq!(progress.current().unwrap().component, "first");
 
-        queue.tasks[0].status = TaskStatus::Completed;
-        queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+        queue.tasks[0].status = TaskStatus::AwaitingDecision;
+        queue.tasks[0].blocked_reason = Some("Choose an approach.".into());
         write_queue(&dir.path().join("first"), &queue);
         queue.tasks[0].status = TaskStatus::InProgress;
-        queue.tasks[0].timestamps.completed_at = None;
+        queue.tasks[0].blocked_reason = None;
         write_queue(&dir.path().join("second"), &queue);
         if let RunProgress::Project { components, .. } = &mut progress {
             for component in components {
@@ -229,16 +245,18 @@ mod tests {
         }
         assert!(progress.refresh());
         assert_eq!(progress.current().unwrap().component, "second");
+        assert_eq!(progress.awaiting_decisions(), Some(1));
     }
 
     #[test]
     fn task_header_uses_executing_component_and_declared_queue_progress() {
         let mut queue = crate::task_queue::parse(include_str!("../../../../TODOS.yaml")).unwrap();
-        queue.tasks.truncate(3);
+        queue.tasks.truncate(4);
         for (task, (id, status)) in queue.tasks.iter_mut().zip([
             ("earlier-completed", TaskStatus::Completed),
             ("pre-existing-in-progress", TaskStatus::InProgress),
             ("actual-active-task", TaskStatus::InProgress),
+            ("unresolved-task", TaskStatus::AwaitingDecision),
         ]) {
             task.id = id.to_owned();
             task.status = status;
@@ -262,8 +280,9 @@ mod tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         let row = |y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>();
-        assert!(row(0).contains("running-component | 1/3 complete (33%) | Auto-commit: task"));
+        assert!(row(0).contains("running-component | 1/4 complete (25%) | Auto-commit: task"));
         assert!(!row(0).contains("transcript-focus"));
-        assert!(row(1).contains("Task 3/3: actual-active-task"));
+        assert!(row(1).contains("Tasks awaiting decisions: 1"));
+        assert!(row(1).contains("Task 3/4: actual-active-task"));
     }
 }

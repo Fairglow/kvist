@@ -534,8 +534,10 @@ attempt and explicitly report that state instead of hiding the original error.
 Attempts started within the same clock second MUST retain distinct logs and
 diagnostic journals without overwriting prior evidence.
 Selection MUST NOT silently skip an unresolved attempt; batch execution MUST
-stop at failures, decisions and pending human finalization without claiming
-completion. Existing ambiguous attempts MUST NOT be retrospectively certified.
+stop at failures. Decisions and pending human finalization leave the affected
+task incomplete without claiming completion; continuous scheduling is governed
+by REQ-CONTINUOUS-EXECUTION. Existing ambiguous attempts MUST NOT be
+retrospectively certified.
 This human-requested repair has an explicit advisory exception while receipts
 are unavailable; independent review remains separate from acceptance.
 
@@ -846,6 +848,13 @@ dependency-ready tasks across the project in stable path order. Each selected
 component MUST use the same supervised continuous execution and checkpoint
 rules. A task awaiting a decision MUST NOT run or satisfy a dependency, but
 MUST NOT stop independent ready tasks in the same or later components.
+An active item waiting on a decision MUST NOT strand independent ready tasks
+just because that item also contains a separate, previously paused task.
+Continuous execution MUST report how many tasks are awaiting decisions in
+its selected scope, including decisions already queued before the run.
+Count tasks awaiting decisions, not their dependents or other blockers.
+Project-wide results MUST identify the components with queued decisions so
+operators can review them together later.
 An execution failure, unresolved effects, or cancellation MUST stop the run.
 If no component has ready work, report that outcome without starting a task.
 Deleting an editable component prefill MUST restore project scope, not

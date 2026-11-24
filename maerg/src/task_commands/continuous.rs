@@ -239,7 +239,6 @@ fn run_locked(
     if ledger.pending.is_some() {
         finish_checkpoint(context, &mut ledger, secret, lock)?;
     }
-    let mut latest_decision = None;
     loop {
         lock.revalidate()?;
         if sav::take_interrupted() {
@@ -295,7 +294,7 @@ fn run_locked(
                 save(context, &mut ledger, secret)?;
             }
             return Ok(format!(
-                "Component `{}` execution is complete and awaiting human approval; no work was accepted automatically.\nReview IMPL.md, the Markdown review index at {}, and the resulting changes. `component accept` accepts intent only, not implementation.\nRun ledger: {}",
+                "Component `{}` execution is complete and awaiting human approval; no work was accepted automatically.\nTasks awaiting decisions: 0.\nReview IMPL.md, the Markdown review index at {}, and the resulting changes. `component accept` accepts intent only, not implementation.\nRun ledger: {}",
                 context.component_path.display(),
                 context
                     .component_dir
@@ -314,14 +313,7 @@ fn run_locked(
                 })
         });
         let Some(task) = selected else {
-            if let Some(item) = &ledger.active_item
-                && let Some(ids) = groups.as_ref().and_then(|groups| groups.get(item))
-                && ids.iter().all(|id| {
-                    task_by_id(&queue.tasks, id).is_some_and(|task| {
-                        task.status == TaskStatus::Completed
-                            || waiting_on_decision(task, &queue.tasks)
-                    })
-                })
+            if ledger.active_item.is_some()
                 && queue
                     .tasks
                     .iter()
@@ -356,23 +348,18 @@ fn run_locked(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            if queue.tasks.iter().all(|task| {
-                task.status == TaskStatus::Completed || waiting_on_decision(task, &queue.tasks)
-            }) {
+            let awaiting = crate::task_queue::awaiting_decision_count(&queue.tasks);
+            if awaiting > 0 {
                 return Ok(format!(
-                    "Component `{}` has no ready tasks; remaining work is awaiting decisions:\n{waiting}\nInspect `kvist decision {}` to resolve them.{}",
+                    "Component `{}` has no ready tasks. Tasks awaiting decisions: {awaiting}.\nRemaining work:\n{waiting}\nUse `kvist decision {}` to review queued decisions. Run `kvist task run` for ready work across the project.",
                     context.component_path.display(),
                     decisions::component_argument(&context.component_path),
-                    latest_decision
-                        .as_ref()
-                        .map_or_else(String::new, |message| format!("\n\n{message}")),
                 ));
             }
             return Err(error(
                 context,
                 &format!(
-                    "no dependency-ready work can advance the run; resolve the decision/blocker before continuing:\n{waiting}\nInspect `kvist task next {}` and retained attempt evidence; no task was unblocked automatically.",
-                    context.component_path.display()
+                    "no dependency-ready work can advance the run. Tasks awaiting decisions: 0.\nRemaining work:\n{waiting}\nInspect `kvist status --unfinished` and retained attempt evidence; no task was unblocked automatically.",
                 ),
             ));
         };
@@ -419,7 +406,11 @@ fn run_locked(
         eprintln!("{output}");
         match status {
             TaskStatus::Completed => {}
-            TaskStatus::AwaitingDecision => latest_decision = Some(output),
+            TaskStatus::AwaitingDecision => eprintln!(
+                "Tasks awaiting decisions in `{}`: {}. Looking for independent ready work.",
+                context.component_path.display(),
+                crate::task_queue::awaiting_decision_count(&after.tasks),
+            ),
             _ => {
                 return Err(error(
                     context,
@@ -432,28 +423,6 @@ fn run_locked(
             }
         }
     }
-}
-
-fn waiting_on_decision(task: &Task, tasks: &[Task]) -> bool {
-    if task.status == TaskStatus::AwaitingDecision {
-        return true;
-    }
-    if task.status != TaskStatus::Pending {
-        return false;
-    }
-    let mut pending = task.depends_on.iter().collect::<Vec<_>>();
-    let mut visited = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if visited.insert(id)
-            && let Some(dependency) = task_by_id(tasks, id)
-        {
-            if dependency.status == TaskStatus::AwaitingDecision {
-                return true;
-            }
-            pending.extend(&dependency.depends_on);
-        }
-    }
-    false
 }
 
 fn checkpoint_item(

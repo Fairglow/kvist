@@ -5899,32 +5899,55 @@ pub(crate) fn run_selection(
 
     sav::install_handler();
     let mut reports = Vec::new();
-    for context in workspace_run_components(&project.project_dir)? {
-        if sav::take_interrupted() {
-            return Err(KvistError::TaskRunFailed {
-                task_id: "project-wide run".to_owned(),
-                reason: "interrupted between components; completed work was retained".to_owned(),
-            });
+    let contexts = workspace_run_components(&project.project_dir)?;
+    let (awaiting, components) = loop {
+        let mut ran = false;
+        let mut awaiting = 0;
+        let mut components = Vec::new();
+        for context in &contexts {
+            if sav::take_interrupted() {
+                return Err(KvistError::TaskRunFailed {
+                    task_id: "project-wide run".to_owned(),
+                    reason: "interrupted between components; completed work was retained"
+                        .to_owned(),
+                });
+            }
+            let queue = read_queue(&context.component_dir)?;
+            if queue
+                .tasks
+                .iter()
+                .any(|task| task_is_ready(task, &queue.tasks))
+            {
+                reports.push(continuous::run(
+                    &project.project_dir,
+                    &context.component_path,
+                    stream,
+                    allow_control,
+                )?);
+                ran = true;
+            } else {
+                let count = crate::task_queue::awaiting_decision_count(&queue.tasks);
+                if count > 0 {
+                    awaiting += count;
+                    let component = decisions::component_argument(&context.component_path);
+                    components.push(format!("- {count}: `kvist decision {component}`"));
+                }
+            }
         }
-        let queue = read_queue(&context.component_dir)?;
-        if !queue
-            .tasks
-            .iter()
-            .any(|task| task_is_ready(task, &queue.tasks))
-        {
-            continue;
+        if !ran {
+            break (awaiting, components);
         }
-        reports.push(continuous::run(
-            &project.project_dir,
-            &context.component_path,
-            stream,
-            allow_control,
-        )?);
-    }
+    };
     reports.push(
         "No more ready tasks in current components. Run `kvist status --unfinished` to inspect remaining work."
             .to_owned(),
     );
+    let mut summary = format!("Project tasks awaiting decisions: {awaiting}.");
+    if awaiting > 0 {
+        summary.push_str("\n\nReview queued decisions:\n");
+        summary.push_str(&components.join("\n"));
+    }
+    reports.push(summary);
     Ok((None, reports.join("\n\n")))
 }
 

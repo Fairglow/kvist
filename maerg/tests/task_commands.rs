@@ -2260,6 +2260,11 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 1."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("`kvist decision src`"), "{stdout}");
     let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
     assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
     assert!(
@@ -2296,10 +2301,14 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
     assert!(reopened.status.success(), "{reopened:?}");
     let resumed = run_kvist(&project, &["task", "run"]);
     assert!(resumed.status.success(), "{resumed:?}");
+    let stdout = String::from_utf8(resumed.stdout).unwrap();
     assert!(
-        String::from_utf8(resumed.stdout)
-            .unwrap()
-            .contains("Component `src` execution is complete")
+        stdout.contains("Component `src` execution is complete"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 0."),
+        "{stdout}"
     );
     let git = Command::new("git")
         .args(["show", "--format=%s", "--name-only", "HEAD"])
@@ -2312,6 +2321,169 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         "{commit}"
     );
     assert!(!commit.contains("z-peer/"), "{commit}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_drains_ready_work_and_pools_preexisting_decisions() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let first_decision = AtomicBool::new(true);
+    let gateway = MockGateway::serve(
+        move |body| {
+            let decision = String::from_utf8_lossy(body).contains("independent-comparison")
+                && first_decision.swap(false, Ordering::Relaxed);
+            gateway_text_body(&format!(
+                r#"{{"report":"Observed evidence.","decision_required":{decision}}}"#
+            ))
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+
+    let first_queue = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&first_queue).unwrap()).unwrap();
+    queue.tasks[4].depends_on.clear();
+    let mut started = queue.tasks[1].clone();
+    started.id = "one-extra-implement-code".into();
+    started.status = TaskStatus::InProgress;
+    queue.tasks.insert(4, started);
+    fs::write(&first_queue, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+    let peer_queue = project.path().join("z-peer/TODOS.yaml");
+    let mut peer = maerg::task_queue::parse(&fs::read_to_string(&peer_queue).unwrap()).unwrap();
+    for task in &mut peer.tasks[..3] {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    peer.tasks[3].status = TaskStatus::AwaitingDecision;
+    peer.tasks[3].blocked_reason = Some("A decision from a previous run.".into());
+    fs::write(&peer_queue, maerg::task_queue::serialize(&peer).unwrap()).unwrap();
+    let git = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-m",
+            "Set up paused and independent work",
+            "--",
+            "src/TODOS.yaml",
+            "z-peer/TODOS.yaml",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 2."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("`kvist decision src`"), "{stdout}");
+    assert!(stdout.contains("`kvist decision z-peer`"), "{stdout}");
+    assert!(
+        stdout.contains("**one-extra-implement-code:** in-progress"),
+        "{stdout}"
+    );
+    let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
+    assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
+    assert_eq!(queue.tasks[4].status, TaskStatus::InProgress);
+    assert!(
+        queue.tasks[5..]
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+    );
+    assert!(
+        !project
+            .path()
+            .join("z-peer/.kvist/continuous.json")
+            .exists()
+    );
+    let git = Command::new("git")
+        .args(["log", "-1", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(git.stdout).unwrap().trim(),
+        "Set up paused and independent work"
+    );
+
+    let rerun = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(rerun.status.success(), "{rerun:?}");
+    let response: serde_json::Value = serde_json::from_slice(&rerun.stdout).unwrap();
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap()
+            .contains("Project tasks awaiting decisions: 2"),
+        "{response}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_revisits_components_unblocked_during_the_run() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{Arc, Mutex};
+
+    let reopen = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+    let during_run = Arc::clone(&reopen);
+    let gateway = MockGateway::serve(
+        move |body| {
+            if String::from_utf8_lossy(body).contains("independent-comparison")
+                && let Some(root) = during_run.lock().unwrap().take()
+            {
+                let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
+                    .args([
+                        "task",
+                        "transition",
+                        "src",
+                        "one-compliance-review",
+                        "pending",
+                    ])
+                    .current_dir(root)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+            }
+            gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    for task in &mut queue.tasks {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    queue.tasks.truncate(4);
+    queue.tasks[3].status = TaskStatus::AwaitingDecision;
+    queue.tasks[3].timestamps.completed_at = None;
+    queue.tasks[3].blocked_reason = Some("Awaiting operator disposition.".into());
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    *reopen.lock().unwrap() = Some(project.path().to_path_buf());
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let peer = stdout
+        .find("Component `z-peer` execution is complete")
+        .unwrap();
+    let reopened = stdout
+        .find("Component `src` execution is complete")
+        .unwrap();
+    assert!(peer < reopened, "{stdout}");
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 0."),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -3672,6 +3844,7 @@ fn continuous_run_pauses_on_review_decision_without_running_later_items() {
     let message = waiting["message"].as_str().unwrap();
     assert!(
         message.contains("one-compliance-review: awaiting-decision")
+            && message.contains("Tasks awaiting decisions: 1")
             && message.contains("kvist decision ."),
         "{message}"
     );
