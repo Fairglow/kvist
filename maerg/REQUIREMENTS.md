@@ -869,7 +869,10 @@ operators can review them together later.
 A task whose ordinary verification failure is fully observed or whose
 tool-free review generation stalls MUST NOT stop independent ready work once
 the failed attempt is durably blocked and reconciled. Do not replay the task
-or publish its unfinished item while continuing. A stalled review generation
+or publish its unfinished item while continuing. This also applies when
+ordinary verification still fails after the bounded repair rounds or recurs
+without source/test progress. Neither case constitutes a human decision.
+A stalled review generation
 MUST receive one fresh, targeted correction per review within the original
 attempt, model-attempt, wall, and token limits. The correction MUST retain
 the same phase and evidence. A discarded generation MUST NOT create a

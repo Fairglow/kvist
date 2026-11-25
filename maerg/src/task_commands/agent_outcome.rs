@@ -162,6 +162,20 @@ impl AgentAttempt<'_> {
         self.block_with_disposition(reason, log, false)
     }
 
+    pub fn block_verification(
+        &self,
+        reason: &str,
+        log: &Path,
+        result: &VerificationResult,
+        continue_independent: bool,
+    ) -> Result<KvistError> {
+        self.block_with_disposition(
+            reason,
+            Some(log),
+            continue_independent && isolated_verification_failure(result),
+        )
+    }
+
     fn block_with_disposition(
         &self,
         reason: &str,

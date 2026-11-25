@@ -1513,6 +1513,9 @@ Task-level blockers are not component artifact recovery fences. The locked
 executor advances when its queue is complete or has decisions or blockers but
 no ready work. A nonzero verification exit may allow independent work to
 continue only after a durable blocked disposition and recovered attempt check.
+Ordinary verification uses the same disposition for an immediate failure and
+for the final observed failure after repair exhaustion or recurrence; retain
+the repair history and stop reason in the latter cases.
 Exclude cancellation, resource limits, nested-sandbox failures, and ambiguous
 runner or shell exit codes from this disposition. Other execution errors
 propagate, except that a typed repetition failure from a tool-free review can

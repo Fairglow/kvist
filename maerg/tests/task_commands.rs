@@ -2269,13 +2269,24 @@ fn continuous_run_handles_interleaved_item_dependencies_without_misattributing_c
 #[test]
 #[cfg(target_os = "linux")]
 fn workspace_task_run_continues_after_an_observed_verification_failure() {
-    assert_workspace_run_isolates_verification_failure("item", 0);
+    assert_workspace_run_isolates_verification_failure("item", 0, None);
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn workspace_task_run_does_not_checkpoint_past_a_blocked_task() {
-    assert_workspace_run_isolates_verification_failure("task", 1);
+    assert_workspace_run_isolates_verification_failure("task", 1, None);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_continues_after_verification_repairs_stop() {
+    for (diagnostic, rounds) in [
+        ("no source/test progress", 1),
+        ("four repair rounds exhausted", 4),
+    ] {
+        assert_workspace_run_isolates_verification_failure("item", 0, Some((diagnostic, rounds)));
+    }
 }
 
 #[test]
@@ -2503,7 +2514,11 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
 }
 
 #[cfg(target_os = "linux")]
-fn assert_workspace_run_isolates_verification_failure(frequency: &str, prior_checkpoints: usize) {
+fn assert_workspace_run_isolates_verification_failure(
+    frequency: &str,
+    prior_checkpoints: usize,
+    repair_stop: Option<(&str, usize)>,
+) {
     use maerg::task_queue::TaskStatus;
 
     let gateway = MockGateway::serve(
@@ -2519,11 +2534,34 @@ fn assert_workspace_run_isolates_verification_failure(frequency: &str, prior_che
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let config = project.path().join("kvist.toml");
     let original_config = fs::read_to_string(&config).unwrap();
+    let command = if let Some((_, rounds)) = repair_stop {
+        let runner = fake_galla_path(&project);
+        let original = fs::read_to_string(&runner).unwrap();
+        let output = if rounds == 1 {
+            "printf 'fixture verification failure\\n'"
+        } else {
+            "printf 'x\\n' >> verification-count; wc -l < verification-count"
+        };
+        fs::write(
+            runner,
+            original.replacen(
+                "  *'verification-secret'*)",
+                &format!(
+                    "  *'fixture-repair-stop'*) {output}; exit 1 ;;\n  *'verification-secret'*)"
+                ),
+                1,
+            ),
+        )
+        .unwrap();
+        "/usr/bin/echo fixture-repair-stop"
+    } else {
+        "/usr/bin/bash -c false"
+    };
     fs::write(
         &config,
         original_config.replacen(
             &format!("command = \"{}\"", fake_backend().display()),
-            "command = \"/usr/bin/bash -c false\"",
+            &format!("command = \"{command}\""),
             1,
         ),
     )
@@ -2560,6 +2598,33 @@ fn assert_workspace_run_isolates_verification_failure(frequency: &str, prior_che
         stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
+    if let Some((diagnostic, rounds)) = repair_stop {
+        assert!(stdout.contains(diagnostic), "{stdout}");
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        let evidence = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(
+            evidence
+                .matches("\"phase\":\"verification-repair\"")
+                .count(),
+            rounds
+        );
+        let brief = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist/attention/one-implement-code.md"),
+        )
+        .unwrap();
+        assert!(brief.contains("No human decision was requested"), "{brief}");
+        assert!(!brief.contains("## Choose or approve"), "{brief}");
+    }
     let log = Command::new("git")
         .args(["log", "--format=%s"])
         .current_dir(project.path())
@@ -4006,11 +4071,15 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
         String::from_utf8(output.stdout).unwrap()
     };
     let head = git(&["rev-parse", "HEAD"]);
-    let failed = run_kvist(&project, &["task", "run", "."]);
-    assert!(!failed.status.success(), "{failed:?}");
+    let blocked = run_kvist(&project, &["task", "run", "."]);
+    assert!(blocked.status.success(), "{blocked:?}");
     assert!(
-        String::from_utf8_lossy(&failed.stderr).contains("fixture clippy failure"),
-        "{failed:?}"
+        String::from_utf8_lossy(&blocked.stdout).contains("**one-write-tests:** blocked"),
+        "{blocked:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("fixture clippy failure"),
+        "{blocked:?}"
     );
     assert_eq!(git(&["rev-parse", "HEAD"]), head);
     let queue = || {

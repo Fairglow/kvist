@@ -5441,7 +5441,12 @@ fn execute_task_under_lock(
                                         .message()
                                 ),
                             );
-                            return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                            return Err(attempt.block_verification(
+                                &reason,
+                                &run_result.log_path,
+                                &verify_res,
+                                continuous && !sequence.cancellation().is_cancelled(),
+                            )?);
                         }
                         repair_round += 1;
                         sequence.repairs_started = repair_round;
@@ -5676,36 +5681,12 @@ fn execute_task_under_lock(
                                 &evidence_redactions(&config),
                                 MAX_VERIFICATION_EVIDENCE_BYTES,
                             ));
-                            let transition_at = Timestamp::now()
-                                .map_err(|source| KvistError::TaskClock { source })?;
-                            let _ = transition_locked(
-                                &context,
-                                lock,
-                                task_id,
-                                TaskStatus::Blocked,
-                                Some(&blocker_reason),
-                                &transition_at,
-                                Some(&attempt_id),
-                            )
-                            .map_err(|recording| {
-                                unresolved_run_error(
-                                    &context,
-                                    task_id,
-                                    &attempt_id,
-                                    &blocker_reason,
-                                    &recording,
-                                )
-                            })?;
-                            Err(blocked_run_error_with_disposition(
-                                &context,
-                                task_id,
-                                &attempt_id,
+                            Err(attempt.block_verification(
                                 &blocker_reason,
-                                Some(&run_result.log_path),
-                                continuous
-                                    && agent_outcome::isolated_verification_failure(&verify_res)
-                                    && !sequence.cancellation().is_cancelled(),
-                            ))
+                                &run_result.log_path,
+                                &verify_res,
+                                continuous && !sequence.cancellation().is_cancelled(),
+                            )?)
                         }
                     }
                     Err(err) => {

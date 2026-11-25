@@ -445,7 +445,9 @@ of decisions or blocked tasks. It checks for newly ready work before reporting
 project-wide exhaustion. A durably blocked task after an ordinary, fully observed
 verification failure or a repetitive, tool-free review failure does not stop
 independent work; the run reports the blocker without marking the task
-complete, asking for a decision, or replaying the task. Before blocking a
+complete, asking for a decision, or replaying the task. The same rule applies
+when ordinary verification repairs exhaust their allowance or repeat an
+unchanged failure. Before blocking a
 repetitive review, Kvist can regenerate the current request once within the
 same review with the same evidence and a corrective instruction, if approved
 limits allow it. Shared execution

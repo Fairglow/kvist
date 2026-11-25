@@ -3289,3 +3289,23 @@ The source-blind comparison found no discrepancy in the supplied cases.
 It noted that the mismatch fixture alone did not establish unavailable
 inspection behavior. The forged-ledger fixture covers invalid authentication,
 not every reason an inspection can be unavailable.
+
+## Continuation after verification repairs stop
+
+The independent source-only observation found that an unchanged verification
+failure or exhaustion of four ordinary repairs now uses the same durable
+blocked disposition as an immediate verification failure. The reason retains
+the repair history and why repair stopped. Continuous execution treats the
+block as task-local only for a fully observed ordinary failure and checks
+attempt recovery before selecting more work. Cancellation, timeouts, resource
+limits, nested-sandbox refusals and ambiguous exits do not qualify.
+
+The workspace regression exercises recurrence after one repair and exhaustion
+after four. It checks retained repair records, no queued decision or decision
+controls, pending dependents, independent work in the same component and a
+peer, and no checkpoint for the unfinished item. Explicit runs still return
+failure. These observations and fixtures do not establish every interrupted
+persistence case or constitute human acceptance.
+
+The source-blind comparison found no discrepancy in the supplied behavior
+and noted the interrupted-persistence evidence limit.
