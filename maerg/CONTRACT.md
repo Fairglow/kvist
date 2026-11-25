@@ -883,6 +883,19 @@ same per-task reason and next-command details. Every Action line names a concret
 next command or the `kvist help <TOPIC>` that explains a required human
 decision. Invalid `task transition` failures report the legal transitions from
 the current state plus a pointer to `kvist help task-states`.
+
+`status --unfinished` hides a current component only if its valid task queue
+has no incomplete tasks. For dependency-ready work `status` distinguishes
+intent state from continuous-run checkpoint blockers. A dirty initial scope
+lists repository-relative paths and whether each differs in the index or
+worktree, then directs the operator to review and commit intended changes or
+set drafts aside explicitly. A retained definition mismatch names the ledger
+and known active item; it directs the operator to inspect retained evidence,
+not commit or discard the ledger. A retained mismatch may be shown alongside
+stale intent; a fresh-baseline check is only relevant for runnable intent.
+These are read-only observations, not a
+preflight authorization. Native text and JSON may add a `checkpoint` report
+without changing the version-one envelope.
 Gating success messages chain to the next lifecycle stage (`component accept`
 points at `task next`; `task run` points at `task log`; `task approve-policy`
 points at `task run`). Agent configuration commands operate on the project

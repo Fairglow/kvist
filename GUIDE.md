@@ -518,6 +518,14 @@ paths in a new checkpoint scope, or retained task definitions that cannot be
 updated. It does not clear the fence.
 Naming that component still returns an error. Cancellation, shared policy
 failures, unauthenticated ledgers, and failed checkpoints still stop execution.
+Use `kvist status --unfinished` to see current components with incomplete
+tasks as well as components with stale or invalid intent. When a checkpoint
+blocks a ready component, `kvist status COMPONENT_DIR` distinguishes local
+Git changes from a retained-run definition mismatch. It lists staged and
+working-tree paths separately and shows how to inspect them. Review and
+commit intended baseline changes in Git; do not delete a mismatched ledger.
+For future intent changes, `kvist component accept COMPONENT_DIR --commit`
+can record and commit the reviewed intent and its queue bindings together.
 Fix a reported signing/Git failure, then run `kvist task run COMPONENT_DIR` to retry the
 checkpoint without rerunning completed tasks.
 Changing commit policy requires `kvist task approve-policy`.

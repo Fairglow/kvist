@@ -3261,3 +3261,31 @@ The source-blind comparison found no discrepancy in the tested cases.
 The supplied evidence did not establish runtime coverage for proposal-count
 exhaustion or a malformed proposal returned during advisory decision support.
 This is not human acceptance.
+
+## Status checkpoint diagnostics
+
+A separate source-only observation found that `status --unfinished` now
+retains non-current components and current components with incomplete tasks.
+When a dependency-ready queue can be inspected, the status reports distinguish
+intent state from a dirty initial checkpoint, a retained definition mismatch,
+or an inspection error. Markdown summaries point to component details instead
+of suggesting task execution for a detected blocker. Native text and JSON
+also expose the checkpoint result without replacing artifact state.
+
+Initial checkpoint inspection compares the component's bounded raw-byte
+inventory with Git HEAD and the index, and rechecks its inputs before returning
+staged and worktree changes. A retained definition check reads the authenticated
+ledger without resuming it. These observations do not create or publish a
+checkpoint, and they are not an execution authorization.
+
+The dirty-scope fixture checks staged and unstaged paths, JSON, unchanged index
+and worktree content, no new ledger, and continuation in an unaffected peer.
+The retained-ledger fixtures distinguish an authenticated mismatch from
+invalid authentication and check that status leaves the retained state intact.
+This evidence does not establish every filesystem race or constitute human
+acceptance.
+
+The source-blind comparison found no discrepancy in the supplied cases.
+It noted that the mismatch fixture alone did not establish unavailable
+inspection behavior. The forged-ledger fixture covers invalid authentication,
+not every reason an inspection can be unavailable.

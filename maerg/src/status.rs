@@ -11,7 +11,8 @@ use crate::{
     project_state::{
         ComponentInspection, ComponentState, ProjectInspection, ProjectState, RevalidationCause,
     },
-    task_queue::StalenessCauseKind,
+    task_commands::{self, CheckpointBlocker, TaskContext},
+    task_queue::{StalenessCauseKind, TaskQueue, TaskStatus},
 };
 
 /// Presentation format for the versioned status report.
@@ -25,7 +26,7 @@ pub enum StatusFormat {
     Overview,
 }
 
-/// Renders a completed project inspection without performing any filesystem I/O.
+/// Renders project inspection and read-only workflow diagnostics.
 pub fn render(
     inspection: &ProjectInspection,
     format: StatusFormat,
@@ -87,7 +88,8 @@ fn render_text(
         output.push_str(&project_action_line(inspection));
     }
     for component in &inspection.components {
-        if unfinished && component.state == ComponentState::Current {
+        let queue = read_component_queue(inspection, component);
+        if unfinished && is_finished(component, queue.as_ref().ok()) {
             continue;
         }
         output.push_str("\ncomponent: ");
@@ -164,6 +166,38 @@ fn render_text(
             output.push_str(
                 "\n  Next Step: An artifact uses an unsupported schema version; upgrade the kvist binary ('kvist help concepts' explains the artifact set).",
             );
+        }
+        if let Some(blocker) = checkpoint_blocker(inspection, component, queue.as_ref().ok()) {
+            output.push_str("\n  checkpoint: ");
+            output.push_str(checkpoint_label(&blocker));
+            match &blocker {
+                CheckpointBlocker::DirtyBaseline { paths } => {
+                    for path in paths {
+                        output.push_str(&format!(
+                            "\n    {}: {}",
+                            escape_text(&path.path),
+                            checkpoint_path_state(path.staged, path.worktree)
+                        ));
+                    }
+                }
+                CheckpointBlocker::DefinitionMismatch {
+                    ledger,
+                    active_item,
+                } => {
+                    output.push_str("\n    ledger: ");
+                    output.push_str(&escape_text(ledger));
+                    if let Some(item) = active_item {
+                        output.push_str("\n    active-item: ");
+                        output.push_str(&escape_text(item));
+                    }
+                }
+                CheckpointBlocker::Unavailable { reason } => {
+                    output.push_str("\n    ");
+                    output.push_str(&escape_text(reason));
+                }
+            }
+            output.push_str("\n  Next Step: ");
+            output.push_str(checkpoint_guidance(&blocker));
         }
     }
     output
@@ -242,6 +276,88 @@ fn component_directory(inspection: &ProjectInspection, component_path: &Path) ->
             }
         }
         None => inspection.project_dir.join(component_path),
+    }
+}
+
+pub(super) fn read_component_queue(
+    inspection: &ProjectInspection,
+    component: &ComponentInspection,
+) -> crate::Result<TaskQueue> {
+    task_commands::read_queue(&component_directory(inspection, &component.path))
+}
+
+pub(super) fn is_finished(component: &ComponentInspection, queue: Option<&TaskQueue>) -> bool {
+    component.state == ComponentState::Current
+        && queue.is_some_and(|queue| {
+            queue
+                .tasks
+                .iter()
+                .all(|task| task.status == TaskStatus::Completed)
+        })
+}
+
+pub(super) fn checkpoint_blocker(
+    inspection: &ProjectInspection,
+    component: &ComponentInspection,
+    queue: Option<&TaskQueue>,
+) -> Option<CheckpointBlocker> {
+    let queue = queue?;
+    if inspection.state != ProjectState::Current
+        || !matches!(
+            component.state,
+            ComponentState::Current | ComponentState::Blocked | ComponentState::Stale
+        )
+        || !component.recovery_blockers.is_empty()
+        || inspection.vcs.repository_root.is_none()
+        || !queue
+            .tasks
+            .iter()
+            .any(|task| task_commands::task_is_ready(task, &queue.tasks))
+    {
+        return None;
+    }
+    let component_dir = component_directory(inspection, &component.path);
+    task_commands::inspect_checkpoint(
+        &TaskContext {
+            project_dir: inspection.project_dir.clone(),
+            component_dir,
+            component_path: component.path.clone(),
+        },
+        queue,
+        component.state != ComponentState::Stale,
+    )
+}
+
+pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
+    match blocker {
+        CheckpointBlocker::DirtyBaseline { .. } => "Checkpoint blocked: local edits",
+        CheckpointBlocker::DefinitionMismatch { .. } => {
+            "Checkpoint blocked: task definitions changed"
+        }
+        CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
+    }
+}
+
+pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker) -> &'static str {
+    match blocker {
+        CheckpointBlocker::DirtyBaseline { .. } => {
+            "Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution."
+        }
+        CheckpointBlocker::DefinitionMismatch { .. } => {
+            "Inspect the retained ledger, task logs and checkpoint commits before reconciling the old run with the current task plan. A Git commit alone does not clear this blocker. Do not remove or edit the ledger."
+        }
+        CheckpointBlocker::Unavailable { .. } => {
+            "Resolve the reported inspection error, then refresh status. This is not a clean-baseline verdict."
+        }
+    }
+}
+
+pub(super) fn checkpoint_path_state(staged: bool, worktree: bool) -> &'static str {
+    match (staged, worktree) {
+        (true, true) => "staged and worktree",
+        (true, false) => "staged",
+        (false, true) => "worktree",
+        (false, false) => "unchanged",
     }
 }
 
@@ -402,13 +518,21 @@ fn render_json(
     output.push_str(",\"components\":[");
     let mut rendered_any = false;
     for component in &inspection.components {
-        if unfinished && component.state == ComponentState::Current {
+        let queue = read_component_queue(inspection, component);
+        if unfinished && is_finished(component, queue.as_ref().ok()) {
             continue;
         }
         if rendered_any {
             output.push(',');
         }
-        append_component_json(&mut output, component, only_documents, only_impls);
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        append_component_json(
+            &mut output,
+            component,
+            only_documents,
+            only_impls,
+            checkpoint.as_ref(),
+        );
         rendered_any = true;
     }
     output.push_str("],\"discovery_error\":");
@@ -438,6 +562,7 @@ fn append_component_json(
     component: &ComponentInspection,
     only_documents: bool,
     only_impls: bool,
+    checkpoint: Option<&CheckpointBlocker>,
 ) {
     output.push_str("{\"path\":");
     json_string(output, &component.path.to_string_lossy());
@@ -483,7 +608,18 @@ fn append_component_json(
         }
         json_string(output, path);
     }
-    output.push_str("]}");
+    output.push(']');
+    if let Some(checkpoint) = checkpoint {
+        output.push_str(",\"checkpoint\":");
+        output.push_str(
+            &serde_json::json!({
+                "blocker": checkpoint,
+                "guidance": checkpoint_guidance(checkpoint),
+            })
+            .to_string(),
+        );
+    }
+    output.push('}');
 }
 
 fn append_cause_json(output: &mut String, cause: &RevalidationCause) {

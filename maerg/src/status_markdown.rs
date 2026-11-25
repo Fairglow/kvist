@@ -5,9 +5,14 @@ use std::path::Path;
 
 use crate::presentation::{fence, literal};
 use crate::project_state::{
-    ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection, ProjectState,
+    ComponentArtifactState, ComponentState, ProjectInspection, ProjectState,
 };
-use crate::task_queue::{TaskQueue, TaskStatus};
+use crate::status::{
+    checkpoint_blocker, checkpoint_guidance, checkpoint_label, checkpoint_path_state, is_finished,
+    read_component_queue,
+};
+use crate::task_commands::{CheckpointBlocker, decisions};
+use crate::task_queue::TaskStatus;
 
 /// Presents inspection and bounded queue facts as Markdown.
 pub fn render(
@@ -116,9 +121,11 @@ fn render_details(
 ) -> String {
     let mut output = render_context(inspection, project_details, true);
     for component in &inspection.components {
-        if unfinished && component.state == ComponentState::Current {
+        let queue = read_component_queue(inspection, component);
+        if unfinished && is_finished(component, queue.as_ref().ok()) {
             continue;
         }
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
         let path = if component.path.as_os_str().is_empty() {
             ".".to_owned()
         } else {
@@ -182,7 +189,7 @@ fn render_details(
                 );
             }
         }
-        match read_queue(inspection, component) {
+        match queue {
             Ok(queue) => {
                 let done = queue
                     .tasks
@@ -211,7 +218,9 @@ fn render_details(
                 }
                 if let Some(next) = crate::task_queue::next_ready_task_id(&queue.tasks) {
                     let _ = writeln!(output, "\n**Next ready:** {}", literal(&next));
-                    if inspection.state == ProjectState::Current
+                    if checkpoint.is_some() {
+                        output.push_str("\n**Continuous run:** see the checkpoint diagnostic below before starting work.\n");
+                    } else if inspection.state == ProjectState::Current
                         && component.state == ComponentState::Current
                     {
                         let _ = writeln!(
@@ -246,9 +255,12 @@ fn render_details(
                 let _ = write!(
                     output,
                     "\n**Task progress unavailable:** {}\n",
-                    literal(&error)
+                    literal(&error.to_string())
                 );
             }
+        }
+        if let Some(checkpoint) = checkpoint {
+            render_checkpoint(&mut output, &checkpoint, &component.path);
         }
         if component.state != ComponentState::Current {
             let command = match component.state {
@@ -275,7 +287,8 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
     );
     let mut count = 0;
     for component in &inspection.components {
-        if unfinished && component.state == ComponentState::Current {
+        let queue = read_component_queue(inspection, component);
+        if unfinished && is_finished(component, queue.as_ref().ok()) {
             continue;
         }
         count += 1;
@@ -286,7 +299,8 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
             .count();
         let argument = crate::task_commands::decisions::component_argument(&component.path);
         let mut next = format!("kvist status {argument}");
-        let progress = match read_queue(inspection, component) {
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        let progress = match queue {
             Ok(queue) => {
                 let completed = queue
                     .tasks
@@ -308,7 +322,9 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                         let _ = write!(progress, "; {count} {}", super::bark::status_label(status));
                     }
                 }
-                if inspection.state == ProjectState::Current
+                if let Some(blocker) = &checkpoint {
+                    next = format!("{}; {next}", checkpoint_label(blocker));
+                } else if inspection.state == ProjectState::Current
                     && component.state == ComponentState::Current
                     && let Some(task) = crate::task_queue::next_ready_task_id(&queue.tasks)
                 {
@@ -335,20 +351,68 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
     output
 }
 
-fn read_queue(
-    inspection: &ProjectInspection,
-    component: &ComponentInspection,
-) -> Result<TaskQueue, String> {
-    let directory = inspection
-        .project_dir
-        .join(
-            inspection
-                .component_root
-                .as_deref()
-                .unwrap_or(Path::new(".")),
-        )
-        .join(&component.path);
-    crate::file_io::read_text_bounded(&directory.join("TODOS.yaml"), 1_048_576)
-        .map_err(|error| error.to_string())
-        .and_then(|text| crate::task_queue::parse(&text).map_err(|error| error.to_string()))
+fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component: &Path) {
+    let _ = write!(output, "\n### {}\n\n", checkpoint_label(blocker));
+    match blocker {
+        CheckpointBlocker::DirtyBaseline { paths } => {
+            const MAX_DISPLAYED_PATHS: usize = 20;
+            output.push_str(
+                "The task is dependency-ready, but a new automated checkpoint needs a clean baseline in this scope. No task has to be changed or discarded.\n\n\
+                 | Repository path | Local changes |\n| --- | --- |\n",
+            );
+            for path in paths.iter().take(MAX_DISPLAYED_PATHS) {
+                let _ = writeln!(
+                    output,
+                    "| {} | {} |",
+                    literal(&path.path),
+                    checkpoint_path_state(path.staged, path.worktree)
+                );
+            }
+            if paths.len() > MAX_DISPLAYED_PATHS {
+                let _ = writeln!(
+                    output,
+                    "\nShowing {MAX_DISPLAYED_PATHS} of {} paths. Use `kvist --json status {}` for the full list.",
+                    paths.len(),
+                    decisions::component_argument(component)
+                );
+            } else {
+                let arguments = paths
+                    .iter()
+                    .map(|path| decisions::shell_token(&path.path))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let _ = writeln!(
+                    output,
+                    "\n**Inspect from the project root:**\n\n{}",
+                    fence(
+                        &format!(
+                            "git --literal-pathspecs status --short -- {arguments}\n\
+                         git --literal-pathspecs diff --cached -- {arguments}\n\
+                         git --literal-pathspecs diff -- {arguments}"
+                        ),
+                        "sh"
+                    )
+                );
+            }
+        }
+        CheckpointBlocker::DefinitionMismatch {
+            ledger,
+            active_item,
+        } => {
+            let _ = writeln!(output, "**Retained ledger:** {}", literal(ledger));
+            if let Some(item) = active_item {
+                let _ = writeln!(output, "\n**Active item:** {}", literal(item));
+                let _ = writeln!(
+                    output,
+                    "\nUse `tasks {} --all` in the Kvist shell to find the item's task IDs, then inspect their logs with `kvist task log {} TASK_ID`.",
+                    decisions::component_argument(component),
+                    decisions::component_argument(component)
+                );
+            }
+        }
+        CheckpointBlocker::Unavailable { reason } => {
+            let _ = writeln!(output, "{}", literal(reason));
+        }
+    }
+    let _ = writeln!(output, "\n**Next step:** {}", checkpoint_guidance(blocker));
 }

@@ -182,6 +182,36 @@ fn runnable_component(component: &project_state::ComponentInspection) -> bool {
         || (component.state == ComponentState::Blocked && component.recovery_blockers.is_empty())
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum CheckpointBlocker {
+    DirtyBaseline {
+        paths: Vec<checkpoint::DirtyPath>,
+    },
+    DefinitionMismatch {
+        ledger: String,
+        active_item: Option<String>,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+pub(crate) fn inspect_checkpoint(
+    context: &TaskContext,
+    queue: &TaskQueue,
+    check_baseline: bool,
+) -> Option<CheckpointBlocker> {
+    match crate::config::load(&context.project_dir).and_then(|config| {
+        continuous::inspect_checkpoint(context, queue, &config.task_run, check_baseline)
+    }) {
+        Ok(report) => report,
+        Err(error) => Some(CheckpointBlocker::Unavailable {
+            reason: error.to_string(),
+        }),
+    }
+}
+
 pub(crate) fn validate_continuous_context(
     project_dir: &Path,
     component_path: &Path,
@@ -366,7 +396,7 @@ fn read_queue_snapshot(component_dir: &Path) -> Result<(TaskQueue, String)> {
     Ok((queue, digest(contents.as_bytes())))
 }
 
-fn task_is_ready(task: &Task, tasks: &[Task]) -> bool {
+pub(crate) fn task_is_ready(task: &Task, tasks: &[Task]) -> bool {
     task.status == TaskStatus::Pending
         && task.depends_on.iter().all(|dependency| {
             task_by_id(tasks, dependency).is_some_and(|task| task.status == TaskStatus::Completed)

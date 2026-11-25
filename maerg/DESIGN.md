@@ -1828,6 +1828,14 @@ The overview's per-document change details (`expected`, `observed`, and the
 `git diff HEAD` hint) carry the report's left border and align under the
 changed document's name, so the block reads as part of the framed report
 instead of floating outside it.
+For a queue with dependency-ready work, inspect checkpoint eligibility without
+recovery, locks or approval mutations. Use the runner's authenticated ledger
+and definition-adoption predicates; do not treat retained work as a fresh dirty
+baseline. Otherwise compare the bounded raw file inventory with the index and
+HEAD in the same scope as checkpoint creation. Present staged and worktree
+differences separately and retain the runtime's independent revalidation.
+Native and Markdown status share the diagnosis and unfinished predicate;
+renderers decide only how much detail to show.
 The shell's `tasks` table reuses the same `dependencies_completed` /
 `incomplete_dependency_count` selection in `next_command_for` and renders one
 bounded single-line reason plus one `next:` line per blocked or

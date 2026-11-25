@@ -373,6 +373,16 @@ global project diagnostics and actionable failures MUST remain visible.
 Execution suggestions MUST require both a current project and a current
 component, in compact and detailed Markdown alike.
 
+Status MUST distinguish dependency-ready work from a continuous run that
+cannot start because of a dirty initial checkpoint scope or an authenticated
+retained ledger whose task definitions cannot be adopted. The compact view
+MUST identify the blocker and point to component details. Details MUST name
+the affected paths or retained ledger and give safe, specific next steps.
+An unavailable checkpoint inspection MUST NOT be presented as a clean
+baseline. `--unfinished` MUST retain current components with incomplete
+tasks as well as non-current components. These observations MUST NOT write
+workflow or Git state, change admission rules, or imply permission to run.
+
 An optional component argument MUST restrict every report format to that exact
 discovered component, not its siblings or descendants, and human output MUST
 show its full details. `--details` MUST expand project scope to the existing

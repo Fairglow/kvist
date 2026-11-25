@@ -43,6 +43,89 @@ struct Ledger {
     authentication_tag: String,
 }
 
+impl Ledger {
+    fn starts_new_run(&self, definition: &str, queue: &TaskQueue) -> bool {
+        self.phase == Phase::AwaitingApproval
+            && self.pending.is_none()
+            && self.definition_digest != definition
+            && queue
+                .tasks
+                .iter()
+                .any(|task| task.status != TaskStatus::Completed)
+    }
+
+    fn can_adopt_definition(&self) -> bool {
+        self.phase == Phase::Paused && self.pending.is_none()
+    }
+}
+
+pub(super) fn inspect_checkpoint(
+    context: &TaskContext,
+    queue: &TaskQueue,
+    policy: &TaskRunConfig,
+    check_baseline: bool,
+) -> Result<Option<CheckpointBlocker>> {
+    let path = context.component_dir.join(".kvist");
+    let ledger = match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() && !is_link_like(&metadata) => {
+            let ledger_path = context.component_dir.join(LEDGER_PATH);
+            match fs::symlink_metadata(&ledger_path) {
+                Ok(_) => read_ledger(context, &load_existing_recovery_secret()?)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(source) => {
+                    return Err(KvistError::Io {
+                        operation: "inspect continuous ledger",
+                        path: ledger_path,
+                        source,
+                    });
+                }
+            }
+        }
+        Ok(_) => {
+            return Err(journal_error(
+                &path,
+                "continuous evidence directory must be a real, non-link directory",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(source) => {
+            return Err(KvistError::Io {
+                operation: "inspect continuous evidence directory",
+                path,
+                source,
+            });
+        }
+    };
+    if let Some(ledger) = ledger {
+        let definition = definition_digest(queue)?;
+        if !ledger.starts_new_run(&definition, queue) {
+            if &ledger.policy != policy || ledger.component != context.component_path {
+                return Err(error(
+                    context,
+                    "retained continuous run has a different component or commit policy; inspect retained work under its original policy",
+                ));
+            }
+            return Ok(
+                (ledger.definition_digest != definition && !ledger.can_adopt_definition()).then(
+                    || CheckpointBlocker::DefinitionMismatch {
+                        ledger: context
+                            .component_dir
+                            .join(LEDGER_PATH)
+                            .display()
+                            .to_string(),
+                        active_item: ledger.active_item,
+                    },
+                ),
+            );
+        }
+    }
+    if !check_baseline || policy.commit == CommitFrequency::Manual {
+        return Ok(None);
+    }
+    let paths = checkpoint::inspect_changes(context)?;
+    Ok((!paths.is_empty()).then_some(CheckpointBlocker::DirtyBaseline { paths }))
+}
+
 pub(super) fn run(
     project_dir: &Path,
     component_path: &Path,
@@ -149,15 +232,7 @@ fn run_locked(
     };
     let definition = definition_digest(&queue)?;
     let retained = load(context, secret)?;
-    let retained = retained.filter(|ledger| {
-        !(ledger.phase == Phase::AwaitingApproval
-            && ledger.pending.is_none()
-            && ledger.definition_digest != definition
-            && queue
-                .tasks
-                .iter()
-                .any(|task| task.status != TaskStatus::Completed))
-    });
+    let retained = retained.filter(|ledger| !ledger.starts_new_run(&definition, &queue));
     let mut ledger = match retained {
         Some(mut ledger) => {
             if ledger.component != context.component_path || ledger.policy != config.task_run {
@@ -167,7 +242,7 @@ fn run_locked(
                 ));
             }
             if ledger.definition_digest != definition {
-                if ledger.phase != Phase::Paused || ledger.pending.is_some() {
+                if !ledger.can_adopt_definition() {
                     return Err(KvistError::ContinuousDefinitionMismatch {
                         component: context.component_path.clone(),
                         ledger: context.component_dir.join(LEDGER_PATH),
@@ -827,8 +902,12 @@ fn tag_struct_order(ledger: &Ledger, secret: &[u8]) -> Result<String> {
 }
 
 fn load(context: &TaskContext, secret: &[u8]) -> Result<Option<Ledger>> {
-    let path = context.component_dir.join(LEDGER_PATH);
     checked_directory(&context.component_dir.join(".kvist"))?;
+    read_ledger(context, secret)
+}
+
+fn read_ledger(context: &TaskContext, secret: &[u8]) -> Result<Option<Ledger>> {
+    let path = context.component_dir.join(LEDGER_PATH);
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

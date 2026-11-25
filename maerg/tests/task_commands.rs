@@ -2440,6 +2440,50 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
     let path = project.path().join("src/src/lib.rs");
     fs::write(&path, "fn retained_local_edit() {}\n").unwrap();
 
+    let record = project.path().join("src/IMPL.md");
+    let mut record_text = fs::read_to_string(&record).unwrap();
+    record_text.push_str("\nA staged observation.\n");
+    fs::write(&record, &record_text).unwrap();
+    let staged = Command::new("git")
+        .args(["add", "--", "src/IMPL.md"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(staged.status.success(), "{staged:?}");
+    let index = project.path().join(".git/index");
+    let before = fs::read(&index).unwrap();
+
+    let status = run_kvist(&project, &["status", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let overview = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        overview.contains("Checkpoint blocked: local edits"),
+        "{overview}"
+    );
+    assert!(overview.contains("kvist status src"), "{overview}");
+    assert!(overview.contains("kvist task run z-peer"), "{overview}");
+
+    let status = run_kvist(&project, &["status", "src"]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8(status.stdout).unwrap();
+    assert!(details.contains("src/IMPL.md | staged"), "{details}");
+    assert!(details.contains("src/src/lib.rs | worktree"), "{details}");
+    assert!(details.contains("diff --cached --"), "{details}");
+    assert!(
+        !details.contains("kvist task run src one-write-tests"),
+        "{details}"
+    );
+
+    let status = run_kvist(&project, &["--json", "status", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let components = report["components"].as_array().unwrap();
+    let component = components.iter().find(|row| row["path"] == "src").unwrap();
+    assert_eq!(component["checkpoint"]["blocker"]["kind"], "dirty_baseline");
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(fs::read_to_string(&record).unwrap(), record_text);
+    assert!(!project.path().join("src/.kvist/continuous.json").exists());
+
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -2609,6 +2653,26 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
     let ledger = project.path().join("src/.kvist/continuous.json");
     let before = fs::read(&ledger).unwrap();
     let queue_before = fs::read(&path).unwrap();
+
+    let status = run_kvist(&project, &["status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        details.contains("Checkpoint blocked: task definitions changed"),
+        "{details}"
+    );
+    assert!(details.contains("src/.kvist/continuous.json"), "{details}");
+    assert!(details.contains("**Active item:** one"), "{details}");
+    assert!(
+        details.contains("A Git commit alone does not clear this blocker"),
+        "{details}"
+    );
+    assert!(
+        !details.contains("kvist task run src two-write-tests"),
+        "{details}"
+    );
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    assert_eq!(fs::read(&path).unwrap(), queue_before);
 
     let explicit = run_kvist(&project, &["task", "run", "src"]);
     assert!(!explicit.status.success(), "{explicit:?}");
@@ -4755,8 +4819,22 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
     let mut ledger: serde_json::Value =
         serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
     ledger["phase"] = serde_json::json!("awaiting-approval");
-    fs::write(ledger_path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+    let forged_ledger = serde_json::to_vec(&ledger).unwrap();
+    fs::write(&ledger_path, &forged_ledger).unwrap();
     let before = fs::read(&path).unwrap();
+    let status = run_kvist(&project, &["status", "."]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        details.contains("Checkpoint inspection unavailable"),
+        "{details}"
+    );
+    assert!(details.contains("authentication failed"), "{details}");
+    assert!(
+        !details.contains("kvist task run . one-security-audit"),
+        "{details}"
+    );
+    assert_eq!(fs::read(&ledger_path).unwrap(), forged_ledger);
     let forged = run_kvist(&project, &["task", "run", "."]);
     assert!(!forged.status.success());
     assert!(String::from_utf8_lossy(&forged.stderr).contains("authentication failed"));

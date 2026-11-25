@@ -20,7 +20,9 @@ use super::{
 };
 use crate::{KvistError, Result};
 
+mod inspection;
 mod process;
+pub(super) use inspection::{DirtyPath, inspect_changes};
 use process::{advance, git};
 
 const COAUTHOR: &str = "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>";
@@ -288,6 +290,10 @@ fn state(file: &mut File) -> Result<(FileState, Vec<u8>)> {
     ))
 }
 
+fn matches_blob(state: &FileState, blob: &[u8]) -> bool {
+    state.size == blob.len() as u64 && state.digest == hex::encode(Sha256::digest(blob))
+}
+
 pub(super) fn capture(context: &TaskContext) -> Result<Snapshot> {
     let mut snapshot = Snapshot {
         component: component_name(context)?,
@@ -502,10 +508,7 @@ fn verify_tree(context: &TaskContext, snapshot: &Snapshot, tree: &Entries) -> Re
             total > MAX_SCOPE_TOTAL_BYTES,
             "tracked checkpoint content exceeds its byte limit",
         )?;
-        if expected.mode != entry.mode
-            || expected.size != blob.len() as u64
-            || expected.digest != hex::encode(Sha256::digest(&blob))
-        {
+        if expected.mode != entry.mode || !matches_blob(expected, &blob) {
             return Err(KvistError::DirtyCheckpointScope {
                 reason: "dirty overlapping content or mode; commit/stash explicitly",
             });

@@ -279,7 +279,7 @@ pub enum Command {
         /// Filter report to show only implementation artifacts (IMPL.md).
         #[arg(long)]
         only_impls: bool,
-        /// Filter report to show only blocked, stale, or incomplete components (omitting finished ones).
+        /// Show non-current components and current components with incomplete tasks.
         #[arg(long)]
         unfinished: bool,
     },
