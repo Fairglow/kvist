@@ -82,6 +82,8 @@ pub struct AgentRunResult {
     /// True when the run paused for an impactful, uncovered decision the human
     /// must resolve; it is neither a success nor a failure.
     pub surfaced_decision: bool,
+    /// An explicitly reported blocker with no uncertain effects or interruption.
+    pub(crate) reported_blocker: bool,
 }
 
 /// Inputs for one sandboxed agent task.
@@ -1254,7 +1256,10 @@ fn summarize_effect(
     }
 }
 
+const BLOCKED_REPORT_PREFIX: &str = "KVIST_TASK_BLOCKED:";
+
 /// The bounded reason a model turn or its effects produced no usable result.
+#[derive(Clone)]
 struct TurnFailure {
     /// Bounded, redactable failure diagnostic.
     reason: String,
@@ -1265,6 +1270,7 @@ struct TurnFailure {
     /// True when the run was cancelled (SIGINT/SIGTERM) mid-effect.
     cancelled: bool,
     stop_reason: sav::runtime::StopReason,
+    reported_blocker: bool,
 }
 
 impl TurnFailure {
@@ -1296,6 +1302,7 @@ impl TurnFailure {
             output_limit_exceeded,
             cancelled,
             stop_reason: sequence::error_stop(error),
+            reported_blocker: false,
         }
     }
 }
@@ -1622,6 +1629,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
+                    reported_blocker: false,
                 }));
             };
             let fresh_context = step.attempt == step.limit;
@@ -2002,6 +2010,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
+                    reported_blocker: false,
                 }));
             }
 
@@ -2185,17 +2194,28 @@ fn execute_agent_inner(
                     progress::interrupt_batch(current, &steering, &mut conversation)?;
                     continue;
                 }
-                let final_text = &current.turn.text;
-                if crate::authoring::explicit_incomplete_report(final_text) {
+                if let Some(reason) = current
+                    .turn
+                    .text
+                    .trim_start()
+                    .strip_prefix(BLOCKED_REPORT_PREFIX)
+                {
+                    let reason = reason.trim();
+                    let reason = if reason.is_empty() {
+                        "the model did not give a reason"
+                    } else {
+                        reason
+                    };
                     return Ok(Some(TurnFailure {
                         stop_reason: sav::runtime::StopReason::Failed,
                         reason: format!(
-                            "agent reported incomplete or blocked work instead of completion: {}",
-                            redact_bounded(final_text, &redactions, 4096),
+                            "agent reported a blocker for this task: {}",
+                            redact_bounded(reason, &redactions, 4096),
                         ),
                         timed_out: false,
                         output_limit_exceeded: false,
                         cancelled: false,
+                        reported_blocker: true,
                     }));
                 }
                 break;
@@ -2216,6 +2236,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
+                    reported_blocker: false,
                 }));
             };
 
@@ -2295,6 +2316,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
+                    reported_blocker: false,
                 }));
             }
             if let Some(report) = effect_report {
@@ -2325,13 +2347,7 @@ fn execute_agent_inner(
     // terminal or a captured pipe.
     eprintln!();
     let failure = match &outcome {
-        Ok(failure) => failure.as_ref().map(|failure| TurnFailure {
-            reason: failure.reason.clone(),
-            timed_out: failure.timed_out,
-            output_limit_exceeded: failure.output_limit_exceeded,
-            cancelled: failure.cancelled,
-            stop_reason: failure.stop_reason,
-        }),
+        Ok(failure) => failure.clone(),
         Err(error) => Some(TurnFailure::from_kvist_error(error)),
     };
     // Finalize once, outside the execution closure: errors must not discard

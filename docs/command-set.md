@@ -417,7 +417,9 @@ locked Cargo resolution. A failing check stops that verification pass before
 later stages; a task that cannot be repaired is blocked, not checkpointed.
 In continuous mode, a fully observed ordinary failure still blocks only that
 task and its dependents when repairs run out or the same failure recurs.
-Neither outcome queues a decision.
+A clean authoring run that explicitly reports a current-task blocker is also
+isolated once its attempt is recorded. Ordinary report prose, including notes
+about future work, does not stop scheduling. Neither outcome queues a decision.
 Tests must work with read-only project inputs, writable scratch, and no
 network. Tests that require checkout-local writes or undeclared host files
 need sandbox-compatible fixtures.

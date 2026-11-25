@@ -1,6 +1,14 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped embedded effort observation
+
+A source-only observer found that the shared TUI separates the free-form
+selected effort from a host-observed request value. Unknown metadata has
+its own display and does not mean `none`. In observed mode, neither the
+effort shortcut nor the picker can change the displayed request effort.
+This is presentation, not evidence that the provider honored the request.
+
 ## Serving capacity and linked session observations - 2026-11-22
 
 Independent `implementation-observer` inspected current source and test

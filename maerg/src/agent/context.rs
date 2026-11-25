@@ -210,6 +210,14 @@ pub(super) fn system_context(request: &AgentExecutionRequest<'_>, system: &str) 
         })
         .collect::<Result<Vec<_>>>()?;
     let mut prompt = system.to_owned();
+    prompt.push_str(concat!(
+        "\n\nIf current-task work cannot proceed without a prerequisite, and no design decision ",
+        "needs human arbitration, begin your tool-free final answer with `",
+    ));
+    prompt.push_str(super::BLOCKED_REPORT_PREFIX);
+    prompt.push_str(
+        "` followed by the concrete blocker. Do not use the marker for notes about future work.",
+    );
     prompt.push_str("\n\nOriginal approved task (unchanged by supplemental guidance):\n");
     prompt.push_str(&serde_json::Value::String(request.prompt.to_owned()).to_string());
     if !files.is_empty() {

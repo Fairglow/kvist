@@ -5513,7 +5513,12 @@ fn execute_task_under_lock(
                                 sequence.diagnostics(sequence.last_stop).message()
                             ),
                         );
-                        return Err(attempt.block(&reason, Some(&repair_run.log_path))?);
+                        return Err(attempt.block_authoring(
+                            &reason,
+                            &repair_run,
+                            Some(sequence),
+                            continuous && agent_outcome::isolated_verification_failure(&verify_res),
+                        )?);
                     }
                     attempt.digests(&history.cause(), &repair_run.log_path)?;
                     let phase = if process_limit {
@@ -5783,27 +5788,12 @@ fn execute_task_under_lock(
                 &evidence_redactions(&config),
                 MAX_VERIFICATION_EVIDENCE_BYTES,
             );
-            let transition_at =
-                Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-            let _ = transition_locked(
-                &context,
-                lock,
-                task_id,
-                TaskStatus::Blocked,
-                Some(&blocker_reason),
-                &transition_at,
-                Some(&attempt_id),
-            )
-            .map_err(|recording| {
-                unresolved_run_error(&context, task_id, &attempt_id, &blocker_reason, &recording)
-            })?;
-            Err(blocked_run_error(
-                &context,
-                task_id,
-                &attempt_id,
+            Err(attempt.block_authoring(
                 &blocker_reason,
-                Some(&run_result.log_path),
-            ))
+                &run_result,
+                sequence.as_ref(),
+                continuous,
+            )?)
         }
     })();
     let result = match (result, active_attempt) {

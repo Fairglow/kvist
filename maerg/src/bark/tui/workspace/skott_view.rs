@@ -102,6 +102,7 @@ impl Default for TaskView {
         let mut app = idle_app();
         app.status = "waiting for a supervised native task".into();
         app.model_discovery_pending = true;
+        app.set_observed_effort(None);
         Self {
             app,
             shown: false,
@@ -173,6 +174,8 @@ impl TaskView {
                 let previous = self.finish(None);
                 let id = data.as_str()?.to_owned();
                 self.stats = Some(TaskStats::new(id.clone()));
+                self.app.model = None;
+                self.app.set_observed_effort(None);
                 self.app
                     .push_event(Event::Note(format!("Kvist task: {id}")));
                 self.app.status = "waiting for model".into();
@@ -226,6 +229,11 @@ impl TaskView {
                 s.current_decode_secs = 0.0;
                 let model = data["model"].as_str().unwrap_or("model").to_owned();
                 self.app.model = Some(model.clone());
+                self.app.set_observed_effort(
+                    data["reasoning_effort"]
+                        .as_str()
+                        .and_then(sav::ReasoningEffort::parse_effort),
+                );
                 self.app.push_event(Event::TurnStart { model });
                 self.progress(None, None, 0);
             }

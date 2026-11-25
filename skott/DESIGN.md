@@ -636,6 +636,10 @@ context utilization and a compaction progress bar via `Event::Progress`.
 
 ### Model selection and activation
 
+Represent host-observed effort separately from free-form selection. The header
+renders the observed value (or unknown), while the effort controls operate
+only in free-form mode.
+
 The session model is resolved by active-model-first precedence before any
 model load. An explicit `--model` (or the Tab selection) wins and is never
 overridden. The default provider (`default_provider`) is the provider the

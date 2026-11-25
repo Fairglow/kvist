@@ -187,7 +187,8 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
         self.record(&json!({"type":"model_request","data":{
             "model":request.model,"message_count":request.messages.len(),"tool_count":request.tools.len(),
             "estimated_input_tokens":sav::runtime::context::estimate_request(request),
-            "response_reserve":request.max_output_tokens
+            "response_reserve":request.max_output_tokens,
+            "reasoning_effort":request.reasoning_effort
         }}))
     }
 

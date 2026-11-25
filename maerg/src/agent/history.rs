@@ -352,6 +352,13 @@ impl<'a> RunHistory<'a> {
             output_limit_exceeded: self.output_limit_exceeded
                 || failure.is_some_and(|failure| failure.output_limit_exceeded),
             surfaced_decision: self.surfaced_decision,
+            reported_blocker: failure.is_some_and(|failure| failure.reported_blocker)
+                && !self.dropped
+                && !self.unapplied
+                && !self.cancelled
+                && !self.timed_out
+                && !self.output_limit_exceeded
+                && !self.surfaced_decision,
         })
     }
 }

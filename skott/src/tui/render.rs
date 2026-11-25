@@ -186,7 +186,7 @@ fn render_header(f: &mut ratatui::Frame, app: &App, area: Rect) {
             app.theme.title.patch(Style::default().fg(model)),
         ),
         Span::styled(
-            format!(" · thinking: {} · {}", app.effort.as_str(), app.status),
+            format!(" · thinking: {} · {}", app.effort_label(), app.status),
             app.theme.title,
         ),
     ]);

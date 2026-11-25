@@ -1,6 +1,25 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped Skott effort and authoring blocker observations
+
+A source-only observer traced the effort recorded by the observed model
+transport into the embedded Skott pane. Each task clears the previous
+observation, and its actual request supplies the value shown. Inspected
+fixtures compare provider payloads with the recorded request and project
+`xhigh`, explicit `none`, and unknown metadata into the rendered header.
+They do not attest that a provider honors the setting.
+
+The observer found `KVIST_TASK_BLOCKED:` recognized only at the start of a
+tool-free final report. Ordinary prose has no blocker disposition. A typed
+blocker permits continuation only after durable transition and attempt
+reconciliation, without uncertainty or interruption. An uncertain failure
+can also be durably blocked, but does not permit that continuation.
+The continuous-run fixture distinguishes a blocker from a note about future
+work and checks pending dependents and independent work across components.
+The separate source-blind comparison found no discrepancy in this scope;
+it did not certify compliance or record human acceptance.
+
 ## Scoped verification process-limit recovery observation
 
 A source-only observer found that execution approval binds a 4,096-task

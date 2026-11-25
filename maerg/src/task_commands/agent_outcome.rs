@@ -162,6 +162,22 @@ impl AgentAttempt<'_> {
         self.block_with_disposition(reason, log, false)
     }
 
+    pub fn block_authoring(
+        &self,
+        reason: &str,
+        run: &AgentRunResult,
+        sequence: Option<&crate::agent::AuthoringSequence>,
+        continue_independent: bool,
+    ) -> Result<KvistError> {
+        self.block_with_disposition(
+            reason,
+            Some(&run.log_path),
+            continue_independent
+                && run.reported_blocker
+                && sequence.is_some_and(|sequence| !sequence.cancellation().is_cancelled()),
+        )
+    }
+
     pub fn block_verification(
         &self,
         reason: &str,

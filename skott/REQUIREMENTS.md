@@ -585,6 +585,9 @@ remain required after implementation.
 
 ## RUN-REQ-MODEL-SELECTION
 
+When embedded as a viewer of host-supervised requests, the TUI MUST display
+the host-observed effort or an unknown value, not its free-form session default.
+
 Interactive model selection MUST prefer a model the default provider already
 has loaded over a statically configured one, when the user has not explicitly
 selected a model, so an already-active model starts with no load/switch cost.

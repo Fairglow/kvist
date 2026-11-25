@@ -471,7 +471,7 @@ mod tests {
         send(&[
             json!({"type":"workspace_task_start","data":"test-task"}),
             json!({"type":"workspace_turn","data":1}),
-            json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":9}}),
+            json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":9,"reasoning_effort":"xhigh"}}),
             json!({"type":"reasoning","data":"Only in Skott.\n\n"}),
             json!({"type":"text","data":"Visible model answer.\n\n"}),
             json!({"type":"model_result","data":{
@@ -496,6 +496,11 @@ mod tests {
         };
         let first = capture(&mut workspace);
         assert!(first.contains("Turn 1 | 1 attempts"));
+        assert!(first.contains("thinking: xhigh"), "{first}");
+        workspace
+            .skott_key(crossterm::event::KeyCode::BackTab.into())
+            .unwrap();
+        assert!(capture(&mut workspace).contains("thinking: xhigh"));
         assert!(first.contains("Visible model answer."));
         assert!(first.contains("prompt · Enter send"));
         assert_eq!(
@@ -514,10 +519,11 @@ mod tests {
             }}),
             json!({"type":"tool_recovery","data":{"notice":null,"feedback":"Another private prompt."}}),
             json!({"type":"workspace_turn","data":2}),
-            json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":18}}),
+            json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":18,"reasoning_effort":"none"}}),
         ]);
         let second = capture(&mut workspace);
         assert!(second.contains("Turn 2 | 2 attempts"));
+        assert!(second.contains("thinking: none"), "{second}");
         assert!(second.contains("Repeated read; Kvist is continuing the task."));
         assert!(!second.contains("private prompt") && !second.contains("Private recovery prompt"));
         assert!(!second.contains("Turn 1"));
@@ -535,6 +541,10 @@ mod tests {
         );
         assert!(!workspace.source.contains("Visible model answer."));
         assert!(!workspace.source.contains("Repeated read;"));
+        send(&[json!({"type":"workspace_task_start","data":"next-task"})]);
+        let next = capture(&mut workspace);
+        assert!(next.contains("thinking: unknown"));
+        assert!(!next.contains("thinking: none"));
     }
 
     #[test]

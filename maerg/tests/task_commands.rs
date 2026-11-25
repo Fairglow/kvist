@@ -2275,6 +2275,87 @@ fn workspace_task_run_continues_after_an_observed_verification_failure() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work() {
+    use maerg::task_queue::TaskStatus;
+
+    let gateway = MockGateway::serve(
+        |request| {
+            let body = String::from_utf8_lossy(request);
+            if body.contains("fixture-block-current") {
+                gateway_text_body("KVIST_TASK_BLOCKED: The required fixture is unavailable.")
+            } else if body.contains("fixture-future-work") {
+                gateway_text_body(
+                    "All tests are in place. Enabling native mode still requires a later review.",
+                )
+            } else {
+                gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut queue = read();
+    queue.tasks.truncate(5);
+    queue.tasks[1].description = "fixture-block-current".into();
+    queue.tasks[4].description = "fixture-future-work".into();
+    queue.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let git = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-am",
+            "Stage independent authoring fixtures",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("Component `z-peer` execution is complete"),
+        "{text}"
+    );
+    assert!(
+        text.contains("**Project tasks awaiting decisions:** 0."),
+        "{text}"
+    );
+    let queue = read();
+    assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+    assert!(
+        queue.tasks[1]
+            .blocked_reason
+            .as_deref()
+            .unwrap()
+            .contains("required fixture is unavailable")
+    );
+    assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+    let brief = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist/attention/one-implement-code.md"),
+    )
+    .unwrap();
+    assert!(brief.contains("No human decision was requested"), "{brief}");
+    let attempt = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-implement-code.jsonl"),
+    )
+    .unwrap();
+    assert!(!attempt.contains("\"phase\":\"verification\""), "{attempt}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_task_run_does_not_checkpoint_past_a_blocked_task() {
     assert_workspace_run_isolates_verification_failure("task", 1, None);
 }

@@ -186,6 +186,11 @@ fn missing_unsupported_or_transient_capacity_does_not_prevent_inference() {
         assert!(result.unwrap().success);
         provider.join().unwrap();
         let records = events(directory.path());
+        let displayed = records
+            .iter()
+            .find(|event| event["type"] == "model_request")
+            .expect("observed model request");
+        assert_eq!(displayed["data"]["reasoning_effort"], expected_effort);
         assert!(
             records
                 .iter()

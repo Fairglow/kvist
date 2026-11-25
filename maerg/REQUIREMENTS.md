@@ -872,6 +872,9 @@ the failed attempt is durably blocked and reconciled. Do not replay the task
 or publish its unfinished item while continuing. This also applies when
 ordinary verification still fails after the bounded repair rounds or recurs
 without source/test progress. Neither case constitutes a human decision.
+A clean authoring run that explicitly reports a current task blocker MUST
+receive the same isolated disposition once its evidence is durable. Ordinary
+report prose MUST NOT be interpreted as a blocker.
 A stalled review generation
 MUST receive one fresh, targeted correction per review within the original
 attempt, model-attempt, wall, and token limits. The correction MUST retain
@@ -990,7 +993,7 @@ Legitimate novel read-only investigation MUST NOT have a fixed turn ceiling.
 Read coverage MUST bind the observed content revision; changed content must
 reach the model rather than be suppressed as unchanged. Error observations
 MUST retain failure semantics and MUST NOT count as useful reads.
-Clear explicit incomplete/blocker final reports MUST NOT count as authoring
+Explicitly signalled incomplete/blocker final reports MUST NOT count as authoring
 completion. Genuine alternatives in any proposal field MUST preserve the
 decision pause before same-turn effects. Quoted prior errors are not themselves
 declarations that current work is blocked.
@@ -1223,7 +1226,9 @@ draft, or change execution authority. The independent Skott pane MUST use
 the standalone prompt editor, transcript rendering and model statistics,
 and MUST accept sandboxed work when Kvist is not running a task, including
 steering an active free-form turn. A supervised native task MUST display
-live model/tool output and model metrics in Skott. Steering MUST go through
+live model/tool output, model metrics and the requested effort in Skott.
+If the effort has not been observed, the display MUST say it is unknown.
+Steering MUST go through
 the supervised guidance control, never command stdin or a parallel agent.
 Independent reviews MUST continue to reject guidance. Kvist MUST show an
 in-place turn status and append one final statistics line per native task.

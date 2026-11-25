@@ -243,6 +243,10 @@ own configuration. If an upgrade or setting change makes a protected task's
 execution approval stale, review the effective settings and run
 `kvist task approve-policy` before resuming.
 
+When Skott shows a protected Kvist task, its header reports the effort sent
+with that model request, not the free-form Skott setting. It shows `unknown`
+until the request is observed.
+
 3. **Customize provider discovery (optional)**:
    In `kvist.toml` (or `~/.config/kvist/config.toml`), you can configure provider discovery endpoints:
 

@@ -267,9 +267,11 @@ the opened descriptor as regular before reading. A substitution with a FIFO
 must fail rather than wait indefinitely for a writer. This does not promise
 preemption of unavoidable regular-file/kernel I/O or an atomic namespace.
 
-On tool-free final output, reject clear current incomplete/blocker declarations
-while excluding fenced/quoted prior diagnostics. This bounded lexical check is
-operational evidence, not semantic completion certification.
+Instruct the model to put the blocked marker on the first nonblank line of a
+tool-free final report only for a current task blocker. Retain the typed cause
+in the authoring result; only clean effect accounting and durable attempt
+reconciliation allow independent scheduling. Leave surrounding prose advisory
+and retain normal verification and completion gates.
 
 Mock gateways route capacity metadata before passing inference bodies to
 generation callbacks. Count generation callbacks, not metadata requests, when
@@ -1605,7 +1607,10 @@ command has a five-minute deadline; test hooks may shorten that deadline.
 The workspace drives `task run` through its existing supervised command
 subprocess instead of finalizing embedded agent answers. An optional private
 local telemetry channel projects redacted host-side events into a separate
-Skott app. Telemetry cannot change task state or signal completion. The
+Skott app. Read the effort from the same `ModelRequest` passed to the
+transport; clear the observation when a new task starts and never use the
+free-form default for a protected request. Telemetry cannot change task
+state or signal completion. The
 workspace supplies steering exclusively through the existing private runtime
 control, with the same model-generation boundaries and independent review
 rejection. View and input focus are workspace state, independent of workers.

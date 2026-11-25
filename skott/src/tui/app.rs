@@ -227,6 +227,11 @@ pub const MENU_QUIT_INDEX: usize = 6;
 /// The index of the about item.
 pub const MENU_ABOUT_INDEX: usize = 7;
 
+enum EffortMode {
+    Selectable,
+    Observed(Option<ReasoningEffort>),
+}
+
 /// The interactive application state driven by events and key input.
 pub struct App {
     pub lines: Vec<ScreenLine>,
@@ -251,6 +256,7 @@ pub struct App {
     pub model_discovery_pending: bool,
     /// The currently selected thinking effort (a valid enum value).
     pub effort: ReasoningEffort,
+    effort_mode: EffortMode,
     pub running: bool,
     /// Actual execution boundary, visible independently of transient status.
     pub execution_scope: crate::session_log::ExecutionScope,
@@ -359,6 +365,7 @@ impl App {
             model: model_id.map(str::to_owned),
             model_discovery_pending: false,
             effort,
+            effort_mode: EffortMode::Selectable,
             running: false,
             execution_scope: crate::session_log::ExecutionScope::SandboxedWorkspace,
             running_since: None,
@@ -1484,6 +1491,9 @@ impl App {
 
     /// Cycles the thinking effort through the valid enum values (Shift+Tab).
     fn cycle_effort(&mut self, forward: bool) {
+        if matches!(self.effort_mode, EffortMode::Observed(_)) {
+            return;
+        }
         let current = EFFORTS
             .iter()
             .position(|effort| *effort == self.effort)
@@ -1821,8 +1831,27 @@ impl App {
         self.overlay = Overlay::ModelPicker;
     }
 
+    /// Display an embedding host's requested effort instead of the local setting.
+    /// `None` means no effort was observed, not an explicit request for no reasoning.
+    pub fn set_observed_effort(&mut self, effort: Option<ReasoningEffort>) {
+        self.effort_mode = EffortMode::Observed(effort);
+        if self.overlay == Overlay::EffortPicker {
+            self.overlay = Overlay::None;
+        }
+    }
+
+    pub(super) fn effort_label(&self) -> &'static str {
+        match self.effort_mode {
+            EffortMode::Selectable => self.effort.as_str(),
+            EffortMode::Observed(effort) => effort.map_or("unknown", ReasoningEffort::as_str),
+        }
+    }
+
     /// Opens the effort picker overlay, pre-selecting the current effort.
     fn open_effort_picker(&mut self) {
+        if matches!(self.effort_mode, EffortMode::Observed(_)) {
+            return;
+        }
         self.effort_selection = EFFORTS.iter().position(|e| *e == self.effort).unwrap_or(3);
         self.overlay = Overlay::EffortPicker;
     }

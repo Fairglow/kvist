@@ -453,8 +453,9 @@ project-wide exhaustion. A durably blocked task after an ordinary, fully observe
 verification failure or a repetitive, tool-free review failure does not stop
 independent work; the run reports the blocker without marking the task
 complete, asking for a decision, or replaying the task. The same rule applies
-when ordinary verification repairs exhaust their allowance or repeat an
-unchanged failure. Before blocking a
+to an explicit authoring blocker when evidence is durable and all effects and
+interrupts are accounted for, and when ordinary verification repairs exhaust
+their allowance or repeat an unchanged failure. Before blocking a
 repetitive review, Kvist can regenerate the current request once within the
 same review with the same evidence and a corrective instruction, if approved
 limits allow it. Shared execution
@@ -748,8 +749,11 @@ become a request for human input. Novel read-only inspection has no turn cap.
 Read suppression requires the same observed content revision; a covered range
 alone cannot hide changed bytes. Failed inspections/edits are failed results,
 not successful process observations.
-Explicit incomplete/blocker final reports fail authoring rather than becoming
-successful answers. Alternatives in summary, rationale or patch retain human
+To report a blocker for the current task, a tool-free final answer starts with
+`KVIST_TASK_BLOCKED:` followed by the reason. This blocks authoring rather than
+entering verification and is not a request for a human decision. Elsewhere,
+report prose is advisory and does not determine the lifecycle. Alternatives in
+summary, rationale or patch retain human
 arbitration; an internal-note phrase cannot override that classification.
 These conservative report checks do not certify semantic task completion.
 
@@ -1243,7 +1247,10 @@ terminal stacks the panes. The Skott pane uses its standalone multiline
 prompt and statistics; prompts use the project’s Skott configuration and
 sandbox. Free-form sessions retain their conversation between prompts and
 view changes. During a protected native task the Skott pane shows live
-model and tool events. Its prompt sends supplemental guidance through the
+model and tool events, including the reasoning effort sent on the current
+request. Until a request supplies that value, the pane shows `unknown`.
+The pane cannot change the approved task's model or effort. Its prompt sends
+supplemental guidance through the
 private supervised control, which the workspace enables on its owned task
 subprocess; the independent-review boundary still rejects
 guidance. Free-form prompts cannot run concurrently with a protected task.

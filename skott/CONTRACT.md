@@ -626,6 +626,10 @@ Exact command grammar is documented when each interface is delivered.
 
 ## Model selection and activation
 
+An embedding host can pin the thinking effort shown in the TUI to observed
+request metadata. Missing metadata displays `unknown`, distinct from a request
+for `none`; local effort shortcuts and the picker cannot override it.
+
 Interactive `skott` MUST prefer a model that the default provider already has loaded
 over a statically configured one, so an already-active model is used without
 paying a model load/switch. The active model is discovered by a bounded,
