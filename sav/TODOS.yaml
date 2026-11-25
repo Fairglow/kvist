@@ -123,16 +123,16 @@ tasks:
     purpose: "Check the provider and continuation trust boundaries."
     expected_outcome: "Independent security findings or a scoped no-finding result."
     kind: security-audit
-    status: pending
+    status: awaiting-decision
     depends_on:
       - "provider-context-implement-code"
     requirements:
       - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
-      updated_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-25T08:53:25Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/sav/.kvist/attention/provider-context-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./sav/.kvist/continuous-reviews."
     recovery_state: null
   - id: "provider-context-compliance-review"
     title: "compliance_review: provider context and metrics"
@@ -1989,7 +1989,7 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-22T23:42:58Z"
+      updated_at: "2026-11-25T10:21:53Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
