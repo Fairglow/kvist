@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     io::{Read, Write},
     os::{fd::AsFd, unix::process::CommandExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -722,41 +722,41 @@ impl AcpProcess {
             path: self.executable.clone(),
             source,
         })?;
-        self.drain_terminated_output()
+        drain_terminated_output(&mut self.stdout, &self.executable)
     }
+}
 
-    fn drain_terminated_output(&mut self) -> Result<()> {
-        let deadline = Instant::now() + ACP_OUTPUT_DRAIN_TIMEOUT;
-        let mut buffer = [0_u8; 4096];
-        loop {
-            if Instant::now() >= deadline {
-                return Err(Error::OutputStreamsRetained);
+fn drain_terminated_output(stdout: &mut (impl Read + AsFd), executable: &Path) -> Result<()> {
+    let deadline = Instant::now() + ACP_OUTPUT_DRAIN_TIMEOUT;
+    let mut buffer = [0_u8; 4096];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(Error::OutputStreamsRetained);
+        }
+        match stdout.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(source) => {
+                return Err(Error::Io {
+                    operation: "drain terminated ACP provider stdout",
+                    path: executable.to_owned(),
+                    source,
+                });
             }
-            match self.stdout.read(&mut buffer) {
-                Ok(0) => return Ok(()),
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(source) => {
-                    return Err(Error::Io {
-                        operation: "drain terminated ACP provider stdout",
-                        path: self.executable.clone(),
-                        source,
-                    });
-                }
-            }
-            let mut descriptors = [PollFd::new(
-                self.stdout.as_fd(),
-                PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR,
-            )];
-            match poll(&mut descriptors, ACP_POLL_MILLISECONDS) {
-                Ok(_) | Err(Errno::EINTR) => {}
-                Err(error) => {
-                    return Err(Error::Io {
-                        operation: "poll terminated ACP provider stdout",
-                        path: self.executable.clone(),
-                        source: std::io::Error::from_raw_os_error(error as i32),
-                    });
-                }
+        }
+        let mut descriptors = [PollFd::new(
+            stdout.as_fd(),
+            PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR,
+        )];
+        match poll(&mut descriptors, ACP_POLL_MILLISECONDS) {
+            Ok(_) | Err(Errno::EINTR) => {}
+            Err(error) => {
+                return Err(Error::Io {
+                    operation: "poll terminated ACP provider stdout",
+                    path: executable.to_owned(),
+                    source: std::io::Error::from_raw_os_error(error as i32),
+                });
             }
         }
     }
@@ -833,4 +833,47 @@ fn invalid_catalog<T>(reason: &str) -> Result<T> {
     Err(Error::ModelCatalogInvalid {
         reason: reason.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, io::ErrorKind, thread};
+
+    #[test]
+    fn acp_drain_rejects_an_idle_retained_writer() {
+        let (reader, writer) = nix::unistd::pipe2(OFlag::O_NONBLOCK).expect("nonblocking pipe");
+        let mut reader = File::from(reader);
+        let executable = Path::new("test-provider");
+        assert!(matches!(
+            drain_terminated_output(&mut reader, executable),
+            Err(Error::OutputStreamsRetained)
+        ));
+        drop(writer);
+        drain_terminated_output(&mut reader, executable).expect("closed writer reaches EOF");
+    }
+
+    #[test]
+    fn acp_drain_deadline_applies_while_output_is_continuously_available() {
+        let (reader, writer) = nix::unistd::pipe2(OFlag::O_NONBLOCK).expect("nonblocking pipe");
+        let mut reader = File::from(reader);
+        let mut writer = File::from(writer);
+        let bytes = [b'x'; 4096];
+        writer.write_all(&bytes).expect("prime output pipe");
+        let thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                match writer.write(&bytes) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => thread::yield_now(),
+                    Err(error) if error.kind() == ErrorKind::BrokenPipe => return,
+                    Err(error) => panic!("write retained output: {error}"),
+                }
+            }
+        });
+        let result = drain_terminated_output(&mut reader, Path::new("test-provider"));
+        drop(reader);
+        thread.join().expect("join retained writer");
+        assert!(matches!(result, Err(Error::OutputStreamsRetained)));
+    }
 }

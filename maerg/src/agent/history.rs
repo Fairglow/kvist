@@ -82,8 +82,13 @@ impl<'a> RunHistory<'a> {
         self.reported += usize::from(turn.usage.is_some());
         self.dropped |= !current.drops.is_empty();
         self.surfaced_decision |= !current.surfaced_decisions.is_empty();
-        self.usable_answer = !turn.text.trim().is_empty() || !turn.tool_intents.is_empty();
-        self.answer = redact_bounded(&turn.text, self.redactions, self.max_bytes);
+        if turn.finish_reason == sav::FinishReason::Length {
+            self.usable_answer = false;
+            self.answer.clear();
+        } else {
+            self.usable_answer = !turn.text.trim().is_empty() || !turn.tool_intents.is_empty();
+            self.answer = redact_bounded(&turn.text, self.redactions, self.max_bytes);
+        }
         push(
             &mut self.prose,
             self.max_bytes,
@@ -352,7 +357,7 @@ impl<'a> RunHistory<'a> {
             output_limit_exceeded: self.output_limit_exceeded
                 || failure.is_some_and(|failure| failure.output_limit_exceeded),
             surfaced_decision: self.surfaced_decision,
-            reported_blocker: failure.is_some_and(|failure| failure.reported_blocker)
+            task_local_failure: failure.is_some_and(|failure| failure.task_local)
                 && !self.dropped
                 && !self.unapplied
                 && !self.cancelled

@@ -41,7 +41,12 @@ impl RepairHistory {
     }
 
     pub(super) fn cause(&self) -> String {
-        self.causes.join("\n\n")
+        self.causes
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 }
 

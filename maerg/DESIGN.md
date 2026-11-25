@@ -273,6 +273,15 @@ in the authoring result; only clean effect accounting and durable attempt
 reconciliation allow independent scheduling. Leave surrounding prose advisory
 and retain normal verification and completion gates.
 
+After reserve growth can no longer recover a provider `Length` finish, keep
+the incomplete turn as diagnostic evidence only. Use the existing sequence
+correction allowance with a fresh conversation seeded by the current task or
+repair prompt and a focused instruction; do not replay tool proposals or
+increase approved limits. A clean exhaustion uses the task-local disposition
+after durable reconciliation. For repair diagnostics, show the current stop
+first and use bounded head-and-tail verification excerpts in newest-first
+order so an earlier repaired failure cannot crowd out the latest assertions.
+
 Mock gateways route capacity metadata before passing inference bodies to
 generation callbacks. Count generation callbacks, not metadata requests, when
 checking completed-task replay. Raw HTTP fixtures retain explicit route/status

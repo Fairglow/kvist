@@ -498,7 +498,12 @@ deadline can complete once an attempt has room for the whole generation — whil
 a plain call keeps its fixed bound.
 
 Linux cleanup signals the process group, waits, drains bounded output, and
-fails if escaped descendants retain descriptors beyond the grace period.
+fails if a writer retains descriptors beyond the grace period. Drain tests
+hold a local writer open (idle or writing) without depending on external
+process utilities. Separate discovery fixtures exercise real process-group
+reaping using shell builtins inside the verification sandbox.
+Other process fixtures name required system executables by absolute path;
+the verification environment deliberately does not inherit the host `PATH`.
 Cancellation uses the same cleanup path. Configuration writes preserve the
 previous file unless validated replacement completes.
 

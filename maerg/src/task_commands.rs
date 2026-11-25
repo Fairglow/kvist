@@ -5339,7 +5339,8 @@ fn execute_task_under_lock(
                     let Ok(verify_res) = res else {
                         break res;
                     };
-                    let verification_cause = agent_outcome::verification_cause(&verify_res);
+                    let verification_cause =
+                        agent_outcome::verification_cause(&verify_res, &redactions);
                     if !verify_res.success {
                         history.remember(&verification_cause, &redactions);
                     }
@@ -5500,7 +5501,8 @@ fn execute_task_under_lock(
                         Some(&history.cause()),
                         Some(sequence),
                     )?;
-                    *explanation = Some(repair_run.stdout.clone());
+                    *explanation =
+                        (!repair_run.stdout.trim().is_empty()).then(|| repair_run.stdout.clone());
                     if repair_run.surfaced_decision {
                         return attempt.decision(&repair_run, task.kind);
                     }

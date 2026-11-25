@@ -105,10 +105,13 @@ pub fn clear_active_process_group_if(pgid: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::{process::Command, sync::Mutex};
+
+    static INTERRUPT_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn install_handler_is_idempotent_and_flag_round_trips() {
+        let _guard = INTERRUPT_TEST.lock().expect("lock interrupt state");
         install_handler();
         install_handler();
         assert!(!take_interrupted());
@@ -119,21 +122,31 @@ mod tests {
 
     #[test]
     fn handler_forwards_to_the_active_process_group() {
-        use std::os::unix::process::CommandExt;
+        use std::{
+            os::unix::process::{CommandExt, ExitStatusExt},
+            process::Stdio,
+        };
 
-        // Spawn a child in its own process group so the handler can signal it.
-        let mut command = Command::new("sleep");
-        command.arg("60").process_group(0);
-        let mut child = command.spawn().expect("spawn sleep");
+        let _guard = INTERRUPT_TEST.lock().expect("lock interrupt state");
+        // Keep the child blocked on a pipe rather than on a shell utility from PATH.
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("read")
+            .stdin(Stdio::piped())
+            .process_group(0);
+        let mut child = command.spawn().expect("spawn sh read");
+        let stdin = child.stdin.take().expect("child stdin");
         let pgid = i32::try_from(child.id()).expect("child id fits");
         set_active_process_group(pgid);
 
         signal_handler(2);
 
-        assert!(take_interrupted());
-        // The child must observe the forwarded SIGINT and exit.
+        // A broken signal forwarder must fail the assertion, not hang the test.
+        drop(stdin);
         let status = child.wait().expect("wait for child");
         clear_active_process_group();
-        assert!(!status.success());
+        assert!(take_interrupted());
+        assert_eq!(status.signal(), Some(2));
     }
 }

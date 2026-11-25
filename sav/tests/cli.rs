@@ -348,7 +348,7 @@ fn standalone_json_run_emits_only_captured_content() {
             "--json",
             "--allow-host-execution",
             "--command",
-            "sh -c 'printf answer; printf progress >&2'",
+            "/bin/sh -c 'printf answer; printf progress >&2'",
             "hello",
         ])
         .output()
@@ -374,7 +374,7 @@ fn standalone_json_run_replaces_invalid_utf8_content() {
             "--json",
             "--allow-host-execution",
             "--command",
-            "sh -c 'printf \"\\377\"'",
+            "/bin/sh -c 'printf \"\\377\"'",
             "hello",
         ])
         .output()
@@ -546,7 +546,7 @@ fn supervised_provider_cannot_consume_caller_stdin() {
             "--idle-timeout",
             "1",
             "--command",
-            "sh -c 'if read value; then exit 9; fi'",
+            "/bin/sh -c 'if read value; then exit 9; fi'",
             "hello",
         ])
         .stdin(Stdio::piped())
@@ -915,7 +915,7 @@ fn interrupt_terminates_the_supervised_process_group() {
     fs::write(
         &provider,
         format!(
-            "#!/bin/sh\nprintf '%s' \"$$\" > '{}'\nsetsid sleep 2 &\nexec sleep 30\n",
+            "#!/bin/sh\nprintf '%s' \"$$\" > '{}'\n/usr/bin/setsid /bin/sleep 2 &\nexec /bin/sleep 30\n",
             marker.display()
         ),
     )

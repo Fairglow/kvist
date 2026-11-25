@@ -420,6 +420,11 @@ task and its dependents when repairs run out or the same failure recurs.
 A clean authoring run that explicitly reports a current-task blocker is also
 isolated once its attempt is recorded. Ordinary report prose, including notes
 about future work, does not stop scheduling. Neither outcome queues a decision.
+A truncated model generation is discarded and gets a focused correction within
+the existing limits. If that still cannot produce a complete turn, a clean,
+recorded failure blocks only that task and its dependents. Task attention
+reports put the final stopping cause first and retain the failing test output
+even when it follows a long list of passing tests.
 Tests must work with read-only project inputs, writable scratch, and no
 network. Tests that require checkout-local writes or undeclared host files
 need sandbox-compatible fixtures.

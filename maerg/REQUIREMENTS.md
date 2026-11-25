@@ -875,6 +875,14 @@ without source/test progress. Neither case constitutes a human decision.
 A clean authoring run that explicitly reports a current task blocker MUST
 receive the same isolated disposition once its evidence is durable. Ordinary
 report prose MUST NOT be interpreted as a blocker.
+An authoring generation that ends at the provider's output-token limit MUST
+exclude the incomplete turn from the conversation and tool dispatch and try
+a focused correction within the existing approved allowances. If correction
+for truncation or repetitive generation is exhausted and all effects and
+evidence are accounted for, only that task and its dependents MUST remain
+blocked.
+Failure summaries MUST prioritize the latest stopping cause and retain the
+relevant end of verification output, including assertions after passing tests.
 A stalled review generation
 MUST receive one fresh, targeted correction per review within the original
 attempt, model-attempt, wall, and token limits. The correction MUST retain

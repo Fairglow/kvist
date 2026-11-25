@@ -1224,7 +1224,7 @@ pub(super) fn execute_review(
             stderr: String::new(),
             timed_out: false,
             output_limit_exceeded: false,
-            reported_blocker: false,
+            task_local_failure: false,
         })
     })();
     let disposition = match &outcome {

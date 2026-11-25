@@ -1,6 +1,23 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped verification repair and truncated-generation observations
+
+A source-only observer found that a `Length` turn is discarded before turn
+validation, conversation append, and tool authorization when reserve-growth
+retries cannot recover it. A correction uses the shared allowance and restarts
+from the current task or verification-repair prompt with focused guidance;
+previously confirmed edits remain. If the allowance runs out,
+the task-local disposition is excluded for dropped calls, uncertain
+effects, interruption, limits on effects or capture, and decisions.
+Continuous scheduling checks the blocked state and reconciles attempt
+evidence before selecting independent work. The mock-gateway test covers
+truncation during verification repair: independent work in the same component
+and a peer finishes in both outcomes. It checks no decision or truncated
+tool dispatch, dependent tasks staying pending on exhaustion, and a final
+assertion retained beneath the stopping cause. The initial authoring path
+shares the correction code; this fixture does not exercise it separately.
+
 ## Scoped Skott effort and authoring blocker observations
 
 A source-only observer traced the effort recorded by the observed model

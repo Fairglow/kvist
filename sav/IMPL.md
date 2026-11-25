@@ -1,6 +1,20 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped verification-fixture observations
+
+A source-only observer found that catalog cleanup's nonblocking drain is
+exercised with local pipe writers, without external utilities. Tests expect
+the retained-output error for idle and active writers, and EOF after closure.
+Separate catalog discovery fixtures assert that timeout and cancellation
+terminate and reap the provider. Sav's interrupt fixture verifies actual SIGINT
+delivery to a shell held on piped stdin. CLI and supervisor fixtures use
+absolute system tool paths for assertions about captured output, stdin,
+timeouts, and termination. Native llama-server setup fixtures check actual
+loopback qualification without relying on a host `curl` lookup. The approved
+Galla pipeline passed formatting, lint, build and the complete Sav test
+suite with its original restricted path.
+
 ## Selected-model serving-window observations - 2026-11-22
 
 Independent `serving-window-observer` inspected scoped source and fixture

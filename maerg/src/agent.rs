@@ -82,8 +82,8 @@ pub struct AgentRunResult {
     /// True when the run paused for an impactful, uncovered decision the human
     /// must resolve; it is neither a success nor a failure.
     pub surfaced_decision: bool,
-    /// An explicitly reported blocker with no uncertain effects or interruption.
-    pub(crate) reported_blocker: bool,
+    /// An isolated authoring failure with no uncertain effects or interruption.
+    pub(crate) task_local_failure: bool,
 }
 
 /// Inputs for one sandboxed agent task.
@@ -1270,7 +1270,7 @@ struct TurnFailure {
     /// True when the run was cancelled (SIGINT/SIGTERM) mid-effect.
     cancelled: bool,
     stop_reason: sav::runtime::StopReason,
-    reported_blocker: bool,
+    task_local: bool,
 }
 
 impl TurnFailure {
@@ -1302,7 +1302,7 @@ impl TurnFailure {
             output_limit_exceeded,
             cancelled,
             stop_reason: sequence::error_stop(error),
-            reported_blocker: false,
+            task_local: false,
         }
     }
 }
@@ -1603,11 +1603,13 @@ fn execute_agent_inner(
         let mut last_tool_feedback = None;
         let mut last_file_rejection = None;
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
-        let mut correct_generation = |report: sav::loop_detection::RepetitionReport,
-                                      conversation: &mut sav::runtime::AgentSession,
-                                      context: &mut sav::runtime::ContextManager,
-                                      reserve: u32,
-                                      last_file_rejection: Option<&str>|
+        let correct_generation = |report: sav::loop_detection::RepetitionReport,
+                                  recovery: &mut sav::loop_detection::RecoveryBudget,
+                                  corrections_used: &mut u8,
+                                  conversation: &mut sav::runtime::AgentSession,
+                                  context: &mut sav::runtime::ContextManager,
+                                  reserve: u32,
+                                  last_file_rejection: Option<&str>|
          -> Result<Option<TurnFailure>> {
             let Some(step) = recovery.take() else {
                 live.record(
@@ -1617,7 +1619,7 @@ fn execute_agent_inner(
                     true,
                 )?;
                 let mut reason = format!(
-                    "Generation stalled after in-context steering and a fresh-context correction ({report}). No discarded tool calls ran; earlier confirmed changes are retained. Before retrying, inspect the last failed tool or verification result and narrow the next step, or select a different authorized model."
+                    "Generation stalled after the shared correction allowance was exhausted ({report}). No discarded tool calls ran; earlier confirmed changes are retained. Before retrying, inspect the last failed tool or verification result and narrow the next step, or select a different authorized model."
                 );
                 if let Some(rejection) = last_file_rejection {
                     reason.push_str("\nLast file proposal rejected before writing: ");
@@ -1629,7 +1631,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
-                    reported_blocker: false,
+                    task_local: true,
                 }));
             };
             let fresh_context = step.attempt == step.limit;
@@ -1790,7 +1792,9 @@ fn execute_agent_inner(
                     ))
             {
                 live.record(&serde_json::json!({"type":"generation_interrupted","data":{"reason":"guidance","generation":generations}}),true)?;
-                if let Ok(turn) = generated {
+                if let Ok(turn) = generated
+                    && turn.finish_reason != sav::FinishReason::Length
+                {
                     sav::runtime::validate_turn(&turn)?;
                     conversation.apply_assistant(turn.clone());
                     steering.skip_calls(turn.tool_intents.iter(), &[], &mut conversation)?;
@@ -1848,6 +1852,8 @@ fn execute_agent_inner(
                 Err(KvistError::Sav(ModelError::RepetitiveGeneration { report })) => {
                     if let Some(failure) = correct_generation(
                         report,
+                        recovery,
+                        corrections_used,
                         &mut conversation,
                         &mut context,
                         reserve,
@@ -1872,6 +1878,41 @@ fn execute_agent_inner(
                     return Ok(Some(failure));
                 }
             };
+            if turn.finish_reason == sav::FinishReason::Length {
+                let step = recovery.take();
+                live.record(
+                    &serde_json::json!({"type":"model_length_correction","data":{
+                        "attempt":step.map(|step| step.attempt),
+                        "proposals_executed":false,"provisional_output_discarded":true
+                    }}),
+                    true,
+                )?;
+                let Some(step) = step else {
+                    return Ok(Some(TurnFailure {
+                        reason: "Model generation reached the provider's output-token limit (`length`) after the available corrections. No truncated tool calls ran; earlier confirmed changes are retained.".into(),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        task_local: true,
+                    }));
+                };
+                *corrections_used = corrections_used.saturating_add(1);
+                eprintln!(
+                    "Model output was truncated. Discarding the incomplete turn and refocusing in fresh context (correction {}/{}).",
+                    step.attempt, step.limit,
+                );
+                conversation.restart_context(request.prompt, None);
+                context.clear_history();
+                conversation.push_user(
+                    "The previous generation hit the provider's output-token limit. Earlier confirmed edits are retained, but none of the incomplete turn's calls ran. Do not retrace the full investigation. Inspect only the most relevant existing evidence, then make one small, concrete authorized change or give a brief final answer if the work is ready."
+                        .to_owned(),
+                );
+                model_attempts = 0;
+                focus.reset(Instant::now());
+                last_action_label = "output-token correction".into();
+                continue;
+            }
             sav::runtime::validate_turn(&turn)?;
             let turn_index = history.turns;
             let current = current_turn
@@ -2010,7 +2051,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
-                    reported_blocker: false,
+                    task_local: false,
                 }));
             }
 
@@ -2036,6 +2077,8 @@ fn execute_agent_inner(
                 }
                 if let Some(failure) = correct_generation(
                     report,
+                    recovery,
+                    corrections_used,
                     &mut conversation,
                     &mut context,
                     reserve,
@@ -2215,7 +2258,7 @@ fn execute_agent_inner(
                         timed_out: false,
                         output_limit_exceeded: false,
                         cancelled: false,
-                        reported_blocker: true,
+                        task_local: true,
                     }));
                 }
                 break;
@@ -2236,7 +2279,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
-                    reported_blocker: false,
+                    task_local: false,
                 }));
             };
 
@@ -2316,7 +2359,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
-                    reported_blocker: false,
+                    task_local: false,
                 }));
             }
             if let Some(report) = effect_report {

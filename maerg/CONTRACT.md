@@ -456,6 +456,12 @@ complete, asking for a decision, or replaying the task. The same rule applies
 to an explicit authoring blocker when evidence is durable and all effects and
 interrupts are accounted for, and when ordinary verification repairs exhaust
 their allowance or repeat an unchanged failure. Before blocking a
+task on output-token truncation, Kvist discards the incomplete turn and
+tries a focused fresh-context correction if the shared allowance permits.
+Exhaustion of the shared correction allowance for truncation or repetitive
+authoring is task-local under the same evidence and interruption conditions,
+including during repair of an ordinary verification failure. This does not
+change response-byte caps or allow unverified completion. Before blocking a
 repetitive review, Kvist can regenerate the current request once within the
 same review with the same evidence and a corrective instruction, if approved
 limits allow it. Shared execution

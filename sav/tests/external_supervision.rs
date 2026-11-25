@@ -56,7 +56,7 @@ fn cancellation_and_recording_failure_terminate_the_owned_process() {
     let worker = thread::spawn(move || {
         run_supervised_observed(
             &policy(),
-            &CommandSpec::new("/bin/sh", ["-c", "printf started; exec sleep 30"]),
+            &CommandSpec::new("/bin/sh", ["-c", "printf started; exec /bin/sleep 30"]),
             &token,
             &mut |_, _| {
                 *signal.lock().expect("started") = true;
@@ -78,7 +78,7 @@ fn cancellation_and_recording_failure_terminate_the_owned_process() {
     let start = Instant::now();
     let failure = run_supervised_observed(
         &policy(),
-        &CommandSpec::new("/bin/sh", ["-c", "printf dispatch; exec sleep 30"]),
+        &CommandSpec::new("/bin/sh", ["-c", "printf dispatch; exec /bin/sleep 30"]),
         &CancellationToken::new(),
         &mut |_, _| {
             Err(Error::Observation {

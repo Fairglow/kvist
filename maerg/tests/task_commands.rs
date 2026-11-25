@@ -2373,6 +2373,137 @@ fn workspace_task_run_continues_after_verification_repairs_stop() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    for recovers in [true, false] {
+        let corrections = Arc::new(AtomicUsize::new(0));
+        let seen = corrections.clone();
+        let gateway = MockGateway::serve(
+            move |request| {
+                let body = String::from_utf8_lossy(request);
+                if body.contains("fixture-truncated-repair") && body.contains("Repair Round") {
+                    if body.contains("previous generation hit the provider's output-token limit") {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        if recovers {
+                            return gateway_text_body("Focused repair complete.");
+                        }
+                    }
+                    return GATEWAY_WRITE_FILE_BODY.replace(
+                        "\"finish_reason\":\"tool_calls\"",
+                        "\"finish_reason\":\"length\"",
+                    );
+                }
+                gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#)
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "item");
+        add_continuous_peer(&project);
+        let queue_path = project.path().join("src/TODOS.yaml");
+        let read_queue =
+            || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+        let mut queue = read_queue();
+        queue.tasks.truncate(5);
+        queue.tasks[4].depends_on.clear();
+        fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+        let runner = fake_galla_path(&project);
+        let fixture = format!(
+            r#"  *'fixture-truncated-repair'*)
+    if {recovers} && [ -f repair-verification-seen ]; then exit 0; fi
+    : > repair-verification-seen
+    i=0
+    while [ "$i" -lt 400 ]; do printf 'Earlier passing test %s\n' "$i"; i=$((i + 1)); done
+    printf 'FINAL ASSERTION: fixture failed\n'
+    exit 101 ;;
+  *'verification-secret'*)"#,
+        );
+        let original = fs::read_to_string(&runner).unwrap();
+        fs::write(
+            runner,
+            original.replacen("  *'verification-secret'*)", &fixture, 1),
+        )
+        .unwrap();
+        let config = project.path().join("kvist.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            original
+                .replacen("max_output_bytes = 1000", "max_output_bytes = 16384", 1)
+                .replacen(
+                    &format!("command = \"{}\"", fake_backend().display()),
+                    "command = \"/usr/bin/echo fixture-truncated-repair\"",
+                    1,
+                ),
+        )
+        .unwrap();
+        let approval = run_kvist(&project, &["task", "approve-policy"]);
+        assert!(approval.status.success(), "{approval:?}");
+        let commit = Command::new("git")
+            .args(["commit", "--quiet", "-am", "Stage truncated repair fixture"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(commit.status.success(), "{commit:?}");
+
+        let output = run_kvist(&project, &["task", "run"]);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Component `z-peer` execution is complete"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        assert!(corrections.load(Ordering::SeqCst) > 0);
+        assert!(!project.path().join("agent-sandbox-request.json").exists());
+        let attempt = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        let repair = attempt
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["phase"] == "verification-repair")
+            .unwrap();
+        assert_eq!(
+            repair["model_sequence"]["stall_corrections_used"],
+            if recovers { 1 } else { 2 }
+        );
+        assert_eq!(
+            attempt.matches(r#""phase":"verification""#).count(),
+            if recovers { 2 } else { 1 }
+        );
+        let queue = read_queue();
+        assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+        if recovers {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
+        } else {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+            assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+            let reason = queue.tasks[1].blocked_reason.as_deref().unwrap();
+            assert!(reason.starts_with("Model generation"), "{reason}");
+            assert!(
+                reason.contains("FINAL ASSERTION: fixture failed"),
+                "{reason}"
+            );
+        }
+        fs::remove_file(fake_galla_path(&project)).unwrap();
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_task_run_regenerates_a_stalled_review_in_the_same_attempt() {
     assert_workspace_run_recovers_or_isolates_review_stall(true);
 }

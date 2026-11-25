@@ -139,16 +139,16 @@ impl AgentAttempt<'_> {
         redact_bounded(
             match prior {
                 Some(prior) => format!(
-                    "{}\nVerification repair: {}",
-                    redact_bounded(
-                        prior.to_owned(),
-                        self.redactions,
-                        MAX_VERIFICATION_EVIDENCE_BYTES / 2
-                    ),
+                    "{}\n\nEarlier verification and repair evidence:\n{}",
                     redact_bounded(
                         cause.to_owned(),
                         self.redactions,
                         MAX_VERIFICATION_EVIDENCE_BYTES / 2 - 64
+                    ),
+                    redact_bounded(
+                        prior.to_owned(),
+                        self.redactions,
+                        MAX_VERIFICATION_EVIDENCE_BYTES / 2
                     )
                 ),
                 None => cause.to_owned(),
@@ -173,7 +173,7 @@ impl AgentAttempt<'_> {
             reason,
             Some(&run.log_path),
             continue_independent
-                && run.reported_blocker
+                && run.task_local_failure
                 && sequence.is_some_and(|sequence| !sequence.cancellation().is_cancelled()),
         )
     }
@@ -312,7 +312,7 @@ pub(super) fn source_test_digests(component: &Path) -> Result<(String, String)> 
     ))
 }
 
-pub(super) fn verification_cause(result: &VerificationResult) -> String {
+pub(super) fn verification_cause(result: &VerificationResult, redactions: &[String]) -> String {
     if result.process_limit_exceeded {
         return format!(
             "Galla ended `{}` after its {} process/thread limit was exceeded (exit {}). No compiler or test verdict was obtained.",
@@ -329,7 +329,10 @@ pub(super) fn verification_cause(result: &VerificationResult) -> String {
     }
     format!(
         "test-command verification failed. Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
-        result.command, result.exit_code, result.stdout, result.stderr,
+        result.command,
+        result.exit_code,
+        super::repair::failure_excerpt(result.stdout.clone(), redactions, 2800),
+        super::repair::failure_excerpt(result.stderr.clone(), redactions, 2800),
     )
 }
 
