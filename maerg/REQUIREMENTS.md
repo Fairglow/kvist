@@ -856,12 +856,22 @@ its selected scope, including decisions already queued before the run.
 Count tasks awaiting decisions, not their dependents or other blockers.
 Project-wide results MUST identify the components with queued decisions so
 operators can review them together later.
-A task whose ordinary verification failure is fully observed and durably
-blocked MUST NOT stop independent ready work. Do not retry it or publish its
-unfinished item while continuing. Cancellation, unresolved effects, and
-shared execution or checkpoint failures still stop the affected execution.
+A task whose ordinary verification failure is fully observed or whose
+tool-free review generation stalls MUST NOT stop independent ready work once
+the failed attempt is durably blocked and reconciled. Do not replay the task
+or publish its unfinished item while continuing. A stalled review generation
+MUST receive one fresh, targeted correction per review within the original
+attempt, model-attempt, wall, and token limits. The correction MUST retain
+the same phase and evidence. A discarded generation MUST NOT create a
+decision or count as a successful review. Cancellation and shared execution
+or checkpoint failures still stop execution.
 A project-wide run MUST report a retained ledger's definition mismatch and
 skip that component, without bypassing the ledger or starving its peers.
+It MUST also report and skip component-local admission failures, such as a
+held operation lock, an unresolved attempt, or dirty paths in a new checkpoint
+scope, without clearing the fence or stopping independent components. An
+explicitly targeted component MUST retain its nonzero error for admission
+failures.
 If no component has ready work, report that outcome without starting a task.
 Deleting an editable component prefill MUST restore project scope, not
 implicitly target the focus or cwd.
@@ -1338,6 +1348,15 @@ references plus instructions for choosing/approving an approach, requesting
 clarification, rejecting with replacement instructions, and resuming safely.
 Recommendations MUST remain advisory; suspected findings MUST NOT be presented
 as established facts or approvals.
+
+An independent review MUST NOT create a decision from a Boolean or prose alone.
+Require a structured question, reason human authority is needed, two to four
+distinct actions with their distinct consequences, and a recommendation with
+rationale. Validate the structure and bounds after redaction. An invalid
+decision request in an otherwise usable report MUST remain advisory:
+retain the report and a rejection diagnostic without blocking progress.
+Fragment synthesis MUST preserve validated proposals without elevating rejected
+decision requests.
 
 When inference or verification fails, the host MUST retain a clearly labelled
 diagnostic brief from observed errors instead of requiring another model call

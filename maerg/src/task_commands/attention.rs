@@ -103,7 +103,7 @@ pub(super) fn failure(
     inherited_lock: Option<&TaskLock>,
 ) -> KvistError {
     // No queue/ledger mutation or model call: even preflight failures can be explained.
-    let task_only = matches!(error, KvistError::TaskVerificationBlocked { .. });
+    let task_only = matches!(error, KvistError::TaskLocallyBlocked { .. });
     let (component, config) = match context::normalize_component_path(component_path).and_then(
         |component| {
             let config = crate::config::load(project_dir)?;
@@ -177,13 +177,30 @@ pub(super) fn failure(
     let component = context.component_path.to_string_lossy();
 
     // Structured action list with shortcuts for the user
-    let actions = format!(
-        "## Available actions\n\n\
+    let actions = if task_only {
+        let component = decisions::component_argument(&context.component_path);
+        let task = argument(task_id);
+        format!(
+            "## Retry after review\n\n\
+             No human decision was requested for this failure. Independent ready tasks remain eligible.\n\n\
+             Inspect `kvist task log {component} {task}` and the retained evidence. \
+             When ready to retry, run `kvist task transition {component} {task} pending`, \
+             then `kvist task run {component}`.\n"
+        )
+    } else {
+        format!(
+            "## Available actions\n\n\
          1. **[R] Review logs** → `kvist task log {component} {task_id}`\n\
          2. **[T] Transition to pending** → `kvist task transition {component} {task_id} pending`\n\
          3. **[R] Re-run** → `kvist task run {component} {task_id}`\n\n\
          Replace `{component}` with the component path and `{task_id}` with the task ID.\n\n"
-    );
+        )
+    };
+    let resolution = if task_only {
+        String::new()
+    } else {
+        resolution(&context.component_path, task, false)
+    };
 
     let title = if task_only {
         "Task blocked"
@@ -207,10 +224,11 @@ pub(super) fn failure(
          ## Recommendation and rationale\n\n\
          Inspect the original cause and retained logs/attempts before retrying. \
          Lifecycle instructions and diagnostics are host-written; any available \
-         agent explanation is labelled above. No extra inference or automatic replay was attempted.\n\n{}\n\n{}",
+         agent explanation is labelled above. No extra inference was performed to write this diagnostic. \
+         No whole-task replay was attempted.\n\n{}\n\n{}",
         task.unwrap_or("continuous component run"),
         actions,
-        resolution(&context.component_path, task, false)
+        resolution
     );
     let task_id = task_id.to_owned();
     match persist(&context, task, &text, &redactions, inherited_lock) {
@@ -220,7 +238,7 @@ pub(super) fn failure(
                 path.display()
             );
             if task_only {
-                KvistError::TaskVerificationBlocked { task_id, reason }
+                KvistError::TaskLocallyBlocked { task_id, reason }
             } else {
                 KvistError::TaskRunFailed { task_id, reason }
             }
@@ -351,6 +369,19 @@ pub(super) fn review(
     observed: Option<&crate::agent::review::ReviewReport>,
     report: &crate::agent::review::ReviewReport,
 ) -> String {
+    let decisions = format!(
+        "{}{}",
+        observed.map_or_else(String::new, |report| report.decision_markdown()),
+        report.decision_markdown()
+    );
+    let arbitration = if decisions.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "## Proposed decisions\n\n{decisions}\n{}",
+            resolution(&context.component_path, Some(task), true)
+        )
+    };
     format!(
         "# Independent review report\n\nTask: `{task}`. Attempt: `{attempt}`.\n\
          Source evidence digest: `{source_digest}`.\n\n\
@@ -358,13 +389,12 @@ pub(super) fn review(
          verified facts. Inspect current source/evidence freshness before acting.\n\n\
          ## Source-only observation\n\n{}\n\n\
          ## Comparison or audit\n\n{}\n\n\
-         Raw machine evidence: {task}.{attempt}.json\n\n{}",
+         Raw machine evidence: {task}.{attempt}.json\n\n{arbitration}",
         observed.map_or(
             "Not a separate observation phase for this audit.",
             |report| report.report.as_str()
         ),
         report.report,
-        resolution(&context.component_path, Some(task), true),
     )
 }
 

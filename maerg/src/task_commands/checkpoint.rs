@@ -480,14 +480,15 @@ fn entries(
 }
 
 fn verify_tree(context: &TaskContext, snapshot: &Snapshot, tree: &Entries) -> Result<()> {
-    reject(
-        snapshot.entries.len() != tree.len(),
-        "dirty inventory: missing tracked or new untracked files; commit/stash explicitly",
-    )?;
+    if snapshot.entries.len() != tree.len() {
+        return Err(KvistError::DirtyCheckpointScope {
+            reason: "dirty inventory: missing tracked or new untracked files; commit/stash explicitly",
+        });
+    }
     let mut total = 0u64;
     for (path, expected) in &snapshot.entries {
-        let entry = tree.get(path).ok_or_else(|| {
-            fail("dirty overlapping checkpoint path; commit or stash it explicitly")
+        let entry = tree.get(path).ok_or(KvistError::DirtyCheckpointScope {
+            reason: "dirty overlapping checkpoint path; commit or stash it explicitly",
         })?;
         let blob = git(
             context,
@@ -498,12 +499,17 @@ fn verify_tree(context: &TaskContext, snapshot: &Snapshot, tree: &Entries) -> Re
         )?;
         total = total.saturating_add(blob.len() as u64);
         reject(
-            total > MAX_SCOPE_TOTAL_BYTES
-                || expected.mode != entry.mode
-                || expected.size != blob.len() as u64
-                || expected.digest != hex::encode(Sha256::digest(&blob)),
-            "dirty overlapping content or mode; commit/stash explicitly",
+            total > MAX_SCOPE_TOTAL_BYTES,
+            "tracked checkpoint content exceeds its byte limit",
         )?;
+        if expected.mode != entry.mode
+            || expected.size != blob.len() as u64
+            || expected.digest != hex::encode(Sha256::digest(&blob))
+        {
+            return Err(KvistError::DirtyCheckpointScope {
+                reason: "dirty overlapping content or mode; commit/stash explicitly",
+            });
+        }
     }
     Ok(())
 }
@@ -522,10 +528,11 @@ pub(super) fn ensure_clean(context: &TaskContext, snapshot: &Snapshot) -> Result
     signing_policy(context)?;
     let tree = entries(context, snapshot, Some(&head), None)?;
     verify_tree(context, snapshot, &tree)?;
-    reject(
-        capture(context)? != *snapshot || entries(context, snapshot, None, None)? != tree,
-        "dirty overlapping worktree or staging; commit/stash explicitly",
-    )?;
+    if capture(context)? != *snapshot || entries(context, snapshot, None, None)? != tree {
+        return Err(KvistError::DirtyCheckpointScope {
+            reason: "dirty overlapping worktree or staging; commit/stash explicitly",
+        });
+    }
     reject(
         head_branch(context)? != (head.clone(), branch),
         "HEAD or branch changed during preflight",

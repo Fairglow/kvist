@@ -358,14 +358,21 @@ raised/selected surfaces and Blad with measured contrast.
 
 **Run the whole component.** Bare `task run COMPONENT_DIR` iterates the
 component's tasks in dependency order, running each ready task. A task awaiting
-a decision or blocked by a confirmed task-local verification failure, and its
-dependents, remain paused; unrelated ready work continues.
+a decision or blocked by a confirmed task-local verification or repetitive
+review failure leaves its dependents pending; unrelated ready work continues.
+Review repetition can regenerate the current request once under the original
+limits. A failed review is not a decision or a completed task.
+An independent review must supply a validated question, rationale, distinct
+actions and consequences, and recommendation to queue a decision. A
+decision flag without these details is logged as rejected and the report
+remains advisory.
 Kvist leaves durable state for explicit decision resolution or recovery.
 With no component, `task run` visits components with current intent and ready
-work in path order. It reports and skips a component whose authenticated
-retained run cannot adopt changed task definitions. Naming that component
-still returns an error. Cancellation, shared execution failures, unresolved
-effects and failed checkpoints still stop the run. `.` targets only the root
+work in path order. It reports and skips local admission fences such as a
+held lock, unresolved attempt, dirty new checkpoint scope, or an authenticated
+ledger whose task definitions cannot be updated. Naming that component still
+returns an error. Cancellation, shared execution failures, unauthenticated
+ledgers and failed checkpoints still stop the run. `.` targets only the root
 component. The result and live TUI header count tasks awaiting
 decisions in the run's scope, not dependents or other blockers. The project-wide
 result lists where to review queued decisions, even if no component ran.

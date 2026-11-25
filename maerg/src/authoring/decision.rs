@@ -40,23 +40,27 @@ pub(super) fn definition() -> ToolDefinition {
                     "type":"string",
                     "description":"Explain what the cited intent leaves unresolved, the material impact, and why no authorized path can continue. Distinguish facts from assumptions."
                 },
-                "alternatives":{
-                    "type":"array","minItems":MIN_ALTERNATIVES,"maxItems":MAX_ALTERNATIVES,
-                    "items":{
-                        "type":"object",
-                        "properties":{
-                            "action":{"type":"string","description":"One distinct viable action."},
-                            "consequence":{"type":"string","description":"Its tradeoffs and effect on expected behavior or guarantees."}
-                        },
-                        "required":["action","consequence"],"additionalProperties":false
-                    }
-                },
+                "alternatives":alternatives_schema(),
                 "recommendation":{"type":"string","description":"Recommend one alternative and explain why."},
                 "patch":{"type":"string","description":"Optional proposed draft. It is never applied by this tool."}
             },
             "required":REQUIRED,"additionalProperties":false
         }),
     }
+}
+
+pub(crate) fn alternatives_schema() -> Value {
+    json!({
+        "type":"array","minItems":MIN_ALTERNATIVES,"maxItems":MAX_ALTERNATIVES,
+        "items":{
+            "type":"object",
+            "properties":{
+                "action":{"type":"string","description":"One distinct viable action."},
+                "consequence":{"type":"string","description":"Its tradeoffs and effect on expected behavior or guarantees."}
+            },
+            "required":["action","consequence"],"additionalProperties":false
+        }
+    })
 }
 
 pub(super) fn validate(intent: &ToolIntent) -> Result<ProposedDecision, String> {
@@ -83,11 +87,7 @@ pub(super) fn validate(intent: &ToolIntent) -> Result<ProposedDecision, String> 
         );
     }
     let why = text(args, "why", MAX_DECISION_BYTES)?;
-    let alternatives = args
-        .get("alternatives")
-        .and_then(Value::as_array)
-        .filter(|items| (MIN_ALTERNATIVES..=MAX_ALTERNATIVES).contains(&items.len()))
-        .ok_or_else(|| format!("`alternatives` must give {MIN_ALTERNATIVES} to {MAX_ALTERNATIVES} distinct actions and their consequences"))?;
+    let alternatives = alternatives(args)?;
     let recommendation = text(args, "recommendation", MAX_DECISION_BYTES)?;
     if args
         .keys()
@@ -103,25 +103,7 @@ pub(super) fn validate(intent: &ToolIntent) -> Result<ProposedDecision, String> 
     let mut brief = format!(
         "## Relevant intent\n\n`{reference}`\n\n## Why work cannot continue\n\n{why}\n\n## Alternatives\n"
     );
-    let mut seen = Vec::with_capacity(alternatives.len());
-    for (index, item) in alternatives.iter().enumerate() {
-        let item = item
-            .as_object()
-            .ok_or("each alternative must be an object with `action` and `consequence`")?;
-        let action = text(item, "action", MAX_DECISION_BYTES)?;
-        let consequence = text(item, "consequence", MAX_DECISION_BYTES)?;
-        if item.len() != 2 {
-            return Err("an alternative must contain only `action` and `consequence`".into());
-        }
-        let key = action
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
-        if seen.contains(&key) {
-            return Err("`alternatives` must describe distinct actions".into());
-        }
-        seen.push(key);
+    for (index, (action, consequence)) in alternatives.into_iter().enumerate() {
         let _ = write!(brief, "\n### {}. {action}\n\n{consequence}\n", index + 1);
     }
     let _ = write!(brief, "\n## Recommendation\n\n{recommendation}");
@@ -156,7 +138,43 @@ pub(super) fn revision(intent: &ToolIntent, reason: &str) -> ReadRecord {
     }
 }
 
-fn text<'a>(object: &'a Map<String, Value>, field: &str, bound: usize) -> Result<&'a str, String> {
+pub(crate) fn alternatives(args: &Map<String, Value>) -> Result<Vec<(&str, &str)>, String> {
+    let items = args
+        .get("alternatives")
+        .and_then(Value::as_array)
+        .filter(|items| (MIN_ALTERNATIVES..=MAX_ALTERNATIVES).contains(&items.len()))
+        .ok_or_else(|| format!("`alternatives` must give {MIN_ALTERNATIVES} to {MAX_ALTERNATIVES} distinct actions and their consequences"))?;
+    let mut seen = Vec::with_capacity(items.len());
+    items
+        .iter()
+        .map(|item| {
+            let item = item
+                .as_object()
+                .ok_or("each alternative must be an object with `action` and `consequence`")?;
+            let action = text(item, "action", MAX_DECISION_BYTES)?;
+            let consequence = text(item, "consequence", MAX_DECISION_BYTES)?;
+            if item.len() != 2 {
+                return Err("an alternative must contain only `action` and `consequence`".into());
+            }
+            let key = action
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            if seen.contains(&key) {
+                return Err("`alternatives` must describe distinct actions".into());
+            }
+            seen.push(key);
+            Ok((action, consequence))
+        })
+        .collect()
+}
+
+pub(crate) fn text<'a>(
+    object: &'a Map<String, Value>,
+    field: &str,
+    bound: usize,
+) -> Result<&'a str, String> {
     let value = object
         .get(field)
         .and_then(Value::as_str)

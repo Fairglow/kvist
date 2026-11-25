@@ -3201,3 +3201,63 @@ dedicated blocked-and-resumed scenarios for component/manual policy, no
 injected persistence or crash failures at the new deferral boundary, and only
 unit-level coverage for the new negative verifier classification. These remain
 evidence limits, not approvals or review receipts.
+
+## Independent review stalls and component admission
+
+The independent source-only observation found that `ReviewSession` can
+discard a repetitive result and regenerate its current frame with a focused
+system instruction. The tool-free phase and evidence are unchanged. The one
+correction is shared across the review and requires remaining model attempts,
+time, context and token allowance. Advisory decision support does not use it.
+If repetition persists, continuous execution can continue only after the
+attempt is recorded as blocked, its recovery check passes, and there is no
+interrupt. The attention brief identifies a failure rather than a decision;
+no dependent task is unlocked.
+
+Project selection reports and skips known local admission fences, including
+an unresolved attempt, a held lock, or overlapping dirty paths in a new
+checkpoint scope. It does not clear a fence or ignore a shared error. The
+explicit component path still returns admission errors.
+
+The gateway fixtures generate repetition in the reasoning channel, compare
+the original and regenerated user frames, and check one task execution record,
+both when the review completes and when it remains blocked. The failure
+fixture checks same-component and peer progress, the pending dependent, and
+the absence of a decision. Other fixtures check that
+the queue and unresolved journal or a dirty overlapping file remain unchanged
+while a peer runs. The fixtures do not establish live model behavior or cover
+every timing, budget limit, or admission failure. They are not human acceptance.
+
+The source-blind comparison identified reasoning-channel recovery as
+necessary incident evidence; the tightened fixture passed in both recovery
+and exhaustion cases. It also noted absent dedicated failure injection at
+the correction/disposition boundary, and gaps for combined budget/cancel
+scenarios and a held-lock workspace skip. No broader evidence is claimed.
+
+## Independent review decision proposals
+
+A separate source-only observation found that tool-free reviews accept a
+structured decision alongside the report. The host considers a proposal only
+when the flag is true. It redacts the proposal first, requires a question,
+rationale, recommendation and two to four distinct actions with distinct
+consequences, and bounds the rendered text. Invalid proposals produce a
+diagnostic without discarding report prose or setting a pending decision.
+Advisory decision-support phases do not accept this proposal field.
+
+Validated proposals are retained separately across fragment reduction and
+synthesis. Exact duplicates are ignored; exceeding eight distinct proposals in
+a phase returns an error. Only retained proposals from the audit, observation
+or comparison can set the decision outcome. The report JSON retains the
+structured choices, and the decision brief puts them before the report prose.
+Review companions only show decision resolution instructions when a validated
+proposal exists.
+
+Fixtures exercise bare flags, missing consequences, equivalent alternatives,
+redaction, continuation, and a valid fragment proposal surviving synthesis
+omission. The validation checks structure and distinct text, not whether a
+model's judgment that human input is necessary is correct.
+
+The source-blind comparison found no discrepancy in the tested cases.
+The supplied evidence did not establish runtime coverage for proposal-count
+exhaustion or a malformed proposal returned during advisory decision support.
+This is not human acceptance.

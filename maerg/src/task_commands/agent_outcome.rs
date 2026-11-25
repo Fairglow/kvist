@@ -123,7 +123,15 @@ impl AgentAttempt<'_> {
         })?;
         match execution {
             Ok(run) => Ok(run),
-            Err(_) => Err(self.block(&reason, log_path)?),
+            Err(ref error) => Err(self.block_with_disposition(
+                &reason,
+                log_path,
+                sequence.is_none()
+                    && matches!(
+                        error,
+                        KvistError::Sav(sav::Error::RepetitiveGeneration { .. })
+                    ),
+            )?),
         }
     }
 
@@ -151,6 +159,15 @@ impl AgentAttempt<'_> {
     }
 
     pub fn block(&self, reason: &str, log: Option<&Path>) -> Result<KvistError> {
+        self.block_with_disposition(reason, log, false)
+    }
+
+    fn block_with_disposition(
+        &self,
+        reason: &str,
+        log: Option<&Path>,
+        task_local: bool,
+    ) -> Result<KvistError> {
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         transition_locked(
             self.context,
@@ -170,12 +187,13 @@ impl AgentAttempt<'_> {
                 &recording,
             )
         })?;
-        Ok(blocked_run_error(
+        Ok(blocked_run_error_with_disposition(
             self.context,
             self.task_id,
             self.attempt_id,
             reason,
             log,
+            task_local,
         ))
     }
 

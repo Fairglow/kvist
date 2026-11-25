@@ -39,7 +39,7 @@
 //!   the awaiting-decision state.
 
 pub mod apply;
-mod decision;
+pub(crate) mod decision;
 
 use std::{
     fs,

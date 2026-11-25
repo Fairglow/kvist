@@ -1515,8 +1515,19 @@ no ready work. A nonzero verification exit may allow independent work to
 continue only after a durable blocked disposition and recovered attempt check.
 Exclude cancellation, resource limits, nested-sandbox failures, and ambiguous
 runner or shell exit codes from this disposition. Other execution errors
-propagate. Project scope excludes a retained-definition mismatch for the
-current invocation and reports it without mutating that ledger. It checks
+propagate, except that a typed repetition failure from a tool-free review can
+also continue after the same durable blocked/recovery checks. Review sessions
+discard a repeating answer or reasoning stream and can spend one correction
+on fresh generation of the same frame. That allowance is shared across all
+fragments and phases of the review. Neither evidence nor accounting is reset.
+If the remaining model attempts, context or tokens cannot fit a correction,
+retain the repetition failure; cancellation or a wall-time failure is not
+classified as repetition.
+Project scope excludes local admission fences before running a task, as well as
+a retained-definition mismatch, for the current invocation and reports them
+without clearing retained evidence. Dirty overlapping paths can fence a
+new run before preparing any checkpoint; shared policy, ledger authentication
+and failures preparing or publishing a checkpoint are not in that class. It checks
 cancellation between components and does not write a project-wide ledger.
 After a pass that ran work, rescan so
 an earlier component made ready in the meantime is not missed. Count decisions
@@ -1621,7 +1632,14 @@ frame sizes follow configured model context or a provisional 32,768-token
 capacity, with reserve/headroom and the existing 8 MiB evidence ceiling.
 source-only fragments never receive intent. Source-blind intent fragments keep
 the common observation/test frame. Bounded fragment reports are synthesized
-hierarchically with monotonic size reduction and OR-preserved decision flags.
+hierarchically with monotonic size reduction. The host validates each
+proposed decision after redaction, separately from its report, and retains
+valid proposals outside reduction so a synthesis cannot erase them. Deduplicate
+exact proposals and bound total retained decision evidence explicitly. Report
+rejected proposals in the review log without treating a valid report as failed.
+Advisory decision-support responses keep their own schema and confer no pause
+authority. Render validated options and consequences in the Markdown companion
+and in the human-attention brief.
 This is explicitly aggregate observation, not a completeness certification.
 Each review owns a standard bounded redacted task log and live journal.
 ObservedTransport records actual requests/results/retries; streaming uses the

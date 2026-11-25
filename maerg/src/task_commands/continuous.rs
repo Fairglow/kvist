@@ -77,7 +77,7 @@ fn run_inner(
     );
     match (result, lock.release()) {
         (result, Ok(())) => result,
-        (Err(KvistError::ContinuousDefinitionMismatch { .. }), Err(error)) => Err(error),
+        (Err(original), Err(error)) if is_component_fence(&original) => Err(error),
         (Ok(_), Err(error)) | (Err(error), _) => Err(error),
     }
 }
@@ -93,17 +93,35 @@ pub(super) fn run_workspace_component(
         stream,
         allow_control,
     )
-    .map_err(|error| match error {
-        KvistError::ContinuousDefinitionMismatch { .. } => error,
-        error => attention::failure(
+    .map_err(|error| {
+        if is_component_fence(&error) {
+            return error;
+        }
+        attention::failure(
             &context.project_dir,
             &context.component_path,
             None,
             error,
             None,
             None,
-        ),
+        )
     })
+}
+
+pub(super) fn is_component_fence(error: &KvistError) -> bool {
+    matches!(
+        error,
+        KvistError::ContinuousDefinitionMismatch { .. }
+            | KvistError::ContinuousComponentFenced { .. }
+            | KvistError::TaskComponentNotCurrent { .. }
+            | KvistError::TaskLockExists { .. }
+    )
+}
+
+fn component_fence(source: KvistError) -> KvistError {
+    KvistError::ContinuousComponentFenced {
+        source: Box::new(source),
+    }
 }
 
 fn run_locked(
@@ -115,10 +133,11 @@ fn run_locked(
     stream: bool,
     allow_control: bool,
 ) -> Result<String> {
-    ensure_component_attempts_recovered(&context.component_dir)?;
-    let queue = read_queue(&context.component_dir)?;
+    let queue = read_queue(&context.component_dir).map_err(component_fence)?;
+    ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
+        .map_err(component_fence)?;
     let groups = match config.task_run.commit {
-        CommitFrequency::Item => Some(item_groups(&queue.tasks)?),
+        CommitFrequency::Item => Some(item_groups(&queue.tasks).map_err(component_fence)?),
         CommitFrequency::Task => Some(
             queue
                 .tasks
@@ -221,7 +240,15 @@ fn run_locked(
             let head = if config.task_run.commit == CommitFrequency::Manual {
                 None
             } else {
-                Some(checkpoint::ensure_clean(context, &baseline)?)
+                Some(
+                    checkpoint::ensure_clean(context, &baseline).map_err(|error| {
+                        if matches!(error, KvistError::DirtyCheckpointScope { .. }) {
+                            component_fence(error)
+                        } else {
+                            error
+                        }
+                    })?,
+                )
             };
             Ledger {
                 version: LEDGER_VERSION,
@@ -440,7 +467,7 @@ fn run_locked(
             Phase::Paused
         };
         save(context, &mut ledger, secret)?;
-        if let Err(diagnostic @ KvistError::TaskVerificationBlocked { .. }) = &outcome
+        if let Err(diagnostic @ KvistError::TaskLocallyBlocked { .. }) = &outcome
             && status == TaskStatus::Blocked
             && !sav::take_interrupted()
         {
@@ -1027,11 +1054,14 @@ pub(super) fn execute_review(
             }))
             .map_err(|err| error(context, &err.to_string()))?;
             let report = session.request("independent-comparison", evidence).map_err(|failure| {
-            error(context, &format!(
-                "{failure}; fresh source-only observations are retained at {} and IMPL.md",
-                observation_path.display()
-            ))
-        })?;
+                if matches!(failure, KvistError::Sav(sav::Error::RepetitiveGeneration { .. })) {
+                    return failure;
+                }
+                error(context, &format!(
+                    "{failure}; fresh source-only observations are retained at {} and IMPL.md",
+                    observation_path.display()
+                ))
+            })?;
             (Some(observed), report)
         };
         sanitize_report(context, config, &mut report)?;
@@ -1086,9 +1116,17 @@ pub(super) fn execute_review(
         )?;
         replace_file_atomically(&log_path.with_extension("md"), &markdown)?;
         sync_directory(&context.component_dir.join(REVIEW_PATH))?;
+        let decision_required = report.has_decision()
+            || observed
+                .as_ref()
+                .is_some_and(|report| report.has_decision());
         let redacted = redact_bounded(
             format!(
-                "{}\n\n{}",
+                "{}{}{}\n\n{}",
+                observed
+                    .as_ref()
+                    .map_or_else(String::new, |report| report.decision_markdown()),
+                report.decision_markdown(),
                 observed
                     .as_ref()
                     .map_or("", |report| report.report.as_str()),
@@ -1097,10 +1135,6 @@ pub(super) fn execute_review(
             &evidence_redactions(config),
             65536,
         );
-        let decision_required = report.decision_required
-            || observed
-                .as_ref()
-                .is_some_and(|report| report.decision_required);
         Ok(crate::agent::AgentRunResult {
             success: !decision_required,
             surfaced_decision: decision_required,
@@ -1120,6 +1154,11 @@ pub(super) fn execute_review(
     };
     let finished = session.finish(disposition, outcome.as_ref().err());
     match (outcome, finished) {
+        (Err(KvistError::Sav(sav::Error::RepetitiveGeneration { .. })), Ok(()))
+            if session.is_cancelled() =>
+        {
+            Err(sav::Error::ModelTransportCancelled.into())
+        }
         (Ok(result), Ok(())) => Ok(result),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
         (Err(error), Err(other)) => Err(self::error(

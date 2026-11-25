@@ -6,12 +6,36 @@ use std::sync::Arc;
 
 use super::live::LiveRun;
 
-/// Observations are never a human acceptance or an authorization to change files.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+mod decision;
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReviewResponse {
+    report: String,
+    decision_required: bool,
+    decision: Option<serde_json::Value>,
+}
+
+/// Observations are never a human acceptance or an authorization to change files.
+#[derive(Debug, Serialize)]
 pub(crate) struct ReviewReport {
     pub report: String,
-    pub decision_required: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    decisions: Vec<decision::ReviewDecision>,
+}
+
+impl ReviewReport {
+    pub(crate) fn has_decision(&self) -> bool {
+        !self.decisions.is_empty()
+    }
+
+    pub(crate) fn decision_markdown(&self) -> String {
+        self.decisions
+            .iter()
+            .map(decision::ReviewDecision::markdown)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 /// Shares time and token accounting without sharing any conversation context.
@@ -33,6 +57,7 @@ pub(crate) struct ReviewSession<'a> {
     finished: bool,
     decision_support: bool,
     min_reserve: u32,
+    corrected_repetition: bool,
 }
 
 enum SessionPurpose {
@@ -171,6 +196,7 @@ impl<'a> ReviewSession<'a> {
             stream,
             finished: false,
             min_reserve: 0,
+            corrected_repetition: false,
         };
         session.log(&serde_json::json!({
             "type":if decision_support {"advisory_decision"} else {"independent_review"}, "task_id":task, "role":role.as_str(),
@@ -256,6 +282,10 @@ impl<'a> ReviewSession<'a> {
                 reason: format!("{error}; closing independent review journal also failed: {other}"),
             }),
         }
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancellation.is_cancelled()
     }
 
     pub(crate) fn request(
@@ -354,8 +384,9 @@ impl<'a> ReviewSession<'a> {
             "Independent review: {phase}; processing all {coverage} evidence fragments within the same task budget."
         );
         let mut reports = Vec::new();
+        let mut decisions = Vec::new();
         for (index, fragment) in fragments.iter().enumerate() {
-            reports.push(self.request_single(
+            let mut report = self.request_single(
                 phase,
                 format!(
                     "Evidence fragment {}/{coverage}. Shared observed/test evidence:\n{shared}\n\
@@ -363,7 +394,9 @@ impl<'a> ReviewSession<'a> {
                     index + 1,
                 ),
                 true,
-            )?);
+            )?;
+            decision::retain(&mut decisions, std::mem::take(&mut report.decisions))?;
+            reports.push(report);
         }
         loop {
             let encoded = serde_json::to_string(&reports).map_err(|error| {
@@ -372,13 +405,13 @@ impl<'a> ReviewSession<'a> {
                 }
             })?;
             if encoded.len() + 512 <= budget {
-                let decision = reports.iter().any(|report| report.decision_required);
                 let mut report = self.request_single(phase, format!(
                     "Synthesize these fresh fragment observations covering all {coverage} input fragments. \
-                     Preserve evidence limitations, concrete discrepancies and all decision flags. \
+                     Preserve evidence limitations, concrete discrepancies and tradeoffs. \
                      These are observations derived in this phase, not prior reviews or acceptance.\n{encoded}"
                 ), false)?;
-                report.decision_required |= decision;
+                decision::retain(&mut decisions, report.decisions)?;
+                report.decisions = decisions;
                 report.report = format!(
                     "Aggregate of {coverage} evidence fragments; not acceptance.\n\n{}",
                     report.report
@@ -397,7 +430,7 @@ impl<'a> ReviewSession<'a> {
                     .len()
                     + 1;
                 if bytes + size > budget / 2 && !group.is_empty() {
-                    reduced.push(self.reduce(phase, &group)?);
+                    reduced.push(self.reduce(phase, &group, &mut decisions)?);
                     group.clear();
                     bytes = 0;
                 }
@@ -405,7 +438,7 @@ impl<'a> ReviewSession<'a> {
                 group.push(report);
             }
             if !group.is_empty() {
-                reduced.push(self.reduce(phase, &group)?);
+                reduced.push(self.reduce(phase, &group, &mut decisions)?);
             }
             if reduced.len() >= original_count {
                 return Err(KvistError::AgentEvidenceFailed {
@@ -416,15 +449,20 @@ impl<'a> ReviewSession<'a> {
         }
     }
 
-    fn reduce(&mut self, phase: &'static str, group: &[ReviewReport]) -> Result<ReviewReport> {
+    fn reduce(
+        &mut self,
+        phase: &'static str,
+        group: &[ReviewReport],
+        decisions: &mut Vec<decision::ReviewDecision>,
+    ) -> Result<ReviewReport> {
         let encoded =
             serde_json::to_string(group).map_err(|error| KvistError::AgentEvidenceFailed {
                 reason: error.to_string(),
             })?;
         let mut report = self.request_single(phase, format!(
-            "Condense these fresh fragment observations without dropping discrepancies, limitations or decision flags:\n{encoded}"
+            "Condense these fresh fragment observations without dropping discrepancies, limitations or tradeoffs:\n{encoded}"
         ), true)?;
-        report.decision_required |= group.iter().any(|report| report.decision_required);
+        decision::retain(decisions, std::mem::take(&mut report.decisions))?;
         Ok(report)
     }
 
@@ -565,6 +603,18 @@ impl<'a> ReviewSession<'a> {
                  Return only JSON with exactly `report` (nonempty JSON-encoded object string) and `decision_required` (boolean, false). Do not claim prior reviews happened."
             )
         } else {
+            let decision_rule = if decision_support {
+                "Any discrepancy or decision needing human arbitration must set decision_required=true. \
+                 Return only JSON with exactly report (nonempty string) and decision_required (boolean)."
+            } else {
+                "Set decision_required=true only for a concrete unresolved choice needing human \
+                 authority, with materially different options and consequences. A missing test \
+                 result, routine follow-up, or failure to finish a review is not itself a decision. \
+                 Return JSON with report (nonempty string), decision_required (boolean), and, if true, \
+                 decision with summary, why human authority is required, two to four alternatives \
+                 each with action and consequence, and recommendation with rationale. Omit decision \
+                 when false. Keep the decision under 2 KiB. No extra keys."
+            };
             format!(
                 "{boundary} Phase `{phase}`. \
                  {instructions} {scope} \
@@ -573,11 +623,21 @@ impl<'a> ReviewSession<'a> {
                  your advisory recommendation and why, and evidence needed for clarification. \
                  Distinguish suspected findings from verified facts. If source-only evidence \
                  cannot establish intended design, say so; do not invent intent or approve a choice. \
-                 Identify missing evidence and discrepancies honestly. Any discrepancy or decision needing human arbitration \
-                 must set decision_required=true. Return only JSON with exactly report (nonempty string) and \
-                 decision_required (boolean). Do not claim prior reviews happened."
+                 Identify missing evidence and discrepancies honestly. {decision_rule} \
+                 Do not claim prior reviews happened."
             )
         };
+        let mut output_schema = serde_json::json!({
+            "type":"object", "additionalProperties":false,
+            "properties":{
+                "report":{"type":"string","minLength":1,"maxLength":report_limit},
+                "decision_required":{"type":"boolean"}
+            },
+            "required":["report","decision_required"]
+        });
+        if !decision_support {
+            output_schema["properties"]["decision"] = decision::schema();
+        }
         let mut request = ModelRequest {
             model,
             messages: vec![
@@ -587,17 +647,10 @@ impl<'a> ReviewSession<'a> {
             tools: Vec::new(),
             tool_choice: sav::ToolChoice::None,
             reasoning_effort: self.profile.thinking_effort,
-            output_schema: Some(serde_json::json!({
-                "type":"object", "additionalProperties":false,
-                "properties":{
-                    "report":{"type":"string","minLength":1,"maxLength":report_limit},
-                    "decision_required":{"type":"boolean"}
-                },
-                "required":["report","decision_required"]
-            })),
+            output_schema: Some(output_schema),
             max_output_tokens: Some(min_input_reserve),
         };
-        let estimated_input = sav::runtime::context::estimate_request(&request);
+        let mut estimated_input = sav::runtime::context::estimate_request(&request);
         if native
             .and_then(|model| model.context_limit)
             .is_some_and(|limit| estimated_input.saturating_add(min_input_reserve as usize) > limit)
@@ -607,7 +660,7 @@ impl<'a> ReviewSession<'a> {
             });
         }
         let reserve = self.output_reserve(estimated_input);
-        let max_context_reserve = native
+        let mut max_context_reserve = native
             .and_then(|model| model.context_limit)
             .map_or(1_048_576, |limit| {
                 limit.saturating_sub(estimated_input).min(1_048_576) as u32
@@ -645,7 +698,7 @@ impl<'a> ReviewSession<'a> {
                 estimated_input,
                 self.budget.remaining().as_secs_f64(),
             );
-            let turn = complete_turn_counted(
+            let result = complete_turn_counted(
                 || {
                     let deadline = self.budget.model_deadline(&self.cancellation)?;
                     let transport = match native {
@@ -678,7 +731,47 @@ impl<'a> ReviewSession<'a> {
                     redactions: &self.redactions,
                 },
                 &mut self.tokens,
-            )?;
+            );
+            let turn = match result {
+                Err(KvistError::Sav(ModelError::RepetitiveGeneration { report }))
+                    if !decision_support
+                        && !self.corrected_repetition
+                        && attempts < retry_policy.max_attempts
+                        && !self.cancellation.is_cancelled()
+                        && !self.budget.remaining().is_zero() =>
+                {
+                    if let Some(sav::ModelMessage::System(prompt)) = request.messages.first_mut() {
+                        prompt.push_str(
+                            "\nThe previous generation repeated and was discarded. Use a short \
+                             evidence-first analysis: state each distinct observation once, then \
+                             return the requested JSON. Report any evidence limits; do not guess.",
+                        );
+                    }
+                    estimated_input = sav::runtime::context::estimate_request(&request);
+                    if let Some(context) = native.and_then(|model| model.context_limit) {
+                        max_context_reserve =
+                            context.saturating_sub(estimated_input).min(1_048_576) as u32;
+                    }
+                    current_reserve = current_reserve.min(max_context_reserve);
+                    request.max_output_tokens = Some(current_reserve);
+                    if current_reserve == 0 || self.tokens.preflight(&request).is_err() {
+                        eprintln!(
+                            "Independent review: {phase}; the configured context or remaining token allowance does not fit a correction."
+                        );
+                        return Err(ModelError::RepetitiveGeneration { report }.into());
+                    }
+                    self.corrected_repetition = true;
+                    self.log(&serde_json::json!({
+                        "type":"review_repetition_correction", "phase":phase,
+                        "failed_attempt":attempts, "cause":report.to_string(),
+                    }))?;
+                    eprintln!(
+                        "Independent review: {phase}; repetitive generation ({report}). Discarded the response; regenerating this frame once with focused guidance."
+                    );
+                    continue;
+                }
+                result => result?,
+            };
             let reasoning_bytes = turn.reasoning.as_ref().map_or(0, String::len);
             self.log(&serde_json::json!({
                 "type":"review_generation", "phase":phase, "text":turn.text,
@@ -781,7 +874,29 @@ impl<'a> ReviewSession<'a> {
             &self.redactions,
         )?;
         self.min_reserve = self.min_reserve.max(current_reserve);
-        redact_bounded_report(report, &self.redactions, report_limit)
+        let response = redact_bounded_report(report, &self.redactions, report_limit)?;
+        let mut decisions = Vec::new();
+        if !decision_support && response.decision_required {
+            let proposal = response
+                .decision
+                .ok_or_else(|| "`decision` is missing".to_owned())
+                .and_then(|payload| decision::ReviewDecision::validate(payload, &self.redactions));
+            match proposal {
+                Ok(proposal) => decisions.push(proposal),
+                Err(reason) => {
+                    self.log(&serde_json::json!({
+                        "type":"review_decision_rejected", "phase":phase, "reason":reason,
+                    }))?;
+                    eprintln!(
+                        "Independent review: {phase}; Decision not surfaced: {reason}. Report retained as advisory evidence."
+                    );
+                }
+            }
+        }
+        Ok(ReviewReport {
+            report: response.report,
+            decisions,
+        })
     }
 }
 
@@ -792,8 +907,8 @@ fn parse_review_report(
     task_id: &str,
     reserved_output_tokens: u32,
     redactions: &[String],
-) -> Result<ReviewReport> {
-    let mut report = match serde_json::from_str::<ReviewReport>(&turn.text) {
+) -> Result<ReviewResponse> {
+    let mut report = match serde_json::from_str::<ReviewResponse>(&turn.text) {
         Ok(report) if !matches!(turn.finish_reason, sav::FinishReason::Length) => report,
         Ok(_) => {
             return Err(KvistError::AgentEvidenceFailed {
@@ -810,7 +925,7 @@ fn parse_review_report(
         Err(primary_error) => {
             if matches!(turn.finish_reason, sav::FinishReason::Stop)
                 && let Some(stripped) = strip_markdown_json_fence(&turn.text)
-                && let Ok(report) = serde_json::from_str::<ReviewReport>(stripped)
+                && let Ok(report) = serde_json::from_str::<ReviewResponse>(stripped)
             {
                 report
             } else {
@@ -827,6 +942,11 @@ fn parse_review_report(
             }
         }
     };
+    if phase.starts_with("decision-") && report.decision.is_some() {
+        return Err(KvistError::AgentEvidenceFailed {
+            reason: "advisory decision support returned an unexpected `decision` field".into(),
+        });
+    }
     if matches!(phase, "decision-options" | "decision-plan") {
         if let Some(stripped) = strip_markdown_json_fence(&report.report) {
             report.report = stripped.to_owned();
@@ -1005,10 +1125,10 @@ fn format_review_parse_failure(
 }
 
 fn redact_bounded_report(
-    mut report: ReviewReport,
+    mut report: ReviewResponse,
     redactions: &[String],
     report_limit: usize,
-) -> Result<ReviewReport> {
+) -> Result<ReviewResponse> {
     let validate = |text: &str| {
         if text.trim().is_empty() || text.len() > 65_536 || text.chars().count() > report_limit {
             return Err(KvistError::AgentEvidenceFailed {
@@ -1091,21 +1211,24 @@ mod tests {
     #[test]
     fn redacted_reports_preserve_both_byte_and_requested_character_bounds() {
         for (length, report_limit) in [(7000, 65_536), (4000, 4000)] {
-            let report = ReviewReport {
+            let report = ReviewResponse {
                 report: "x".repeat(length),
                 decision_required: false,
+                decision: None,
             };
             assert!(redact_bounded_report(report, &["x".into()], report_limit).is_err());
         }
-        let report = ReviewReport {
+        let report = ReviewResponse {
             report: format!("{}x", "\u{03bb}".repeat(32767)),
             decision_required: false,
+            decision: None,
         };
         assert!(report.report.len() < 65_536);
         assert!(redact_bounded_report(report, &["x".into()], 65_536).is_err());
-        let report = ReviewReport {
+        let report = ReviewResponse {
             report: "\u{03bb}".repeat(32768),
             decision_required: true,
+            decision: None,
         };
         assert_eq!(report.report.len(), 65_536);
         assert!(
@@ -1113,9 +1236,10 @@ mod tests {
                 .unwrap()
                 .decision_required
         );
-        let report = ReviewReport {
+        let report = ReviewResponse {
             report: "A bounded report.".into(),
             decision_required: true,
+            decision: None,
         };
         assert!(
             redact_bounded_report(report, &["not present".into()], 100)
@@ -1364,7 +1488,7 @@ mod tests {
         session.finish("completed", None).expect("finish session");
 
         assert_eq!(report.report, "Security observations complete.");
-        assert!(!report.decision_required);
+        assert!(!report.has_decision());
         assert_eq!(session.min_reserve, 65536);
         assert_eq!(
             worker.join().expect("join fake provider"),

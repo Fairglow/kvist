@@ -5802,7 +5802,7 @@ fn execute_task_under_lock(
         (Err(error), Some(attempt_id))
             if !matches!(
                 error,
-                KvistError::TaskRunFailed { .. } | KvistError::TaskVerificationBlocked { .. }
+                KvistError::TaskRunFailed { .. } | KvistError::TaskLocallyBlocked { .. }
             ) =>
         {
             Err(KvistError::TaskRunFailed {
@@ -5871,24 +5871,28 @@ fn blocked_run_error_with_disposition(
     attempt_id: &str,
     cause: &str,
     log_path: Option<&Path>,
-    observed_verification_failure: bool,
+    task_local: bool,
 ) -> KvistError {
     let log = log_path.map_or_else(String::new, |path| {
         format!("\nLogs written to: {}", path.display())
     });
+    let component = decisions::component_argument(&context.component_path);
+    let task_arg = decisions::shell_token(task_id);
+    let retry = if task_local {
+        format!("kvist task run {component}")
+    } else {
+        format!("kvist task run {component} {task_arg}")
+    };
     let reason = format!(
         "attempt `{attempt_id}` failed and transitioned to blocked; it was not completed or deferred.\n\
              {cause}{log}\nAttempt journal: {}\n\
-             hint: inspect `kvist task log {} {task_id}`; after resolving the cause and reviewing retained effects, \
-             run `kvist task transition {} {task_id} pending` then `kvist task run {} {task_id}`. No whole-task replay was attempted.",
+             hint: inspect `kvist task log {component} {task_arg}`; after resolving the cause and reviewing retained effects, \
+             run `kvist task transition {component} {task_arg} pending` then `{retry}`. No whole-task replay was attempted.",
         existing_attempt_path(&context.component_dir, task_id).display(),
-        context.component_path.display(),
-        context.component_path.display(),
-        context.component_path.display(),
     );
     let task_id = task_id.to_owned();
-    if observed_verification_failure {
-        KvistError::TaskVerificationBlocked { task_id, reason }
+    if task_local {
+        KvistError::TaskLocallyBlocked { task_id, reason }
     } else {
         KvistError::TaskRunFailed { task_id, reason }
     }
@@ -5948,9 +5952,9 @@ pub(crate) fn run_selection(
 
     sav::install_handler();
     let mut reports = Vec::new();
-    let contexts = workspace_run_components(&project.project_dir)?;
     let mut skipped = BTreeSet::new();
     let (awaiting, components) = loop {
+        let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
         let mut awaiting = 0;
         let mut components = Vec::new();
@@ -5962,7 +5966,13 @@ pub(crate) fn run_selection(
                         .to_owned(),
                 });
             }
-            let queue = read_queue(&context.component_dir)?;
+            let queue = match read_queue(&context.component_dir) {
+                Ok(queue) => queue,
+                Err(error) => {
+                    report_workspace_skip(context, &error, &mut skipped, &mut reports);
+                    continue;
+                }
+            };
             if !skipped.contains(&context.component_path)
                 && queue
                     .tasks
@@ -5975,14 +5985,8 @@ pub(crate) fn run_selection(
                         ran = true;
                         continue;
                     }
-                    Err(error @ KvistError::ContinuousDefinitionMismatch { .. }) => {
-                        let report = format!(
-                            "Skipped component `{}`: {error}",
-                            context.component_path.display()
-                        );
-                        eprintln!("{report}");
-                        reports.push(report);
-                        skipped.insert(context.component_path.clone());
+                    Err(error) if continuous::is_component_fence(&error) => {
+                        report_workspace_skip(context, &error, &mut skipped, &mut reports);
                     }
                     Err(error) => return Err(error),
                 }
@@ -6013,6 +6017,22 @@ pub(crate) fn run_selection(
     }
     reports.push(summary);
     Ok((None, reports.join("\n\n")))
+}
+
+fn report_workspace_skip(
+    context: &TaskContext,
+    error: &KvistError,
+    skipped: &mut BTreeSet<PathBuf>,
+    reports: &mut Vec<String>,
+) {
+    if skipped.insert(context.component_path.clone()) {
+        let report = format!(
+            "Skipped component `{}`: {error}",
+            context.component_path.display()
+        );
+        eprintln!("{report}");
+        reports.push(report);
+    }
 }
 
 pub(crate) fn workspace_run_components(project_dir: &Path) -> Result<Vec<TaskContext>> {

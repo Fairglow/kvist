@@ -443,11 +443,17 @@ in path order, including those with task-level blockers. It proceeds to the
 next component when the current one completes or has no ready work because
 of decisions or blocked tasks. It checks for newly ready work before reporting
 project-wide exhaustion. A durably blocked task after an ordinary, fully observed
-verification failure does not stop independent work; the run reports the
-blocked task without marking it complete or retrying it. Shared execution
+verification failure or a repetitive, tool-free review failure does not stop
+independent work; the run reports the blocker without marking the task
+complete, asking for a decision, or replaying the task. Before blocking a
+repetitive review, Kvist can regenerate the current request once within the
+same review with the same evidence and a corrective instruction, if approved
+limits allow it. Shared execution
 failures, cancellation and uncertain effects still stop execution. Project
 scope skips and explicitly reports a component fenced by a retained ledger
-definition mismatch; naming that component still returns the error. A ledger
+definition mismatch or a local admission failure such as a held lock,
+unresolved attempt or dirty new checkpoint scope; naming that component still
+returns the error. A ledger
 that fails authentication is an error in either scope. A continuous run that
 exhausts runnable work after reporting these task-local blocks or skips exits
 zero, not as evidence of completion. JSON includes these reports in `message`.
@@ -532,11 +538,18 @@ action.
 Security review tasks use fresh source-only context. Compliance tasks use
 separate source-only observation and source-blind comparison requests, without
 authoring tools. Host-written `IMPL.md` and item reports are observations, not
-certification. Reported decisions pause for human arbitration.
+certification. An independent review may request human arbitration with
+`decision_required: true` and a `decision` object containing `summary`, `why`,
+`alternatives` (two to four distinct `{action, consequence}` pairs), and
+`recommendation`. The recommendation explains which action to take and why.
+Only a bounded, valid, redacted proposal can pause the task. A missing or
+invalid proposal leaves the review report advisory and records the rejection;
+it does not create an awaiting-decision task.
 Review frames use configured context capacity, or a conservative provisional
 32768-token working budget. Oversized source evidence is reviewed in complete
-UTF-8-safe fragments and synthesized without mixing phases or dropping decision
-flags. Comparison fragments retain the shared observed/test evidence.
+UTF-8-safe fragments and synthesized without mixing phases or dropping
+validated proposals. Comparison fragments retain the shared observed/test
+evidence.
 All requests consume the same role task budget; configured limits are not raised.
 Clean-slate review uses host review instructions, not configurable authoring
 prompts or prior conversation. The selected model, reasoning policy and

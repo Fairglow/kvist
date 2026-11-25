@@ -553,9 +553,9 @@ pub enum KvistError {
         /// Bounded, redacted failure diagnostic.
         reason: String,
     },
-    /// An observed verification failure with a durably blocked task.
+    /// An isolated failure with a durably blocked task.
     #[error("task `{task_id}` failed: {reason}")]
-    TaskVerificationBlocked {
+    TaskLocallyBlocked {
         /// The blocked task.
         task_id: String,
         /// Bounded, redacted failure diagnostic.
@@ -570,6 +570,19 @@ pub enum KvistError {
         component: PathBuf,
         /// Retained ledger path.
         ledger: PathBuf,
+    },
+    /// Admission failed within a component, without starting task execution.
+    #[error("{source}")]
+    ContinuousComponentFenced {
+        /// Local admission failure.
+        #[source]
+        source: Box<KvistError>,
+    },
+    /// The worktree or index differs from the baseline inside a checkpoint scope.
+    #[error("VCS commit automation failed: continuous checkpoint: {reason}")]
+    DirtyCheckpointScope {
+        /// Details of the local overlap.
+        reason: &'static str,
     },
     /// A task requires verification but the test-command policy has changed or is not approved.
     #[error(

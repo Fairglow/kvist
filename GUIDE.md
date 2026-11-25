@@ -457,9 +457,12 @@ A bare positive integer `N` runs the Nth ready task (1-based, the same
 ordering the `tasks` listing numbers), so `kvist task run . 1` runs the next
 ready task without typing its ID. Omit the target for continuous execution
 without confirmation. Omit the component as well to visit components with
-current intent and ready tasks in path order. Decisions and confirmed
-task-local verification failures leave only the affected task and its
-dependents waiting. Independent work continues in the same or another component.
+current intent and ready tasks in path order. Decisions, confirmed task-local
+verification failures, and stalled independent reviews leave only the affected
+task and its dependents waiting. Independent work continues in the same or
+another component. A stalled review gets one fresh generation with focused
+guidance when the existing limits allow it. If that still stalls, the task
+is blocked as a failed review, not queued as a decision.
 
 In a locked Rust project, test and implementation tasks must pass Rustfmt,
 strict Clippy, build, and tests in that order. Install Rustfmt and Clippy for
@@ -499,17 +502,23 @@ verification runs separately.
 
 Decisions queue while independent work continues. The run reports how many
 tasks await decisions, including decisions from earlier runs; dependents
-do not inflate the count. Use `kvist decision COMPONENT_DIR` to review a
-component's queued decisions and `kvist status --unfinished` to inspect
+do not inflate the count. An independent review can queue a decision only
+with a specific question, distinct proposed actions and their consequences,
+and a reason and recommendation. A bare decision flag leaves the finding
+in the advisory report without holding the task.
+Use `kvist decision COMPONENT_DIR` to review a component's queued decisions
+and `kvist status --unfinished` to inspect
 remaining work. Omit the component from `task run` to include work and count
 decisions across components with current intent. In the shell, remove the editable
 component prefill to run project-wide.
 
-A project-wide run reports and skips a component whose retained run cannot
-adopt changed task definitions. It leaves the ledger intact. Naming that
-component still reports the error. Cancellation, shared execution failures,
-uncertain effects, and failed checkpoints still stop execution. Fix a reported
-signing/Git failure, then run `kvist task run COMPONENT_DIR` to retry the
+A project-wide run reports and skips a component that cannot start because of
+a local fence, such as a held operation lock, an unreconciled attempt, dirty
+paths in a new checkpoint scope, or retained task definitions that cannot be
+updated. It does not clear the fence.
+Naming that component still returns an error. Cancellation, shared policy
+failures, unauthenticated ledgers, and failed checkpoints still stop execution.
+Fix a reported signing/Git failure, then run `kvist task run COMPONENT_DIR` to retry the
 checkpoint without rerunning completed tasks.
 Changing commit policy requires `kvist task approve-policy`.
 The final pending-approval record and independent review reports are included
