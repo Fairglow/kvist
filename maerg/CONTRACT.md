@@ -410,6 +410,13 @@ available profiles in the selected project/user scope; user edits never assign
 a project-only definition. Outside an initialized project, role pages start in
 user scope, matching the CLI's agent-command fallback. Known unsupported non-`none` reasoning overrides
 refuse without writing; unknown capability support remains explicitly unknown.
+Role-based requests use an explicit prompt `--reasoning-effort` first, then the
+role's `thinking_effort`, then the selected profile's configured baseline, then
+`xhigh` (`none` when the profile declares thinking unsupported).
+`--inherit-effort` removes only the role override; omitting both role-set flags
+preserves it. The workspace can assign a model and effort in one write.
+Providers and external command templates determine whether they honor effort.
+Protected runs bind the effective effort in execution approval.
 
 - `completions SHELL`
 - `help [TOPIC]` with TOPIC one of `concepts`, `lifecycle`, `task-states`

@@ -219,13 +219,29 @@ This wizard qualifies local models (`llama-server`, `Ollama`) or installed CLI t
 # View current role assignments and available models
 kvist agent role
 
-# Assign a model profile to a specific role
-kvist agent role set developer qwen
-kvist agent role set architect sonnet
+# Assign a model profile and optionally choose how hard it reasons
+kvist agent role set developer qwen --thinking-effort xhigh
+kvist agent role set architect sonnet --thinking-effort high
+
+# Reset only the role's override, retaining the model assignment
+kvist agent role set architect sonnet --inherit-effort
 
 # Clear an assignment
 kvist agent role clear developer
 ```
+
+In the full-screen workspace, open **F2 → Role assignments → role → Model**,
+then select a model and its reasoning effort. Nothing is saved until you choose
+the effort. To change only the effort, select **Reasoning effort** on the role
+page. `kvist agent role list` shows the configured override and effective value.
+
+The order is explicit `kvist prompt --reasoning-effort`, role override, model
+profile default, then `xhigh`. A model declared not to support thinking defaults
+to `none`. Use a value your provider/model accepts; Kvist does not silently
+downgrade it. Standalone Skott sessions that do not select a Kvist role keep their
+own configuration. If an upgrade or setting change makes a protected task's
+execution approval stale, review the effective settings and run
+`kvist task approve-policy` before resuming.
 
 3. **Customize provider discovery (optional)**:
    In `kvist.toml` (or `~/.config/kvist/config.toml`), you can configure provider discovery endpoints:

@@ -237,23 +237,26 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
             .is_ok_and(|text| text.trim() == "light")
     });
     escape(&pty.master, 2);
-    write(&pty.master, b"\x1bOQ\x1b[B\r\r\r\x1b[B\r").unwrap();
+    write(
+        &pty.master,
+        b"\x1bOQ\x1b[B\r\r\r\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r",
+    )
+    .unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 3
     });
+    let updated = std::fs::read_to_string(dir.path().join("kvist.toml")).unwrap();
+    assert!(updated.contains("profile = \"fixture-b\""));
+    assert!(updated.contains("thinking_effort = \"high\""));
     escape(&pty.master, 3);
-    write(
-        &pty.master,
-        b"\x1bOQ\x1b[B\r\r\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r",
-    )
-    .unwrap();
+    write(&pty.master, b"\x1bOQ\x1b[B\r\r\x1b[B\r\x1b[B\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 4
     });
     assert!(
         std::fs::read_to_string(dir.path().join("kvist.toml"))
             .unwrap()
-            .contains("thinking_effort = \"high\"")
+            .contains("thinking_effort = \"xhigh\"")
     );
     assert!(
         std::fs::read_to_string(dir.path().join("kvist.toml"))

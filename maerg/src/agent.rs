@@ -322,7 +322,11 @@ pub fn get_effective_command_with_options(
         Some(explicit) => Some(explicit),
         None => {
             if selected_command.contains("{reasoning_effort}") {
-                profile.thinking_effort
+                Some(
+                    profile
+                        .thinking_effort
+                        .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT),
+                )
             } else {
                 None
             }
@@ -1437,14 +1441,18 @@ fn execute_agent_inner(
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
     let choice = select_model_choice(profile, request.role, None)?;
+    let effort = profile
+        .thinking_effort
+        .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT);
     eprintln!(
         "{}",
         redact_bounded(
             &format!(
-                "Protected task `{}`: role `{}`, selected model `{}`.",
+                "Protected task `{}`: role `{}`, selected model `{}`, reasoning effort `{}`.",
                 request.task_id,
                 request.role.as_str(),
-                choice.model
+                choice.model,
+                effort.as_str()
             ),
             &profile.redaction_values,
             1024,
@@ -1534,9 +1542,7 @@ fn execute_agent_inner(
                     .or_else(|| extract_provider_model(&choice.command))
                     .unwrap_or_else(|| choice.model.clone()),
             },
-            profile
-                .thinking_effort
-                .unwrap_or(sav::ReasoningEffort::None),
+            effort,
             authoring::authoring_tool_definitions(),
             context::system_context(
                 &request,

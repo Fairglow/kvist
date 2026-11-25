@@ -88,6 +88,8 @@ fn prompt_headless_delegates_to_skott() {
             "--headless",
             "--model",
             "capture",
+            "--effort",
+            "xhigh",
             "Prompt loaded from a file"
         ]
     );
@@ -135,6 +137,54 @@ fn prompt_headless_uses_explicit_model_and_effort() {
             "a prompt"
         ]
     );
+}
+
+#[test]
+fn prompt_uses_selected_model_default_until_the_role_overrides_it() {
+    let project = configured_project();
+    let log = project.path().join("stub-args.txt");
+    let stub = install_stub_skott(project.path(), &log);
+    let config = project.path().join("kvist.toml");
+    let fixture = r#"schema_version = 1
+component_root = "src"
+[agent.profiles.first]
+provider = "gemini"
+default_thinking_effort = "high"
+[agent.profiles.second]
+provider = "gemini"
+default_thinking_effort = "minimal"
+[agent.roles.architect]
+profile = "first"
+"#;
+    for (suffix, expected) in [("", "minimal"), ("thinking_effort = \"low\"\n", "low")] {
+        fs::write(&config, format!("{fixture}{suffix}")).unwrap();
+        let output = run_kvist_in(
+            project.path(),
+            &[
+                "prompt",
+                "--role",
+                "architect",
+                "--model",
+                "second",
+                "fixture",
+            ],
+            Some(&stub),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let recorded = fs::read_to_string(&log).unwrap();
+        let lines: Vec<_> = recorded.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "--headless",
+                "--model",
+                "second",
+                "--effort",
+                expected,
+                "fixture"
+            ]
+        );
+    }
 }
 
 #[test]

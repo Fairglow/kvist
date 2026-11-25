@@ -1001,6 +1001,7 @@ fn stale_edit_batch_steers_to_a_corrected_turn_in_the_same_attempt() {
         move |request| {
             let request: serde_json::Value =
                 serde_json::from_slice(request).expect("model request");
+            assert_eq!(request["reasoning_effort"], "xhigh");
             let tools = request["messages"]
                 .as_array()
                 .expect("messages")

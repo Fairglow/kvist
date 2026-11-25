@@ -5139,16 +5139,13 @@ fn execute_task_under_lock(
         }
 
         // 4. Load agent profile matching task type.
-        let (agent_profile, role) = match task.kind {
-            TaskKind::Test | TaskKind::Implementation => {
-                (&config.agent.developer, crate::config::Role::Developer)
-            }
-            TaskKind::SecurityAudit => (
-                &config.agent.security_reviewer,
-                crate::config::Role::SecurityReviewer,
-            ),
-            TaskKind::ComplianceReview => (&config.agent.architect, crate::config::Role::Architect),
+        let role = match task.kind {
+            TaskKind::Test | TaskKind::Implementation => crate::config::Role::Developer,
+            TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
+            TaskKind::ComplianceReview => crate::config::Role::Architect,
         };
+        let execution_profile = config.agent.execution_role(role);
+        let agent_profile = &execution_profile;
 
         // 4. Sliced context files gathering
         let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
@@ -6483,6 +6480,8 @@ fn build_execution_approval_for_runner(
     config: &crate::config::ProjectConfig,
     runner: &crate::sandbox::RunnerIdentity,
 ) -> Result<ExecutionApproval> {
+    use crate::config::Role;
+
     let sandbox = config
         .sandbox
         .as_ref()
@@ -6502,7 +6501,9 @@ fn build_execution_approval_for_runner(
         root_contract_digest: approved_root_contract_digest(project_dir)?,
         agent_source: config.agent.source.identity.clone(),
         agent_source_digest: config.agent.source.digest.clone(),
-        architect_template_digest: agent_profile_digest(&config.agent.architect, "architect")?,
+        architect_template_digest: agent_profile_digest(
+            &config.agent.execution_role(Role::Architect),
+        )?,
         architect_token_limit: config.agent.architect.token_limit,
         architect_timeout_seconds: config.agent.architect.timeout_seconds,
         architect_max_output_bytes: config.agent.architect.max_output_bytes,
@@ -6513,7 +6514,9 @@ fn build_execution_approval_for_runner(
                 }
             })?,
         ),
-        developer_template_digest: agent_profile_digest(&config.agent.developer, "developer")?,
+        developer_template_digest: agent_profile_digest(
+            &config.agent.execution_role(Role::Developer),
+        )?,
         developer_token_limit: config.agent.developer.token_limit,
         developer_timeout_seconds: config.agent.developer.timeout_seconds,
         developer_max_output_bytes: config.agent.developer.max_output_bytes,
@@ -6525,8 +6528,7 @@ fn build_execution_approval_for_runner(
             })?,
         ),
         security_reviewer_template_digest: agent_profile_digest(
-            &config.agent.security_reviewer,
-            "security-reviewer",
+            &config.agent.execution_role(Role::SecurityReviewer),
         )?,
         security_reviewer_token_limit: config.agent.security_reviewer.token_limit,
         security_reviewer_timeout_seconds: config.agent.security_reviewer.timeout_seconds,
@@ -6571,14 +6573,14 @@ fn build_execution_approval_for_runner(
     })
 }
 
-fn agent_profile_digest(
-    profile: &crate::config::AgentProfile,
-    role: &'static str,
-) -> Result<String> {
+fn agent_profile_digest(profile: &crate::config::AgentProfile) -> Result<String> {
     serde_json::to_vec(profile)
         .map(|bytes| digest(&bytes))
         .map_err(|error| KvistError::UnapprovedExecutionPolicy {
-            reason: format!("cannot serialize {role} agent profile: {error}"),
+            reason: format!(
+                "cannot serialize {} agent profile: {error}",
+                profile.role.as_str()
+            ),
         })
 }
 

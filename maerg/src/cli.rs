@@ -2553,8 +2553,8 @@ fn delegate_interactive_prompt(
     let role_config = resolve_role_config(&config, role_name)?;
     // Preselect the model the role is configured to use; an explicit `--model`
     // override wins. The id must exist in skott's own configuration.
-    let model = model.or(Some(role_config.profile.as_str()));
-    let effort = effort.or(role_config.thinking_effort);
+    let model = model.unwrap_or(&role_config.profile);
+    let effort = effort.unwrap_or_else(|| config.agent.effort_for_model(role_config.role, model));
 
     let mut command = std::process::Command::new(&binary);
     command
@@ -2562,12 +2562,7 @@ fn delegate_interactive_prompt(
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
         .current_dir(&current_dir);
-    if let Some(model) = model {
-        command.arg("--model").arg(model);
-    }
-    if let Some(effort) = effort {
-        command.arg("--effort").arg(effort.as_str());
-    }
+    command.args(["--model", model, "--effort", effort.as_str()]);
     // Bypassing the Bubblewrap sandbox runs the agent with host privileges, so it
     // is single-turn by default; --multi-turn lifts that cap only in the
     // elevated (host) case, where sandboxed multi-turn is already the default.
@@ -2635,8 +2630,8 @@ fn run_headless_prompt(
     let role_config = resolve_role_config(&config, role_name)?;
     // Preselect the model the role is configured to use; an explicit `--model`
     // override wins. The id must exist in skott's own configuration.
-    let model = model.or(Some(role_config.profile.as_str()));
-    let effort = effort.or(role_config.thinking_effort);
+    let model = model.unwrap_or(&role_config.profile);
+    let effort = effort.unwrap_or_else(|| config.agent.effort_for_model(role_config.role, model));
 
     let mut command = std::process::Command::new(&binary);
     command
@@ -2648,12 +2643,7 @@ fn run_headless_prompt(
     if json_output {
         command.arg("--json");
     }
-    if let Some(model) = model {
-        command.arg("--model").arg(model);
-    }
-    if let Some(effort) = effort {
-        command.arg("--effort").arg(effort.as_str());
-    }
+    command.args(["--model", model, "--effort", effort.as_str()]);
     // The prompt is positional; skott submits it and exits after the
     // run, reporting the final disposition through the NDJSON stream.
     command.arg(prompt);

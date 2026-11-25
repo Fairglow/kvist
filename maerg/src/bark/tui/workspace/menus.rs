@@ -25,9 +25,19 @@ pub(super) enum Page {
     View,
     Components,
     Roles,
-    Role { role: Role, global: bool },
-    RoleModel { role: Role, global: bool },
-    Effort { role: Role, global: bool },
+    Role {
+        role: Role,
+        global: bool,
+    },
+    RoleModel {
+        role: Role,
+        global: bool,
+    },
+    Effort {
+        role: Role,
+        global: bool,
+        model: Option<ModelKey>,
+    },
     Models,
     CommitFrequency,
     Model(ModelKey),

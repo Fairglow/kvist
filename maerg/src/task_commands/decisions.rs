@@ -791,9 +791,11 @@ fn ask(
 ) -> Result<String> {
     let configuration = crate::config::load(&context.project_dir)?;
     let redactions = evidence_redactions(&configuration);
-    let profile = &configuration.agent.architect;
+    let profile = configuration
+        .agent
+        .execution_role(crate::config::Role::Architect);
     let mut session = crate::agent::review::ReviewSession::decision(
-        profile,
+        &profile,
         &context.component_dir,
         task_id,
         redactions,

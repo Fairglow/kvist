@@ -482,7 +482,10 @@ document changes are attributable without hidden normalization.
 
 Explicit prompt execution selects a configured model within the requested role,
 then renders typed reasoning effort only through the runtime's declared
-placeholder. Text mode uses live bounded supervision and returns no wrapper
+placeholder for external commands. Role configuration retains the raw override
+for editing and resolves effort before delegating a prompt or pinning a task
+or review profile. The approval digest uses the same resolved role policy.
+Text mode uses live bounded supervision and returns no wrapper
 message. JSON mode uses bounded capture and emits one escaped `content` value,
 replacing invalid UTF-8 sequences with U+FFFD so provider output cannot corrupt
 the command's structured response.
@@ -1361,7 +1364,9 @@ asserting different color strings.
 Model/role pages consume typed filesystem-only inspection, never parse the
 human CLI listing. Preserve source paths/digests, profile scope and effective
 role effort inheritance. Mutations use CLI/domain operations with exact source
-and revision pins, and refuse referenced/disabled invalid selections. After the
+and revision pins, and refuse referenced/disabled invalid selections. Model
+selection opens an effort picker pinned to that model definition; choosing an
+effort submits one role mutation, and backing out changes neither value. After the
 owned child completes, rebuild from actual filesystem state even on failure;
 errors remain visible and never imply successful persistence. Do not refresh
 during a mutation. Source-specific model management edits

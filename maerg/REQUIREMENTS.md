@@ -1079,6 +1079,12 @@ completion message; JSON output MUST be one valid object with a `content`
 field. Captured bytes that are not valid UTF-8 MUST be represented with U+FFFD
 replacement characters.
 
+Role-based prompts, protected tasks, and independent reviews MUST use the
+selected role's persisted reasoning effort. Without an override, they MUST
+inherit the selected profile's configured effort, otherwise default to `xhigh`
+unless the profile declares thinking unsupported. The workspace model picker
+MUST let the operator select the role's model and effort before persisting either.
+
 Interactive agent setup MUST automatically qualify a newly generated provider
 command with the fixed minimal prompt `Reply with exactly: OK`. Invoking setup
 MUST first present bounded provider-advertised model choices when the selected

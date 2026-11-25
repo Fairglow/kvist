@@ -134,8 +134,9 @@ pub(crate) fn review_intent(
         return Err(fail("intent review exceeds the 8 MiB context bound"));
     }
     let redactions = evidence_redactions(config);
+    let profile = config.agent.execution_role(crate::config::Role::Architect);
     let mut session = crate::agent::review::ReviewSession::decision(
-        &config.agent.architect,
+        &profile,
         &context.component_dir,
         "component-intent-review",
         redactions.clone(),

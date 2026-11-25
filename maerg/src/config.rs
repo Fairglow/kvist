@@ -251,6 +251,22 @@ pub struct RoleConfig {
 /// Retained alias for role configurations.
 pub type AgentProfile = RoleConfig;
 
+pub(crate) const DEFAULT_ROLE_EFFORT: sav::ReasoningEffort = sav::ReasoningEffort::Xhigh;
+
+pub(crate) fn resolve_role_effort(
+    role_override: Option<sav::ReasoningEffort>,
+    profile_default: Option<sav::ReasoningEffort>,
+    supports_thinking: Option<bool>,
+) -> sav::ReasoningEffort {
+    role_override
+        .or(profile_default)
+        .unwrap_or(if supports_thinking == Some(false) {
+            sav::ReasoningEffort::None
+        } else {
+            DEFAULT_ROLE_EFFORT
+        })
+}
+
 impl RoleConfig {
     pub fn default_for_role(role: Role) -> Self {
         let (profile, command_template) = match role {
@@ -357,6 +373,23 @@ impl AgentConfig {
             Role::Developer => &self.developer,
             Role::SecurityReviewer => &self.security_reviewer,
         }
+    }
+
+    pub(crate) fn effort_for_model(&self, role: Role, model: &str) -> sav::ReasoningEffort {
+        let profile = self.profiles.get(model);
+        resolve_role_effort(
+            self.role(role).thinking_effort,
+            profile.and_then(|profile| profile.default_thinking_effort),
+            profile.and_then(|profile| profile.supports_thinking),
+        )
+    }
+
+    /// Pin the selected profile's effective effort without rewriting the editable role binding.
+    pub(crate) fn execution_role(&self, role: Role) -> RoleConfig {
+        let mut binding = self.role(role).clone();
+        let model = binding.model.as_deref().unwrap_or(&binding.profile);
+        binding.thinking_effort = Some(self.effort_for_model(role, model));
+        binding
     }
 
     pub fn role_mut(&mut self, role: Role) -> &mut RoleConfig {

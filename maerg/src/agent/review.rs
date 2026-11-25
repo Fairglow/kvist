@@ -646,7 +646,11 @@ impl<'a> ReviewSession<'a> {
             ],
             tools: Vec::new(),
             tool_choice: sav::ToolChoice::None,
-            reasoning_effort: self.profile.thinking_effort,
+            reasoning_effort: Some(
+                self.profile
+                    .thinking_effort
+                    .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT),
+            ),
             output_schema: Some(output_schema),
             max_output_tokens: Some(min_input_reserve),
         };
@@ -1408,6 +1412,7 @@ mod tests {
                 let body: serde_json::Value =
                     serde_json::from_slice(&buf[header_end..header_end + content_length])
                         .expect("request JSON");
+                assert_eq!(body["reasoning_effort"], "high");
                 let attempt = max_tokens_seen.len();
                 max_tokens_seen.push(body["max_tokens"].as_u64().expect("max_tokens"));
                 let response_body = if attempt == 0 {
@@ -1460,6 +1465,7 @@ mod tests {
 
         let workspace = tempfile::tempdir().expect("workspace");
         let mut profile = super::super::tests::test_profile("");
+        profile.thinking_effort = Some(sav::ReasoningEffort::High);
         let native = sav::registry::NativeModel::new(
             LocalModelProvider::LlamaServer,
             endpoint,

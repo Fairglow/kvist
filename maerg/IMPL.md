@@ -3309,3 +3309,21 @@ persistence case or constitute human acceptance.
 
 The source-blind comparison found no discrepancy in the supplied behavior
 and noted the interrupted-persistence evidence limit.
+
+## Role reasoning effort
+
+A separate source-only observer traced role effort through the workspace model
+picker, CLI prompt delegation, protected execution and independent review. The
+model picker opens an effort step before dispatching one source- and
+revision-pinned role update. Offline role inspection reports the stored override
+and resolved effort separately. Role-based prompts forward the resolved effort
+to Skott; protected authoring and tool-free reviews send it in model requests.
+The protected execution approval hashes the role profiles with their resolved
+effort, independently of component intent-review receipts.
+
+The observed precedence is explicit prompt effort, role override, profile
+default, then `xhigh`, or `none` for a profile that declares thinking
+unsupported. Fixtures inspect delegated arguments and outgoing request bodies;
+they do not establish that a real provider or model honors any specific effort.
+A separate source-blind comparison found no discrepancy in the scoped
+behavior. This does not constitute human acceptance.

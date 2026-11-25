@@ -147,16 +147,17 @@ fn events(directory: &Path) -> Vec<Value> {
 
 #[test]
 fn missing_unsupported_or_transient_capacity_does_not_prevent_inference() {
-    for (status, body) in [
-        (200, r#"{"n_ctx_train":1048576}"#),
-        (404, "{}"),
-        (405, "{}"),
-        (501, "{}"),
-        (503, "{}"),
+    for (status, body, effort, expected_effort) in [
+        (200, r#"{"n_ctx_train":1048576}"#, None, "xhigh"),
+        (404, "{}", Some(sav::ReasoningEffort::Low), "low"),
+        (405, "{}", Some(sav::ReasoningEffort::None), "none"),
+        (501, "{}", None, "xhigh"),
+        (503, "{}", None, "xhigh"),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let selected = profile(format!("http://{}", listener.local_addr().unwrap()), None);
+        let mut selected = profile(format!("http://{}", listener.local_addr().unwrap()), None);
+        selected.thinking_effort = effort;
         let provider = thread::spawn(move || {
             let (mut stream, header, _) = request(&listener);
             assert!(header.starts_with("GET /models "));
@@ -175,8 +176,10 @@ fn missing_unsupported_or_transient_capacity_does_not_prevent_inference() {
             assert!(header.starts_with("GET /props?model=fixture "));
             reply(&mut stream, status, body);
             drop(stream);
-            let (mut stream, header, _) = request(&listener);
+            let (mut stream, header, body) = request(&listener);
             assert!(header.starts_with("POST /v1/chat/completions "));
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(payload["reasoning_effort"], expected_effort);
             answer(&mut stream);
         });
         let result = execute(directory.path(), &selected, &[]);

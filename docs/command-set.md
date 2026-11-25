@@ -255,7 +255,7 @@ Planning and applying new work require a deliberate component selection.
 | `agent remove`       | `kvist agent remove MODEL_NAME [--registry PATH --expected-revision DIGEST] [--global]`                            | remove an unreferenced explicit registry or config-local definition     |
 | `agent remove --all` | `kvist agent remove --all [--global]`                                                                              | reset local agent configuration, never the shared registry              |
 | `agent check`        | `kvist agent check [--global]`                                                                                     | live-verify configured profiles                                         |
-| `agent role`         | `kvist agent role [list\|set ROLE MODEL [--thinking-effort E \| --inherit-effort]\|clear ROLE [--all]] [--global]` | inspect/edit developer, architect and security-reviewer assignments     |
+| `agent role`         | `kvist agent role [list\|set ROLE MODEL [--thinking-effort E \| --inherit-effort]\|clear ROLE [--all]] [--global]` | inspect/edit model and reasoning effort for developer, architect and security-reviewer; defaults to `xhigh` without an override or profile baseline for reasoning-capable models |
 
 Config-local removal and role set/clear accept `--expected-revision DIGEST`.
 Role set additionally accepts `--profile-source PATH --profile-revision DIGEST`.
