@@ -881,6 +881,11 @@ a focused correction within the existing approved allowances. If correction
 for truncation or repetitive generation is exhausted and all effects and
 evidence are accounted for, only that task and its dependents MUST remain
 blocked.
+The recognized llama-server grammar-stack failure MUST receive at most one
+focused fresh-context correction per authoring and repair sequence, within the
+remaining approved allowances. No partial tool intent may execute. If it cannot
+recover, independent work MUST continue after durable clean reconciliation.
+Failure briefs MUST separate operational recovery from human decision actions.
 Failure summaries MUST prioritize the latest stopping cause and retain the
 relevant end of verification output, including assertions after passing tests.
 A stalled review generation

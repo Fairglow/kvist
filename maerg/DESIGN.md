@@ -282,6 +282,17 @@ after durable reconciliation. For repair diagnostics, show the current stop
 first and use bounded head-and-tail verification excerpts in newest-first
 order so an earlier repaired failure cannot crowd out the latest assertions.
 
+On Sav's typed llama-server grammar-stack failure, discard any provisional
+stream output before considering recovery; do not retry the same request.
+Use one shared correction slot, with a separate one-use guard in the sequence
+owner so verification repairs cannot repeat the grammar recovery. Keep the
+same model, tool policy, latest operator guidance and bounded prior observations
+in the fresh handoff. Preserve cumulative charging and confirmed effects.
+An evidence write failure, cancellation, timeout or unresolved effects must
+not be reclassified as an isolated provider failure. Operational attention
+briefs show recovery commands for their scope; decision briefs alone show
+approval and planning commands.
+
 Mock gateways route capacity metadata before passing inference bodies to
 generation callbacks. Count generation callbacks, not metadata requests, when
 checking completed-task replay. Raw HTTP fixtures retain explicit route/status

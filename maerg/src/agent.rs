@@ -1528,6 +1528,7 @@ fn execute_agent_inner(
         tools: tool_tracker,
         generation: accepted_generation,
         corrections_used,
+        provider_grammar_corrected,
         tool_interventions,
         ..
     } = sequence;
@@ -1863,6 +1864,59 @@ fn execute_agent_inner(
                     }
                     model_attempts = 0;
                     last_action_label = "generation correction".into();
+                    continue;
+                }
+                Err(KvistError::Sav(ModelError::ModelProviderGrammarError)) => {
+                    budget.model_deadline(cancellation)?;
+                    tokens.check()?;
+                    history.discard_answer();
+                    let step = (!*provider_grammar_corrected)
+                        .then(|| recovery.take())
+                        .flatten();
+                    let Some(step) = step else {
+                        let detail = if *provider_grammar_corrected {
+                            "after the focused fresh-context correction"
+                        } else {
+                            "with no shared correction allowance remaining"
+                        };
+                        return Ok(Some(TurnFailure {
+                            reason: format!(
+                                "The llama-server grammar engine failed during generation {detail}. \
+                                 No calls from the failed turn ran; earlier confirmed changes are retained. \
+                                 Inspect the llama-server log or select another authorized model before retrying."
+                            ),
+                            timed_out: false,
+                            output_limit_exceeded: false,
+                            cancelled: false,
+                            stop_reason: sav::runtime::StopReason::Failed,
+                            task_local: true,
+                        }));
+                    };
+                    let notice = "llama-server grammar failure: discarding this turn and making one focused correction in fresh context.";
+                    live.record(
+                        &serde_json::json!({"type":"context_rollover","data":{
+                            "reason":"provider_grammar_failure","notice":notice,
+                            "previous_generation":generations,"completed_turns":history.turns,
+                            "correction":step.attempt,"proposals_replayed":false
+                        }}),
+                        true,
+                    )?;
+                    eprintln!("{notice}");
+                    *provider_grammar_corrected = true;
+                    *corrections_used = corrections_used.saturating_add(1);
+                    conversation.restart_context(request.prompt, None);
+                    conversation.push_user(
+                        "The server could not finish the previous generation. None of that turn's \
+                         tool calls ran. Use the retained observations and confirmed workspace state. \
+                         Take one concrete authorized step with a small tool call, or give a brief final \
+                         answer if the work is ready."
+                            .to_owned(),
+                    );
+                    context.clear_history();
+                    model_attempts = 0;
+                    progress_since_rollover = false;
+                    focus.reset(Instant::now());
+                    last_action_label = "provider grammar correction".into();
                     continue;
                 }
                 Err(source) => {

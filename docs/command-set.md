@@ -362,6 +362,14 @@ a decision or blocked by a confirmed task-local verification or repetitive
 review failure leaves its dependents pending; unrelated ready work continues.
 Review repetition can regenerate the current request once under the original
 limits. A failed review is not a decision or a completed task.
+If llama-server reports the recognized grammar-stack failure during streaming
+authoring or verification repair, Kvist discards the incomplete turn and tries
+one focused restart with fresh context in the same attempt, if the shared
+correction allowance permits. It keeps confirmed changes and never dispatches
+unfinished tool calls. If the failure recurs, Kvist blocks only that task once
+the attempt is safely reconciled. The attention report points to recovery, not
+decision approval; check the provider log or select another authorized model
+before retrying a persistently failing task.
 An independent review must supply a validated question, rationale, distinct
 actions and consequences, and recommendation to queue a decision. A
 decision flag without these details is logged as rejected and the report

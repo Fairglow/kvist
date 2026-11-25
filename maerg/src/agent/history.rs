@@ -83,8 +83,7 @@ impl<'a> RunHistory<'a> {
         self.dropped |= !current.drops.is_empty();
         self.surfaced_decision |= !current.surfaced_decisions.is_empty();
         if turn.finish_reason == sav::FinishReason::Length {
-            self.usable_answer = false;
-            self.answer.clear();
+            self.discard_answer();
         } else {
             self.usable_answer = !turn.text.trim().is_empty() || !turn.tool_intents.is_empty();
             self.answer = redact_bounded(&turn.text, self.redactions, self.max_bytes);
@@ -226,6 +225,11 @@ impl<'a> RunHistory<'a> {
             finish_reason: redact(&finish_reason, self.redactions),
         })?;
         Ok(())
+    }
+
+    pub(super) fn discard_answer(&mut self) {
+        self.usable_answer = false;
+        self.answer.clear();
     }
 
     #[allow(clippy::too_many_arguments)]

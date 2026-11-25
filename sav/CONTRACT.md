@@ -363,8 +363,11 @@ that watchdog; it does not observe or prove provider slot exhaustion. Overall
 deadline and cancellation still bound every I/O stage. The transport performs
 one request; the embedding host owns safe retries.
 Premature HTTP-framing EOF is `ModelTransportIo` with `UnexpectedEof`; invalid
-complete framing/payloads remain malformed responses. Partial stream events are
-provisional and never constitute a complete executable turn.
+complete framing/payloads remain malformed responses. Well-formed stream error
+records return `ModelProviderStreamError`; the recognized llama-server
+grammar-stack failure returns `ModelProviderGrammarError`. Neither exposes the
+provider's raw error text or opts in to same-request transport retries. Partial
+stream events are provisional and never constitute a complete executable turn.
 
 The shared runtime boundary described in ADR 0015 separates registry,
 native-loop, external-agent and observation interfaces. Registry facts and

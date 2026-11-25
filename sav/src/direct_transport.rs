@@ -2166,8 +2166,19 @@ impl OpenAiStreamState {
         if is_context_rejection(&chunk) {
             return Err(Error::ModelContextExceeded);
         }
-        if chunk.get("error").is_some() || self.current_event.as_deref() == Some("error") {
-            return malformed("streaming response reported a provider error");
+        if let Some(error) = chunk
+            .get("error")
+            .or_else(|| (self.current_event.as_deref() == Some("error")).then_some(&chunk))
+        {
+            let message = stream_error_message(error)?;
+            let message = message.strip_prefix("got exception: ").unwrap_or(message);
+            return Err(
+                if message.starts_with("Unexpected empty grammar stack after accepting piece: ") {
+                    Error::ModelProviderGrammarError
+                } else {
+                    Error::ModelProviderStreamError
+                },
+            );
         }
         self.model = optional_bounded_string(chunk.get("model"), "model identity", 256)?
             .or(self.model.take());
@@ -2278,8 +2289,9 @@ impl OllamaStreamState {
         if is_context_rejection(&chunk) {
             return Err(Error::ModelContextExceeded);
         }
-        if chunk.get("error").is_some() {
-            return malformed("streaming response reported a provider error");
+        if let Some(error) = chunk.get("error") {
+            stream_error_message(error)?;
+            return Err(Error::ModelProviderStreamError);
         }
         self.model = optional_bounded_string(chunk.get("model"), "model identity", 256)?
             .or(self.model.take());
@@ -2351,6 +2363,16 @@ fn parse_json(body: &[u8]) -> Result<Value> {
     serde_json::from_slice(body).map_err(|_| Error::MalformedModelResponse {
         reason: "provider returned invalid JSON".to_owned(),
     })
+}
+
+fn stream_error_message(error: &Value) -> Result<&str> {
+    error
+        .as_str()
+        .or_else(|| error.get("message").and_then(Value::as_str))
+        .filter(|message| !message.trim().is_empty())
+        .ok_or_else(|| Error::MalformedModelResponse {
+            reason: "streaming response contained an invalid provider error record".into(),
+        })
 }
 
 fn is_context_rejection(body: &Value) -> bool {
@@ -3095,6 +3117,72 @@ mod tests {
         assert_eq!(turn.reasoning.as_deref(), Some("We reply"));
         assert_eq!(turn.finish_reason, FinishReason::Stop);
         assert!(events >= 2, "expected text/reasoning deltas to be emitted");
+    }
+
+    #[test]
+    fn streaming_provider_failures_are_typed_without_exposing_partial_calls() {
+        let request = test_request();
+        let cancellation = CancellationToken::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for (frame, expected) in [
+            (
+                "event: error\ndata: {\"error\":{\"message\":\"got exception: Unexpected empty grammar stack after accepting piece: private-value\",\"type\":\"server_error\"}}\n\n",
+                "grammar",
+            ),
+            (
+                "data: {\"error\":{\"message\":\"Unexpected empty grammar stack after accepting piece: private-value\"}}\n\n",
+                "grammar",
+            ),
+            (
+                "event: error\ndata: {\"message\":\"router failed: private-value\"}\n\n",
+                "provider",
+            ),
+            ("data: {\"error\":null}\n\n", "malformed"),
+            ("data: {invalid json}\n\n", "malformed"),
+        ] {
+            let mut decoder = StreamDecoder::new(LocalModelProvider::LlamaServer, &request);
+            let mut events = Vec::new();
+            let mut emit = |event| {
+                events.push(event);
+                Ok(())
+            };
+            decoder
+                .push(
+                    b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\",\
+                    \"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{}\"}}]}}]}\n\n",
+                    &cancellation,
+                    deadline,
+                    &mut emit,
+                )
+                .unwrap();
+            let error = decoder
+                .push(frame.as_bytes(), &cancellation, deadline, &mut emit)
+                .unwrap_err();
+            match expected {
+                "grammar" => assert!(matches!(error, Error::ModelProviderGrammarError), "{error}"),
+                "provider" => assert!(matches!(error, Error::ModelProviderStreamError), "{error}"),
+                _ => assert!(
+                    matches!(error, Error::MalformedModelResponse { .. }),
+                    "{error}"
+                ),
+            }
+            assert!(!error.is_retryable());
+            assert!(!error.to_string().contains("private-value"));
+            assert!(
+                matches!(events.as_slice(), [ModelStreamEvent::TextDelta(text)] if text == "partial")
+            );
+        }
+
+        let mut ollama = StreamDecoder::new(LocalModelProvider::Ollama, &request);
+        assert!(matches!(
+            ollama.push(
+                b"{\"error\":\"private-value\"}\n",
+                &cancellation,
+                deadline,
+                &mut |_| Ok(()),
+            ),
+            Err(Error::ModelProviderStreamError)
+        ));
     }
 
     // Unary (non-streaming) responses must likewise carry reasoning alongside

@@ -2014,6 +2014,14 @@ command = "/usr/bin/bash -c : verify"
     .unwrap();
     assert!(attempts.contains("\"phase\":\"agent-execution\""));
     assert!(attempts.contains("\"success\":false"));
+    let brief = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist/attention/implement-code.md"),
+    )
+    .expect("read failure brief");
+    assert!(brief.contains("kvist task run . implement-code"), "{brief}");
+    assert!(!brief.contains("## Choose or approve"), "{brief}");
     let transition = run_kvist(
         &project,
         &["task", "transition", ".", "implement-code", "pending"],
@@ -2497,6 +2505,164 @@ fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
                 reason.contains("FINAL ASSERTION: fixture failed"),
                 "{reason}"
             );
+        }
+        fs::remove_file(fake_galla_path(&project)).unwrap();
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{Arc, Mutex};
+
+    for recovers in [true, false] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let gateway = MockGateway::serve_raw(
+            move |request| {
+                let (status, content_type, response) = if request.starts_with(b"GET ") {
+                    (404, "application/json", "{}".to_owned())
+                } else {
+                    let start = request
+                        .windows(4)
+                        .position(|part| part == b"\r\n\r\n")
+                        .unwrap()
+                        + 4;
+                    let request = &request[start..];
+                    let body = String::from_utf8_lossy(request);
+                    let mut response = gateway_stream_body(&[
+                        r#"{"report":"Fixture evidence.","decision_required":false}"#,
+                    ]);
+                    if body.contains("fixture-grammar-failure") {
+                        captured
+                            .lock()
+                            .unwrap()
+                            .push(serde_json::from_slice::<serde_json::Value>(request).unwrap());
+                        if !recovers
+                            || !body.contains("Continue the same task from a fresh context")
+                        {
+                            let fragment = serde_json::json!({"choices":[{"index":0,"delta":{
+                                "content":"PROVISIONAL-ANSWER",
+                                "tool_calls":[{"index":0,"id":"call_1","function":{
+                                    "name":"write_file",
+                                    "arguments":"{\"destination\":\"tests/generated.rs\",\"content\":\"discard me\"}"
+                                }}]
+                            }}]});
+                            response = format!(
+                                "data: {fragment}\n\nevent: error\ndata: {{\"error\":{{\"message\":\"got exception: Unexpected empty grammar stack after accepting piece: PRIVATE-FRAGMENT\"}}}}\n\n"
+                            );
+                        }
+                    }
+                    (200, "text/event-stream", response)
+                };
+                format!(
+                    "HTTP/1.1 {status} Fixture\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                    response.len()
+                )
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "item");
+        add_continuous_peer(&project);
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(5);
+        queue.tasks[1].description = "fixture-grammar-failure".into();
+        queue.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        let commit = Command::new("git")
+            .args(["commit", "--quiet", "-am", "Stage grammar failure fixture"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(commit.status.success(), "{commit:?}");
+
+        let output = run_kvist(&project, &["task", "run", "--stream"]);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Component `z-peer` execution is complete"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let corrected = requests[1].to_string();
+        assert!(corrected.contains("Continue the same task from a fresh context"));
+        assert!(!corrected.contains("PROVISIONAL-ANSWER"));
+        assert!(
+            requests[1]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|message| matches!(message["role"].as_str(), Some("system" | "user")))
+        );
+        assert_eq!(requests[1]["tools"], requests[0]["tools"]);
+        assert_eq!(requests[1]["model"], requests[0]["model"]);
+        assert!(!project.path().join("agent-sandbox-request.json").exists());
+        let attempt = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(attempt.matches(r#""phase":"agent-execution""#).count(), 1);
+        assert_eq!(
+            attempt.matches(r#""phase":"verification""#).count(),
+            usize::from(recovers)
+        );
+        assert!(attempt.contains(r#""stall_corrections_used":1"#));
+        assert!(!attempt.contains("PRIVATE-FRAGMENT"));
+        let run = fs::read_dir(project.path().join("src/.kvist/runs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("one-implement-code_")
+                    && path.to_str().unwrap().ends_with(".events.jsonl")
+            })
+            .unwrap();
+        let journal = fs::read_to_string(run).unwrap();
+        assert_eq!(
+            journal
+                .matches(r#""reason":"provider_grammar_failure""#)
+                .count(),
+            1
+        );
+        assert_eq!(
+            journal
+                .matches(r#""type":"provisional_output_discarded""#)
+                .count(),
+            if recovers { 1 } else { 2 },
+        );
+        assert!(!journal.contains("PRIVATE-FRAGMENT"));
+        let queue = read();
+        assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+        if recovers {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
+        } else {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+            assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+            let brief = fs::read_to_string(
+                project
+                    .path()
+                    .join("src/.kvist/attention/one-implement-code.md"),
+            )
+            .unwrap();
+            assert!(brief.contains("llama-server grammar"), "{brief}");
+            assert!(brief.contains("No human decision was requested"), "{brief}");
+            assert!(!brief.contains("## Choose or approve"), "{brief}");
+            assert!(!brief.contains("PRIVATE-FRAGMENT"), "{brief}");
+            assert!(!brief.contains("PROVISIONAL-ANSWER"), "{brief}");
         }
         fs::remove_file(fake_galla_path(&project)).unwrap();
     }
@@ -4918,6 +5084,8 @@ fn continuous_run_retries_failed_checkpoint_without_replaying_completed_tasks() 
     assert!(brief.contains("Host diagnostic"));
     assert!(brief.contains("signing"));
     assert!(brief.contains("without rerunning completed tasks"));
+    assert!(!brief.contains("kvist task run . continuous-run"));
+    assert!(!brief.contains("## Choose or approve"));
     let tasks = maerg::task_queue::parse(
         &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
     )

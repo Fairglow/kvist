@@ -98,6 +98,15 @@ pub enum Error {
     /// The provider returned a non-success response; its body is intentionally omitted.
     #[error("model provider returned HTTP status {status}")]
     ModelProviderStatus { status: u16 },
+
+    /// The provider explicitly failed an active stream; its message is omitted.
+    #[error("model provider reported an error during streaming")]
+    ModelProviderStreamError,
+
+    /// llama-server's grammar engine rejected a generated token.
+    #[error("llama-server grammar engine failed during generation")]
+    ModelProviderGrammarError,
+
     /// The provider explicitly rejected the request for exceeding its serving context.
     #[error("provider rejected the request because it exceeds the serving context")]
     ModelContextExceeded,

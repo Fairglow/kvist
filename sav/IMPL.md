@@ -1,6 +1,18 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped streaming provider-failure observations
+
+A source-only observer found that the llama-server SSE decoder checks context
+rejection first, then recognizes a nonblank error string or error object's
+message. The known empty grammar-stack exception maps to a dedicated error
+type; other well-formed stream errors, including Ollama errors, use a generic
+provider-failure type. Invalid error records remain malformed. The typed
+errors contain no provider message and do not enter transient transport retry
+classification. An error after provisional deltas yields no completed turn
+or tool intents. The grammar classifier does not cover unary or non-2xx
+responses.
+
 ## Scoped verification-fixture observations
 
 A source-only observer found that catalog cleanup's nonblocking drain is

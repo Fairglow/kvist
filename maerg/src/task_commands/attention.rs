@@ -5,18 +5,12 @@ use super::*;
 const DIRECTORY: &str = ".kvist/attention";
 const MAX_BRIEF_BYTES: usize = 256 * 1024;
 
-pub(super) fn resolution(component: &Path, task: Option<&str>, decision: bool) -> String {
+fn resolution(component: &Path, task: Option<&str>) -> String {
     let component = decisions::component_argument(component);
     let resume = task.map_or_else(
         || format!("kvist task run {component}"),
         |task| format!("kvist task run {component} {}", argument(task)),
     );
-    let unblock = task.filter(|_| !decision).map_or_else(String::new, |task| {
-        format!(
-            "\nFor a task durably marked blocked, after resolving its cause:\n\n    kvist task transition {component} {} pending\n\n",
-            argument(task)
-        )
-    });
     let selection = task.map_or_else(String::new, |task| format!(" --task {}", argument(task)));
     format!(
         "## Choose or approve\n\n\
@@ -49,8 +43,7 @@ pub(super) fn resolution(component: &Path, task: Option<&str>, decision: bool) -
          ## Resume after resolution\n\n\
          Run these commands from the project root only after reviewing retained \
          effects and resolving the issue. Unresolved attempts/fences still require \
-         explicit recovery/disposition; do not delete evidence or replay unknown effects.\
-         {unblock}\n\
+         explicit recovery/disposition; do not delete evidence or replay unknown effects.\n\n\
          An applied resolution makes approved follow-up work schedulable. Prefer \
          `apply ... --continue`, or `kvist task run {component}`. \
          For a manually resolved pause, explicitly retry the task or checkpoint \
@@ -87,7 +80,7 @@ pub(super) fn decision(
              Markdown proposal/review companions for full evidence.\n\n{explanation}\n\n\
              ## Evidence\n\nRaw proposal/review evidence: {}\n\n{}",
             evidence.display(),
-            resolution(&context.component_path, Some(task), true)
+            resolution(&context.component_path, Some(task))
         ),
         redactions,
         Some(lock),
@@ -174,32 +167,28 @@ pub(super) fn failure(
         Err(recording) => format!("Current queue inspection is unavailable: {recording}"),
     };
     let task_id = task.unwrap_or("continuous-run");
-    let component = context.component_path.to_string_lossy();
-
-    // Structured action list with shortcuts for the user
-    let actions = if task_only {
-        let component = decisions::component_argument(&context.component_path);
-        let task = argument(task_id);
-        format!(
+    let component = decisions::component_argument(&context.component_path);
+    let actions = match task.map(argument) {
+        Some(task) if task_only => format!(
             "## Retry after review\n\n\
              No human decision was requested for this failure. Independent ready tasks remain eligible.\n\n\
              Inspect `kvist task log {component} {task}` and the retained evidence. \
              When ready to retry, run `kvist task transition {component} {task} pending`, \
              then `kvist task run {component}`.\n"
-        )
-    } else {
-        format!(
-            "## Available actions\n\n\
-         1. **[R] Review logs** → `kvist task log {component} {task_id}`\n\
-         2. **[T] Transition to pending** → `kvist task transition {component} {task_id} pending`\n\
-         3. **[R] Re-run** → `kvist task run {component} {task_id}`\n\n\
-         Replace `{component}` with the component path and `{task_id}` with the task ID.\n\n"
-        )
-    };
-    let resolution = if task_only {
-        String::new()
-    } else {
-        resolution(&context.component_path, task, false)
+        ),
+        Some(task) => format!(
+            "## Recover and retry\n\n\
+             Inspect `kvist task log {component} {task}` and `kvist status {component}`. \
+             Resolve the cause and reconcile any unresolved attempt before retrying. \
+             If the task is still marked blocked, run `kvist task transition {component} {task} pending`, \
+             then `kvist task run {component} {task}`.\n"
+        ),
+        None => format!(
+            "## Resume scheduling\n\n\
+             Inspect `kvist status {component}` for current blockers. \
+             Resolve the cause and reconcile retained evidence, then use \
+             `kvist task run {component}` to resume without rerunning completed tasks.\n"
+        ),
     };
 
     let title = if task_only {
@@ -225,10 +214,8 @@ pub(super) fn failure(
          Inspect the original cause and retained logs/attempts before retrying. \
          Lifecycle instructions and diagnostics are host-written; any available \
          agent explanation is labelled above. No extra inference was performed to write this diagnostic. \
-         No whole-task replay was attempted.\n\n{}\n\n{}",
+         No whole-task replay was attempted.\n\n{actions}",
         task.unwrap_or("continuous component run"),
-        actions,
-        resolution
     );
     let task_id = task_id.to_owned();
     match persist(&context, task, &text, &redactions, inherited_lock) {
@@ -379,7 +366,7 @@ pub(super) fn review(
     } else {
         format!(
             "## Proposed decisions\n\n{decisions}\n{}",
-            resolution(&context.component_path, Some(task), true)
+            resolution(&context.component_path, Some(task))
         )
     };
     format!(
@@ -527,7 +514,7 @@ mod tests {
     #[test]
     fn resolution_disambiguates_command_named_components() {
         for name in ["show", "plan", "apply", "help"] {
-            let instructions = resolution(Path::new(name), None, true);
+            let instructions = resolution(Path::new(name), None);
             assert!(instructions.contains(&format!("kvist decision ./{name} options")));
         }
     }
@@ -541,7 +528,7 @@ mod tests {
             context.component_dir.join(DIRECTORY)
         );
         context.component_path = PathBuf::from("-child's name");
-        let instructions = resolution(&context.component_path, Some("task"), true);
+        let instructions = resolution(&context.component_path, Some("task"));
         // The component name contains whitespace and a quote, so it is quoted;
         // the task name is whitespace-free, so it is emitted unquoted.
         assert!(instructions.contains("kvist task run './-child'\\''s name' task"));

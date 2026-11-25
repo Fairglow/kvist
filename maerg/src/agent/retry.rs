@@ -88,6 +88,13 @@ impl ModelRetry<'_> {
             {
                 return Err(KvistError::Sav(ModelError::ModelTransportCancelled));
             }
+            if matches!(source, ModelError::ModelProviderGrammarError) {
+                if published {
+                    self.discard_provisional(*attempts, &source.to_string())
+                        .map_err(|error| self.failure_context(&source, error))?;
+                }
+                return Err(KvistError::Sav(source));
+            }
             let stop = if !super::is_retryable_transport_error(&source) {
                 Some("non-transient failure; retry refused")
             } else if self.budget.remaining().is_zero() {
@@ -114,14 +121,8 @@ impl ModelRetry<'_> {
                 .min(self.budget.remaining());
             let cause = redact_bounded(&source.to_string(), self.redactions, 1024);
             if published {
-                self.record(json!({"type":"provisional_output_discarded","data":{
-                    "phase":self.phase,"model":self.model,"attempt":*attempts,
-                    "reason":cause,"proposals_executed":false
-                }}))
-                .map_err(|error| self.failure_context(&source, error))?;
-                eprintln!(
-                    "Discarding provisional streamed progress from the failed model attempt; no proposals from that incomplete response were executed."
-                );
+                self.discard_provisional(*attempts, &cause)
+                    .map_err(|error| self.failure_context(&source, error))?;
             }
             self.record(json!({"type":"model_retry","data":{
                 "phase":self.phase,"model":self.model,"endpoint":self.endpoint,
@@ -156,6 +157,17 @@ impl ModelRetry<'_> {
             }
             last_failure = Some(source);
         }
+    }
+
+    fn discard_provisional(&self, attempt: u32, cause: &str) -> Result<()> {
+        self.record(json!({"type":"provisional_output_discarded","data":{
+            "phase":self.phase,"model":self.model,"attempt":attempt,
+            "reason":cause,"proposals_executed":false
+        }}))?;
+        eprintln!(
+            "Discarding provisional streamed progress from the failed model attempt; no proposals from that incomplete response were executed."
+        );
+        Ok(())
     }
 
     fn record(&self, event: serde_json::Value) -> Result<()> {

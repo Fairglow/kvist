@@ -86,6 +86,10 @@ Capacity discovery MUST report the selected model's serving window, never a
 llama-server training limit. A fresh context for the same model MUST retain
 the last confirmed serving window when refresh is temporarily unavailable.
 Wire fixtures MUST distinguish runtime, training-only, and invalid metadata.
+Native streaming MUST distinguish well-formed provider error records, including
+the known llama-server grammar-stack failure, from malformed wire data. Tests
+MUST cover both cases and verify that provider error text and unfinished tool
+calls are not returned.
 
 ### AR-REQ-RESILIENCE
 

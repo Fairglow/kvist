@@ -276,6 +276,10 @@ know provider slot occupancy; prefer the overall timeout when it expires first.
 Classify socket EOF before headers, declared Content-Length, or HTTP chunks
 complete as `ModelTransportIo(UnexpectedEof)`, preserving safe host retry
 classification. Complete but invalid protocol records remain malformed.
+Decode error records before accumulating deltas. For llama-server SSE, check
+the known grammar-stack exception prefix only in the error message, not in
+assistant content. All other well-formed stream errors use the generic typed
+provider failure. Do not retain the message or finish buffered tool calls.
 Streaming OpenAI-compatible requests ask for include_usage, preserving nullable
 usage and finish classification. Raise only the complete request byte ceiling
 to 8 MiB so larger validated context is not constrained by the old 2-MiB wire

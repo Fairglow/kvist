@@ -1,6 +1,23 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped provider grammar recovery observations
+
+A source-only observer traced Sav's typed grammar error past transport retry
+into the protected authoring loop. Maerg records the discard if streamed
+progress was published and retains the failed attempt's conservative model
+charge. It may spend one slot of the shared correction allowance, at most
+once across initial authoring and repairs. Maerg clears the saved answer and
+starts a fresh conversation with the same model, tools, task or repair prompt,
+recent observations and operator guidance. It neither replays the failed
+turn's calls nor rolls back confirmed effects. A repeat is task-local only
+when the retained history is clean and the blocked attempt and its evidence
+are reconciled. Continuous scheduling can then reach independent ready work.
+Failure briefs show recovery instructions, separate from decision actions.
+The gateway fixture covers recovery and recurrence during initial authoring;
+it does not simulate an earlier confirmed edit or a second grammar failure
+during verification repair.
+
 ## Scoped verification repair and truncated-generation observations
 
 A source-only observer found that a `Length` turn is discarded before turn
