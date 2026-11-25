@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:1f6e2359421b93825006db8440b48d1d54bb0d6261a2e453dcc51cad1422331b"
-  contract_revision: "sha256:58cd4982e28eff6dca4f4d0e47ac48728807393807c09b3461d2f9beb6a266db"
-  design_revision: "sha256:d5097cc02fb40d5c78dc8697330b5485f34a8c415535279f6770a5822d4da524"
+  requirements_revision: "sha256:40fb1888cc49fc4120c271979afb9d74fddb34787844eb9aec0bb78b3fe33294"
+  contract_revision: "sha256:9a61ecac8648d1fe896836a670b8773a3ee54a735ccd6bd879e16292dcb4d4cc"
+  design_revision: "sha256:ef4105171a68f8db0355814995347926df6c7aa406753878e8ab021579bdda85"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-19T23:13:20Z"
+    checked_at: "2026-11-24T20:46:45Z"
     stale_since: null
     causes: []
 tasks:
@@ -1803,14 +1803,14 @@ tasks:
     purpose: "Exercise the closed task verification surface."
     expected_outcome: "Exact commands and input projections pass; mutations fail."
     kind: test
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-CACHE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-22T20:37:40Z"
-      completed_at: null
+      updated_at: "2026-11-23T19:50:23Z"
+      completed_at: "2026-11-23T19:50:23Z"
     blocked_reason: null
     recovery_state: null
   - id: "cargo-quality-implement-code"
@@ -1820,14 +1820,15 @@ tasks:
     purpose: "Provide protected Cargo quality checks to the caller."
     expected_outcome: "Native verification admits the exact checks with the same confinement."
     kind: implementation
-    status: pending
-    depends_on: ["cargo-quality-write-tests"]
+    status: completed
+    depends_on:
+      - "cargo-quality-write-tests"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-CACHE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-22T20:37:40Z"
-      completed_at: null
+      updated_at: "2026-11-23T19:53:21Z"
+      completed_at: "2026-11-23T19:53:21Z"
     blocked_reason: null
     recovery_state: null
   - id: "cargo-quality-security-audit"
@@ -1837,15 +1838,16 @@ tasks:
     purpose: "Identify unintended authority changes."
     expected_outcome: "Audit findings and limits are retained."
     kind: security-audit
-    status: pending
-    depends_on: ["cargo-quality-implement-code"]
+    status: awaiting-decision
+    depends_on:
+      - "cargo-quality-implement-code"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-CACHE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-22T20:37:40Z"
+      updated_at: "2026-11-23T20:06:18Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions surfaced and require a human decision before implementation continues. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/cargo-quality-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
     recovery_state: null
   - id: "cargo-quality-compliance-review"
     title: "compliance_review: compare native Cargo quality evidence"
@@ -1855,7 +1857,8 @@ tasks:
     expected_outcome: "Discrepancies are retained for human arbitration."
     kind: compliance-review
     status: pending
-    depends_on: ["cargo-quality-security-audit"]
+    depends_on:
+      - "cargo-quality-security-audit"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-CACHE"
     timestamps:
@@ -1889,7 +1892,8 @@ tasks:
     expected_outcome: "A Bash prompt accepts input and terminal controls under the existing sandbox policy."
     kind: implementation
     status: completed
-    depends_on: ["interactive-exec-write-tests"]
+    depends_on:
+      - "interactive-exec-write-tests"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-INTERACTIVE-EXEC"
     timestamps:
@@ -1906,7 +1910,8 @@ tasks:
     expected_outcome: "Scoped findings and limits are retained in IMPL.md."
     kind: security-audit
     status: completed
-    depends_on: ["interactive-exec-implement-code"]
+    depends_on:
+      - "interactive-exec-implement-code"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-INTERACTIVE-EXEC"
     timestamps:
@@ -1923,7 +1928,8 @@ tasks:
     expected_outcome: "Correspondence and limitations are recorded without acceptance."
     kind: compliance-review
     status: completed
-    depends_on: ["interactive-exec-security-audit"]
+    depends_on:
+      - "interactive-exec-security-audit"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-INTERACTIVE-EXEC"
     timestamps:
@@ -1939,14 +1945,14 @@ tasks:
     purpose: "Allow resource recovery without expanding command authority."
     expected_outcome: "Native verification admits both serial settings and 4096 tasks; mis-scoped settings are rejected, and a real limit kill has an exact terminal diagnostic."
     kind: test
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-23T15:17:11Z"
-      completed_at: null
+      updated_at: "2026-11-24T12:59:08Z"
+      completed_at: "2026-11-24T12:59:08Z"
     blocked_reason: null
     recovery_state: null
   - id: "native-cargo-serial-retry-implement-code"
@@ -1956,15 +1962,15 @@ tasks:
     purpose: "Preserve enforcement during a host-requested retry."
     expected_outcome: "Exactly the bounded optional pair is admitted, without accepting arbitrary environment names or values."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "native-cargo-serial-retry-write-tests"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-23T15:17:11Z"
-      completed_at: null
+      updated_at: "2026-11-24T13:47:22Z"
+      completed_at: "2026-11-24T13:47:22Z"
     blocked_reason: null
     recovery_state: null
   - id: "native-cargo-serial-retry-security-audit"
@@ -1974,16 +1980,16 @@ tasks:
     purpose: "Protect the closed protocol and phase boundaries."
     expected_outcome: "Record any reachability of new settings outside the exact native verification surface."
     kind: security-audit
-    status: pending
+    status: awaiting-decision
     depends_on:
       - "native-cargo-serial-retry-implement-code"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-23T15:17:11Z"
+      updated_at: "2026-11-24T14:05:01Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions surfaced and require a human decision before implementation continues. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/native-cargo-serial-retry-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
     recovery_state: null
   - id: "native-cargo-serial-retry-compliance-review"
     title: "compliance_review: compare native serial retry evidence with runner intent"
@@ -2003,6 +2009,157 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "enforcement-lane-current-evidence-write-tests"
+    title: "write_tests: current-source portable and outer-host enforcement evidence"
+    description: "Test separate portable and outer-Linux host results tied to the same current source and test revisions. Reject stale results, missing native prerequisites, silent native skips, and real sandbox probes in portable tests, even on an outer host. In controlled native fixtures verify denied network ingress and egress, including host loopback, and denied reads and writes through links to ungranted host paths, including nested system aliases. Protect authoring and verification from acquisition or relay access without requiring denial of sandbox-only loopback."
+    context: "See REQUIREMENTS.md#SR-REQ-TEST-LANES and CONTRACT.md#compatibility-and-verification. The retained verification-lanes security audit found that a portable pass did not establish current native confinement. Use tools/test-galla-host.sh from outer Linux; do not make real host probes a portable prerequisite."
+    purpose: "Make enforcement lane evidence reproducible and fail closed when prerequisites or required denial assertions are missing."
+    expected_outcome: "Portable results name unrun native checks; explicitly selected native checks fail on missing prerequisites. Current native evidence asserts both directions of network denial and both read and write link denial. Namespace-local traffic is not reported as cross-boundary access."
+    kind: test
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-NO-NESTING"
+      - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-24T22:29:37Z"
+      completed_at: "2026-11-24T22:29:37Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "enforcement-lane-current-evidence-implement-code"
+    title: "implement_code: support current-source enforcement lane evidence"
+    description: "Extend only the test harness and fixtures to collect current-source portable and outer-host evidence for boundary denial and link confinement. Replace real capability probes in portable tests with deterministic fixtures or explicitly select them in the host lane. Do not broaden runtime networking, add a relay, or change the runner's nesting guard."
+    context: "This item is verification infrastructure, not authorization to migrate acquisition or session networking. Cross-component perimeter work is tracked separately in the project implementation tracker."
+    purpose: "Provide the lane support needed by the tests without changing enforcement authority."
+    expected_outcome: "The harness produces separate current-source enforcement evidence and fails closed when prerequisites, source scope, or denial assertions are missing."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "enforcement-lane-current-evidence-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-24T23:50:30Z"
+      completed_at: "2026-11-24T23:50:30Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "enforcement-lane-current-evidence-security-audit"
+    title: "security_audit: independently inspect current-source enforcement lane evidence"
+    description: "Inspect matching portable and native enforcement evidence, real probe placement, and selected versus unrun checks. Verify that native assertions cover both directions of the network boundary, deny host loopback, and deny reads and writes through links to ungranted host paths. Do not misclassify namespace-local loopback as cross-boundary traffic. Record what the assertions do not establish, including any cross-boundary acquisition or relay concerns, without waiving findings."
+    context: "The paused test-lane audit requires separate, non-waived enforcement findings."
+    purpose: "Independently assess current-source enforcement lane evidence without changing code."
+    expected_outcome: "An independent record identifies the exact evidence and distinguishes missing coverage, sandbox-local traffic, and boundary failures without waiving enforcement issues."
+    kind: security-audit
+    status: awaiting-decision
+    depends_on:
+      - "enforcement-lane-current-evidence-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T00:04:22Z"
+      completed_at: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/enforcement-lane-current-evidence-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
+    recovery_state: null
+  - id: "enforcement-lane-current-evidence-compliance-review"
+    title: "compliance_review: compare current-source enforcement lane evidence with intent"
+    description: "Compare current-source enforcement evidence with the test-lane and production runner obligations, including stale-evidence rejection, host versus sandbox-local loopback, traffic in both directions across the boundary, and link confinement. Record discrepancies separately from session findings."
+    context: "Session findings must remain separate and unwaived while enforcement lane evidence is compared."
+    purpose: "Compare observed enforcement lane behavior with local intent."
+    expected_outcome: "A comparison record states which current-source enforcement obligations have evidence and which remain retained findings."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "enforcement-lane-current-evidence-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-24T20:37:04Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-write-tests"
+    title: "write_tests: current-source portable and outer-host session evidence"
+    description: "Add portable and outer-host session tests with matching source and test revisions. Verify descriptor bounds, reserved stdio, host-held cancellation and actual process-group reap, and the missing-versus-wrong protocol error distinction. Check denial of host loopback and cross-boundary network traffic in both directions; sandbox-local loopback is not a failure. Record any relay that crosses the boundary as a separate finding."
+    context: "The human decision requires session findings tracked separately from enforcement and not waived."
+    purpose: "Produce current-source session lane evidence without approving relays or general sandbox networking."
+    expected_outcome: "Session evidence is separate from enforcement; stale success is rejected and missing native prerequisites fail. Retain reap and perimeter gaps, distinguish host from sandbox loopback, and report actual protocol error behavior."
+    kind: test
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T00:30:25Z"
+      completed_at: "2026-11-25T00:30:25Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-implement-code"
+    title: "implement_code: support current-source session lane evidence"
+    description: "Extend only the test harness and fixture support needed to collect current-source portable and outer-host session evidence and report session findings separately. Do not add relay, host loopback, acquisition, general egress, or production session authority."
+    context: "Session mode evidence must remain separate from enforcement and unapproved networking must not be treated as accepted."
+    purpose: "Support current-source session evidence collection without changing session authority."
+    expected_outcome: "The harness produces separate current-source session evidence and fails closed when prerequisites, source scope, or boundary assertions are missing."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "session-lane-current-evidence-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T00:51:29Z"
+      completed_at: "2026-11-25T00:51:29Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-security-audit"
+    title: "security_audit: independently inspect current-source session lane evidence"
+    description: "Independently inspect descriptor, stdio, process-group reap, cancellation, protocol error, and network-boundary evidence. Verify that actual native evidence is current and that neither a parser pass nor sandbox-local loopback is mistaken for runtime boundary proof."
+    context: "The paused test-lane audit requires separate, non-waived session findings."
+    purpose: "Independently assess current-source session lane evidence without changing code."
+    expected_outcome: "A read-only record identifies unverified runtime behavior and any cross-boundary relay without granting network authority."
+    kind: security-audit
+    status: completed
+    depends_on:
+      - "session-lane-current-evidence-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T07:06:45Z"
+      completed_at: "2026-11-25T07:06:45Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-compliance-review"
+    title: "compliance_review: compare current-source session lane evidence with intent"
+    description: "Compare current-source session lane evidence against test-lane and session-mode obligations, including stale-evidence rejection, separate session findings, process-group reap, cancellation, relay boundary, host loopback denial, and general egress denial. Record discrepancies and retained findings without waiving enforcement issues."
+    context: "Enforcement findings must remain separate while session lane evidence is compared."
+    purpose: "Compare observed session lane behavior with local intent."
+    expected_outcome: "A comparison record states which current-source session obligations have evidence and which remain retained findings."
+    kind: compliance-review
+    status: awaiting-decision
+    depends_on:
+      - "session-lane-current-evidence-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T07:26:52Z"
+      completed_at: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/session-lane-current-evidence-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
+    recovery_state: null
   - id: "verification-lanes-write-tests"
     title: "write_tests: preserve native coverage without nested execution"
     description: "Exercise the portable suite under Galla and the outer-host assertions with real enforcement."
@@ -2010,13 +2167,14 @@ tasks:
     purpose: "Distinguish an unrun native trial from a passing assertion."
     expected_outcome: "Portable runs report native cases unrun; the host lane exercises them and reports failed probe status and stderr."
     kind: test
-    status: pending
+    status: completed
     depends_on: []
-    requirements: ["REQUIREMENTS.md#SR-REQ-TEST-LANES"]
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-23T19:15:21Z"
-      completed_at: null
+      updated_at: "2026-11-24T14:20:06Z"
+      completed_at: "2026-11-24T14:20:06Z"
     blocked_reason: null
     recovery_state: null
   - id: "verification-lanes-implement-code"
@@ -2026,13 +2184,15 @@ tasks:
     purpose: "Make local and CI native evidence comparable."
     expected_outcome: "The documented host recipe selects native tests and fails if selected inside Galla."
     kind: implementation
-    status: pending
-    depends_on: ["verification-lanes-write-tests"]
-    requirements: ["REQUIREMENTS.md#SR-REQ-TEST-LANES"]
+    status: completed
+    depends_on:
+      - "verification-lanes-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-23T19:15:21Z"
-      completed_at: null
+      updated_at: "2026-11-24T14:52:55Z"
+      completed_at: "2026-11-24T14:52:55Z"
     blocked_reason: null
     recovery_state: null
   - id: "verification-lanes-security-audit"
@@ -2043,11 +2203,21 @@ tasks:
     expected_outcome: "Record any lost native assertion or unexpected runtime permission change."
     kind: security-audit
     status: pending
-    depends_on: ["verification-lanes-implement-code"]
-    requirements: ["REQUIREMENTS.md#SR-REQ-TEST-LANES"]
+    depends_on:
+      - "enforcement-lane-current-evidence-compliance-review"
+      - "enforcement-lane-current-evidence-implement-code"
+      - "enforcement-lane-current-evidence-security-audit"
+      - "enforcement-lane-current-evidence-write-tests"
+      - "session-lane-current-evidence-compliance-review"
+      - "session-lane-current-evidence-implement-code"
+      - "session-lane-current-evidence-security-audit"
+      - "session-lane-current-evidence-write-tests"
+      - "verification-lanes-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-23T19:15:21Z"
+      updated_at: "2026-11-24T20:37:04Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2059,8 +2229,10 @@ tasks:
     expected_outcome: "Report the selected and unrun checks separately, with any discrepancies."
     kind: compliance-review
     status: pending
-    depends_on: ["verification-lanes-security-audit"]
-    requirements: ["REQUIREMENTS.md#SR-REQ-TEST-LANES"]
+    depends_on:
+      - "verification-lanes-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
       updated_at: "2026-11-23T19:15:21Z"

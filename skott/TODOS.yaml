@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:0c05f2f38d981abb52e538ac3ac3b4bfabebf636e67a58a6a59c37342d4c8f04"
-  contract_revision: "sha256:e6d4da3a2ce5fa38b90d6a4be153048a76aa9d3354bc28b00c611acea452dbbf"
-  design_revision: "sha256:a4cb9e72efd668e4ea8d15195937b8e6439c1b0aa1ea117c4ae42df027298e11"
+  requirements_revision: "sha256:9c2fff558ead156a08d60f543baef9734e9a58aa6a451457354c58d1c01ba12c"
+  contract_revision: "sha256:46f4e884bbfb4dee66081d1b74f3225492d5faab2900fee92d9b6a605bac74c6"
+  design_revision: "sha256:5b6f422b815182a33d0e23d9c5b4edbafc759ef2f12c25b84d8494a0735f8571"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-18T22:41:01Z"
+    checked_at: "2026-11-23T08:03:14Z"
     stale_since: null
     causes: []
 tasks:
@@ -19,8 +19,14 @@ tasks:
     kind: test
     status: completed
     depends_on: []
-    requirements: ["REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:24:12Z", completed_at: "2026-11-22T18:24:12Z" }
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:24:12Z"
+      completed_at: "2026-11-22T18:24:12Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "context-rollover-implement-code"
     title: "implement_code: linked sessions and shared Skott stats"
     description: "Prefer serving metadata, rotate recordings within the run, and expose shared metrics."
@@ -29,9 +35,16 @@ tasks:
     expected_outcome: "Standalone, batch and embedded hosts share runtime recovery and useful observations."
     kind: implementation
     status: completed
-    depends_on: ["context-rollover-write-tests"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:24:12Z", completed_at: "2026-11-22T18:24:12Z" }
+    depends_on:
+      - "context-rollover-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:24:12Z"
+      completed_at: "2026-11-22T18:24:12Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "context-rollover-security-audit"
     title: "security_audit: linked session isolation"
     description: "Independently inspect predecessor selection, private link handling, and tool authority across rollover."
@@ -40,9 +53,16 @@ tasks:
     expected_outcome: "Independent findings with explicit evidence limits."
     kind: security-audit
     status: pending
-    depends_on: ["context-rollover-implement-code"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:06:39Z", completed_at: null }
+    depends_on:
+      - "context-rollover-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:06:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "context-rollover-compliance-review"
     title: "compliance_review: context recovery and observability"
     description: "Compare independent implementation observations and tests with the controlled intent."
@@ -51,9 +71,16 @@ tasks:
     expected_outcome: "A separate source-blind comparison; no automatic acceptance."
     kind: compliance-review
     status: pending
-    depends_on: ["context-rollover-security-audit"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:06:39Z", completed_at: null }
+    depends_on:
+      - "context-rollover-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:06:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "native-admission-write-tests"
     title: "write_tests: exact native Git check admission"
     description: "Cover actual offline Git admission and missing-source failure despite a matching lock-only receipt."

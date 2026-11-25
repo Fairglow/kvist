@@ -126,6 +126,42 @@ prepared attempts have no reconciliation command.
   conflict-checked promotion, and crash-recoverable multi-file journaling are
   separately implemented and reviewed.
 
+### TODO DOG-02 — Deny all network traffic across the sandbox boundary
+
+**Context:** Sandbox-local traffic, including loopback in a private network
+namespace, is allowed. No sandboxed payload should send or receive network
+traffic across that namespace boundary. Galla's current
+[acquisition](galla/REQUIREMENTS.md#sr-req-acquisition-policy) and
+[session](galla/REQUIREMENTS.md#sr-req-session-mode) contracts still describe
+separate mediated paths. The verification-lane decision schedules evidence
+work, not removal of those paths. The acquisition audit found that the proxy
+does not establish exclusive mediation; the plain-HTTP path policy is also
+not enforced for the lifetime of a connection. Neither finding proves an
+escape from protected `deny` mode. Fixing proxy filtering alone would not
+meet the perimeter requirement.
+
+**Acceptance criteria:**
+
+- Review the migration in `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, and the
+  affected component contracts before changing runtime or protocol behavior.
+  Schedule test, implementation, security audit, and compliance review in
+  the owning component queues once the migration has an approved contract.
+- Maerg and other callers keep networked dependency and model operations
+  outside the effect sandbox, with explicit host authorization and no
+  agent-accessible host command or automatic fallback. Preserve locked
+  offline consumption and approved read-only dependency mounts. Determine
+  which session features must be disabled or reworked rather than preserving
+  a general HTTP relay across the boundary.
+- Galla fails closed on inputs that would open a network path across the
+  boundary. Native outer-Linux tests use controlled fixtures to verify no
+  ingress or egress in supported modes, including host loopback, while
+  distinguishing traffic confined to the sandbox. Protocol and caller tests
+  verify that retired network grants cannot be selected as a fallback.
+- Bind portable and outer-host results to current source and test revisions
+  and record independent review evidence. Do not infer completion from an
+  ignored native assertion or claim this backlog item is implemented by the
+  Galla test-lane change.
+
 ## Target Workflow: Review, Intent Proposals, and Contract Verification
 
 The command names below are provisional design labels, not current CLI

@@ -29,9 +29,10 @@ protected wrappers retain their `/usr/bin/rustup` path.
 
 The native runtime provides shared, bounded stream/action/observation resilience.
 Detection is operational advice, never tool authorization or task acceptance.
-Two autonomous corrections are permitted per native prompt, or per protected
-authoring-and-repair sequence; the next detected stall ends explicitly.
-Guidance cannot replenish corrections.
+Sav's native driver permits two autonomous corrections per prompt; the next
+detected stall ends explicitly. Guidance cannot replenish corrections.
+Protected hosts using shared detectors and trackers own their continuation
+policy.
 Duplicate proposals in one assistant batch consume at most one correction.
 Observed relevant progress clears local streaks, not spent corrections;
 successful no-op output does not. A new human prompt starts a fresh allowance.

@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:a780356165e5922ecdd63be3e00e98fb24463b10418845a1b0be1f249260d72d"
-  contract_revision: "sha256:0d43d792fb147d681685907e4d6c248fc762391043f46916b58b909d597aef9e"
-  design_revision: "sha256:04f91c4d592c5d04ec0b2b6bce52d24d9f48f0ba8d166d31868410ec81b19750"
+  requirements_revision: "sha256:39ad7d6641c1872c6ef9e7ecb936d11b384ac1039e2da60ae6064616d23c5e3b"
+  contract_revision: "sha256:e32ade87f5302430ce5a08ff978224cf838bb248f4770fc01077ae3b097508bc"
+  design_revision: "sha256:b4ef04e78991f468fd9b58d454488673a567db2dd74df0666984cc4c66c3cda4"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-18T22:40:55Z"
+    checked_at: "2026-11-23T08:58:15Z"
     stale_since: null
     causes: []
 tasks:
@@ -19,8 +19,14 @@ tasks:
     kind: test
     status: completed
     depends_on: []
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T23:33:37Z", updated_at: "2026-11-22T23:35:05Z", completed_at: "2026-11-22T23:35:05Z" }
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:35:05Z"
+      completed_at: "2026-11-22T23:35:05Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "serving-window-implement-code"
     title: "implement_code: use and retain serving capacity"
     description: "Read llama-server runtime metadata and preserve the provider-confirmed limit across unavailable same-model refreshes."
@@ -29,9 +35,16 @@ tasks:
     expected_outcome: "Only serving metadata sets a provider-confirmed limit."
     kind: implementation
     status: completed
-    depends_on: ["serving-window-write-tests"]
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T23:33:37Z", updated_at: "2026-11-22T23:36:25Z", completed_at: "2026-11-22T23:36:25Z" }
+    depends_on:
+      - "serving-window-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:36:25Z"
+      completed_at: "2026-11-22T23:36:25Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "serving-window-security-audit"
     title: "security_audit: serving metadata trust boundary"
     description: "Inspect model selection, metadata validation, cancellation and existing discovery bounds."
@@ -40,9 +53,16 @@ tasks:
     expected_outcome: "Scoped findings or a documented no-finding result."
     kind: security-audit
     status: completed
-    depends_on: ["serving-window-implement-code"]
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T23:33:37Z", updated_at: "2026-11-22T23:36:25Z", completed_at: "2026-11-22T23:36:25Z" }
+    depends_on:
+      - "serving-window-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:36:25Z"
+      completed_at: "2026-11-22T23:36:25Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "serving-window-compliance-review"
     title: "compliance_review: serving capacity evidence"
     description: "Compare independent observations and regression evidence against the scoped requirements, contract and design."
@@ -51,9 +71,16 @@ tasks:
     expected_outcome: "Separate source-blind comparison and recorded evidence limits."
     kind: compliance-review
     status: completed
-    depends_on: ["serving-window-security-audit"]
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T23:33:37Z", updated_at: "2026-11-22T23:37:00Z", completed_at: "2026-11-22T23:37:00Z" }
+    depends_on:
+      - "serving-window-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:37:00Z"
+      completed_at: "2026-11-22T23:37:00Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "provider-context-write-tests"
     title: "write_tests: provider context rejection and measured progress"
     description: "Exercise typed provider context rejection, same-task rollover, no effect replay, and provider metrics."
@@ -63,8 +90,14 @@ tasks:
     kind: test
     status: completed
     depends_on: []
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:06:39Z", completed_at: "2026-11-22T18:06:39Z" }
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:06:39Z"
+      completed_at: "2026-11-22T18:06:39Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "provider-context-implement-code"
     title: "implement_code: provider context and rollover"
     description: "Normalize provider errors and metrics and retain task budgets across a fresh conversation."
@@ -73,9 +106,16 @@ tasks:
     expected_outcome: "A rollover continues the exact logical task with observable usage and context provenance."
     kind: implementation
     status: completed
-    depends_on: ["provider-context-write-tests"]
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:24:12Z", completed_at: "2026-11-22T18:24:12Z" }
+    depends_on:
+      - "provider-context-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:24:12Z"
+      completed_at: "2026-11-22T18:24:12Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "provider-context-security-audit"
     title: "security_audit: context rollover authority"
     description: "Independently inspect bounded diagnostics, replay behavior and existing task limits."
@@ -84,9 +124,16 @@ tasks:
     expected_outcome: "Independent security findings or a scoped no-finding result."
     kind: security-audit
     status: pending
-    depends_on: ["provider-context-implement-code"]
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:06:39Z", completed_at: null }
+    depends_on:
+      - "provider-context-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:06:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "provider-context-compliance-review"
     title: "compliance_review: provider context and metrics"
     description: "Compare independent observations and tests with the controlled requirements, contract and design."
@@ -95,9 +142,16 @@ tasks:
     expected_outcome: "Separate source-blind comparison; no automatic acceptance."
     kind: compliance-review
     status: pending
-    depends_on: ["provider-context-security-audit"]
-    requirements: ["REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"]
-    timestamps: { created_at: "2026-11-22T18:06:39Z", updated_at: "2026-11-22T18:06:39Z", completed_at: null }
+    depends_on:
+      - "provider-context-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:06:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "native-cache-write-tests"
     title: "write_tests: native offline Cargo scripts"
     description: "Pin native wrapper defaults, explicit export configuration and private administration links."
@@ -1926,7 +1980,7 @@ tasks:
     purpose: "Define enforceable native agent behavior without importing provider-specific loops or allowing a model to certify task completion."
     expected_outcome: "Tests prove with fake host services that model output cannot cause an effect before typed authorization and that every terminal run emits bounded replayable events; enabling Kvist native mode still requires the root authority review."
     kind: test
-    status: blocked
+    status: pending
     depends_on:
       - "sa-04-compliance-review"
       - "sa-12-compliance-review"
@@ -1935,9 +1989,9 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-22T10:27:59Z"
+      updated_at: "2026-11-22T23:42:58Z"
       completed_at: null
-    blocked_reason: "agent run ended without an allowed outcome (stop: Some(Failed), failure: model request failed: model provider returned HTTP status 400)"
+    blocked_reason: null
     recovery_state: null
   - id: "sa-10-implement-code"
     title: "Implement bounded native agent loop"

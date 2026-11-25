@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:43ce2591aa13c63e1e96ef53a6bb026f484f521b3a034f34820b8585f3970dd4"
-  contract_revision: "sha256:8948a80a3fd13882bc2596b66926ba99f8b9ae1d873e82e4e49187ce1be7cc2e"
-  design_revision: "sha256:6d626bab4bcb4bb20ef1a2147475c3fef37258a9a0fb8b8eca134419ed851f91"
+  requirements_revision: "sha256:152091343feaaab3ff16ee6f25986290ac35f537aad9db5da556c7c875c51643"
+  contract_revision: "sha256:8f028806517902c8fb0824e76ecadcb4e5a50ec002c9694e6a8e20005d14745b"
+  design_revision: "sha256:5bf389d7b777d7220fd0630e6eef2c628541ccb29306f5d50cd3f054c44a71da"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-23T08:03:20Z"
+    checked_at: "2026-11-25T08:26:37Z"
     stale_since: null
     causes: []
 tasks:
@@ -19,8 +19,12 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-TASK-PLANNING"]
-    timestamps: {created_at: "2026-11-23T13:03:00Z", updated_at: "2026-11-23T13:03:00Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+    timestamps:
+      created_at: "2026-11-23T13:03:00Z"
+      updated_at: "2026-11-24T12:43:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "task-planning-implement-code"
@@ -31,9 +35,14 @@ tasks:
     expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next."
     kind: implementation
     status: pending
-    depends_on: ["task-planning-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-TASK-PLANNING"]
-    timestamps: {created_at: "2026-11-23T13:03:00Z", updated_at: "2026-11-23T13:03:00Z", completed_at: null}
+    depends_on:
+      - "task-planning-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+    timestamps:
+      created_at: "2026-11-23T13:03:00Z"
+      updated_at: "2026-11-23T13:03:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "task-planning-security-audit"
@@ -44,9 +53,14 @@ tasks:
     expected_outcome: "Retain scoped findings and evidence gaps for human arbitration."
     kind: security-audit
     status: pending
-    depends_on: ["task-planning-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-TASK-PLANNING"]
-    timestamps: {created_at: "2026-11-23T13:03:00Z", updated_at: "2026-11-23T13:03:00Z", completed_at: null}
+    depends_on:
+      - "task-planning-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+    timestamps:
+      created_at: "2026-11-23T13:03:00Z"
+      updated_at: "2026-11-23T13:03:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "task-planning-compliance-review"
@@ -57,9 +71,14 @@ tasks:
     expected_outcome: "Record clause-level matches, discrepancies and limitations using source-blind comparison."
     kind: compliance-review
     status: pending
-    depends_on: ["task-planning-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-TASK-PLANNING"]
-    timestamps: {created_at: "2026-11-23T13:03:00Z", updated_at: "2026-11-23T13:03:00Z", completed_at: null}
+    depends_on:
+      - "task-planning-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+    timestamps:
+      created_at: "2026-11-23T13:03:00Z"
+      updated_at: "2026-11-23T13:03:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "task-stall-watchdog-write-tests"
@@ -142,8 +161,14 @@ tasks:
     kind: test
     status: completed
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE"]
-    timestamps: { created_at: "2026-11-23T08:20:57Z", updated_at: "2026-11-23T08:30:25Z", completed_at: "2026-11-23T08:30:25Z" }
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+    timestamps:
+      created_at: "2026-11-23T08:20:57Z"
+      updated_at: "2026-11-23T08:30:25Z"
+      completed_at: "2026-11-23T08:30:25Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "tool-loop-steering-implement-code"
     title: "implement_code: steer past repeated tool activity"
     description: "Recover in the same protected attempt with actionable guidance and periodic operator notices."
@@ -152,9 +177,16 @@ tasks:
     expected_outcome: "The next request receives task-specific recovery guidance and all withheld proposals remain paired."
     kind: implementation
     status: completed
-    depends_on: ["tool-loop-steering-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE"]
-    timestamps: { created_at: "2026-11-23T08:20:57Z", updated_at: "2026-11-23T08:30:25Z", completed_at: "2026-11-23T08:30:25Z" }
+    depends_on:
+      - "tool-loop-steering-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+    timestamps:
+      created_at: "2026-11-23T08:20:57Z"
+      updated_at: "2026-11-23T08:30:25Z"
+      completed_at: "2026-11-23T08:30:25Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "tool-loop-steering-security-audit"
     title: "security_audit: preserve protected tool and decision boundaries"
     description: "Independently assess effect suppression, authority and operator diagnostics."
@@ -163,9 +195,16 @@ tasks:
     expected_outcome: "Scoped findings or an explicit evidence gap."
     kind: security-audit
     status: pending
-    depends_on: ["tool-loop-steering-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE"]
-    timestamps: { created_at: "2026-11-23T08:20:57Z", updated_at: "2026-11-23T08:20:57Z", completed_at: null }
+    depends_on:
+      - "tool-loop-steering-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+    timestamps:
+      created_at: "2026-11-23T08:20:57Z"
+      updated_at: "2026-11-23T08:20:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "tool-loop-steering-compliance-review"
     title: "compliance_review: compare protected tool continuation with intent"
     description: "Compare source-derived observations and test evidence with the controlled recovery intent."
@@ -174,9 +213,16 @@ tasks:
     expected_outcome: "A separate source-blind comparison."
     kind: compliance-review
     status: pending
-    depends_on: ["tool-loop-steering-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE"]
-    timestamps: { created_at: "2026-11-23T08:20:57Z", updated_at: "2026-11-23T08:20:57Z", completed_at: null }
+    depends_on:
+      - "tool-loop-steering-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+    timestamps:
+      created_at: "2026-11-23T08:20:57Z"
+      updated_at: "2026-11-23T08:20:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "provider-runtime-progress-write-tests"
     title: "write_tests: provider capacity and protected rollover"
     description: "Exercise mismatched capacity hints and a protected attempt that continues after provider context rejection."
@@ -7214,7 +7260,8 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
       updated_at: "2026-11-23T19:15:21Z"
@@ -7229,8 +7276,10 @@ tasks:
     expected_outcome: "Record one focused recovery; if it fails again, lead with the host prerequisite and retain evidence."
     kind: implementation
     status: pending
-    depends_on: ["verification-nesting-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    depends_on:
+      - "verification-nesting-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
       updated_at: "2026-11-23T19:15:21Z"
@@ -7245,8 +7294,10 @@ tasks:
     expected_outcome: "Record findings for output spoofing, interruptions, and verification acceptance."
     kind: security-audit
     status: pending
-    depends_on: ["verification-nesting-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    depends_on:
+      - "verification-nesting-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
       updated_at: "2026-11-23T19:15:21Z"
@@ -7261,8 +7312,10 @@ tasks:
     expected_outcome: "Report whether the first refusal steers and the repeated refusal identifies a prerequisite."
     kind: compliance-review
     status: pending
-    depends_on: ["verification-nesting-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    depends_on:
+      - "verification-nesting-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
       updated_at: "2026-11-23T19:15:21Z"
@@ -7278,8 +7331,12 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T21:27:13Z", updated_at: "2026-11-23T21:27:13Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T21:27:13Z"
+      updated_at: "2026-11-23T21:27:13Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "atomic-edit-batches-implement-code"
@@ -7290,9 +7347,14 @@ tasks:
     expected_outcome: "No intermediate hash or file write; unknown dispatch outcomes remain fenced."
     kind: implementation
     status: pending
-    depends_on: ["atomic-edit-batches-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T21:27:13Z", updated_at: "2026-11-23T21:27:13Z", completed_at: null}
+    depends_on:
+      - "atomic-edit-batches-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T21:27:13Z"
+      updated_at: "2026-11-23T21:27:13Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "atomic-edit-batches-security-audit"
@@ -7303,9 +7365,14 @@ tasks:
     expected_outcome: "Report any scope expansion, integrity bypass, or incorrect retry of uncertain effects."
     kind: security-audit
     status: pending
-    depends_on: ["atomic-edit-batches-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T21:27:13Z", updated_at: "2026-11-23T21:27:13Z", completed_at: null}
+    depends_on:
+      - "atomic-edit-batches-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T21:27:13Z"
+      updated_at: "2026-11-23T21:27:13Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "atomic-edit-batches-compliance-review"
@@ -7316,9 +7383,14 @@ tasks:
     expected_outcome: "Report discrepancies and evidence limits without claiming human acceptance."
     kind: compliance-review
     status: pending
-    depends_on: ["atomic-edit-batches-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T21:27:13Z", updated_at: "2026-11-23T21:27:13Z", completed_at: null}
+    depends_on:
+      - "atomic-edit-batches-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T21:27:13Z"
+      updated_at: "2026-11-23T21:27:13Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-write-tests"
@@ -7330,8 +7402,13 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE", "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T22:24:00Z"
+      updated_at: "2026-11-23T22:24:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-implement-code"
@@ -7342,9 +7419,15 @@ tasks:
     expected_outcome: "No brace-only refusal or automatic replay; shared correction and resource budgets are unchanged."
     kind: implementation
     status: pending
-    depends_on: ["verification-syntax-recovery-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE", "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    depends_on:
+      - "verification-syntax-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T22:24:00Z"
+      updated_at: "2026-11-23T22:24:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-security-audit"
@@ -7355,9 +7438,14 @@ tasks:
     expected_outcome: "Report any privilege or effect-dispatch changes outside the approved contract."
     kind: security-audit
     status: pending
-    depends_on: ["verification-syntax-recovery-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE"]
-    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    depends_on:
+      - "verification-syntax-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+    timestamps:
+      created_at: "2026-11-23T22:24:00Z"
+      updated_at: "2026-11-23T22:24:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-compliance-review"
@@ -7368,9 +7456,15 @@ tasks:
     expected_outcome: "Report discrepancies or limits without claiming broader coverage."
     kind: compliance-review
     status: pending
-    depends_on: ["verification-syntax-recovery-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-AGENT-RESILIENCE", "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"]
-    timestamps: {created_at: "2026-11-23T22:24:00Z", updated_at: "2026-11-23T22:24:00Z", completed_at: null}
+    depends_on:
+      - "verification-syntax-recovery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-23T22:24:00Z"
+      updated_at: "2026-11-23T22:24:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-write-tests"
@@ -7382,8 +7476,12 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
-    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-24T06:59:40Z"
+      updated_at: "2026-11-24T06:59:40Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-implement-code"
@@ -7394,9 +7492,14 @@ tasks:
     expected_outcome: "Only a qualifying choice pauses; incomplete calls get corrective feedback without writes, acquisitions or completion."
     kind: implementation
     status: pending
-    depends_on: ["actionable-decision-gate-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
-    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    depends_on:
+      - "actionable-decision-gate-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-24T06:59:40Z"
+      updated_at: "2026-11-24T06:59:40Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-security-audit"
@@ -7407,9 +7510,14 @@ tasks:
     expected_outcome: "Report any unauthorized dispatch or leak of model-provided evidence."
     kind: security-audit
     status: pending
-    depends_on: ["actionable-decision-gate-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
-    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    depends_on:
+      - "actionable-decision-gate-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-24T06:59:40Z"
+      updated_at: "2026-11-24T06:59:40Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-compliance-review"
@@ -7420,8 +7528,13 @@ tasks:
     expected_outcome: "Report mismatches or limits without certifying implementation acceptance."
     kind: compliance-review
     status: pending
-    depends_on: ["actionable-decision-gate-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-DECISION-SURFACING"]
-    timestamps: {created_at: "2026-11-24T06:59:40Z", updated_at: "2026-11-24T06:59:40Z", completed_at: null}
+    depends_on:
+      - "actionable-decision-gate-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-24T06:59:40Z"
+      updated_at: "2026-11-24T06:59:40Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null

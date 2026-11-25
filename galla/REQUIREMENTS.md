@@ -218,6 +218,19 @@ assertions with real enforcement and MUST fail if explicitly selected without
 the required environment. Probe-backed fixtures MUST report a failed probe's
 status and stderr before attempting to decode stdout.
 
+Current-source portable and outer-host evidence MUST be recorded separately
+for enforcement and session findings and MUST NOT be waived. Both results
+MUST identify the tested source and test revisions; stale results MUST NOT
+count. The outer-host lane MUST demonstrate read and write denial through
+links to ungranted host paths, including nested system aliases.
+For protected authoring and verification, the native assertions MUST
+demonstrate denial of network ingress and egress across the sandbox
+boundary. Traffic confined to the sandbox's own network namespace, including
+its own loopback, is not a finding. Reaching host loopback, selecting
+package-source acquisition in a protected phase, or adding a cross-boundary
+network relay MUST NOT be accepted as evidence of isolation. Record any such
+findings separately; this test-lane requirement grants no runtime authority.
+
 This user-requested test-harness change uses a scoped advisory exception while
 review receipts are unavailable. It does not accept component intent.
 
