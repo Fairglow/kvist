@@ -209,7 +209,11 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
         "unrelated untracked\n",
     )
     .expect("write unrelated untracked path");
-    let index_before = fs::read(project.path().join(".git/index")).expect("read user index");
+    let unrelated_index = git(
+        project.path(),
+        &["ls-files", "--stage", "--", "docs/staged-note.md"],
+    );
+    assert_success(&unrelated_index, "read unrelated index entry");
 
     let output = run_kvist(
         project.path(),
@@ -251,11 +255,12 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
             "the acceptance commit must explicitly exclude unrelated path {unrelated}"
         );
     }
-    assert_eq!(
-        fs::read(project.path().join(".git/index")).expect("read preserved user index"),
-        index_before,
-        "isolated commit creation must preserve the real Git index byte-for-byte"
+    let unrelated_after = git(
+        project.path(),
+        &["ls-files", "--stage", "--", "docs/staged-note.md"],
     );
+    assert_success(&unrelated_after, "read preserved unrelated index entry");
+    assert_eq!(unrelated_after.stdout, unrelated_index.stdout);
     assert_eq!(
         fs::read_to_string(project.path().join("maerg/src/lib.rs"))
             .expect("read unrelated unstaged path"),
@@ -269,11 +274,7 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
             &["diff", "--name-only"],
             "list unstaged paths"
         ),
-        BTreeSet::from([
-            "maerg/REQUIREMENTS.md".to_owned(),
-            "maerg/TODOS.yaml".to_owned(),
-            "maerg/src/lib.rs".to_owned()
-        ]),
+        BTreeSet::from(["maerg/src/lib.rs".to_owned()]),
         "the unrelated unstaged change must remain unstaged against the new HEAD"
     );
     assert_eq!(
@@ -282,12 +283,8 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
             &["diff", "--cached", "--name-only", "HEAD"],
             "list staged paths against HEAD"
         ),
-        BTreeSet::from([
-            "docs/staged-note.md".to_owned(),
-            "maerg/REQUIREMENTS.md".to_owned(),
-            "maerg/TODOS.yaml".to_owned()
-        ]),
-        "the unrelated staged change must remain staged against the new HEAD"
+        BTreeSet::from(["docs/staged-note.md".to_owned()]),
+        "only the unrelated staged change may remain against the new HEAD"
     );
     assert_eq!(
         git_path_set(
@@ -608,7 +605,6 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
             .collect::<String>(),
     )
     .expect("write exact attempt journal");
-    let index_before = fs::read(project.path().join(".git/index")).expect("read index");
 
     let output = run_kvist(
         project.path(),
@@ -641,9 +637,21 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
         changed_paths(project.path(), &old_head, new_head),
         expected_accepted_paths
     );
-    assert_eq!(
-        fs::read(project.path().join(".git/index")).expect("read index after commit"),
-        index_before
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--cached", "--name-only"],
+            "inspect finalization index"
+        )
+        .is_empty()
+    );
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--name-only"],
+            "inspect finalization worktree"
+        )
+        .is_empty()
     );
     let committed_queue = git(
         project.path(),
@@ -741,6 +749,27 @@ fn required_signing_failure_keeps_acceptance_pending_for_exact_retry() {
         project.path(),
     );
     assert_success(&keygen, "generate signing key for retry");
+    assert_success(
+        &git(project.path(), &["add", "maerg/REQUIREMENTS.md"]),
+        "stage an overlapping entry after recording the acceptance",
+    );
+    let staged = fs::read(project.path().join(".git/index")).expect("read staged overlap");
+    let overlap = run_kvist(project.path(), &["component", "commit", acceptance_id]);
+    assert!(!overlap.status.success(), "{}", output_text(&overlap));
+    assert!(output_text(&overlap).contains("accepted-path overlap"));
+    assert_eq!(head(project.path()), old_head);
+    assert_eq!(
+        fs::read(project.path().join(".git/index")).expect("read preserved index"),
+        staged,
+    );
+    assert_success(
+        &git(
+            project.path(),
+            &["restore", "--staged", "--", "maerg/REQUIREMENTS.md"],
+        ),
+        "unstage the fixture's overlapping entry",
+    );
+
     let retry = run_kvist(
         project.path(),
         &["--json", "component", "commit", acceptance_id],
@@ -756,6 +785,36 @@ fn required_signing_failure_keeps_acceptance_pending_for_exact_retry() {
         Some(acceptance_id)
     );
     assert_ne!(head(project.path()), old_head);
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--cached", "--name-only"],
+            "inspect retry index"
+        )
+        .is_empty()
+    );
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--name-only"],
+            "inspect retry worktree"
+        )
+        .is_empty()
+    );
+    let status = run_kvist(project.path(), &["--json", "status", "."]);
+    assert_success(
+        &status,
+        "inspect checkpoint readiness after acceptance retry",
+    );
+    let status = parse_json_stdout(&status, "checkpoint readiness");
+    assert_eq!(status["components"][0]["state"], "current", "{status}");
+    assert!(status["components"][0]["checkpoint"].is_null(), "{status}");
+    let next = run_kvist(project.path(), &["--json", "task", "next", "."]);
+    assert_success(&next, "find ready work after acceptance retry");
+    assert_eq!(
+        parse_json_stdout(&next, "next task")["ready_task_id"],
+        TASK_ID
+    );
 }
 
 #[test]

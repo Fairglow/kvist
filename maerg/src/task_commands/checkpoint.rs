@@ -1157,8 +1157,107 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
     let prepared = without_noops(prepared);
     let (head, branch) = head_branch(context)?;
     let (baseline, post) = verify_prepared(context, &prepared, &head, &branch)?;
+    publish_index(
+        context,
+        &prepared.commit_id,
+        &prepared.expected_head,
+        (&head, &branch),
+        "Kvist continuous checkpoint (UNACCEPTED)",
+        |index| {
+            let staged = entries(context, &prepared.after, None, Some(index))?;
+            verify_prepared_index(&prepared, &head, &staged, &baseline, &post)?;
+            write_entries(context, index, &prepared.after, &prepared.changes)
+        },
+        || {
+            reject(
+                capture(context)? != prepared.after,
+                "checkpoint worktree changed",
+            )
+        },
+    )?;
+    Ok(prepared.commit_id)
+}
+
+pub(crate) fn publish_accepted_index(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    branch: &str,
+    changes: &[(&str, Option<&str>)],
+    verify_worktree: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    reject(
+        !valid_oid(commit)
+            || !valid_oid(expected)
+            || changes.is_empty()
+            || changes.iter().any(|(path, oid)| {
+                !valid_relative(path, false) || oid.is_some_and(|oid| !valid_oid(oid))
+            }),
+        "invalid commit or accepted paths for index publication",
+    )?;
+    validate_branch(branch)?;
+    publish_index(
+        context,
+        commit,
+        expected,
+        (expected, branch),
+        "Kvist acceptance commit",
+        |index| {
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff-index",
+                "--cached",
+                "--name-only",
+                "-z",
+                expected,
+                "--",
+            ];
+            args.extend(changes.iter().map(|(path, _)| *path));
+            reject(
+                !git(context, Some(index), &args, &[], MAX_GIT_OUTPUT)?.is_empty(),
+                "accepted-path overlap: preserve or unstage changes to accepted paths before retrying",
+            )?;
+            let mut input = Vec::new();
+            let null_oid = "0".repeat(expected.len());
+            for (path, blob) in changes {
+                let (mode, oid) = blob.map_or(("0", null_oid.as_str()), |oid| ("100644", oid));
+                write!(input, "{mode} {oid}\t{path}\0").map_err(|error| fail(error.to_string()))?;
+            }
+            git(
+                context,
+                Some(index),
+                &["update-index", "-z", "--index-info"],
+                &input,
+                MAX_GIT_OUTPUT,
+            )?;
+            Ok(())
+        },
+        verify_worktree,
+    )
+    .map_err(|failure| {
+        if matches!(git_text(context, None, &["rev-parse", "--verify", branch]), Ok(oid) if oid == commit)
+        {
+            KvistError::AcceptanceIndexIncomplete {
+                commit: commit.to_owned(),
+                reason: failure.to_string(),
+            }
+        } else {
+            failure
+        }
+    })
+}
+
+fn publish_index(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    (head, branch): (&str, &str),
+    reflog: &str,
+    update_index: impl FnOnce(&Path) -> Result<()>,
+    verify_worktree: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let index = index_path(context)?;
-    let mut lock = IndexLock::acquire(&index, &prepared.commit_id)?;
+    let mut lock = IndexLock::acquire(&index, commit)?;
     let parent = parent_dir(&index)?;
     let held_parent = open_dir(parent)?;
     let mut source = open_child(&held_parent, name(&index)?)?
@@ -1173,35 +1272,35 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
         copied != metadata.len(),
         "Git index changed while it was copied",
     )?;
-    let staged = entries(context, &prepared.after, None, Some(isolated.path()))?;
-    verify_prepared_index(&prepared, &head, &staged, &baseline, &post)?;
-    write_entries(context, isolated.path(), &prepared.after, &prepared.changes)?;
+    update_index(isolated.path())?;
     let mut staged_index = io(File::open(isolated.path()))?;
     io(std::io::copy(&mut staged_index, &mut lock.file))?;
     io(lock.file.set_permissions(metadata.permissions()))?;
     io(lock.file.sync_all())?;
+    verify_worktree()?;
     let current_index = io(source.metadata())?;
+    let current = head_branch(context)?;
     reject(
-        capture(context)? != prepared.after
-            || head_branch(context)? != (head.clone(), branch.clone())
+        current.0 != head
+            || current.1 != branch
             || !lock.owned()
             || !same_file(&source, &index)
             || stamp(&metadata) != stamp(&current_index),
         "worktree, branch or index lock changed before publication",
     )?;
-    if head == prepared.expected_head {
-        advance(context, &prepared)?;
+    if head == expected {
+        advance(context, commit, expected, branch, reflog)?;
     }
     // HEAD may already have advanced on a prior attempt. Replacing only this
     // copied index's changed entries makes that recovery idempotent.
+    let current = head_branch(context)?;
     reject(
-        !lock.owned() || head_branch(context)? != (prepared.commit_id.clone(), branch),
+        !lock.owned() || current.0 != commit || current.1 != branch,
         "index lock, HEAD or branch changed after ref advance; inspect/retry pending checkpoint",
     )?;
     io(fs::rename(&lock.path, &index))?;
     lock.installed = true;
-    crate::file_io::sync_directory(parent)?;
-    Ok(prepared.commit_id.clone())
+    crate::file_io::sync_directory(parent)
 }
 
 #[cfg(test)]

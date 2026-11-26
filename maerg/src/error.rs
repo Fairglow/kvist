@@ -477,6 +477,16 @@ pub enum KvistError {
         /// A descriptive failure reason.
         reason: String,
     },
+    /// The acceptance ref advanced, but index publication did not finish normally.
+    #[error(
+        "acceptance commit {commit} is already published; Git index synchronization did not finish normally: {reason}. Inspect `git diff --cached` and `git diff HEAD`; reconcile only the accepted index entries before starting work. Do not create another acceptance commit"
+    )]
+    AcceptanceIndexIncomplete {
+        /// Published commit.
+        commit: String,
+        /// Why the index update could not be confirmed.
+        reason: String,
+    },
     /// A task command can only run from a complete current project.
     #[error(
         "cannot run task command because project `{project_dir}` is not current (state: {state})\n\n\

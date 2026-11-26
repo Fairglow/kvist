@@ -31,6 +31,7 @@ use crate::{
 mod agent_outcome;
 mod attention;
 mod checkpoint;
+pub(crate) use checkpoint::publish_accepted_index;
 mod completion;
 mod continuous;
 pub(crate) use continuous::recovery::{
@@ -2515,6 +2516,7 @@ pub fn accept(
                         Ok(format!("{} (commit: {commit_oid})", message_text))
                     }
                 }
+                Err(error @ KvistError::AcceptanceIndexIncomplete { .. }) => Err(error),
                 Err(error) => {
                     let attempts_dir = context.component_dir.join(".kvist-attempts");
                     let _ = fs::create_dir_all(&attempts_dir);
@@ -2550,7 +2552,7 @@ pub fn accept(
                     } else {
                         Err(KvistError::VcsCommitFailed {
                             reason: format!(
-                                "commit signing failed; acceptance {acceptance_id} remains pending: {error}"
+                                "commit failed; acceptance {acceptance_id} remains pending: {error}"
                             ),
                         })
                     }
@@ -3745,6 +3747,7 @@ pub fn finalize(
                         ))
                     }
                 }
+                Err(error @ KvistError::AcceptanceIndexIncomplete { .. }) => Err(error),
                 Err(error) => {
                     let attempts_dir = context.component_dir.join(".kvist-attempts");
                     let _ = fs::create_dir_all(&attempts_dir);
@@ -3779,7 +3782,7 @@ pub fn finalize(
                     } else {
                         Err(KvistError::VcsCommitFailed {
                             reason: format!(
-                                "commit signing failed; acceptance {attempt_id} remains pending: {error}"
+                                "commit failed; acceptance {attempt_id} remains pending: {error}"
                             ),
                         })
                     }

@@ -1623,7 +1623,8 @@ create policy-controlled unaccepted checkpoints; final component approval is
 still separate. Transport retries never replay prior tool effects.
 
 An acceptance with `--commit` creates one local commit from a canonical set of
-accepted paths and maerg-written state. It leaves unrelated staged, unstaged,
+accepted paths and maerg-written state. Success also synchronizes those paths
+in the Git index with the new commit. It leaves unrelated staged, unstaged,
 and untracked paths unchanged and refuses any overlap or concurrent head
 change. Commit automation does not push or amend. A commit failure does not
 reverse acceptance; it returns the acceptance ID and leaves a retryable

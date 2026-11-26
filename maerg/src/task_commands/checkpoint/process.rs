@@ -21,7 +21,7 @@ use nix::{
 };
 use sav::CancellationToken;
 
-use super::{PreparedCommit, TaskContext, fail, head_branch, io, reject};
+use super::{TaskContext, fail, head_branch, io, reject};
 use crate::Result;
 
 pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
@@ -454,27 +454,23 @@ pub(super) fn run(command: Command, _args: &[&str], input: &[u8], limit: u64) ->
     })
 }
 
-pub(super) fn advance(context: &TaskContext, prepared: &PreparedCommit) -> Result<()> {
+pub(super) fn advance(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    branch: &str,
+    reflog: &str,
+) -> Result<()> {
     let mut command = command(context, None);
-    command.args([
-        "update-ref",
-        "-m",
-        "Kvist continuous checkpoint (UNACCEPTED)",
-        "--stdin",
-    ]);
-    transaction(
-        command,
-        &prepared.commit_id,
-        &prepared.expected_head,
-        || {
-            // update HEAD has locked its symbolic ref and referent. Validate the
-            // branch while those locks and the inherited transaction deadline hold.
-            reject(
-                head_branch(context)? != (prepared.expected_head.clone(), prepared.branch.clone()),
-                "attached branch changed before Git locked HEAD",
-            )
-        },
-    )
+    command.args(["update-ref", "-m", reflog, "--stdin"]);
+    transaction(command, commit, expected, || {
+        // Validate the branch with HEAD and its referent locked.
+        let current = head_branch(context)?;
+        reject(
+            current.0 != expected || current.1 != branch,
+            "attached branch changed before Git locked HEAD",
+        )
+    })
 }
 
 fn transaction(

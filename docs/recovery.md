@@ -28,6 +28,13 @@ unreviewed changes in the checkpoint scope stop recovery. Follow the
 diagnostic for that state; do not remove the ledger. `kvist task recover`
 and `kvist task finalize` remain the separate operations for task attempts.
 
+If an older Kvist acceptance commit left a checkpoint blocked, first compare
+the affected paths in `HEAD`, the worktree and the index. If the worktree
+matches `HEAD` and the index contains only the pre-acceptance version, restore
+only those index entries from `HEAD` with
+`git restore --source=HEAD --staged -- PATH`. No second commit is needed. Do not
+use this on a path with intentional staged changes.
+
 ## Managed artifacts
 
 `kvist repair` repairs managed metadata without asking you to edit YAML, TOML,

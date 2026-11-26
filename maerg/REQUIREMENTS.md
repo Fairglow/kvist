@@ -1076,9 +1076,10 @@ MUST offer an explicit option to create a local commit containing exactly that
 set. Commit automation MUST NOT implicitly stage all files, push, stash, reset,
 clean, amend, or include unrelated user changes.
 
-The Git backend MUST preserve the user's real index, permit unrelated dirty
-state only when it does not overlap the acceptance set, reject concurrent head
-or accepted-path changes, construct the commit through an isolated index,
+The Git backend MUST preserve unrelated entries in the user's real index and
+synchronize only accepted paths with the published commit. It MUST permit
+unrelated dirty state, refuse staged overlap with the acceptance set, reject
+concurrent head or accepted-path changes, construct the commit through an isolated index,
 verify the exact resulting tree, and compare-and-swap the intended branch.
 Repository hooks MUST be disabled by default and may run only through a later
 explicit approved execution policy. Required signing MUST fail rather than

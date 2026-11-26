@@ -749,12 +749,15 @@ the manifest are never candidates for the commit.
 
 The Git implementation creates a private temporary index outside the worktree,
 initializes it from the expected head, stages exact accepted paths including
-deletions, and constructs one commit without modifying the user's index.
+deletions, and constructs one commit without using the user's staged changes.
 Before updating the branch it verifies the complete commit tree against the
 expected head plus acceptance set and rechecks accepted paths, index overlap,
-worktree identity, and head identity. The ref update uses the expected old
-object as a compare-and-swap precondition. Temporary index cleanup never
-removes user state.
+worktree identity, and head identity. Under the real index lock it copies
+current staging and replaces only the accepted entries with the new tree
+entries. As with checkpoint publication, it advances the ref by compare-and-swap
+before installing the prepared index. A failure to install after ref publication
+must identify the published commit and the incomplete index update, not suggest
+creating another commit. Temporary index cleanup never removes user state.
 
 Commit messages are derived from trusted bounded task or document metadata and
 include stable acceptance and task trailers. Model output may be offered only
@@ -2281,7 +2284,7 @@ human finalization, source-limited Cargo acquisition, untrusted archives and
 caches, offline locked verification, backend replacement, and refusal to
 degrade or fall back. Accepted-change tests must cover exact path sets,
 creations, deletions, renames, unrelated dirty and staged state, overlap,
-concurrent head movement, detached head, isolated index preservation, commit
+concurrent head movement, detached head, unrelated index preservation, commit
 tree equality, message bounds, hook suppression, signing failure, commit
 journal recovery, no push, and unsupported Jujutsu behavior.
 
