@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::presentation::{fence, literal};
 use crate::project_state::{
-    ComponentArtifactState, ComponentState, ProjectInspection, ProjectState,
+    ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection, ProjectState,
 };
 use crate::status::{
     checkpoint_blocker, checkpoint_guidance, checkpoint_label, checkpoint_path_state, is_finished,
@@ -220,15 +220,15 @@ fn render_details(
                     let _ = writeln!(output, "\n**Next ready:** {}", literal(&next));
                     if checkpoint.is_some() {
                         output.push_str("\n**Continuous run:** see the checkpoint diagnostic below before starting work.\n");
-                    } else if inspection.state == ProjectState::Current
-                        && component.state == ComponentState::Current
-                    {
-                        let _ = writeln!(
-                            output,
-                            "\n**Next command:** `kvist task run {} {}`",
-                            crate::task_commands::decisions::component_argument(&component.path),
-                            next
-                        );
+                    } else if let Some(command) = ready_command(inspection, component, &next) {
+                        if component.state == ComponentState::Blocked {
+                            let _ = writeln!(
+                                output,
+                                "\n**Continue independent work:** `{command}`. Blocked tasks remain paused."
+                            );
+                        } else {
+                            let _ = writeln!(output, "\n**Next command:** `{command}`");
+                        }
                     } else {
                         output.push_str("\n**Execution unavailable:** resolve the project/component state before running queued work.\n");
                     }
@@ -324,11 +324,10 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                 }
                 if let Some(blocker) = &checkpoint {
                     next = format!("{}; {next}", checkpoint_label(blocker));
-                } else if inspection.state == ProjectState::Current
-                    && component.state == ComponentState::Current
-                    && let Some(task) = crate::task_queue::next_ready_task_id(&queue.tasks)
+                } else if let Some(task) = crate::task_queue::next_ready_task_id(&queue.tasks)
+                    && let Some(command) = ready_command(inspection, component, &task)
                 {
-                    next = format!("kvist task run {argument} {task}");
+                    next = command;
                 }
                 progress
             }
@@ -349,6 +348,24 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
     }
     output.push_str("\nUse `kvist status COMPONENT` for component details or `kvist status --details` for all component details.\n");
     output
+}
+
+fn ready_command(
+    inspection: &ProjectInspection,
+    component: &ComponentInspection,
+    task: &str,
+) -> Option<String> {
+    if inspection.state != ProjectState::Current
+        || !crate::task_commands::runnable_component(component)
+    {
+        return None;
+    }
+    let argument = crate::task_commands::decisions::component_argument(&component.path);
+    Some(if component.state == ComponentState::Blocked {
+        format!("kvist task run {argument}")
+    } else {
+        format!("kvist task run {argument} {task}")
+    })
 }
 
 fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component: &Path) {

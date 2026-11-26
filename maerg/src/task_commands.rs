@@ -177,7 +177,7 @@ pub(crate) fn validate_context(project_dir: &Path, component_path: &Path) -> Res
     validate_context_with_blocked(project_dir, component_path, false)
 }
 
-fn runnable_component(component: &project_state::ComponentInspection) -> bool {
+pub(crate) fn runnable_component(component: &project_state::ComponentInspection) -> bool {
     component.state == ComponentState::Current
         || (component.state == ComponentState::Blocked && component.recovery_blockers.is_empty())
 }
@@ -5334,6 +5334,7 @@ fn execute_task_under_lock(
                         &policy_identity,
                         &mut parallelism,
                         Some(sequence.cancellation()),
+                        continuous,
                         || sequence.check(),
                     );
                     let Ok(verify_res) = res else {
@@ -7248,6 +7249,7 @@ pub fn verify_task(
         policy_identity,
         &mut crate::sandbox::CargoParallelism::Normal,
         None,
+        false,
         || Ok(()),
     )
 }
@@ -7262,6 +7264,7 @@ fn verify_task_controlled(
     policy_identity: &str,
     parallelism: &mut crate::sandbox::CargoParallelism,
     cancellation: Option<&sav::CancellationToken>,
+    continuous: bool,
     check_retry: impl Fn() -> Result<()>,
 ) -> Result<VerificationResult> {
     let approved_runner = check_execution_approved(project_dir, config)?;
@@ -7286,7 +7289,11 @@ fn verify_task_controlled(
             reason: "task execution requires a project-local [sandbox] configuration".to_owned(),
         })?;
     let normalized_component = crate::context::normalize_component_path(component_path)?;
-    let context = validate_context(project_dir, component_path)?;
+    let context = if continuous {
+        validate_continuous_context(project_dir, component_path)?
+    } else {
+        validate_context(project_dir, component_path)?
+    };
 
     if is_rust_verification(project_dir) {
         return crate::sandbox::run_offline_cargo_quality_checks(

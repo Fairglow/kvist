@@ -2680,6 +2680,131 @@ fn workspace_task_run_continues_after_review_correction_is_exhausted() {
     assert_workspace_run_recovers_or_isolates_review_stall(false);
 }
 
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
+    use maerg::task_queue::TaskStatus;
+
+    for (bytes, completes) in [(8430, true), (65_536, true), (65_537, false)] {
+        let mut report: String = (0..4096)
+            .map(|index| format!("Observation {index}: recorded behavior.\n"))
+            .collect();
+        report.truncate(bytes - 18);
+        report.push_str("End of comparison.");
+        assert_eq!(report.len(), bytes);
+        let comparison = gateway_review_body(&report, false);
+        let schema = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured = schema.clone();
+        let gateway = MockGateway::serve(
+            move |request| {
+                let body = String::from_utf8_lossy(request);
+                if body.contains("independent-comparison") && body.contains("fixture-review-length")
+                {
+                    let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+                    *captured.lock().unwrap() = Some(
+                        request["response_format"]["json_schema"]["schema"]["properties"]["report"]
+                            .clone(),
+                    );
+                    comparison.clone()
+                } else if body.contains("source-only-observation")
+                    && body.contains("fixture-review-length")
+                {
+                    gateway_review_body("Fixture evidence: fixture-review-length.", false)
+                } else {
+                    gateway_review_body("Fixture evidence.", false)
+                }
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "manual");
+        add_continuous_peer(&project);
+        let root = project.path().join("src");
+        let path = root.join("TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(7);
+        queue.tasks[4].depends_on.clear();
+        let review_id = queue.tasks[3].id.clone();
+        queue.tasks[6].depends_on.insert(0, review_id);
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        fs::write(
+            root.join("src/lib.rs"),
+            "// fixture-review-length\npub fn observed_marker() {}\n",
+        )
+        .unwrap();
+        let output = run_kvist(&project, &["task", "run"]);
+        assert!(output.status.success(), "{output:?}");
+        let schema = schema.lock().unwrap();
+        let schema = schema.as_ref().expect("comparison schema");
+        assert_eq!(schema["type"], "string");
+        assert!(schema.get("maxLength").is_none(), "{schema}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Component `z-peer` execution is complete"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        let queue = read();
+        assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+        assert_eq!(queue.tasks[5].status, TaskStatus::Completed);
+        assert_eq!(
+            queue.tasks[6].status,
+            if completes {
+                TaskStatus::Completed
+            } else {
+                TaskStatus::Pending
+            }
+        );
+        let evidence = root.join(".kvist/continuous-reviews");
+        assert!(
+            evidence
+                .join("one-compliance-review.attempt-0001.observation.json")
+                .is_file()
+        );
+        let result = evidence.join("one-compliance-review.attempt-0001.json");
+        let attempt =
+            fs::read_to_string(root.join(".kvist-attempts/one-compliance-review.jsonl")).unwrap();
+        let execution = attempt
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["phase"] == "agent-execution")
+            .unwrap();
+        if completes {
+            assert_eq!(queue.tasks[3].status, TaskStatus::Completed);
+            let result: serde_json::Value =
+                serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+            assert_eq!(result["comparison_or_audit"]["report"], report);
+            if bytes == 65_536 {
+                let excerpt = execution["stdout"].as_str().unwrap();
+                assert!(
+                    excerpt.contains("Review excerpt; full report:"),
+                    "{excerpt}"
+                );
+                let markdown = evidence.join("one-compliance-review.attempt-0001.md");
+                assert!(fs::read_to_string(markdown).unwrap().contains(&report));
+            }
+        } else {
+            assert_eq!(queue.tasks[3].status, TaskStatus::Blocked);
+            assert!(!result.exists());
+            let reason = queue.tasks[3].blocked_reason.as_deref().unwrap();
+            assert!(
+                reason.contains("independent-comparison")
+                    && reason.contains("65537")
+                    && reason.contains("65536"),
+                "{reason}"
+            );
+            assert!(!reason.contains("TODO queue"), "{reason}");
+            let log = execution["log_path"].as_str().unwrap();
+            assert!(std::path::Path::new(log).is_file(), "{log}");
+            assert_eq!(execution["surfaced_decision"], false);
+        }
+        fs::remove_file(fake_galla_path(&project)).unwrap();
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     use maerg::task_queue::TaskStatus;

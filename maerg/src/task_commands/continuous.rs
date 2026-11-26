@@ -1042,6 +1042,7 @@ pub(super) fn execute_review(
     role: crate::config::Role,
     options: ReviewOptions<'_>,
 ) -> Result<crate::agent::AgentRunResult> {
+    let redactions = evidence_redactions(config);
     let mut session = crate::agent::review::ReviewSession::new(
         profile,
         role,
@@ -1049,9 +1050,10 @@ pub(super) fn execute_review(
         &task.id,
         options.stream,
         options.allow_control,
-        evidence_redactions(config),
+        redactions.clone(),
     )?;
     let attempt_id = options.attempt_id;
+    let mut retained_observation = None;
     let outcome = (|| {
         let source = source_evidence(context)?;
         let source_digest = digest(source.as_bytes());
@@ -1059,7 +1061,7 @@ pub(super) fn execute_review(
             (None, session.request("source-only-security", source)?)
         } else {
             let mut observed = session.request("source-only-observation", source)?;
-            sanitize_report(context, config, &mut observed)?;
+            observed.redact_for_evidence("source-only-observation", &redactions)?;
             checked_directory(&context.component_dir.join(".kvist"))?;
             checked_directory(&context.component_dir.join(REVIEW_PATH))?;
             let observation_path = context
@@ -1071,7 +1073,9 @@ pub(super) fn execute_review(
                 "phase":"source-only-observation", "observed":observed,
                 "human_acceptance":false,
             }))
-            .map_err(|err| error(context, &err.to_string()))?;
+            .map_err(|err| {
+                review_evidence_error(format!("encode source-only observation: {err}"))
+            })?;
             write_new_file_atomically(&observation_path, &observation)?;
             let observed_impl = format!(
                 "<!-- kvist-implementation-record-version: 1 -->\n# Component Implementation Record\n\n## Observed public contract\n\n{}\n\n## Observed requirements and constraints\n\nOnly source/test evidence was supplied. This is observation, not acceptance.\n\n## Observed internal design and failure paths\n\nSource evidence digest: {source_digest}\n\nSee the independent report for observations and evidence limitations.\n",
@@ -1080,6 +1084,7 @@ pub(super) fn execute_review(
             replace_file_atomically(&context.component_dir.join("IMPL.md"), &observed_impl)?;
             sync_directory(&context.component_dir.join(REVIEW_PATH))?;
             sync_directory(&context.component_dir)?;
+            retained_observation = Some(observation_path);
             let mut intent = BTreeMap::new();
             let mut budget = ScopeHashBudget::default();
             for name in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {
@@ -1093,7 +1098,9 @@ pub(super) fn execute_review(
                 intent.insert(
                     name,
                     String::from_utf8(bytes).map_err(|err| {
-                        error(context, &format!("comparison intent is not UTF-8: {err}"))
+                        review_evidence_error(format!(
+                            "comparison intent {name} is not UTF-8: {err}"
+                        ))
                     })?,
                 );
             }
@@ -1107,7 +1114,11 @@ pub(super) fn execute_review(
             let root = read_bounded_scope_file(&root_path, &root_metadata, &mut budget)?;
             intent.insert(
                 "ROOT_CONTRACT.md",
-                String::from_utf8(root).map_err(|err| error(context, &err.to_string()))?,
+                String::from_utf8(root).map_err(|err| {
+                    review_evidence_error(format!(
+                        "comparison ROOT_CONTRACT.md is not UTF-8: {err}"
+                    ))
+                })?,
             );
             let queue = read_queue(&context.component_dir)?;
             if queue.component.parent_contract.is_some() {
@@ -1124,57 +1135,51 @@ pub(super) fn execute_review(
                 let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
                 intent.insert(
                     "PARENT_CONTRACT.md",
-                    String::from_utf8(bytes).map_err(|err| error(context, &err.to_string()))?,
+                    String::from_utf8(bytes).map_err(|err| {
+                        review_evidence_error(format!(
+                            "comparison parent CONTRACT.md is not UTF-8: {err}"
+                        ))
+                    })?,
                 );
             }
             let evidence = serde_json::to_string(&serde_json::json!({
                 "intent":intent, "observed":observed_impl,
                 "test_evidence": verification_evidence(context)?,
             }))
-            .map_err(|err| error(context, &err.to_string()))?;
-            let report = session.request("independent-comparison", evidence).map_err(|failure| {
-                if matches!(failure, KvistError::Sav(sav::Error::RepetitiveGeneration { .. })) {
-                    return failure;
-                }
-                error(context, &format!(
-                    "{failure}; fresh source-only observations are retained at {} and IMPL.md",
-                    observation_path.display()
-                ))
+            .map_err(|err| {
+                review_evidence_error(format!("encode independent comparison input: {err}"))
             })?;
+            let report = session.request("independent-comparison", evidence)?;
             (Some(observed), report)
         };
-        sanitize_report(context, config, &mut report)?;
+        let phase = if observed.is_some() {
+            "independent-comparison"
+        } else {
+            "source-only-security"
+        };
+        report.redact_for_evidence(phase, &redactions)?;
         if digest(source_evidence(context)?.as_bytes()) != source_digest {
-            return Err(error(
-                context,
+            return Err(review_evidence_error(
                 "source/test evidence changed during independent review; retained reports are not current and work must be reviewed again",
             ));
         }
         checked_directory(&context.component_dir.join(".kvist"))?;
-        checked_directory(&context.component_dir.join(REVIEW_PATH))?;
-        let log_path = context
-            .component_dir
-            .join(REVIEW_PATH)
-            .join(format!("{}.json", task.id));
+        let review_dir = context.component_dir.join(REVIEW_PATH);
+        checked_directory(&review_dir)?;
+        let latest = review_dir.join(format!("{}.json", task.id));
+        let attempt_json = format!("{}.{attempt_id}.json", task.id);
+        let attempt_markdown = format!("{}.{attempt_id}.md", task.id);
         let encoded = serde_json::to_string_pretty(&serde_json::json!({
         "schema_version":1, "task_id":task.id, "attempt_id":attempt_id, "source_digest":source_digest,
         "observed":observed, "comparison_or_audit":report,
         "human_acceptance":false,
-    })).map_err(|err| error(context, &err.to_string()))?;
+    })).map_err(|err| review_evidence_error(format!("encode independent review report: {err}")))?;
         if encoded.len() as u64 > MAX_SCOPE_FILE_BYTES {
-            return Err(error(
-                context,
-                "independent review evidence exceeds bounded file size",
-            ));
+            return Err(review_evidence_error(format!(
+                "encoded independent review evidence is {} bytes, exceeding the {MAX_SCOPE_FILE_BYTES}-byte file limit",
+                encoded.len()
+            )));
         }
-        write_new_file_atomically(
-            &context
-                .component_dir
-                .join(REVIEW_PATH)
-                .join(format!("{}.{attempt_id}.json", task.id)),
-            &encoded,
-        )?;
-        replace_file_atomically(&log_path, &encoded)?;
         let markdown = attention::redact(
             &attention::review(
                 context,
@@ -1184,23 +1189,14 @@ pub(super) fn execute_review(
                 observed.as_ref(),
                 &report,
             ),
-            &evidence_redactions(config),
+            &redactions,
         )?;
-        write_new_file_atomically(
-            &context
-                .component_dir
-                .join(REVIEW_PATH)
-                .join(format!("{}.{attempt_id}.md", task.id)),
-            &markdown,
-        )?;
-        replace_file_atomically(&log_path.with_extension("md"), &markdown)?;
-        sync_directory(&context.component_dir.join(REVIEW_PATH))?;
         let decision_required = report.has_decision()
             || observed
                 .as_ref()
                 .is_some_and(|report| report.has_decision());
-        let redacted = redact_bounded(
-            format!(
+        let mut transcript = attention::redact(
+            &format!(
                 "{}{}{}\n\n{}",
                 observed
                     .as_ref()
@@ -1211,16 +1207,32 @@ pub(super) fn execute_review(
                     .map_or("", |report| report.report.as_str()),
                 report.report
             ),
-            &evidence_redactions(config),
-            65536,
-        );
+            &redactions,
+        )?;
+        const TRANSCRIPT_BYTES: usize = 65_536;
+        if transcript.len() > TRANSCRIPT_BYTES {
+            let notice = attention::redact(
+                &format!("\n\nReview excerpt; full report: {REVIEW_PATH}/{attempt_markdown}."),
+                &redactions,
+            )?;
+            truncate_utf8(
+                &mut transcript,
+                TRANSCRIPT_BYTES.saturating_sub(notice.len()),
+            );
+            transcript.push_str(&notice);
+        }
+        write_new_file_atomically(&review_dir.join(attempt_json), &encoded)?;
+        replace_file_atomically(&latest, &encoded)?;
+        write_new_file_atomically(&review_dir.join(attempt_markdown), &markdown)?;
+        replace_file_atomically(&latest.with_extension("md"), &markdown)?;
+        sync_directory(&review_dir)?;
         Ok(crate::agent::AgentRunResult {
             success: !decision_required,
             surfaced_decision: decision_required,
             tokens_input: None,
             tokens_output: None,
             log_path: session.log_path(),
-            stdout: redacted,
+            stdout: transcript,
             stderr: String::new(),
             timed_out: false,
             output_limit_exceeded: false,
@@ -1233,39 +1245,62 @@ pub(super) fn execute_review(
         Err(_) => "failed",
     };
     let finished = session.finish(disposition, outcome.as_ref().err());
+    let retained = retained_observation.map(|path| {
+        redact_bounded(
+            format!(
+                "Source-only observation retained at {} and in IMPL.md.",
+                path.display()
+            ),
+            &redactions,
+            4096,
+        )
+    });
     match (outcome, finished) {
-        (Err(KvistError::Sav(sav::Error::RepetitiveGeneration { .. })), Ok(()))
-            if session.is_cancelled() =>
-        {
-            Err(sav::Error::ModelTransportCancelled.into())
+        (
+            Err(
+                KvistError::Sav(sav::Error::RepetitiveGeneration { .. })
+                | KvistError::ReviewReportInvalid { .. },
+            ),
+            Ok(()),
+        ) if session.is_cancelled() => Err(sav::Error::ModelTransportCancelled.into()),
+        (Err(error @ KvistError::ReviewReportInvalid { .. }), Ok(())) => {
+            let mut reason = error.to_string();
+            if let Some(message) = retained {
+                reason.push('\n');
+                reason.push_str(&message);
+            }
+            Ok(crate::agent::AgentRunResult {
+                success: false,
+                surfaced_decision: false,
+                tokens_input: None,
+                tokens_output: None,
+                log_path: session.log_path(),
+                stdout: String::new(),
+                stderr: reason,
+                timed_out: false,
+                output_limit_exceeded: false,
+                task_local_failure: true,
+            })
         }
         (Ok(result), Ok(())) => Ok(result),
-        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-        (Err(error), Err(other)) => Err(self::error(
-            context,
-            &format!("{error}; retaining independent review diagnostics also failed: {other}",),
-        )),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => {
+            if let Some(message) = retained {
+                eprintln!("{message}");
+            }
+            Err(error)
+        }
+        (Err(error), Err(other)) => Err(KvistError::AgentEvidenceFailed {
+            reason: format!(
+                "{error}; retaining independent review diagnostics also failed: {other}"
+            ),
+        }),
     }
 }
 
-fn sanitize_report(
-    context: &TaskContext,
-    config: &crate::config::ProjectConfig,
-    report: &mut crate::agent::review::ReviewReport,
-) -> Result<()> {
-    for value in evidence_redactions(config)
-        .iter()
-        .filter(|value| !value.is_empty())
-    {
-        report.report = report.report.replace(value, "[REDACTED]");
+fn review_evidence_error(reason: impl Into<String>) -> KvistError {
+    KvistError::AgentEvidenceFailed {
+        reason: reason.into(),
     }
-    if report.report.len() > 65_536 {
-        return Err(error(
-            context,
-            "redacted review report exceeds its evidence bound; no report was silently truncated",
-        ));
-    }
-    Ok(())
 }
 
 fn source_evidence(context: &TaskContext) -> Result<String> {
@@ -1325,21 +1360,21 @@ fn source_evidence(context: &TaskContext) -> Result<String> {
                     serde_json::json!({"encoding":"binary","bytes":length,"digest":hash,"content_supplied":false})
                 }
             };
-            let relative = path
-                .strip_prefix(&context.component_dir)
-                .map_err(|err| error(context, &err.to_string()))?;
+            let relative = path.strip_prefix(&context.component_dir).map_err(|err| {
+                review_evidence_error(format!("resolve component-relative review source: {err}"))
+            })?;
             sources.insert(relative.to_path_buf(), content);
         }
     }
     let evidence = serde_json::to_string(&serde_json::json!({
         "source_and_tests":sources, "test_evidence":verification_evidence(context)?,
     }))
-    .map_err(|err| error(context, &err.to_string()))?;
+    .map_err(|err| review_evidence_error(format!("encode source and test evidence: {err}")))?;
     if evidence.len() as u64 > MAX_SCOPE_TOTAL_BYTES {
-        return Err(error(
-            context,
-            "encoded review evidence exceeds 8 MiB; split the component or reduce fixtures; nothing was truncated",
-        ));
+        return Err(review_evidence_error(format!(
+            "encoded source and test evidence is {} bytes, exceeding the {MAX_SCOPE_TOTAL_BYTES}-byte input limit; split the component or reduce fixtures; nothing was truncated",
+            evidence.len()
+        )));
     }
     Ok(evidence)
 }
@@ -1373,11 +1408,16 @@ fn verification_evidence(context: &TaskContext) -> Result<Vec<Value>> {
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
         {
-            let event: Value = serde_json::from_slice(line)
-                .map_err(|err| error(context, &format!("invalid verification journal: {err}")))?;
+            let event: Value = serde_json::from_slice(line).map_err(|err| {
+                review_evidence_error(format!(
+                    "invalid verification journal at {}: {err}",
+                    path.display()
+                ))
+            })?;
             if event["phase"] == "verification-finished" {
-                let key = serde_json::to_string(&event["command"])
-                    .map_err(|err| error(context, &err.to_string()))?;
+                let key = serde_json::to_string(&event["command"]).map_err(|err| {
+                    review_evidence_error(format!("encode verification command: {err}"))
+                })?;
                 let record = evidence
                     .entry((key, task.kind == TaskKind::Test))
                     .or_insert((0, Value::Null));

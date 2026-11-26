@@ -174,7 +174,7 @@ impl AgentAttempt<'_> {
             Some(&run.log_path),
             continue_independent
                 && run.task_local_failure
-                && sequence.is_some_and(|sequence| !sequence.cancellation().is_cancelled()),
+                && sequence.is_none_or(|sequence| !sequence.cancellation().is_cancelled()),
         )
     }
 

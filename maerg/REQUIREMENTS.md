@@ -948,6 +948,14 @@ with complete fragment coverage, phase-preserving synthesis and shared task
 wall/token accounting, rather than overflowing a single model context.
 Fragment sizing MUST use configured model capacity when available, retaining
 a conservative provisional capacity otherwise.
+Final review reports MUST NOT fail solely for exceeding a writing target.
+Keep an independent UTF-8 byte limit for retained evidence. Report true
+output violations with their phase, cause and applicable bound, and isolate
+a rejected report after durable reconciliation rather than stopping unrelated
+ready work. Do not truncate a report into acceptable evidence.
+When independent work remains ready, Markdown status MUST distinguish ordinary
+blocked tasks from a component-wide execution fence and point to continuous
+scheduling.
 
 The requested workflow change has an explicit advisory exception while review
 receipts are unavailable. Independent post-code observation/comparison remain

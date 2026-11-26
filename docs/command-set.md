@@ -362,6 +362,14 @@ a decision or blocked by a confirmed task-local verification or repetitive
 review failure leaves its dependents pending; unrelated ready work continues.
 Review repetition can regenerate the current request once under the original
 limits. A failed review is not a decision or a completed task.
+Final independent review reports aim for 8,192 characters for readability.
+Longer reports are accepted without a retry if valid and within the
+65,536-byte UTF-8 evidence cap. That separate cap keeps persisted reports
+bounded; it does not change model token, response, or fragment budgets.
+A rejected report names the phase and the actual violation, and blocks only
+its own task once the failure has been safely recorded.
+When the terminal shows an excerpt, it points to the full Markdown report
+under `.kvist/continuous-reviews/`.
 If llama-server reports the recognized grammar-stack failure during streaming
 authoring or verification repair, Kvist discards the incomplete turn and tries
 one focused restart with fresh context in the same attempt, if the shared

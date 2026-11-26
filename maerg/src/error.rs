@@ -359,6 +359,14 @@ pub enum KvistError {
         /// Execution failure, if any, plus the failed evidence operations.
         reason: String,
     },
+    /// A review returned unusable report content, independently of evidence persistence.
+    #[error("review phase `{phase}` rejected the report: {reason}")]
+    ReviewReportInvalid {
+        /// Name of the review or advisory phase.
+        phase: &'static str,
+        /// Exact report validation failure.
+        reason: String,
+    },
     /// The selected agent model command does not target a local model gateway.
     ///
     /// The supervised task path performs the model turn on the host against a

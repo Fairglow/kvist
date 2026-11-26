@@ -571,10 +571,22 @@ Review frames use configured context capacity, or a conservative provisional
 UTF-8-safe fragments and synthesized without mixing phases or dropping
 validated proposals. Comparison fragments retain the shared observed/test
 evidence.
+Aim for 8,192 characters in a final independent review report; this is
+guidance, not a completion condition. The hard limit is 65,536 UTF-8 bytes
+per report, including after redaction. Intermediate fragment and advisory
+decision-support bounds are unchanged. Blank or over-bound reports are
+rejected, not clipped. A report rejected at this boundary is task-local
+after durable reconciliation, provided evidence writes succeed and the
+attempt was not interrupted.
 All requests consume the same role task budget; configured limits are not raised.
 Clean-slate review uses host review instructions, not configurable authoring
 prompts or prior conversation. The selected model, reasoning policy and
 approved resource/redaction limits still apply.
+
+An ordinary blocked task does not prevent verification of an independent task
+selected by continuous execution. Markdown status offers the continuous
+command when it finds independent ready work in a component with task-only
+blockers; real project, component and checkpoint fences still take precedence.
 
 **Human attention briefs.** Review JSON has a same-stem `.md` companion containing
 the agent-written report. Task decisions and blockers additionally name a

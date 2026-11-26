@@ -192,8 +192,8 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         description: "Expose deterministic progress and next actions.".into(),
         context: "Read-only status fixture.".into(),
         purpose: "Verify all workflow state counts.".into(),
-        expected_outcome: "Counts are explicit; blocked components do not suggest execution."
-            .into(),
+        expected_outcome:
+            "Counts are explicit; task-local blockers leave independent work eligible.".into(),
         regression_tests: Vec::new(),
         kind: TaskKind::Test,
         status: TaskStatus::Pending,
@@ -234,7 +234,7 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         overview.contains("1/5 completed; 1 in-progress; 1 blocked; 1 awaiting-decision"),
         "{overview}"
     );
-    assert!(!overview.contains("kvist task run"), "{overview}");
+    assert!(overview.contains("kvist task run . |"), "{overview}");
     assert!(
         !overview.contains("Explicit human arbitration required."),
         "{overview}"
@@ -244,7 +244,14 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         details.contains("Explicit human arbitration required."),
         "{details}"
     );
-    assert!(!details.contains("kvist task run"), "{details}");
+    assert!(
+        details.contains("**Continue independent work:** `kvist task run .`"),
+        "{details}"
+    );
+    assert!(
+        !details.contains("kvist task run . pending-work"),
+        "{details}"
+    );
     queue.tasks = vec![template];
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let ready = text(run(project.path(), &["status"]));

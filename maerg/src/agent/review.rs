@@ -8,6 +8,9 @@ use super::live::LiveRun;
 
 mod decision;
 
+const MAX_REPORT_BYTES: usize = 65_536;
+const MAX_FRAGMENT_REPORT_CHARS: usize = 1024;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewResponse {
@@ -25,6 +28,15 @@ pub(crate) struct ReviewReport {
 }
 
 impl ReviewReport {
+    pub(crate) fn redact_for_evidence(
+        &mut self,
+        phase: &'static str,
+        redactions: &[String],
+    ) -> Result<()> {
+        self.report = redact(&self.report, redactions);
+        validate_report_text(phase, &self.report, false, " after redaction")
+    }
+
     pub(crate) fn has_decision(&self) -> bool {
         !self.decisions.is_empty()
     }
@@ -530,20 +542,14 @@ impl<'a> ReviewSession<'a> {
         };
         let min_input_reserve = self.input_reserve();
         let decision_support = phase.starts_with("decision-");
-        let report_limit = if fragment {
-            1024
-        } else if decision_support {
-            65536
-        } else {
-            8192
-        };
         let scope = if fragment {
             "You see a fragment or intermediate synthesis, not the whole input. Report concrete local observations. \
              Missing cross-fragment context alone is not a discrepancy or decision. Keep the report within 1024 characters."
         } else if decision_support {
             "Keep the complete report within 65536 UTF-8 bytes. Never drop context or manufacture executed work."
         } else {
-            "Keep the report within 8192 characters."
+            "Aim for 8192 characters or fewer for readability. Include longer detail when it is needed \
+             to preserve material findings or evidence limitations. The hard limit is 65536 UTF-8 bytes."
         };
         let instructions = match phase {
             "source-only-observation" => {
@@ -630,11 +636,16 @@ impl<'a> ReviewSession<'a> {
         let mut output_schema = serde_json::json!({
             "type":"object", "additionalProperties":false,
             "properties":{
-                "report":{"type":"string","minLength":1,"maxLength":report_limit},
+                "report":{"type":"string","minLength":1},
                 "decision_required":{"type":"boolean"}
             },
             "required":["report","decision_required"]
         });
+        if fragment {
+            output_schema["properties"]["report"]["maxLength"] = MAX_FRAGMENT_REPORT_CHARS.into();
+        } else if decision_support {
+            output_schema["properties"]["report"]["maxLength"] = MAX_REPORT_BYTES.into();
+        }
         if !decision_support {
             output_schema["properties"]["decision"] = decision::schema();
         }
@@ -878,7 +889,7 @@ impl<'a> ReviewSession<'a> {
             &self.redactions,
         )?;
         self.min_reserve = self.min_reserve.max(current_reserve);
-        let response = redact_bounded_report(report, &self.redactions, report_limit)?;
+        let response = redact_bounded_report(report, &self.redactions, phase, fragment)?;
         let mut decisions = Vec::new();
         if !decision_support && response.decision_required {
             let proposal = response
@@ -1131,23 +1142,40 @@ fn format_review_parse_failure(
 fn redact_bounded_report(
     mut report: ReviewResponse,
     redactions: &[String],
-    report_limit: usize,
+    phase: &'static str,
+    fragment: bool,
 ) -> Result<ReviewResponse> {
-    let validate = |text: &str| {
-        if text.trim().is_empty() || text.len() > 65_536 || text.chars().count() > report_limit {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason: format!(
-                    "independent review report must contain meaningful text within its requested {report_limit}-character bound"
-                ),
-            });
-        }
-
-        Ok(())
-    };
-    validate(&report.report)?;
+    validate_report_text(phase, &report.report, fragment, "")?;
     report.report = redact(&report.report, redactions);
-    validate(&report.report)?;
+    validate_report_text(phase, &report.report, fragment, " after redaction")?;
     Ok(report)
+}
+
+fn validate_report_text(
+    phase: &'static str,
+    text: &str,
+    fragment: bool,
+    stage: &str,
+) -> Result<()> {
+    let bytes = text.len();
+    let reason = if bytes > MAX_REPORT_BYTES {
+        format!(
+            "the report contains {bytes} UTF-8 bytes{stage}, exceeding the {MAX_REPORT_BYTES}-byte evidence limit; no report was accepted or truncated"
+        )
+    } else if text.trim().is_empty() {
+        format!("the report is blank{stage}")
+    } else if fragment {
+        let chars = text.chars().count();
+        if chars <= MAX_FRAGMENT_REPORT_CHARS {
+            return Ok(());
+        }
+        format!(
+            "the report contains {chars} characters{stage}, exceeding the {MAX_FRAGMENT_REPORT_CHARS}-character fragment synthesis limit"
+        )
+    } else {
+        return Ok(());
+    };
+    Err(KvistError::ReviewReportInvalid { phase, reason })
 }
 
 impl Drop for ReviewSession<'_> {
@@ -1213,43 +1241,43 @@ mod tests {
     }
 
     #[test]
-    fn redacted_reports_preserve_both_byte_and_requested_character_bounds() {
-        for (length, report_limit) in [(7000, 65_536), (4000, 4000)] {
-            let report = ReviewResponse {
-                report: "x".repeat(length),
-                decision_required: false,
-                decision: None,
-            };
-            assert!(redact_bounded_report(report, &["x".into()], report_limit).is_err());
-        }
-        let report = ReviewResponse {
-            report: format!("{}x", "\u{03bb}".repeat(32767)),
-            decision_required: false,
-            decision: None,
-        };
-        assert!(report.report.len() < 65_536);
-        assert!(redact_bounded_report(report, &["x".into()], 65_536).is_err());
-        let report = ReviewResponse {
-            report: "\u{03bb}".repeat(32768),
+    fn review_report_validation_names_the_actual_bound_and_stage() {
+        let phase = "independent-comparison";
+        let report = |report| ReviewResponse {
+            report,
             decision_required: true,
             decision: None,
         };
-        assert_eq!(report.report.len(), 65_536);
+        let boundary = "\u{03bb}".repeat(32768);
+        let actual = redact_bounded_report(report(boundary.clone()), &[], phase, false).unwrap();
+        assert_eq!(actual.report, boundary);
+        assert!(actual.decision_required);
+        let error =
+            redact_bounded_report(report(format!("{boundary}x")), &[], phase, false).unwrap_err();
         assert!(
-            redact_bounded_report(report, &[], 65_536)
-                .unwrap()
-                .decision_required
+            error
+                .to_string()
+                .contains("65537 UTF-8 bytes, exceeding the 65536-byte evidence limit"),
+            "{error}"
         );
-        let report = ReviewResponse {
-            report: "A bounded report.".into(),
-            decision_required: true,
-            decision: None,
-        };
+        let near_boundary = format!("{}x", "\u{03bb}".repeat(32767));
+        let error =
+            redact_bounded_report(report(near_boundary), &["x".into()], phase, false).unwrap_err();
         assert!(
-            redact_bounded_report(report, &["not present".into()], 100)
-                .unwrap()
-                .decision_required
+            error
+                .to_string()
+                .contains("65544 UTF-8 bytes after redaction"),
+            "{error}"
         );
+        let error = redact_bounded_report(report("x".repeat(1025)), &[], phase, true).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("1025 characters, exceeding the 1024-character fragment synthesis limit"),
+            "{error}"
+        );
+        let error = redact_bounded_report(report(" \n".into()), &[], phase, false).unwrap_err();
+        assert!(error.to_string().contains("the report is blank"), "{error}");
     }
 
     #[test]

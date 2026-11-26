@@ -1678,6 +1678,20 @@ Each review owns a standard bounded redacted task log and live journal.
 ObservedTransport records actual requests/results/retries; streaming uses the
 normal redactor. An explicitly enabled private socket permits cancellation but
 rejects guidance without retaining its text or changing model context.
+Keep concision guidance for final reports in the prompt rather than enforcing
+it as a schema ceiling. Keep the 65,536-byte evidence cap before and after
+redaction; the host checks bytes, not schema character counts. Intermediate
+fragment summaries retain a smaller bound because they feed into synthesis.
+Identify rejected report content separately from provider, journal, and
+queue failures. Retain the source-only observation on comparison failure and
+publish no comparison or decision from a rejected response. Only cleanly
+recorded report rejections can use the task-local scheduler disposition.
+If the combined transcript exceeds its display budget, label the excerpt
+and point to the full attempt-specific Markdown report.
+Revalidate a continuously selected task for verification using the same
+component admission rules as selection. Use that admission predicate for
+Markdown status, while leaving standalone verification and explicit task
+selection unchanged.
 Parse the shared-registry role's `redaction_values` array through the existing
 bounded nonblank/unique policy validation; reject simultaneous policy forms.
 Review redaction patterns include literal and JSON-escaped values. Redact

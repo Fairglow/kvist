@@ -1,6 +1,34 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped independent review report bounds
+
+A source-only observer found that final review prompts target 8,192
+characters without a schema maximum. Blank reports and reports over
+65,536 UTF-8 bytes are rejected before or after redaction, not clipped.
+Intermediate summaries retain a 1,024-character bound; advisory
+decision-support bounds remain separate. The combined transcript may
+show a labeled excerpt pointing to the full attempt Markdown. Canonical
+JSON and Markdown retain the complete validated reports.
+
+A rejected report keeps its diagnostic log and any persisted source-only
+observation, but publishes no new final comparison or decision. Only a
+reconciled failure without cancellation can be isolated to the task.
+Continuous verification uses the scheduler's component admission rules,
+and Markdown status offers continuous execution when a task-only blocker
+leaves independent work ready.
+
+The scripted regression accepts 8,430 characters and exactly 65,536 bytes.
+At 65,537 bytes it retains the observation and log, leaves the dependent
+task pending, and completes independent work including implementation in
+the same component. It does not simulate journal failure, cancellation, or
+a live provider.
+
+A separate source-blind comparison found no blocking mismatch. It noted
+that a rejected attempt does not clear an older latest-report alias; use
+attempt-specific evidence to distinguish the two. The comparison did not
+certify compliance or record human acceptance.
+
 ## Scoped provider grammar recovery observations
 
 A source-only observer traced Sav's typed grammar error past transport retry
