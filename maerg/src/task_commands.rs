@@ -31,6 +31,7 @@ use crate::{
 mod agent_outcome;
 mod attention;
 mod checkpoint;
+pub(crate) use checkpoint::baseline::{command as baseline_recovery_command, recover_baseline};
 pub(crate) use checkpoint::publish_accepted_index;
 mod completion;
 mod continuous;

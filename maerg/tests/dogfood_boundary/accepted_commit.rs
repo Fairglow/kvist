@@ -357,6 +357,156 @@ fn accepted_path_overlap_refuses_without_changing_head_or_index() {
 }
 
 #[test]
+fn baseline_recovery_repairs_only_the_exact_legacy_queue_entry() {
+    let project = create_target_project("pending");
+    let root = project.path();
+    let queue = "maerg/TODOS.yaml";
+    let old_head = head(root);
+    let accept = run_kvist(root, &["component", "accept", "maerg"]);
+    assert_success(&accept, "record intent acceptance without committing");
+    assert_success(
+        &git(
+            root,
+            &[
+                "commit",
+                "--only",
+                "-m",
+                "accept component document changes for .",
+                "--",
+                queue,
+            ],
+        ),
+        "publish a queue-only acceptance",
+    );
+    let accepted_head = head(root);
+    assert_success(
+        &git(
+            root,
+            &["restore", "--source", &old_head, "--staged", "--", queue],
+        ),
+        "reproduce legacy acceptance's stale index entry",
+    );
+    fs::write(root.join("docs/staged-note.md"), "preserve this staging\n").unwrap();
+    assert_success(
+        &git(root, &["add", "docs/staged-note.md"]),
+        "stage unrelated edit",
+    );
+    let index = || fs::read(root.join(".git/index")).unwrap();
+    let before = index();
+    let preview = run_kvist(root, &["--json", "recover", "maerg", "baseline"]);
+    assert_success(&preview, "preview baseline recovery");
+    let report = parse_json_stdout(&preview, "baseline preview");
+    assert_eq!(report["result"]["state"], "preview");
+    assert!(
+        report["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(queue)
+    );
+    let token = report["result"]["approval"].as_str().unwrap();
+    assert_eq!(index(), before);
+    let status = run_kvist(root, &["--json", "status", "maerg"]);
+    assert_success(&status, "recommend baseline inspection for a staged queue");
+    let status = parse_json_stdout(&status, "dirty baseline status");
+    assert!(
+        status["components"][0]["checkpoint"]["guidance"]
+            .as_str()
+            .unwrap()
+            .contains("kvist recover maerg baseline")
+            || status["components"][0]["checkpoint"]["guidance"]
+                .as_str()
+                .unwrap()
+                .contains("kvist recover . baseline"),
+        "{status}"
+    );
+
+    let ledger = root.join("maerg/.kvist/continuous.json");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    fs::write(&ledger, b"retained run fixture").unwrap();
+    let refused = run_kvist(root, &["recover", "maerg", "baseline", "--approve", token]);
+    assert!(!refused.status.success());
+    assert!(output_text(&refused).contains("kvist recover . run"));
+    assert_eq!(index(), before);
+    fs::remove_file(ledger).unwrap();
+
+    let accepted_queue = fs::read(root.join(queue)).unwrap();
+    let mut dirty = accepted_queue.clone();
+    dirty.extend_from_slice(b"\n# unrelated working edit\n");
+    fs::write(root.join(queue), dirty).unwrap();
+    let refused = run_kvist(root, &["recover", "maerg", "baseline", "--approve", token]);
+    assert!(!refused.status.success());
+    assert!(output_text(&refused).contains(queue));
+    assert_eq!(index(), before);
+    fs::write(root.join(queue), &accepted_queue).unwrap();
+
+    let different = git(root, &["rev-parse", "HEAD:maerg/REQUIREMENTS.md"]);
+    assert_success(&different, "find a distinct staged blob");
+    let distinct_blob = String::from_utf8_lossy(&different.stdout);
+    assert_success(
+        &git(
+            root,
+            &[
+                "update-index",
+                "--cacheinfo",
+                "100644",
+                distinct_blob.trim(),
+                queue,
+            ],
+        ),
+        "stage a different queue blob",
+    );
+    let genuine = index();
+    let refused = run_kvist(root, &["recover", "maerg", "baseline", "--approve", token]);
+    assert!(!refused.status.success());
+    assert_eq!(index(), genuine);
+    assert_success(
+        &git(
+            root,
+            &["restore", "--source", &old_head, "--staged", "--", queue],
+        ),
+        "restore the exact legacy fixture entry",
+    );
+    let before = index();
+    let stale = run_kvist(
+        root,
+        &[
+            "recover",
+            "maerg",
+            "baseline",
+            "--approve",
+            &format!("sha256:{}", "0".repeat(64)),
+        ],
+    );
+    assert!(!stale.status.success());
+    assert_eq!(index(), before);
+    let apply = run_kvist(
+        root,
+        &["--json", "recover", "maerg", "baseline", "--approve", token],
+    );
+    assert_success(&apply, "apply exact baseline recovery");
+    assert_eq!(
+        parse_json_stdout(&apply, "baseline apply")["result"]["state"],
+        "applied"
+    );
+    assert_eq!(head(root), accepted_head);
+    assert_eq!(fs::read(root.join(queue)).unwrap(), accepted_queue);
+    assert_eq!(
+        git_path_set(
+            root,
+            &["diff", "--cached", "--name-only"],
+            "inspect remaining staging"
+        ),
+        BTreeSet::from(["docs/staged-note.md".to_owned()]),
+    );
+    let clean = run_kvist(root, &["--json", "recover", "maerg", "baseline"]);
+    assert_success(&clean, "inspect the repaired baseline");
+    assert_eq!(
+        parse_json_stdout(&clean, "clean baseline")["result"]["state"],
+        "clean_baseline"
+    );
+}
+
+#[test]
 fn detached_head_refuses_acceptance_commit_without_mutation() {
     let project = create_target_project("pending");
     commit_commit_policy(project.path(), "off");

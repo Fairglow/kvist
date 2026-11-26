@@ -3006,6 +3006,8 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
         stdout.contains("Skipped component `src`") && stdout.contains("dirty overlapping"),
         "{stdout}"
     );
+    assert!(stdout.contains("src/IMPL.md (staged)"), "{stdout}");
+    assert!(stdout.contains("src/src/lib.rs (worktree)"), "{stdout}");
     assert!(
         stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"

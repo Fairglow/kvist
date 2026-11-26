@@ -315,24 +315,14 @@ impl Workspace {
         if !json
             && let cli::Command::Recover {
                 component_dir,
-                command:
-                    cli::RecoveryCommand::Run {
-                        archive,
-                        approve: None,
-                    },
+                command,
             } = &command
+            && command.is_preview()
         {
             let project = crate::context::ProjectContext::resolve(Some(&self.project))
                 .map_err(io::Error::other)?;
-            let report = cli::recover_in_project(
-                &project,
-                component_dir,
-                cli::RecoveryCommand::Run {
-                    archive: *archive,
-                    approve: None,
-                },
-            )
-            .map_err(io::Error::other)?;
+            let report = cli::recover_in_project(&project, component_dir, command)
+                .map_err(io::Error::other)?;
             if let Some(approval) = report.approval {
                 let end = arguments
                     .iter()

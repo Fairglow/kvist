@@ -547,6 +547,15 @@ JSON `result.state` distinguishes `preview`, `applied`, `already_applied`, and
 Without `--approve` or `--json`, the interactive workspace offers confirmation
 of the same plan in place. Declining makes no recovery changes.
 
+`recover COMPONENT_DIR baseline` checks a new run's Git baseline. It offers
+an index-only repair when the current tip is a recognizable queue-only
+component acceptance, the checkpoint worktree equals `HEAD`, and the only
+overlapping index entry is the queue's exact parent-commit version.
+An exact `--approve SHA256` installs the queue entry from `HEAD`, leaving
+other staging, files, history and task state unchanged. A clean baseline
+reports `clean_baseline`; ambiguous changes or a retained run are refused
+with guidance. Text, JSON and workspace confirmations use the same plan.
+
 The TUI task header displays the executing component (not transcript focus),
 the task ID and one-based position in `TODOS.yaml`, and completed/total and
 integer percent complete. It also shows the number of tasks awaiting

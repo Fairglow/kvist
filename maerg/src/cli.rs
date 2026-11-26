@@ -120,21 +120,40 @@ pub enum RecoveryCommand {
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
     },
+    /// Preview or repair a verified stale queue entry in the Git index.
+    Baseline {
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
+}
+
+impl RecoveryCommand {
+    pub(crate) fn is_preview(&self) -> bool {
+        matches!(
+            self,
+            Self::Run { approve: None, .. } | Self::Baseline { approve: None }
+        )
+    }
 }
 
 pub(crate) fn recover_in_project(
     project: &context::ProjectContext,
     component_dir: &Path,
-    command: RecoveryCommand,
+    command: &RecoveryCommand,
 ) -> Result<task_commands::RecoveryReport> {
     let component = project.resolve_component(Some(component_dir))?;
-    let RecoveryCommand::Run { archive, approve } = command;
-    task_commands::recover_run(
-        &project.project_dir,
-        &component,
-        archive,
-        approve.as_deref(),
-    )
+    match command {
+        RecoveryCommand::Run { archive, approve } => task_commands::recover_run(
+            &project.project_dir,
+            &component,
+            *archive,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Baseline { approve } => {
+            task_commands::recover_baseline(&project.project_dir, &component, approve.as_deref())
+        }
+    }
 }
 
 fn recover(
@@ -144,7 +163,7 @@ fn recover(
     recover_in_project(
         &context::ProjectContext::resolve(None)?,
         component_dir,
-        command,
+        &command,
     )
 }
 

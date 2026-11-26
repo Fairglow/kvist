@@ -28,15 +28,45 @@ enum RecoveryState {
     Applied,
     AlreadyApplied,
     NoRetainedRun,
+    CleanBaseline,
 }
 
 impl RecoveryReport {
+    pub(in crate::task_commands) fn preview(
+        message: String,
+        approval: String,
+        command: &str,
+    ) -> Self {
+        let apply_command = Some(format!("{command} --approve {approval}"));
+        Self {
+            state: RecoveryState::Preview,
+            message,
+            approval: Some(approval),
+            apply_command,
+        }
+    }
+
+    pub(in crate::task_commands) fn baseline_result(message: String, applied: bool) -> Self {
+        let state = if applied {
+            RecoveryState::Applied
+        } else {
+            RecoveryState::CleanBaseline
+        };
+        Self {
+            state,
+            message,
+            approval: None,
+            apply_command: None,
+        }
+    }
+
     pub(crate) fn markdown(&self) -> String {
         let title = match self.state {
             RecoveryState::Preview => "Recovery preview",
             RecoveryState::Applied => "Recovery applied",
             RecoveryState::AlreadyApplied => "Recovery already applied",
             RecoveryState::NoRetainedRun => "No retained run",
+            RecoveryState::CleanBaseline => "Clean baseline",
         };
         let mut body = self.message.clone();
         if let Some(command) = &self.apply_command {
@@ -66,7 +96,19 @@ pub(crate) fn recover_run(
     approval: Option<&str>,
 ) -> Result<RecoveryReport> {
     let context = validate_inspection_context(project_dir, component)?;
-    let component = &context.component_path;
+    let command = command(&context.component_path);
+    with_recovery_lock(&context, "run-recovery", &command, approval, |apply| {
+        recover(&context, archive, apply, load_existing_recovery_secret)
+    })
+}
+
+pub(in crate::task_commands) fn with_recovery_lock(
+    context: &TaskContext,
+    operation: &str,
+    command: &str,
+    approval: Option<&str>,
+    action: impl FnOnce(Option<(&str, &TaskLock)>) -> Result<RecoveryReport>,
+) -> Result<RecoveryReport> {
     if let Some(approval) = approval {
         if approval.strip_prefix("sha256:").is_none_or(|hex| {
             hex.len() != 64
@@ -74,23 +116,17 @@ pub(crate) fn recover_run(
                     .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         }) {
-            return Err(error(
-                &context,
-                "expected the exact sha256 approval from the recovery preview",
-            ));
+            return Err(KvistError::VcsCommitFailed {
+                reason: format!("expected the exact sha256 approval from `{command}`"),
+            });
         }
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-        let lock = TaskLock::for_context(&context, "run-recovery", &at)?;
-        let result = recover(
-            &context,
-            archive,
-            Some((approval, &lock)),
-            load_existing_recovery_secret,
-        );
+        let lock = TaskLock::for_context(context, operation, &at)?;
+        let result = action(Some((approval, &lock)));
         let released = lock.release();
         return result.and_then(|report| released.map(|()| report));
     }
-    let lock = TaskLock::resolve_lock_path(project_dir, &context.component_dir, false)?;
+    let lock = TaskLock::resolve_lock_path(&context.project_dir, &context.component_dir, false)?;
     match fs::symlink_metadata(&lock) {
         Ok(_) => {
             let snapshot = read_task_lock(&lock)?;
@@ -99,25 +135,43 @@ pub(crate) fn recover_run(
             } else {
                 "Inspect the owner and attempts; use `kvist task unlock` only for a confirmed stale lock."
             };
-            return Err(error(
-                &context,
-                &format!(
-                    "component operation lock is held at {}. {hint} Retry `{}`.",
-                    lock.display(),
-                    command(component)
+            return Err(KvistError::VcsCommitFailed {
+                reason: format!(
+                    "component operation lock is held at {}. {hint} Retry `{command}`.",
+                    lock.display()
                 ),
-            ));
+            });
         }
         Err(source) if source.kind() == io::ErrorKind::NotFound => {}
         Err(source) => {
             return Err(KvistError::Io {
-                operation: "inspect run recovery lock",
+                operation: "inspect recovery lock",
                 path: lock,
                 source,
             });
         }
     }
-    recover(&context, archive, None, load_existing_recovery_secret)
+    action(None)
+}
+
+pub(in crate::task_commands) fn require_no_retained_run(context: &TaskContext) -> Result<()> {
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    let path = context.component_dir.join(LEDGER_PATH);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => Err(error(
+            context,
+            &format!(
+                "baseline recovery cannot modify staging during a retained run. Inspect `{}` first.",
+                command(&context.component_path)
+            ),
+        )),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(KvistError::Io {
+            operation: "inspect retained run",
+            path,
+            source,
+        }),
+    }
 }
 
 fn validate_directory(path: &Path) -> Result<()> {
@@ -350,17 +404,15 @@ pub(super) fn recover(
     ))
     .map_err(|failure| error(context, &failure.to_string()))?;
     let approval = digest(&plan);
-    let approved_command = format!("{command} --approve {approval}");
     let destination = archive_path(context, &approval);
     let Some((supplied, lock)) = apply else {
-        return Ok(RecoveryReport {
-            state: RecoveryState::Preview,
-            message: format!(
+        return Ok(RecoveryReport::preview(
+            format!(
                 "**Nothing has changed.** Review the proposed recovery before applying it.\n\n{description}\n\n{detail}\n\nTasks, attempt records and acceptance stay unchanged. No task will start."
             ),
-            approval: Some(approval),
-            apply_command: Some(approved_command),
-        });
+            approval,
+            &command,
+        ));
     };
     if supplied != approval {
         return Err(error(

@@ -1297,6 +1297,14 @@ Preview, applied recovery and no retained run MUST be distinguishable.
 The workspace MUST offer confirmation of the displayed recovery without
 requiring the operator to copy an approval token or leave the workspace.
 
+### REQ-BASELINE-RECOVERY
+
+Continuous-run admission MUST name dirty checkpoint paths. A separate
+baseline recovery MUST preview and, with exact approval, synchronize a
+verified stale queue index entry with its already-published acceptance.
+It MUST refuse ambiguous staging, dirty checkpoint worktrees, and retained
+runs. It MUST NOT modify other index entries, the worktree, or Git history.
+
 ### REQ-GREN-WORKSPACE
 
 The workspace MUST make a focused decision inbox available from its View

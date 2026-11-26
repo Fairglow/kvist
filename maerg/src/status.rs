@@ -345,9 +345,18 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
 
 pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path) -> String {
     match blocker {
-        CheckpointBlocker::DirtyBaseline { .. } => {
-            "Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution.".into()
-        }
+        CheckpointBlocker::DirtyBaseline { paths } => format!(
+            "{}Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution.",
+            if matches!(paths.as_slice(), [path] if path.staged && (path.path == "TODOS.yaml" || path.path.ends_with("/TODOS.yaml")))
+            {
+                format!(
+                    "Run `{}` to check for a recoverable stale acceptance index entry. ",
+                    task_commands::baseline_recovery_command(component)
+                )
+            } else {
+                String::new()
+            }
+        ),
         CheckpointBlocker::DefinitionMismatch { .. } => format!(
             "Run `{}` to preview the recovery, then approve it to clear the retained run. A Git commit alone does not clear this blocker. Do not remove or edit the ledger.",
             task_commands::run_recovery_command(component)
@@ -357,7 +366,10 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             task_commands::run_recovery_command(component)
         ),
         CheckpointBlocker::Unavailable { .. } => {
-            format!("Resolve the reported inspection error or run `{}` to diagnose retained run state. This is not a clean-baseline verdict.", task_commands::run_recovery_command(component))
+            format!(
+                "Resolve the reported inspection error or run `{}` to diagnose retained run state. This is not a clean-baseline verdict.",
+                task_commands::run_recovery_command(component)
+            )
         }
     }
 }

@@ -1856,6 +1856,16 @@ The application rechecks the preview even when approved in the same session.
 Preview and apply both check lock storage against the canonical project and
 the storage path's existing ancestors before any lock directory is created.
 
+Baseline recovery is separate and does not resolve a ledger. Prove a
+single-parent acceptance tip with an acceptance message or reflog marker,
+a queue-only tree delta and a task queue differing only in acceptance fields.
+The recorded local document revisions must match the committed documents.
+Compare the checkpoint worktree against that tip and the scoped index against
+the exact old queue entry. Bind the preview to the canonical checkout,
+branch, commits and scoped snapshot; recheck under the component and Git
+index locks. Reuse scoped index publication without advancing a ref. Unknown
+changes are left untouched even when a caller supplies an approval token.
+
 ### Human decision and blocker presentation
 
 Keep JSON evidence for machines and persist same-stem Markdown review companions

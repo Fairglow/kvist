@@ -20,6 +20,7 @@ use super::{
 };
 use crate::{KvistError, Result};
 
+pub(super) mod baseline;
 mod inspection;
 mod process;
 pub(super) use inspection::{DirtyPath, inspect_changes};

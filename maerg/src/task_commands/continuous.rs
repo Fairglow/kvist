@@ -329,7 +329,7 @@ fn run_locked(
                 Some(
                     checkpoint::ensure_clean(context, &baseline).map_err(|error| {
                         if matches!(error, KvistError::DirtyCheckpointScope { .. }) {
-                            component_fence(error)
+                            component_fence(dirty_baseline_error(context, error))
                         } else {
                             error
                         }
@@ -583,6 +583,30 @@ fn run_locked(
             }
         }
     }
+}
+
+fn dirty_baseline_error(context: &TaskContext, error: KvistError) -> KvistError {
+    let status = format!(
+        "kvist status {}",
+        decisions::component_argument(&context.component_path)
+    );
+    let reason = match checkpoint::inspect_changes(context) {
+        Ok(paths) if !paths.is_empty() => {
+            let dirty = checkpoint::baseline::describe_dirty(&paths);
+            let hint = crate::status::checkpoint_guidance(
+                &CheckpointBlocker::DirtyBaseline { paths },
+                &context.component_path,
+            );
+            format!("dirty overlapping checkpoint paths: {dirty}. {hint}")
+        }
+        Ok(_) => format!(
+            "{error}. The scope changed during admission; refresh `{status}` before retrying."
+        ),
+        Err(inspection) => {
+            format!("{error}. Could not list dirty paths: {inspection}. Inspect `{status}`.")
+        }
+    };
+    KvistError::VcsCommitFailed { reason }
 }
 
 fn checkpoint_item(

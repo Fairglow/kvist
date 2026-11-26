@@ -7812,3 +7812,55 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "baseline-recovery-write-tests"
+    title: "Test exact Git baseline recovery"
+    description: "Exercise the legacy acceptance index mismatch, stale approval and preservation of unrelated staging."
+    context: "An older acceptance commit can leave the queue's index at the parent version."
+    purpose: "Pin the evidence and preservation boundaries before changing staging."
+    expected_outcome: "Fixtures prove that only a verified queue entry can be repaired."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
+    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "baseline-recovery-implement-code"
+    title: "Implement index-only baseline recovery"
+    description: "Expose an exact approval flow and direct dirty-baseline guidance."
+    context: "A checkpoint baseline is independent of a retained run."
+    purpose: "Recover verified stale staging without touching genuine edits."
+    expected_outcome: "A verified stale queue index entry can be repaired without committing or rewriting work."
+    kind: implementation
+    status: pending
+    depends_on: ["baseline-recovery-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
+    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "baseline-recovery-security-audit"
+    title: "Audit baseline recovery authority"
+    description: "Independently inspect accepted-path identity, approval and lock boundaries."
+    context: "Recovery changes the real Git index under explicit approval."
+    purpose: "Find preservation or authority defects before acceptance."
+    expected_outcome: "Report evidence and any preservation or authority gaps."
+    kind: security-audit
+    status: pending
+    depends_on: ["baseline-recovery-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
+    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "baseline-recovery-compliance-review"
+    title: "Compare baseline recovery with intent"
+    description: "Compare independent observations and test evidence against the baseline recovery contract."
+    context: "Execution evidence does not establish compliance."
+    purpose: "Leave comparison and acceptance independent of implementation."
+    expected_outcome: "Report discrepancies without inferring acceptance."
+    kind: compliance-review
+    status: pending
+    depends_on: ["baseline-recovery-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
+    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null

@@ -28,12 +28,19 @@ unreviewed changes in the checkpoint scope stop recovery. Follow the
 diagnostic for that state; do not remove the ledger. `kvist task recover`
 and `kvist task finalize` remain the separate operations for task attempts.
 
-If an older Kvist acceptance commit left a checkpoint blocked, first compare
-the affected paths in `HEAD`, the worktree and the index. If the worktree
-matches `HEAD` and the index contains only the pre-acceptance version, restore
-only those index entries from `HEAD` with
-`git restore --source=HEAD --staged -- PATH`. No second commit is needed. Do not
-use this on a path with intentional staged changes.
+## Dirty checkpoint baseline
+
+Start with `kvist recover COMPONENT baseline`. If an older queue-only
+acceptance left its previous `TODOS.yaml` in the index, Kvist can show the
+exact index-only correction. Apply the printed approval command, or confirm
+with **y** in the workspace. Nothing is committed, stashed, or written to
+the worktree. This is separate from retained-run recovery.
+
+If Kvist cannot verify that case, review the reported paths with Git and
+preserve intended changes explicitly. If you have independently verified
+that a staged entry is stale, not intentional, you can synchronize only
+that entry with `git restore --source=HEAD --staged -- PATH`. No second
+commit is needed for an already-published acceptance.
 
 ## Managed artifacts
 
