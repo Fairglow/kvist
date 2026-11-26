@@ -1,0 +1,392 @@
+//! Operator-approved recovery of a retained run, never an execution entry point.
+
+use super::*;
+use crate::file_io::write_new_bytes_atomically;
+
+const ARCHIVES: &str = ".kvist/run-recovery";
+
+fn error(context: &TaskContext, reason: &str) -> KvistError {
+    KvistError::RunRecoveryFailed {
+        path: context.component_dir.join(LEDGER_PATH),
+        reason: reason.to_owned(),
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct RecoveryReport {
+    pub(crate) message: String,
+    pub(super) approval: Option<String>,
+}
+
+enum Action {
+    Close,
+    Finish(Box<PreparedCommit>),
+}
+
+pub(crate) fn command(component: &Path) -> String {
+    format!(
+        "kvist recover {} run",
+        decisions::component_argument(component)
+    )
+}
+
+pub(crate) fn recover_run(
+    project_dir: &Path,
+    component: &Path,
+    archive: bool,
+    approval: Option<&str>,
+) -> Result<RecoveryReport> {
+    let context = validate_inspection_context(project_dir, component)?;
+    let component = &context.component_path;
+    if let Some(approval) = approval {
+        if approval.strip_prefix("sha256:").is_none_or(|hex| {
+            hex.len() != 64
+                || !hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }) {
+            return Err(error(
+                &context,
+                "expected the exact sha256 approval from the recovery preview",
+            ));
+        }
+        let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+        let lock = TaskLock::for_context(&context, "run-recovery", &at)?;
+        let result = recover(
+            &context,
+            archive,
+            Some((approval, &lock)),
+            load_existing_recovery_secret,
+        );
+        let released = lock.release();
+        return result.and_then(|report| released.map(|()| report));
+    }
+    let lock = TaskLock::resolve_lock_path(project_dir, &context.component_dir, false)?;
+    match fs::symlink_metadata(&lock) {
+        Ok(_) => {
+            let snapshot = read_task_lock(&lock)?;
+            let hint = if lock_owner_appears_live(&snapshot.contents) {
+                "Wait for the owner to finish or cancel it through its normal controls."
+            } else {
+                "Inspect the owner and attempts; use `kvist task unlock` only for a confirmed stale lock."
+            };
+            return Err(error(
+                &context,
+                &format!(
+                    "component operation lock is held at {}. {hint} Retry `{}`.",
+                    lock.display(),
+                    command(component)
+                ),
+            ));
+        }
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(KvistError::Io {
+                operation: "inspect run recovery lock",
+                path: lock,
+                source,
+            });
+        }
+    }
+    recover(&context, archive, None, load_existing_recovery_secret)
+}
+
+fn validate_directory(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !is_link_like(&meta) => Ok(()),
+        Ok(_) => Err(journal_error(
+            path,
+            "recovery requires a real directory; inspect or quarantine the obstructing path before retrying",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(KvistError::Io {
+            operation: "inspect recovery directory",
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn read_original(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !is_link_like(&meta) => {
+            read_bounded_regular_file(path, &meta, MAX_LEDGER_BYTES).map(Some)
+        }
+        Ok(_) => Err(journal_error(
+            path,
+            "not a regular ledger; preserve the obstructing object and inspect `kvist repair --clean-slate` for backed-up quarantine",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(KvistError::Io {
+            operation: "inspect retained run",
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn archive_path(context: &TaskContext, token: &str) -> PathBuf {
+    context
+        .component_dir
+        .join(ARCHIVES)
+        .join(format!("{}.ledger", token.trim_start_matches("sha256:")))
+}
+
+fn require_clean_scope(context: &TaskContext, command: &str) -> Result<()> {
+    let dirty = checkpoint::inspect_changes(context)?;
+    if dirty.is_empty() {
+        return Ok(());
+    }
+    let paths = dirty
+        .iter()
+        .take(12)
+        .map(|p| crate::presentation::literal(&p.path))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(error(
+        context,
+        &format!(
+            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. Inspect `kvist status` and Git; explicitly preserve or commit the intended changes before retrying `{command}`. Nothing was discarded.",
+            dirty.len(),
+        ),
+    ))
+}
+
+pub(super) fn recover(
+    context: &TaskContext,
+    archive: bool,
+    apply: Option<(&str, &TaskLock)>,
+    load_secret: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<RecoveryReport> {
+    let component = &context.component_path;
+    let command = command(component);
+    for path in [
+        context.component_dir.join(".kvist"),
+        context.component_dir.join(ARCHIVES),
+    ] {
+        validate_directory(&path)?;
+    }
+    let path = context.component_dir.join(LEDGER_PATH);
+    let Some(original) = read_original(&path)? else {
+        let message = if let Some((token, _)) = apply {
+            let retained = archive_path(context, token);
+            if read_original(&retained)?.is_none() {
+                return Err(error(
+                    context,
+                    "no active run or archive for that approval; inspect again",
+                ));
+            }
+            sync_directory(&context.component_dir.join(".kvist"))?;
+            format!(
+                "No active run ledger remains. Archive: `{}`.",
+                retained.display()
+            )
+        } else {
+            "No retained continuous run. Use `kvist status` for other execution blockers."
+                .to_owned()
+        };
+        return Ok(RecoveryReport {
+            message,
+            approval: None,
+        });
+    };
+
+    let (queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
+    let attempts = digest_path_tree(&context.component_dir.join(".kvist-attempts"))?;
+    guard_known_attempt_journals(&context.component_dir, &queue)?;
+    ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)?;
+    let authenticated = load_secret()
+        .and_then(|secret| decode_ledger(context, &original, &secret))
+        .and_then(|ledger| {
+            if ledger.component != *component {
+                return Err(error(
+                    context,
+                    "retained ledger belongs to a different component",
+                ));
+            }
+            Ok(ledger)
+        });
+    let description = match &authenticated {
+        Ok(ledger) => format!(
+            "Retained phase: `{:?}`. Checkpoint group: {}. Task definitions: {}. Prepared checkpoint: {}.",
+            ledger.phase,
+            ledger
+                .active_item
+                .as_deref()
+                .map_or_else(|| "none".into(), crate::presentation::literal),
+            if ledger.definition_digest == definition_digest(&queue)? {
+                "unchanged"
+            } else {
+                "changed"
+            },
+            ledger
+                .pending
+                .as_ref()
+                .map_or("none", |pending| pending.commit_id.as_str()),
+        ),
+        Err(failure) if !archive => {
+            return Err(error(
+                context,
+                &format!(
+                    "{failure}. If the scope is clean and attempts are reconciled, inspect `{command} --archive` to preserve the original bytes without trusting them."
+                ),
+            ));
+        }
+        Err(failure) => format!(
+            "Retained ledger cannot be trusted: {failure}. Its bytes will be kept as evidence only."
+        ),
+    };
+
+    let (head, branch) = checkpoint::head_branch(context)?;
+    let scope = checkpoint::capture(context)?;
+    let action = if let Some(prepared) = authenticated
+        .ok()
+        .and_then(|l| l.pending)
+        .filter(|_| !archive)
+    {
+        if let Err(failure) = checkpoint::inspect_prepared(context, &prepared) {
+            return Err(error(
+                context,
+                &format!(
+                    "{failure}. Restore the exact prepared scope without discarding changes, or review and preserve the changes separately, then inspect `{command} --archive`."
+                ),
+            ));
+        }
+        Action::Finish(Box::new(prepared))
+    } else {
+        require_clean_scope(context, &command)?;
+        Action::Close
+    };
+
+    if checkpoint::head_branch(context)? != (head.clone(), branch.clone())
+        || checkpoint::capture(context)? != scope
+        || current_queue_digest(&context.component_dir)? != queue_digest
+        || digest_path_tree(&context.component_dir.join(".kvist-attempts"))? != attempts
+    {
+        return Err(error(
+            context,
+            "recovery inputs changed during inspection; refresh the preview",
+        ));
+    }
+    let (operation, anchor, detail) = match &action {
+        Action::Close => (
+            "close",
+            head.as_str(),
+            "Archive the old run and leave the worktree and Git unchanged.".to_owned(),
+        ),
+        // The exact commit may already be HEAD if publication was interrupted.
+        Action::Finish(prepared) => (
+            "finish",
+            prepared.expected_head.as_str(),
+            format!(
+                "Finish or recognize exact checkpoint `{}`, then archive the run. No new commit is created.",
+                prepared.commit_id
+            ),
+        ),
+    };
+    let canonical = context
+        .component_dir
+        .canonicalize()
+        .map_err(|source| KvistError::Io {
+            operation: "identify component for recovery approval",
+            path: context.component_dir.clone(),
+            source,
+        })?;
+    let plan = serde_json::to_vec(&(
+        "run-recovery-v1",
+        canonical.as_os_str().as_encoded_bytes(),
+        archive,
+        operation,
+        digest(&original),
+        &queue_digest,
+        &attempts,
+        &branch,
+        anchor,
+        &scope,
+    ))
+    .map_err(|failure| error(context, &failure.to_string()))?;
+    let approval = digest(&plan);
+    let approved_command = format!(
+        "{command}{} --approve {approval}",
+        if archive { " --archive" } else { "" }
+    );
+    let destination = archive_path(context, &approval);
+    let Some((supplied, lock)) = apply else {
+        return Ok(RecoveryReport {
+            message: format!(
+                "{description}\n\n{detail}\n\nTasks, attempt records and acceptance stay unchanged. No task will start.\n\n{}",
+                crate::presentation::fence(&approved_command, "sh")
+            ),
+            approval: Some(approval),
+        });
+    };
+    if supplied != approval {
+        return Err(error(
+            context,
+            &format!(
+                "recovery approval is stale or does not match; rerun `{command}` and review the current preview"
+            ),
+        ));
+    }
+    lock.revalidate()?;
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    let directory = context.component_dir.join(ARCHIVES);
+    checked_directory(&directory)?;
+    match read_original(&destination)? {
+        Some(retained) if retained == original => {}
+        Some(_) => {
+            return Err(journal_error(
+                &destination,
+                "recovery archive already exists with different bytes",
+            ));
+        }
+        None => write_new_bytes_atomically(&destination, &original)?,
+    }
+    sync_directory(&directory)?;
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    if read_original(&path)?.as_deref() != Some(original.as_slice()) {
+        return Err(error(
+            context,
+            "active ledger changed during recovery; inspect the retained archive and refresh",
+        ));
+    }
+    match action {
+        Action::Finish(prepared) => {
+            checkpoint::finish(context, &prepared)?;
+        }
+        Action::Close => {
+            require_clean_scope(context, &command)?;
+            if checkpoint::head_branch(context)? != (head, branch) {
+                return Err(error(
+                    context,
+                    "HEAD or branch changed during recovery; refresh the preview",
+                ));
+            }
+        }
+    }
+    lock.revalidate()?;
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    if read_original(&path)?.as_deref() != Some(original.as_slice())
+        || current_queue_digest(&context.component_dir)? != queue_digest
+        || digest_path_tree(&context.component_dir.join(".kvist-attempts"))? != attempts
+    {
+        return Err(error(
+            context,
+            "ledger or attempt inputs changed during recovery; the active ledger was not removed",
+        ));
+    }
+    fs::remove_file(&path).map_err(|source| KvistError::Io {
+        operation: "close the archived continuous run",
+        path,
+        source,
+    })?;
+    sync_directory(&context.component_dir.join(".kvist"))?;
+    Ok(RecoveryReport {
+        message: format!(
+            "Closed the retained run. Original ledger: `{}`. No task started; use `kvist task run {}` when ready.",
+            destination.display(),
+            decisions::component_argument(component)
+        ),
+        approval: None,
+    })
+}

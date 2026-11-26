@@ -527,6 +527,21 @@ a checkpoint. Overlapping dirty/staged files are refused before execution;
 unrelated work and staged changes are preserved. Commit failure retains the pending checkpoint; repeating `task run COMPONENT_DIR`
 retries it without rerunning tasks.
 
+`recover COMPONENT_DIR run` inspects retained continuous state without
+starting a task. It names the held operation lock, exact prepared checkpoint,
+or clean baseline when available. `--approve SHA256` applies the matching
+preview: either finish the exact prepared checkpoint (publish its existing
+commit, never create a new one) or close the run and archive its exact ledger.
+`--archive` requests preservation and closure instead of publishing a checkpoint,
+including for an unreadable or unauthenticated regular ledger within the
+recovery byte bound. This requires a clean checkpoint scope and no unresolved
+attempt or decision transaction. It does not assert that historical effects
+are absent. A live or stale operation lock is never removed by this command.
+An unsafe path or unsatisfied precondition produces a diagnostic and recovery
+guidance, not an approval token. Archive-only closure leaves Git unchanged.
+Neither action changes task statuses, accepts work, or starts a run; the
+next run uses normal admission.
+
 The TUI task header displays the executing component (not transcript focus),
 the task ID and one-based position in `TODOS.yaml`, and completed/total and
 integer percent complete. It also shows the number of tasks awaiting

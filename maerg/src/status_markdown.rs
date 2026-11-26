@@ -430,6 +430,13 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
         CheckpointBlocker::Unavailable { reason } => {
             let _ = writeln!(output, "{}", literal(reason));
         }
+        CheckpointBlocker::PendingCheckpoint { commit } => {
+            let _ = writeln!(output, "**Prepared commit:** {}", literal(commit));
+        }
     }
-    let _ = writeln!(output, "\n**Next step:** {}", checkpoint_guidance(blocker));
+    let _ = writeln!(
+        output,
+        "\n**Next step:** {}",
+        checkpoint_guidance(blocker, component)
+    );
 }

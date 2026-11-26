@@ -3236,6 +3236,11 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
         details.contains("A Git commit alone does not clear this blocker"),
         "{details}"
     );
+    assert!(details.contains("kvist recover src run"), "{details}");
+    let json = run_kvist(&project, &["--json", "status", "src"]);
+    assert!(json.status.success(), "{json:?}");
+    let json = String::from_utf8(json.stdout).unwrap();
+    assert!(json.contains("kvist recover src run"), "{json}");
     assert!(
         !details.contains("kvist task run src two-write-tests"),
         "{details}"
@@ -5414,6 +5419,47 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
     assert!(!forged.status.success());
     assert!(String::from_utf8_lossy(&forged.stderr).contains("authentication failed"));
     assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_recovery_archives_exact_opaque_ledger_without_running_work() {
+    let gateway = MockGateway::serve(
+        |_| panic!("run recovery must not contact the model"),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    let original = b"unreadable ledger: \xff\n";
+    fs::write(&ledger, original).unwrap();
+    let queue = project.path().join("src/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+
+    let preview = run_kvist(&project, &["--json", "recover", "src", "run", "--archive"]);
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let approval = report["result"]["approval"].as_str().unwrap();
+    assert_eq!(fs::read(&ledger).unwrap(), original);
+
+    fs::write(&ledger, b"different contents").unwrap();
+    let apply_args = ["recover", "src", "run", "--archive", "--approve", approval];
+    let stale = run_kvist(&project, &apply_args);
+    assert!(!stale.status.success(), "{stale:?}");
+    assert_eq!(fs::read(&ledger).unwrap(), b"different contents");
+
+    fs::write(&ledger, original).unwrap();
+    let applied = run_kvist(&project, &apply_args);
+    assert!(applied.status.success(), "{applied:?}");
+    assert!(!ledger.exists());
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    let archive = ledger.parent().unwrap().join(format!(
+        "run-recovery/{}.ledger",
+        approval.trim_start_matches("sha256:")
+    ));
+    assert_eq!(fs::read(archive).unwrap(), original);
+    let repeated = run_kvist(&project, &apply_args);
+    assert!(repeated.status.success(), "{repeated:?}");
 }
 
 #[cfg(target_os = "linux")]

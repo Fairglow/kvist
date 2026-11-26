@@ -195,9 +195,13 @@ fn render_text(
                     output.push_str("\n    ");
                     output.push_str(&escape_text(reason));
                 }
+                CheckpointBlocker::PendingCheckpoint { commit } => {
+                    output.push_str("\n    prepared commit: ");
+                    output.push_str(&escape_text(commit));
+                }
             }
             output.push_str("\n  Next Step: ");
-            output.push_str(checkpoint_guidance(&blocker));
+            output.push_str(&checkpoint_guidance(&blocker, &component.path));
         }
     }
     output
@@ -309,10 +313,6 @@ pub(super) fn checkpoint_blocker(
         )
         || !component.recovery_blockers.is_empty()
         || inspection.vcs.repository_root.is_none()
-        || !queue
-            .tasks
-            .iter()
-            .any(|task| task_commands::task_is_ready(task, &queue.tasks))
     {
         return None;
     }
@@ -324,7 +324,11 @@ pub(super) fn checkpoint_blocker(
             component_path: component.path.clone(),
         },
         queue,
-        component.state != ComponentState::Stale,
+        component.state != ComponentState::Stale
+            && queue
+                .tasks
+                .iter()
+                .any(|task| task_commands::task_is_ready(task, &queue.tasks)),
     )
 }
 
@@ -335,19 +339,25 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
             "Checkpoint blocked: task definitions changed"
         }
         CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
+        CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
     }
 }
 
-pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker) -> &'static str {
+pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path) -> String {
     match blocker {
         CheckpointBlocker::DirtyBaseline { .. } => {
-            "Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution."
+            "Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution.".into()
         }
-        CheckpointBlocker::DefinitionMismatch { .. } => {
-            "Inspect the retained ledger, task logs and checkpoint commits before reconciling the old run with the current task plan. A Git commit alone does not clear this blocker. Do not remove or edit the ledger."
-        }
+        CheckpointBlocker::DefinitionMismatch { .. } => format!(
+            "Run `{}` to inspect recovery. A Git commit alone does not clear this blocker. Do not remove or edit the ledger.",
+            task_commands::run_recovery_command(component)
+        ),
+        CheckpointBlocker::PendingCheckpoint { .. } => format!(
+            "Run `{}` to inspect the exact prepared checkpoint without starting work.",
+            task_commands::run_recovery_command(component)
+        ),
         CheckpointBlocker::Unavailable { .. } => {
-            "Resolve the reported inspection error, then refresh status. This is not a clean-baseline verdict."
+            format!("Resolve the reported inspection error or run `{}` to diagnose retained run state. This is not a clean-baseline verdict.", task_commands::run_recovery_command(component))
         }
     }
 }
@@ -614,7 +624,7 @@ fn append_component_json(
         output.push_str(
             &serde_json::json!({
                 "blocker": checkpoint,
-                "guidance": checkpoint_guidance(checkpoint),
+                "guidance": checkpoint_guidance(checkpoint, &component.path),
             })
             .to_string(),
         );

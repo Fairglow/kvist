@@ -1282,6 +1282,17 @@ unsupported capabilities MUST NOT be presented as verified support. Active
 execution configuration MUST remain pinned and settings mutations MUST wait
 until the owned command finishes.
 
+### REQ-RUN-RECOVERY
+
+Operators MUST be able to diagnose and reconcile retained continuous-run state
+without editing or deleting its ledger. Recovery MUST distinguish a held lock,
+an exact prepared checkpoint, a clean scope with obsolete run state, and
+uncertain effects. It MUST present an actionable next step for each refusal.
+An exact, explicitly approved recovery MUST preserve task state and attempt
+evidence, start no tasks, and never infer completion or replay effects.
+Status MUST direct operators to run recovery when retained state prevents
+ordinary continuous execution.
+
 ### REQ-GREN-WORKSPACE
 
 The workspace MUST make a focused decision inbox available from its View

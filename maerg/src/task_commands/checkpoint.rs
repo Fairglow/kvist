@@ -1061,10 +1061,25 @@ pub(super) fn reprepare(
     })
 }
 
-pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result<String> {
+pub(super) fn inspect_prepared(context: &TaskContext, prepared: &PreparedCommit) -> Result<()> {
     let prepared = without_noops(prepared);
-    prepared.validate(context)?;
     let (head, branch) = head_branch(context)?;
+    let (baseline, post) = verify_prepared(context, &prepared, &head, &branch)?;
+    reject(
+        capture(context)? != prepared.after,
+        "worktree differs from the prepared checkpoint",
+    )?;
+    let staged = entries(context, &prepared.after, None, None)?;
+    verify_prepared_index(&prepared, &head, &staged, &baseline, &post)
+}
+
+fn verify_prepared(
+    context: &TaskContext,
+    prepared: &PreparedCommit,
+    head: &str,
+    branch: &str,
+) -> Result<(Entries, Entries)> {
+    prepared.validate(context)?;
     reject(
         branch != prepared.branch || (head != prepared.expected_head && head != prepared.commit_id),
         "HEAD or branch changed; inspect retained checkpoint; do not replay tasks",
@@ -1122,6 +1137,26 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
         actual != prepared.changes,
         "prepared changes do not match their exact commit; the retained checkpoint lists changes the commit does not contain",
     )?;
+    Ok((baseline, post))
+}
+
+fn verify_prepared_index(
+    prepared: &PreparedCommit,
+    head: &str,
+    staged: &Entries,
+    baseline: &Entries,
+    post: &Entries,
+) -> Result<()> {
+    reject(
+        staged != baseline && !(head == prepared.commit_id && staged == post),
+        "staged overlap changed; preserve or unstage it explicitly before retrying",
+    )
+}
+
+pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result<String> {
+    let prepared = without_noops(prepared);
+    let (head, branch) = head_branch(context)?;
+    let (baseline, post) = verify_prepared(context, &prepared, &head, &branch)?;
     let index = index_path(context)?;
     let mut lock = IndexLock::acquire(&index, &prepared.commit_id)?;
     let parent = parent_dir(&index)?;
@@ -1139,10 +1174,7 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
         "Git index changed while it was copied",
     )?;
     let staged = entries(context, &prepared.after, None, Some(isolated.path()))?;
-    reject(
-        staged != baseline && !(head == prepared.commit_id && staged == post),
-        "staged overlap changed; preserve or unstage it explicitly before retrying",
-    )?;
+    verify_prepared_index(&prepared, &head, &staged, &baseline, &post)?;
     write_entries(context, isolated.path(), &prepared.after, &prepared.changes)?;
     let mut staged_index = io(File::open(isolated.path()))?;
     io(std::io::copy(&mut staged_index, &mut lock.file))?;

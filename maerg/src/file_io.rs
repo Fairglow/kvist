@@ -34,6 +34,10 @@ pub(crate) fn read_text_bounded(path: &Path, limit: usize) -> io::Result<String>
 /// Writes UTF-8 content through a same-directory temporary file without ever
 /// replacing an existing destination.
 pub(crate) fn write_new_file_atomically(destination: &Path, contents: &str) -> Result<()> {
+    write_new_bytes_atomically(destination, contents.as_bytes())
+}
+
+pub(crate) fn write_new_bytes_atomically(destination: &Path, contents: &[u8]) -> Result<()> {
     let Some(parent) = destination.parent() else {
         return Err(KvistError::Io {
             operation: "determine file parent",
@@ -48,7 +52,7 @@ pub(crate) fn write_new_file_atomically(destination: &Path, contents: &str) -> R
     })?;
 
     temporary_file
-        .write_all(contents.as_bytes())
+        .write_all(contents)
         .map_err(|source| KvistError::Io {
             operation: "write temporary file",
             path: destination.to_path_buf(),

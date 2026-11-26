@@ -33,6 +33,9 @@ mod attention;
 mod checkpoint;
 mod completion;
 mod continuous;
+pub(crate) use continuous::recovery::{
+    RecoveryReport, command as run_recovery_command, recover_run,
+};
 pub mod decisions;
 mod regression;
 mod repair;
@@ -191,6 +194,9 @@ pub(crate) enum CheckpointBlocker {
     DefinitionMismatch {
         ledger: String,
         active_item: Option<String>,
+    },
+    PendingCheckpoint {
+        commit: String,
     },
     Unavailable {
         reason: String,
@@ -773,6 +779,14 @@ impl TaskLock {
     }
 
     fn path_for_directories(project_dir: &Path, component_dir: &Path) -> Result<PathBuf> {
+        Self::resolve_lock_path(project_dir, component_dir, true)
+    }
+
+    fn resolve_lock_path(
+        project_dir: &Path,
+        component_dir: &Path,
+        create: bool,
+    ) -> Result<PathBuf> {
         let project =
             project_dir
                 .canonicalize()
@@ -795,17 +809,24 @@ impl TaskLock {
                     .to_owned(),
             })?;
         let directory = state_base.join("kvist").join("task-locks-v1");
-        fs::create_dir_all(&directory).map_err(|source| KvistError::TaskQueueUnavailable {
-            path: directory.clone(),
-            reason: format!("create user-owned task-lock directory: {source}"),
-        })?;
-        let directory =
-            directory
-                .canonicalize()
-                .map_err(|source| KvistError::TaskQueueUnavailable {
+        if create {
+            fs::create_dir_all(&directory).map_err(|source| KvistError::TaskQueueUnavailable {
+                path: directory.clone(),
+                reason: format!("create user-owned task-lock directory: {source}"),
+            })?;
+        }
+        let directory = match directory.canonicalize() {
+            Ok(path) => path,
+            Err(error) if !create && error.kind() == io::ErrorKind::NotFound => {
+                return Ok(directory.join(Self::lock_filename(&project, &component)));
+            }
+            Err(source) => {
+                return Err(KvistError::TaskQueueUnavailable {
                     path: directory.clone(),
                     reason: format!("canonicalize user-owned task-lock directory: {source}"),
-                })?;
+                });
+            }
+        };
         if directory.starts_with(&project) {
             return Err(KvistError::TaskQueueUnavailable {
                 path: directory,
@@ -825,7 +846,7 @@ impl TaskLock {
             });
         }
         #[cfg(unix)]
-        {
+        if create {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).map_err(
                 |source| KvistError::TaskQueueUnavailable {
@@ -834,6 +855,10 @@ impl TaskLock {
                 },
             )?;
         }
+        Ok(directory.join(Self::lock_filename(&project, &component)))
+    }
+
+    fn lock_filename(project: &Path, component: &Path) -> String {
         let identity = digest(
             format!(
                 "{}\n{}",
@@ -844,7 +869,7 @@ impl TaskLock {
         )
         .trim_start_matches("sha256:")
         .to_owned();
-        Ok(directory.join(format!("{identity}.lock")))
+        format!("{identity}.lock")
     }
 }
 
@@ -911,11 +936,23 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
             reason: "invalid task identities cannot be matched safely to retained evidence; use approved --clean-slate".to_owned(),
         });
     }
-    let metadata = fs::symlink_metadata(&path).map_err(|source| KvistError::Io {
-        operation: "inspect retained repair journals",
-        path: path.clone(),
-        source,
-    })?;
+    guard_known_attempt_journals(component, &queue)?;
+    ensure_component_attempts_recovered_except(component, &queue, None)
+}
+
+fn guard_known_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<()> {
+    let path = component.join(".kvist-attempts");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(KvistError::Io {
+                operation: "inspect retained attempt journals",
+                path,
+                source,
+            });
+        }
+    };
     if !metadata.is_dir() || is_link_like(&metadata) {
         return Err(KvistError::RepairFailed {
             reason: "retained attempt storage is not a real directory; use approved --clean-slate to quarantine it".to_owned(),
@@ -945,7 +982,7 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
             });
         }
     }
-    ensure_component_attempts_recovered_except(component, &queue, None)
+    Ok(())
 }
 
 impl Drop for TaskLock {

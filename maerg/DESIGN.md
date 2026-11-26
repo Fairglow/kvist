@@ -1834,6 +1834,20 @@ work, but parent traversal is never resolved or accepted.
 Editor suspension preserves the buffer and cursor but resets earlier undo
 history; per-submission tracking prevents reinsertion after deletion/undo.
 
+### Continuous-run recovery
+
+Use the ordinary component lock and exact checkpoint publisher. Preview
+bounded retained bytes, the current queue and attempt evidence, and Git
+branch, HEAD and approved checkpoint scope. Bind the chosen action and this
+evidence to a digest and recheck under the lock before writing. Exact
+checkpoint retry permits only its recorded before/after ref states. For
+closure, require the checkpoint worktree and index to match HEAD and retain
+the original bytes in no-clobber recovery storage before removing the active
+ledger. Repeating an interrupted operation must not act on a different run.
+Treat unauthenticated bytes as evidence only, not a basis for task or Git
+effects. Explain next steps for locks, uncertain attempts and dirty scope.
+Keep this service independent of terminal rendering and the agent runner.
+
 ### Human decision and blocker presentation
 
 Keep JSON evidence for machines and persist same-stem Markdown review companions

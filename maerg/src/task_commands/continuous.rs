@@ -4,6 +4,8 @@ use super::*;
 use crate::config::{CommitFrequency, TaskRunConfig};
 use checkpoint::{PreparedCommit, Snapshot};
 
+pub(super) mod recovery;
+
 const LEDGER_VERSION: u32 = 1;
 const MAX_LEDGER_BYTES: u64 = 192 * 1024 * 1024;
 const LEDGER_PATH: &str = ".kvist/continuous.json";
@@ -106,16 +108,22 @@ pub(super) fn inspect_checkpoint(
                 ));
             }
             return Ok(
-                (ledger.definition_digest != definition && !ledger.can_adopt_definition()).then(
-                    || CheckpointBlocker::DefinitionMismatch {
+                if ledger.definition_digest != definition && !ledger.can_adopt_definition() {
+                    Some(CheckpointBlocker::DefinitionMismatch {
                         ledger: context
                             .component_dir
                             .join(LEDGER_PATH)
                             .display()
                             .to_string(),
                         active_item: ledger.active_item,
-                    },
-                ),
+                    })
+                } else {
+                    ledger
+                        .pending
+                        .map(|prepared| CheckpointBlocker::PendingCheckpoint {
+                            commit: prepared.commit_id,
+                        })
+                },
             );
         }
     }
@@ -231,12 +239,13 @@ fn run_locked(
         CommitFrequency::Component | CommitFrequency::Manual => None,
     };
     let definition = definition_digest(&queue)?;
-    let retained = load(context, secret)?;
+    let retained = load(context, secret)
+        .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
     let retained = retained.filter(|ledger| !ledger.starts_new_run(&definition, &queue));
     let mut ledger = match retained {
         Some(mut ledger) => {
             if ledger.component != context.component_path || ledger.policy != config.task_run {
-                return Err(error(
+                return Err(retained_run_error(
                     context,
                     "retained continuous run has a different component or commit policy; finish or explicitly review its retained checkpoint before changing policy",
                 ));
@@ -246,6 +255,7 @@ fn run_locked(
                     return Err(KvistError::ContinuousDefinitionMismatch {
                         component: context.component_path.clone(),
                         ledger: context.component_dir.join(LEDGER_PATH),
+                        recovery: recovery::command(&context.component_path),
                     });
                 }
                 ledger.definition_digest = definition;
@@ -267,7 +277,7 @@ fn run_locked(
             }
             if ledger.policy_identity != approval.approval_digest {
                 if ledger.pending.is_some() {
-                    return Err(error(
+                    return Err(retained_run_error(
                         context,
                         "execution policy changed with a pending checkpoint; review and finish the retained checkpoint under its original policy",
                     ));
@@ -279,9 +289,10 @@ fn run_locked(
             // reject because HEAD is neither the expected parent nor the
             // commit. Recover it before the effect-digest check so the run
             // continues instead of wedging. No task is replayed.
-            recover_orphaned_checkpoint(context, &mut ledger, secret)?;
+            recover_orphaned_checkpoint(context, &mut ledger, secret)
+                .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
             if ledger.phase != Phase::Paused && ledger.expected_effects != effect_digest(context)? {
-                return Err(error(
+                return Err(retained_run_error(
                     context,
                     "continuous-run files changed outside recorded execution; inspect retained effects before continuing; no task was replayed",
                 ));
@@ -367,7 +378,8 @@ fn run_locked(
         ));
     }
     if ledger.pending.is_some() {
-        finish_checkpoint(context, &mut ledger, secret, lock)?;
+        finish_checkpoint(context, &mut ledger, secret, lock)
+            .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
     }
     loop {
         lock.revalidate()?;
@@ -920,7 +932,11 @@ fn read_ledger(context: &TaskContext, secret: &[u8]) -> Result<Option<Ledger>> {
         }
     };
     let bytes = read_bounded_regular_file(&path, &metadata, MAX_LEDGER_BYTES)?;
-    let ledger: Ledger = serde_json::from_slice(&bytes)
+    decode_ledger(context, &bytes, secret).map(Some)
+}
+
+fn decode_ledger(context: &TaskContext, bytes: &[u8], secret: &[u8]) -> Result<Ledger> {
+    let ledger: Ledger = serde_json::from_slice(bytes)
         .map_err(|err| error(context, &format!("invalid continuous ledger: {err}")))?;
     if ledger.version != LEDGER_VERSION
         || (tag(&ledger, secret)? != ledger.authentication_tag
@@ -931,7 +947,7 @@ fn read_ledger(context: &TaskContext, secret: &[u8]) -> Result<Option<Ledger>> {
             "continuous ledger version/authentication failed; inspect retained state, do not delete recovery evidence",
         ));
     }
-    Ok(Some(ledger))
+    Ok(ledger)
 }
 
 fn save(context: &TaskContext, ledger: &mut Ledger, secret: &[u8]) -> Result<()> {
@@ -980,6 +996,14 @@ pub(super) fn checked_directory(path: &Path) -> Result<()> {
 
 fn error(context: &TaskContext, reason: &str) -> KvistError {
     journal_error(&context.component_dir.join(LEDGER_PATH), reason)
+}
+
+fn retained_run_error(context: &TaskContext, reason: &str) -> KvistError {
+    let command = recovery::command(&context.component_path);
+    error(
+        context,
+        &format!("{reason}\nInspect retained state with `{command}`."),
+    )
 }
 
 fn record_final_state(

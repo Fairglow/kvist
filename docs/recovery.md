@@ -1,5 +1,31 @@
 # Artifact recovery
 
+## Retained continuous runs
+
+When status reports a changed task plan or a retained checkpoint, start with
+`kvist recover COMPONENT run`. This is a read-only diagnosis, not a task run.
+It prints the exact approval command if recovery is safe. For example, an
+old `running` ledger with no prepared checkpoint can be closed if the
+checkpoint scope is clean and its attempt evidence is reconciled. The next
+`kvist task run COMPONENT` starts against the current plan; previously
+completed tasks stay completed.
+
+An eligible prepared checkpoint is published or recognized by its existing
+commit ID; no tasks replay and no new commit is created. If the original
+checkpoint cannot be applied, inspect and explicitly preserve any staged or
+working-tree changes, then use `kvist recover COMPONENT run --archive` to
+preview closing the run without publishing it. The same option can preserve
+an unauthenticated regular ledger verbatim without trusting it. An approved
+recovery keeps the original in the component's private `.kvist/run-recovery/`
+directory and does not resolve or accept any task.
+
+A held operation lock, unresolved attempt or decision transaction, or
+unreviewed changes in the checkpoint scope stop recovery. Follow the
+diagnostic for that state; do not remove the ledger. `kvist task recover`
+and `kvist task finalize` remain the separate operations for task attempts.
+
+## Managed artifacts
+
 `kvist repair` repairs managed metadata without asking you to edit YAML, TOML,
 or Markdown. It does not repair arbitrary source code or certify recovered
 intent. Destructive recovery always requires approval of an exact proposal.

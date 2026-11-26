@@ -108,6 +108,35 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+/// Recovery targets, each with its own approval and effect boundary.
+#[derive(Debug, Subcommand)]
+pub enum RecoveryCommand {
+    /// Preview or reconcile the component's retained continuous run.
+    Run {
+        /// Preserve the ledger without publishing its checkpoint.
+        #[arg(long)]
+        archive: bool,
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
+}
+
+fn recover(
+    component_dir: &Path,
+    command: RecoveryCommand,
+) -> Result<task_commands::RecoveryReport> {
+    let project = context::ProjectContext::resolve(None)?;
+    let component = project.resolve_component(Some(component_dir))?;
+    let RecoveryCommand::Run { archive, approve } = command;
+    task_commands::recover_run(
+        &project.project_dir,
+        &component,
+        archive,
+        approve.as_deref(),
+    )
+}
+
 /// Commands that form Kvist's public CLI contract.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -182,6 +211,13 @@ pub enum Command {
         /// above the current directory.
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
+    },
+    /// Diagnose or recover retained component workflow state.
+    Recover {
+        #[arg(value_name = "COMPONENT_DIR")]
+        component_dir: PathBuf,
+        #[command(subcommand)]
+        command: RecoveryCommand,
     },
     /// Recover artifacts with backups and exact approval for destructive changes.
     Repair {
@@ -874,6 +910,7 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         Some(Command::Component { .. }) => "Component Result",
         Some(Command::Decision { .. }) => "Decision",
         Some(Command::Repair { .. }) => "Artifact Recovery",
+        Some(Command::Recover { .. }) => "Run Recovery",
         Some(Command::Agent { .. }) => "Agent Configuration",
         _ => "Kvist",
     };
@@ -1171,6 +1208,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 })?;
                 Ok(CommandOutput::message(serde_json::json!({
                     "status":"success","command":"decision","result":result,
+                }).to_string()))
+            }
+            Command::Recover { component_dir, command } => {
+                let result = recover(&component_dir, command).map_err(|error| {
+                    KvistError::JsonCommandFailure {
+                        output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
+                    }
+                })?;
+                Ok(CommandOutput::message(serde_json::json!({
+                    "status":"success","command":"recover","result":result,
                 }).to_string()))
             }
             Command::Tree { path } => {
@@ -1598,6 +1645,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         }
     } else {
         match command {
+            Command::Recover {
+                component_dir,
+                command,
+            } => recover(&component_dir, command)
+                .map(|report| CommandOutput::message(report.message)),
             Command::Decision {
                 component_dir,
                 command,

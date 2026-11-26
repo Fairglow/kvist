@@ -571,13 +571,23 @@ pub enum KvistError {
     },
     /// An authenticated retained run cannot adopt the current definitions.
     #[error(
-        "cannot resume `{component}`: task definitions changed during continuous work; inspect retained ledger {ledger} before resuming"
+        "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to inspect retained ledger {ledger}"
     )]
     ContinuousDefinitionMismatch {
         /// Component-root-relative component path.
         component: PathBuf,
         /// Retained ledger path.
         ledger: PathBuf,
+        /// Exact read-only recovery command.
+        recovery: String,
+    },
+    /// Retained run recovery could not safely proceed.
+    #[error("cannot recover retained run at {}: {reason}", path.display())]
+    RunRecoveryFailed {
+        /// Ledger or archive that requires attention.
+        path: PathBuf,
+        /// Explanation and, when available, the next safe recovery step.
+        reason: String,
     },
     /// Admission failed within a component, without starting task execution.
     #[error("{source}")]

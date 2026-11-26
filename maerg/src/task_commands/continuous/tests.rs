@@ -1,6 +1,148 @@
 use super::*;
 
 #[test]
+fn stale_run_recovery_preserves_work_and_can_finish_an_interrupted_archive() {
+    let (project, context, mut ledger) = recovery_fixture();
+    let secret = || Ok(b"recovery fixture".to_vec());
+    let file = context.component_dir.join(LEDGER_PATH);
+    let queue = fs::read(context.component_dir.join("TODOS.yaml")).unwrap();
+    let original = fs::read(&file).unwrap();
+    let preview = recovery::recover(&context, false, None, secret).unwrap();
+    assert!(preview.message.contains("Task definitions: changed"));
+    let token = preview.approval.unwrap();
+    assert_eq!(fs::read(&file).unwrap(), original);
+
+    fs::write(context.component_dir.join("src/lib.rs"), "local edit").unwrap();
+    let blocked = recovery::recover(&context, false, None, secret)
+        .err()
+        .unwrap();
+    assert!(blocked.to_string().contains("modified, or untracked"));
+    assert_eq!(fs::read(&file).unwrap(), original);
+    fs::write(context.component_dir.join("src/lib.rs"), "baseline\n").unwrap();
+
+    let lock = TaskLock::for_context(&context, "fixture", &Timestamp::now().unwrap()).unwrap();
+    let held = recovery::recover_run(project.path(), Path::new("."), false, None)
+        .err()
+        .unwrap();
+    assert!(
+        held.to_string().contains("operation lock is held"),
+        "{held}"
+    );
+    let directory = context.component_dir.join(".kvist/run-recovery");
+    fs::create_dir(&directory).unwrap();
+    let archived = directory.join(format!("{}.ledger", token.trim_start_matches("sha256:")));
+    fs::write(&archived, &original).unwrap();
+    recovery::recover(&context, false, Some((&token, &lock)), secret).unwrap();
+    assert!(!file.exists());
+    assert_eq!(fs::read(&archived).unwrap(), original);
+    assert_eq!(
+        fs::read(context.component_dir.join("TODOS.yaml")).unwrap(),
+        queue
+    );
+    ledger.active_item = Some("new-run".into());
+    save(&context, &mut ledger, &secret().unwrap()).unwrap();
+    assert!(recovery::recover(&context, false, Some((&token, &lock)), secret).is_err());
+    assert!(file.exists());
+    lock.release().unwrap();
+}
+
+#[test]
+fn exact_checkpoint_recovery_publishes_or_recognizes_only_the_prepared_commit() {
+    for already_published in [false, true] {
+        let (_project, context, mut ledger) = recovery_fixture();
+        let secret = || Ok(b"recovery fixture".to_vec());
+        let head = checkpoint::head_branch(&context).unwrap().0;
+        fs::write(context.component_dir.join("src/lib.rs"), "prepared\n").unwrap();
+        let after = checkpoint::capture(&context).unwrap();
+        let prepared = checkpoint::prepare(
+            &context,
+            &head,
+            &ledger.baseline,
+            &after,
+            "existing checkpoint",
+        )
+        .unwrap();
+        ledger.pending = Some(prepared.clone());
+        save(&context, &mut ledger, &secret().unwrap()).unwrap();
+        let preview = recovery::recover(&context, false, None, secret).unwrap();
+        let token = preview.approval.unwrap();
+        assert!(preview.message.contains(&prepared.commit_id));
+        assert_eq!(checkpoint::head_branch(&context).unwrap().0, head);
+        if already_published {
+            checkpoint::finish(&context, &prepared).unwrap();
+        }
+
+        let lock = TaskLock::for_context(&context, "fixture", &Timestamp::now().unwrap()).unwrap();
+        recovery::recover(&context, false, Some((&token, &lock)), secret).unwrap();
+        lock.release().unwrap();
+        assert_eq!(
+            checkpoint::head_branch(&context).unwrap().0,
+            prepared.commit_id
+        );
+        assert!(!context.component_dir.join(LEDGER_PATH).exists());
+    }
+}
+
+fn recovery_fixture() -> (tempfile::TempDir, TaskContext, Ledger) {
+    let project = tempfile::tempdir().unwrap();
+    let context = TaskContext {
+        project_dir: project.path().to_path_buf(),
+        component_dir: project.path().join("src"),
+        component_path: PathBuf::from("."),
+    };
+    crate::init::initialize(project.path()).unwrap();
+    fs::create_dir_all(context.component_dir.join("src")).unwrap();
+    fs::write(context.component_dir.join("src/lib.rs"), "baseline\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    for args in [
+        ["init", "--quiet"].as_slice(),
+        &["config", "user.name", "Fixture"],
+        &["config", "user.email", "fixture@example.invalid"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "--quiet", "-m", "baseline"],
+    ] {
+        git(args);
+    }
+    crate::task_commands::accept(
+        project.path(),
+        &context.component_path,
+        false,
+        None,
+        None,
+        Some("isolated recovery fixture"),
+        false,
+    )
+    .unwrap();
+    git(&["commit", "--quiet", "-am", "accept fixture"]);
+    let mut ledger = Ledger {
+        version: LEDGER_VERSION,
+        component: context.component_path.clone(),
+        policy: TaskRunConfig::default(),
+        policy_identity: String::from("fixture"),
+        definition_digest: String::from("obsolete"),
+        phase: Phase::Running,
+        active_item: Some("old-run".into()),
+        defer_checkpoints: false,
+        completed_items: BTreeSet::new(),
+        baseline: checkpoint::capture(&context).unwrap(),
+        expected_head: Some(checkpoint::head_branch(&context).unwrap().0),
+        expected_effects: effect_digest(&context).unwrap(),
+        pending: None,
+        authentication_tag: String::new(),
+    };
+    save(&context, &mut ledger, b"recovery fixture").unwrap();
+    (project, context, ledger)
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
     let project = tempfile::tempdir().unwrap();
