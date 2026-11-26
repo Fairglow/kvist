@@ -40,6 +40,18 @@ triage should work offline; asking an agent for help or for a new plan is
 explicit. The operator should not have to copy an ID, hash or command to
 approve a plan they can already review in Gren.
 
+Each choice is one selectable row. Show its action and consequence first,
+then the exact Kvist command line for the available operation as read-only
+text. A long command may wrap, but the row still has one focus target.
+Enter opens the preview or prepares the selected plan; applying it still
+requires explicit approval of the frozen plan. If no exact apply command
+exists yet, show the preparation command, not a guessed apply command.
+
+The command line explains what Kvist will do; it is not editable input.
+Gren dispatches the typed action attached to the row, not the displayed
+text. It does not invoke a shell or use the numbered `decision ... do`
+registry. The existing CLI shortcuts remain separate from Gren.
+
 ## Proposed ownership
 
 Make Gren a named view and private module in Maerg's workspace shell (Bark),
