@@ -1241,8 +1241,9 @@ state and MUST NOT be treated as compliance evidence.
 
 ### REQ-SETTINGS-MENU
 
-The workspace MUST offer Kvist-only, Skott-only, and split views in its
-menu at all times. Switching MUST NOT cancel work, discard either input
+The workspace MUST offer Kvist-only and Skott-only views in its menu at all
+times. Retain the split view until the Gren cutover defined by
+`REQ-GREN-WORKSPACE`. Switching MUST NOT cancel work, discard either input
 draft, or change execution authority. The independent Skott pane MUST use
 the standalone prompt editor, transcript rendering and model statistics,
 and MUST accept sandboxed work when Kvist is not running a task, including
@@ -1280,6 +1281,68 @@ policy. Effort inheritance MUST be distinct from explicit `none`; unknown or
 unsupported capabilities MUST NOT be presented as verified support. Active
 execution configuration MUST remain pinned and settings mutations MUST wait
 until the owned command finishes.
+
+### REQ-GREN-WORKSPACE
+
+The workspace MUST make a focused decision inbox available from its View
+menu and a keyboard shortcut while idle and while work runs. Gren MUST
+replace Split only once browsing, choices, background, advisory discussion,
+schedule-only resolution, dismissal, and live-run handling are ready. Until
+then, the existing views and decision presentation MUST remain unchanged.
+After cutover the ordinary Kvist view MUST announce waiting decisions and
+where to open Gren without displaying their choices or rationale. Explicit
+headless decision inspection and existing durable evidence MUST remain
+available. Switching MUST NOT pause or cancel work or change component focus
+or drafts.
+
+### REQ-GREN-INBOX
+
+The operator MUST be able to find every task awaiting decision across the
+project, distinguish an empty list from incomplete inspection, and select a
+task without affecting it. Ordinary blockers MUST NOT count as decisions.
+The inbox MUST remain responsive during a run, display newly published
+decisions, and retain selection by task identity as rows change. Inspection
+MUST NOT invoke inference or modify workflow state.
+
+### REQ-GREN-READER
+
+The operator MUST be able to compare actions and consequences, distinguish
+advisory recommendations from confirmed facts, and open the retained decision
+background in a full-area read-only Blad view. Long content MUST remain
+readable and missing or historical evidence clearly labeled. Returning from
+background or discussion MUST preserve the decision under consideration.
+Terminal input and rendered evidence MUST NOT authorize an action.
+
+### REQ-GREN-ACTIONS
+
+An operator MUST be able to approve a reviewed, exact choice in Gren without
+copying tokens or starting work. Approval MUST use normal Kvist scheduling and
+must not bypass intent review or execution policy. The operator MUST also be
+able to explicitly dismiss an unnecessary decision and return only its task
+to pending without changing dependencies, completing or withdrawing work, or
+losing the reason and prior evidence. Leaving a screen MUST NOT act on a
+decision. A successful action MUST return to the inbox without automatically
+opening another decision or leaving Gren.
+
+### REQ-GREN-CONCURRENT
+
+Unrelated running work MUST NOT prevent reading, discussing, approving or
+dismissing a decision. A lock on the target MUST NOT prevent recording an
+exact human approval for later application. Maerg MUST distinguish a queued
+approval from a resolution, retain it across restart, and attempt it when
+ordinary admission permits without stopping the run or starting another one.
+Locks, exact input checks, attempt and checkpoint fences, and recovery MUST
+still apply. Changed input MUST require fresh human review; interruption
+MUST NOT imply completion or allow replay of uncertain effects. The UI
+MUST keep the background run and advisory request controls separate.
+
+### REQ-GREN-DISCUSSION
+
+The operator MUST be able to ask a decision-scoped agent for clarification
+in a Skott view without pausing work or leaving Gren. Requests MUST be
+explicit, bounded, and tool-free, and replies MUST be advisory and bound to
+the decision they were requested for. Model or provider failure MUST NOT
+disable local browsing or approval of an otherwise valid prepared plan.
 
 ### REQ-MODEL-MANAGEMENT
 

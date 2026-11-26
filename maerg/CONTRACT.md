@@ -1263,10 +1263,11 @@ footer stays available during execution for interactive answers; Ctrl+C
 requests cancellation, not rollback or replay. PageUp/PageDown and mouse wheel
 browse output without editing input; Ctrl+Home/End reach history ends.
 
-The Workspace **View** menu selects **Kvist only**, **Skott only**, or
-**Split: Kvist + Skott**, including while work runs. F3 cycles views;
-F4/F5 select Kvist/Skott and F6 switches input focus in split view. A narrow
-terminal stacks the panes. The Skott pane uses its standalone multiline
+Until the [Gren cutover](#gren-decision-workspace), the Workspace **View**
+menu selects **Kvist only**, **Skott only**, or **Split: Kvist + Skott**,
+including while work runs. F3 cycles views; F4/F5 select Kvist/Skott, and F6
+switches input focus in split view. A narrow terminal stacks the panes.
+The Skott pane uses its standalone multiline
 prompt and statistics; prompts use the project’s Skott configuration and
 sandbox. Free-form sessions retain their conversation between prompts and
 view changes. During a protected native task the Skott pane shows live
@@ -1290,6 +1291,60 @@ execution request. Destructive confirmations remain explicit.
 Persisted settings, including appearance and component shortcuts, cannot change
 while an owned command is active. Read-only inspection and transcript navigation
 remain available.
+
+### Gren decision workspace
+
+At cutover, **Decisions (Gren)** replaces Split in the Workspace View menu
+and in the F3 cycle. F6 opens Gren while idle or while work runs, including
+from Skott. F4/F5 keep selecting the existing full-screen views. Entering
+Gren does not change the workspace's component focus or either prompt draft.
+The ordinary Kvist status and new decision notices then point to Gren and
+show the count when known. They do not duplicate the choices or background;
+existing transcripts, failure/recovery information and explicit CLI inspection
+retain their behavior.
+
+Gren opens a project-wide inbox of tasks in `awaiting-decision`, by component
+path and queue order. It distinguishes an empty inbox, an empty filter result,
+and incomplete inspection. Enter opens the focused decision. The choices view
+shows the question, consequence and recommendation when available, with
+actions to browse the background, discuss or dismiss. Esc from Blad or the
+Skott discussion returns to Choices; Esc from Choices returns to the inbox
+without changing the decision; Esc from the inbox returns to the originating
+workspace view. A saved filter need not be cleared to leave; Esc first leaves
+filter editing if it is active.
+
+Preparing a plan does not choose or approve it. The explicit **Apply choice
+and schedule** action in the final preview approves only the reviewed,
+authenticated resolve plan shown, without `--continue`, auto-commit or
+implementation acceptance. **Dismiss decision** is a separate, confirmed
+action that records a reason and returns exactly that pause to `pending`
+without retiring or completing the task. No other task or intent changes on
+dismissal. Withdrawal stays in the existing explicit command path.
+
+If execution owns the target component, Gren can record either exact approved
+action for later application. **Approval queued** means the decision remains
+open, not that its task is runnable. Maerg attempts those actions when the
+target becomes available while the workspace is open, and checks retained
+actions when it is reopened. Other components' runs do not prevent
+application. **Applied** means the ordinary guarded mutation has finished
+with durable evidence; **Needs review** means current inputs no longer match,
+or a recovery fence needs attention. A target that changed never inherits a
+previous approval. If there is no exact plan to approve yet, the operator
+can save a preferred direction during the run, but it does not schedule
+anything. No Gren action directly starts, restarts or stops a task run.
+An existing run may pick up newly ready work through its normal scheduler.
+An applied or queued action returns to the inbox; queued decisions are still
+inspectable there, and the next open decision is highlighted when possible.
+After the final resolution the inbox remains open with an empty state.
+
+In the embedded Skott discussion, only explicit send contacts the configured
+decision-support model. Questions and replies are scoped to a decision
+revision. The discussion cannot steer the running task, access workspace
+tools, or approve any action. Cancellation there targets only the advisory
+request. On unavailable evidence, configuration or provider capacity, Gren
+explains the limitation and leaves the decision accessible.
+
+### Workspace transcripts
 
 Transcript segments live in private `.kvist/transcript/` directories (project
 scope) and component `.kvist/transcript/` directories (focused scope).

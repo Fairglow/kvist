@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:4c0f52ed5549f799dcf30e04c7e6a405024a88110aebec6f2a563f0798622f02"
-  contract_revision: "sha256:9b62de7f69d06d094c7f66a2c6389a5a76e926e0eb9ad4f17dc072f3b78e36c5"
-  design_revision: "sha256:95ee0f2ca13b0a00dc5b1acc403c3c9e82d5f135f039b23a065ab46d0ca93030"
+  requirements_revision: "sha256:824bda14c8ed18735fc88fd369d5168a512ffa4e4830d11f893d94ff2ecb1a2b"
+  contract_revision: "sha256:43130558dc71940df3d3f3e6c6d2ede1973fc6693fb0db4511c23c509c033fb9"
+  design_revision: "sha256:638500085afce19f771122d0057c2ee52c5b2ccbb46ef45f7e4149dcb87910cc"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-25T16:43:57Z"
+    checked_at: "2026-11-26T08:37:19Z"
     stale_since: null
     causes: []
 tasks:
@@ -7535,6 +7535,209 @@ tasks:
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
       updated_at: "2026-11-24T06:59:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-write-tests"
+    title: "write_tests: specify live decision triage and authority boundaries"
+    description: "Add decision projection, transaction and terminal fixtures with a fake model and a supervised run held open. Pin live discovery, cross-component application, durable same-component deferral, the Esc paths, and the final handoff from Kvist."
+    context: "The workspace has a split view and command-driven decision handling, but no project-wide decision flow independent of the task process."
+    purpose: "Specify Gren's workflow and its limits before introducing implementation."
+    expected_outcome: "Named regressions fail on the old workspace and cover valid decisions, incomplete discovery, missing evidence, drift, lock contention, restart, interrupted writes, and stale advisory events."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-projection-implement-code"
+    title: "implement_code: expose a read-only decision inbox and typed details"
+    description: "Project current awaiting-decision rows and load validated, revision-bound options, evidence and exact resolve-plan links on demand. Retain structured alternatives at Maerg producers where currently flattened."
+    context: "Ordinary decision show can invoke a model, and a latest-brief path need not identify the current pause."
+    purpose: "Give Gren a deterministic read boundary without parsing presentation output."
+    expected_outcome: "Cross-component rows are stable and blocked tasks are absent; bad or historical evidence cannot create actionable choices. Spies and artifact comparisons show no calls or writes on inspection."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-reader-implement-code"
+    title: "implement_code: build the decision browser and Blad background viewport"
+    description: "Add the private Gren state machine and read-only views. Wire bounded refresh, stable selection, filter, contextual help, resize, keyboard routing and full-area embedded Blad rendering without replacing Split yet."
+    context: "Reading background should not send the operator to a separate process or cost their place."
+    purpose: "Make the decision and consequences quick to scan, with detail on demand."
+    expected_outcome: "The operator can inspect choices and rendered background, then back out without losing selection or changing workspace focus or draft. Empty, filtered, partial and missing-evidence states are distinguishable."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-projection-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-apply-implement-code"
+    title: "implement_code: prepare, review and apply the exact choice without starting a run"
+    description: "Add explicit option generation and preparation, an exact plan preview and apply-only confirmation. Reuse native identity, lock, approval and recovery guards and refresh after the durable result."
+    context: "Option selection is advisory until the operator approves the exact frozen plan."
+    purpose: "Remove command and token handling without conflating review, approval or execution."
+    expected_outcome: "A prepared plan can be reviewed and applied offline in Gren with no copied tokens. Prerequisites and resumed work appear in the ordinary queue without runner or commit calls. Stale and partial results are not success."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-reader-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-dismiss-implement-code"
+    title: "implement_code: dismiss an exact decision and return only its task to pending"
+    description: "Add the guarded host action and its explicit confirmation. Bind the dismissal and reason to the affected pause, and reuse the audited transition and recovery path."
+    context: "Ignoring an unnecessary decision is neither deferring the question nor withdrawing the task."
+    purpose: "Dismiss false alarms without losing work or evidence."
+    expected_outcome: "The selected task remains pending with its dependencies intact and historical evidence retained. Unrelated queue state is unchanged, and Esc, stale identity and unresolved effects cannot dismiss the task."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-reader-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-concurrency-implement-code"
+    title: "implement_code: retain exact decisions and apply them without pausing work"
+    description: "Keep inbox refresh and decision actions independent of the run pump. Apply to available targets, or persist the exact approved request and reconcile it under ordinary admission after target contention clears."
+    context: "The continuous executor holds a component-scoped lock across tasks; the workspace's global running flag is not an admission rule."
+    purpose: "Let the operator continue deciding without waiting for the run, without bypassing authority or freshness."
+    expected_outcome: "A second component resolves while the run is active. A busy target records approval and stays awaiting decision until safe apply. Restart, input drift, recovery fences and interrupted acknowledgment do not replay uncertain operations or approve a later pause."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-apply-implement-code"
+      - "gren-dismiss-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-discuss-implement-code"
+    title: "implement_code: embed scoped, tool-free Skott discussion"
+    description: "Connect a scoped Skott transcript and composer to tool-free Maerg decision support. Route prompts, cancellation, retention and late results by decision identity, independently of the running task."
+    context: "The ordinary Skott workspace and protected task steering have different authority from decision advice."
+    purpose: "Let the operator clarify issues and tradeoffs while work continues."
+    expected_outcome: "An operator can ask about one choice and return to it during a run. A slow answer cannot block approval elsewhere. Responses cannot cross decision revisions, steer or cancel running work, mutate task state, or authorize a plan."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-concurrency-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-workspace-implement-code"
+    title: "implement_code: switch the workspace from Split to Gren and simplify notices"
+    description: "Once the complete workflow is verified, replace Split with Gren in the menu and wire F3 and F6. Change ordinary Kvist decision notices to a concise count and Gren entry hint; update workspace help and guides."
+    context: "The current workspace views and detailed Kvist decision presentation stay available until cutover."
+    purpose: "Make live decision making discoverable without duplicating Gren's content or losing noninteractive inspection."
+    expected_outcome: "The complete inbox flow is reachable from both workspace views during a run. New ordinary Kvist notices omit choices and background only after Gren can show them; explicit CLI inspection, durable evidence, old transcripts and recovery diagnostics are unchanged."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "gren-concurrency-implement-code"
+      - "gren-discuss-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-security-audit"
+    title: "security_audit: assess Gren's terminal, advisory and durable write boundaries"
+    description: "Independently examine artifact and terminal handling, exact approval binding, dismissal provenance, restart recovery, action routing and the tool-free discussion adapter."
+    context: "Decision content is untrusted; keeping Gren active during runs must not grant writes into a live component."
+    purpose: "Find gaps between displayed intent, human authorization and actual effects before acceptance."
+    expected_outcome: "Record findings and coverage gaps for human arbitration, citing evidence for untrusted input, misleading approvals, concurrency, and absence of execution authority."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "gren-workspace-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-compliance-review"
+    title: "compliance_review: compare independently observed Gren behavior with approved intent"
+    description: "Have a clean-slate observer derive IMPL.md from source and test evidence. Separately compare the record, terminal walkthrough and tests with approved intent without access to source."
+    context: "Implementation evidence and human acceptance are separate from implementation success."
+    purpose: "Verify the delivered workflow against approved clauses without self-certification."
+    expected_outcome: "Record supported clauses, discrepancies and unverified behavior separately. Walk prepared-plan, clarification, dismissal, concurrent deferral and empty-inbox cases, plus the Kvist notice cutover."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "gren-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-26T08:24:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

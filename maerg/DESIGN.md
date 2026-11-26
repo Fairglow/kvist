@@ -1376,6 +1376,131 @@ Skott's interaction conventions without adding a dependency on its internals.
 Quit routes through one idle/active-confirmation action for menu and Ctrl+Q.
 All keyboard hints/help derive from one local binding description.
 
+#### Gren decision workspace
+
+Gren is a private Bark view. Maerg retains queue, decision, lock and
+scheduling authority. Blad renders the background; a separate instance of
+Skott's conversation UI handles decision advice, not ordinary workspace
+tools or active-task steering. Do not start a second terminal session or add
+a standalone binary.
+
+Use explicit inbox, choices, background, discussion, and confirmation
+states. Keep stable component/task identities and separate cursors for
+choices and reading. In the inbox, `/` edits a filter, `r` refreshes and
+Enter opens the selected row. In Choices, Up/Down moves, Enter previews,
+`b` opens the background, `a` opens discussion, and `d` opens dismissal.
+Use F1 for contextual help. Show available actions and why others are
+unavailable; wrap long text by visible width and use one column on narrow
+terminals. F2 and view switches discard armed confirmations but preserve
+drafts. The final confirmation has a safe cancel default and requires fresh
+activation, never input repeat, navigation, paste, or a terminal control
+embedded in evidence. From a highlighted decision with a prepared plan, the
+path is Open, Preview, Apply; both deeper views remain optional.
+
+Read the validated queues for project scope and select only
+`awaiting-decision`. Keep the total separate from filtered results; show
+incomplete scans separately from empty state. Load detail on demand and cap
+reads and rendering work. The inspector must not invoke `decision show`,
+which can generate options, or a preflight that can recover checkpoints.
+Refresh on entry, relevant run events, return, mutation results, and
+explicit reload; coalesce events and use bounded refresh during a run so
+new decisions do not wait for the command to exit. Preserve selection by
+identity. After applying or recording an action, select the next open row
+in order (wrap) when possible, never auto-opening it. If a filter would hide
+all other open decisions, clear it.
+
+Keep discovery and decision work off the task subprocess pump and the draw
+loop. Use bounded workers and route replies by operation ID and decision
+revision. Keep the model request separate from inspection and action
+dispatch so a slow answer cannot hold up an approval in another component.
+Show a lightweight running-task indicator in Gren without feeding run output
+into it. F4/F5 can always show the active run again. While a request is
+pending, allow navigation; the discussion's cancel path cannot send a task
+interrupt or steering message. Task stdin, task cancellation, and escalation
+remain with the existing run controls.
+
+Build the question and option cards from bounded typed current evidence;
+never scrape Markdown headings, commands or display position into a choice.
+Keep structured alternatives at Maerg producers that currently flatten them
+to Markdown. Prefer current typed catalogs, matching options and exact plans
+by validated identity. Bind raw alternatives to the proposal revision before
+preparing, never regenerate a catalog and substitute a similar option.
+Show the question, why now and relevant intent reference first. Compare
+action, consequence, and material uncertainty or reversibility when known.
+Label recommendation and its source without ranking or preselecting it.
+Keep older or invalid evidence non-actionable. If evidence lacks choices,
+explain what is missing and offer explicit generation and discussion. List
+current manual plans separately when no typed option matches.
+
+Resolve the Blad document through Maerg's bounded safe reader against the
+selected decision. A latest task-named alias alone is not proof of identity.
+Label historical material; report missing, oversized or untrusted evidence
+without substituting another task's brief. A queue-reason fallback is labeled
+as such. Render with the host's palette and width. Keep scroll position for
+the same document, reflow on resize, and do not activate paths, URLs,
+editor handoffs or terminal escapes.
+
+Use the existing planner and authenticated transaction for resolution. The
+final preview exposes intent changes, scheduling changes and prerequisites,
+rationale, and advisory review or its explicit exception. Apply pins the
+exact plan and input digests, with continuation disabled. For dismissal
+bind a short reason and optional note to the target pause and reuse the
+audited guarded transition to pending; retain the original evidence. Neither
+action goes through generic command input, weakens recovery fences, or
+starts a task. Reflection of later scheduler activity is not a Gren action.
+
+Treat contention as component-local; do not gate Gren actions on the TUI's
+global `running` flag. A continuous run owns its component lock across tasks,
+so don't assume the lock is free between tasks. If the target is safe and
+unlocked, apply directly. If a live operation owns it, atomically retain the
+typed apply-only or dismissal request in bounded, authenticated Maerg
+decision state, with a separate publication guard that grants no queue
+authority. Persist only exact human-approved identifiers, expected
+revisions, and disposition, not command strings. Do not write to the task
+queue, ledger or decision transaction on publication. Show unresolved
+approval separately from resolution.
+
+Use a supervised workspace worker to reconcile retained requests on relevant
+events and at a bounded interval when needed, including on workspace reopen.
+Do not hold a lock while waiting or require a daemon. Claim/apply using the
+ordinary target operation lock, checking current identity, exact inputs,
+pending transactions, unresolved effects and continuous ledger state.
+If only a live lock prevents admission, retain the request; if inputs changed,
+or recovery is required, retain the cause for human inspection and do not
+rebase or retry an uncertain effect. Correlate retries with existing durable
+receipts/journals so interruption after apply but before acknowledging the
+request cannot apply a later pause. A busy target may supply immutable,
+redacted context for choices or discussion; if preparing a new plan cannot
+freeze the exact inputs yet, retain the chosen direction as advisory guidance,
+not approval. Show the exact newly frozen plan for approval when available.
+
+Use Maerg's tool-free, bounded support path for discussion. Suggestions such
+as "Explain the tradeoffs" seed editable questions and do not send them.
+Build context from the selected decision's redacted, verified revision rather
+than a mutable snapshot of the active working tree. Publish only answers
+that still match that revision; isolate advisory persistence from queue and
+runner state. Late responses do not navigate the UI or change the selection.
+Retain discussion per revision; mark plans stale when their bound catalog or
+discussion inputs change. Report provider contention, failure, cancellation
+and retention limits without blocking local work.
+
+Keep the current Split entry and normal decision content during development.
+The final cutover makes Gren the menu/F6 destination, includes it in F3 and
+changes the ordinary Kvist decision display together. Use a typed host
+decision signal for a concise count/link rather than text-matching agent
+output. Keep detailed headless inspection, retained evidence, old transcript
+segments and separate failure/recovery reporting unchanged.
+
+Tests use seeded queues in two components, a blocked non-decision, long and
+missing evidence, a fake model, and a supervised run held open. Check that a
+new decision appears live; another component's apply and dismissal need no
+run exit; a same-component action records approval while locked and applies
+only when admitted; and drift, restart and interrupted writes do not replay
+or silently resolve work. Exercise each Esc path, keyboard repeat, errors,
+narrow layout, contextual help, model loss, and the final empty inbox.
+Compare ready-path actions with the CLI from a prepared plan and verify the
+detail handoff does not suppress headless evidence or recovery diagnostics.
+
 Canvas colors remain the agent-result foreground/background, with explicit
 raised-panel and selected foreground/background palette roles. Dark/light bases
 are independent RGB tables, including secondary text and borders; Blad receives
