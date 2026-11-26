@@ -3,12 +3,16 @@
 ## Retained continuous runs
 
 When status reports a changed task plan or a retained checkpoint, start with
-`kvist recover COMPONENT run`. This is a read-only diagnosis, not a task run.
-It prints the exact approval command if recovery is safe. For example, an
+`kvist recover COMPONENT run`. A **Recovery preview** means nothing has
+changed yet. From a terminal, run the exact approval command shown. In the
+Kvist workspace, type `recover COMPONENT run`, review the plan, and press
+**y** to apply it or **Esc** to leave it untouched. If the editor fills in
+the focused component after `recover`, keep that argument and type `run`.
+For example, an
 old `running` ledger with no prepared checkpoint can be closed if the
 checkpoint scope is clean and its attempt evidence is reconciled. The next
-`kvist task run COMPONENT` starts against the current plan; previously
-completed tasks stay completed.
+`kvist task run COMPONENT` starts against the current plan once normal
+admission checks pass. Previously completed tasks stay completed.
 
 An eligible prepared checkpoint is published or recognized by its existing
 commit ID; no tasks replay and no new commit is created. If the original

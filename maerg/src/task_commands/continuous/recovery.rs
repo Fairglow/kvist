@@ -14,8 +14,37 @@ fn error(context: &TaskContext, reason: &str) -> KvistError {
 
 #[derive(Serialize)]
 pub(crate) struct RecoveryReport {
+    state: RecoveryState,
     pub(crate) message: String,
-    pub(super) approval: Option<String>,
+    pub(crate) approval: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    apply_command: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RecoveryState {
+    Preview,
+    Applied,
+    AlreadyApplied,
+    NoRetainedRun,
+}
+
+impl RecoveryReport {
+    pub(crate) fn markdown(&self) -> String {
+        let title = match self.state {
+            RecoveryState::Preview => "Recovery preview",
+            RecoveryState::Applied => "Recovery applied",
+            RecoveryState::AlreadyApplied => "Recovery already applied",
+            RecoveryState::NoRetainedRun => "No retained run",
+        };
+        let mut body = self.message.clone();
+        if let Some(command) = &self.apply_command {
+            body.push_str("\n\n**To apply this recovery**, run:\n\n");
+            body.push_str(&crate::presentation::fence(command, "sh"));
+        }
+        crate::presentation::document(title, &body)
+    }
 }
 
 enum Action {
@@ -146,7 +175,7 @@ fn require_clean_scope(context: &TaskContext, command: &str) -> Result<()> {
     Err(error(
         context,
         &format!(
-            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. Inspect `kvist status` and Git; explicitly preserve or commit the intended changes before retrying `{command}`. Nothing was discarded.",
+            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and untracked files directly. Preserve or commit the intended changes, then retry `{command}`. Nothing was discarded.",
             dirty.len(),
         ),
     ))
@@ -159,7 +188,13 @@ pub(super) fn recover(
     load_secret: impl FnOnce() -> Result<Vec<u8>>,
 ) -> Result<RecoveryReport> {
     let component = &context.component_path;
-    let command = command(component);
+    let argument = decisions::component_argument(component);
+    let status_command = format!("kvist status {argument}");
+    let command = format!(
+        "{}{}",
+        command(component),
+        if archive { " --archive" } else { "" }
+    );
     for path in [
         context.component_dir.join(".kvist"),
         context.component_dir.join(ARCHIVES),
@@ -168,7 +203,7 @@ pub(super) fn recover(
     }
     let path = context.component_dir.join(LEDGER_PATH);
     let Some(original) = read_original(&path)? else {
-        let message = if let Some((token, _)) = apply {
+        let (state, message) = if let Some((token, _)) = apply {
             let retained = archive_path(context, token);
             if read_original(&retained)?.is_none() {
                 return Err(error(
@@ -177,17 +212,26 @@ pub(super) fn recover(
                 ));
             }
             sync_directory(&context.component_dir.join(".kvist"))?;
-            format!(
-                "No active run ledger remains. Archive: `{}`.",
-                retained.display()
+            (
+                RecoveryState::AlreadyApplied,
+                format!(
+                    "No active run ledger remains. Archive: `{}`.\n\nUse `{status_command}` to check for other execution blockers.",
+                    retained.display()
+                ),
             )
         } else {
-            "No retained continuous run. Use `kvist status` for other execution blockers."
-                .to_owned()
+            (
+                RecoveryState::NoRetainedRun,
+                format!(
+                    "There is no active run ledger to recover. Use `{status_command}` to check for other execution blockers."
+                ),
+            )
         };
         return Ok(RecoveryReport {
+            state,
             message,
             approval: None,
+            apply_command: None,
         });
     };
 
@@ -306,18 +350,16 @@ pub(super) fn recover(
     ))
     .map_err(|failure| error(context, &failure.to_string()))?;
     let approval = digest(&plan);
-    let approved_command = format!(
-        "{command}{} --approve {approval}",
-        if archive { " --archive" } else { "" }
-    );
+    let approved_command = format!("{command} --approve {approval}");
     let destination = archive_path(context, &approval);
     let Some((supplied, lock)) = apply else {
         return Ok(RecoveryReport {
+            state: RecoveryState::Preview,
             message: format!(
-                "{description}\n\n{detail}\n\nTasks, attempt records and acceptance stay unchanged. No task will start.\n\n{}",
-                crate::presentation::fence(&approved_command, "sh")
+                "**Nothing has changed.** Review the proposed recovery before applying it.\n\n{description}\n\n{detail}\n\nTasks, attempt records and acceptance stay unchanged. No task will start."
             ),
             approval: Some(approval),
+            apply_command: Some(approved_command),
         });
     };
     if supplied != approval {
@@ -382,11 +424,12 @@ pub(super) fn recover(
     })?;
     sync_directory(&context.component_dir.join(".kvist"))?;
     Ok(RecoveryReport {
+        state: RecoveryState::Applied,
         message: format!(
-            "Closed the retained run. Original ledger: `{}`. No task started; use `kvist task run {}` when ready.",
+            "Closed the retained run. Original ledger: `{}`. No task started.\n\nUse `{status_command}` to check for remaining blockers, then `kvist task run {argument}` when ready.",
             destination.display(),
-            decisions::component_argument(component)
         ),
         approval: None,
+        apply_command: None,
     })
 }

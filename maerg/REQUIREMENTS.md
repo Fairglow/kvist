@@ -1292,6 +1292,9 @@ An exact, explicitly approved recovery MUST preserve task state and attempt
 evidence, start no tasks, and never infer completion or replay effects.
 Status MUST direct operators to run recovery when retained state prevents
 ordinary continuous execution.
+Preview, applied recovery and no retained run MUST be distinguishable.
+The workspace MUST offer confirmation of the displayed recovery without
+requiring the operator to copy an approval token or leave the workspace.
 
 ### REQ-GREN-WORKSPACE
 

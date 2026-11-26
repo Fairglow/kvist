@@ -122,11 +122,11 @@ pub enum RecoveryCommand {
     },
 }
 
-fn recover(
+pub(crate) fn recover_in_project(
+    project: &context::ProjectContext,
     component_dir: &Path,
     command: RecoveryCommand,
 ) -> Result<task_commands::RecoveryReport> {
-    let project = context::ProjectContext::resolve(None)?;
     let component = project.resolve_component(Some(component_dir))?;
     let RecoveryCommand::Run { archive, approve } = command;
     task_commands::recover_run(
@@ -134,6 +134,17 @@ fn recover(
         &component,
         archive,
         approve.as_deref(),
+    )
+}
+
+fn recover(
+    component_dir: &Path,
+    command: RecoveryCommand,
+) -> Result<task_commands::RecoveryReport> {
+    recover_in_project(
+        &context::ProjectContext::resolve(None)?,
+        component_dir,
+        command,
     )
 }
 
@@ -1649,7 +1660,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 component_dir,
                 command,
             } => recover(&component_dir, command)
-                .map(|report| CommandOutput::message(report.message)),
+                .map(|report| CommandOutput::message(report.markdown())),
             Command::Decision {
                 component_dir,
                 command,

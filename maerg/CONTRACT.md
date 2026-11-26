@@ -541,6 +541,11 @@ An unsafe path or unsatisfied precondition produces a diagnostic and recovery
 guidance, not an approval token. Archive-only closure leaves Git unchanged.
 Neither action changes task statuses, accepts work, or starts a run; the
 next run uses normal admission.
+The headless command reports a read-only preview until given exact approval.
+JSON `result.state` distinguishes `preview`, `applied`, `already_applied`, and
+`no_retained_run`; only a preview carries an approval and an `apply_command`.
+Without `--approve` or `--json`, the interactive workspace offers confirmation
+of the same plan in place. Declining makes no recovery changes.
 
 The TUI task header displays the executing component (not transcript focus),
 the task ID and one-based position in `TODOS.yaml`, and completed/total and

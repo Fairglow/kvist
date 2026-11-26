@@ -299,6 +299,7 @@ impl Workspace {
                 ));
             }
         };
+        let json = parsed.json;
         let Some(command) = parsed.command else {
             return self.start(vec!["status".into()]);
         };
@@ -310,6 +311,43 @@ impl Workspace {
             return Err(io::Error::other(
                 "internal effect application is not a workspace command",
             ));
+        }
+        if !json
+            && let cli::Command::Recover {
+                component_dir,
+                command:
+                    cli::RecoveryCommand::Run {
+                        archive,
+                        approve: None,
+                    },
+            } = &command
+        {
+            let project = crate::context::ProjectContext::resolve(Some(&self.project))
+                .map_err(io::Error::other)?;
+            let report = cli::recover_in_project(
+                &project,
+                component_dir,
+                cli::RecoveryCommand::Run {
+                    archive: *archive,
+                    approve: None,
+                },
+            )
+            .map_err(io::Error::other)?;
+            if let Some(approval) = report.approval {
+                let end = arguments
+                    .iter()
+                    .position(|arg| arg == "--")
+                    .unwrap_or(arguments.len());
+                arguments.splice(end..end, ["--approve".into(), approval]);
+                self.append(&presentation::document("Recovery preview", &report.message))?;
+                self.overlay = Some(Overlay::Confirm {
+                    prompt: format!("**Apply this recovery?**\n\n{}", report.message),
+                    arguments,
+                    scroll: 0,
+                });
+                return Ok(());
+            }
+            return self.append(&report.markdown());
         }
         if let Some(focus) = self.focus() {
             let omitted = match &command {

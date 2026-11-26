@@ -805,34 +805,29 @@ impl TaskLock {
             .filter(|path| path.is_absolute())
             .ok_or_else(|| KvistError::TaskQueueUnavailable {
                 path: project_dir.to_path_buf(),
-                reason: "cannot determine an absolute user-owned task-lock state directory"
-                    .to_owned(),
+                reason: "set XDG_STATE_HOME (or HOME for the default) to an absolute directory outside the project for task-lock state".to_owned(),
             })?;
         let directory = state_base.join("kvist").join("task-locks-v1");
-        if create {
-            fs::create_dir_all(&directory).map_err(|source| KvistError::TaskQueueUnavailable {
-                path: directory.clone(),
-                reason: format!("create user-owned task-lock directory: {source}"),
-            })?;
-        }
-        let directory = match directory.canonicalize() {
-            Ok(path) => path,
-            Err(error) if !create && error.kind() == io::ErrorKind::NotFound => {
+        let directory = match Self::resolve_external_lock_directory(&directory, &project)? {
+            Some(path) => path,
+            None if !create => {
                 return Ok(directory.join(Self::lock_filename(&project, &component)));
             }
-            Err(source) => {
-                return Err(KvistError::TaskQueueUnavailable {
-                    path: directory.clone(),
-                    reason: format!("canonicalize user-owned task-lock directory: {source}"),
-                });
+            None => {
+                fs::create_dir_all(&directory).map_err(|source| {
+                    KvistError::TaskQueueUnavailable {
+                        path: directory.clone(),
+                        reason: format!("create user-owned task-lock directory: {source}"),
+                    }
+                })?;
+                Self::resolve_external_lock_directory(&directory, &project)?.ok_or_else(|| {
+                    KvistError::TaskQueueUnavailable {
+                        path: directory.clone(),
+                        reason: "task-lock directory disappeared after creation; retry".to_owned(),
+                    }
+                })?
             }
         };
-        if directory.starts_with(&project) {
-            return Err(KvistError::TaskQueueUnavailable {
-                path: directory,
-                reason: "user-owned task-lock state must not be inside the project".to_owned(),
-            });
-        }
         let metadata = fs::symlink_metadata(&directory).map_err(|source| {
             KvistError::TaskQueueUnavailable {
                 path: directory.clone(),
@@ -856,6 +851,36 @@ impl TaskLock {
             )?;
         }
         Ok(directory.join(Self::lock_filename(&project, &component)))
+    }
+
+    fn resolve_external_lock_directory(
+        directory: &Path,
+        project: &Path,
+    ) -> Result<Option<PathBuf>> {
+        for ancestor in directory.ancestors() {
+            match ancestor.canonicalize() {
+                Ok(path) if path.starts_with(project) => {
+                    return Err(KvistError::TaskQueueUnavailable {
+                        path: directory.to_path_buf(),
+                        reason: "task-lock state must be outside the project; set XDG_STATE_HOME to an absolute directory outside the project, or unset it to use the default under HOME".to_owned(),
+                    });
+                }
+                Ok(path) => return Ok((ancestor == directory).then_some(path)),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(KvistError::TaskQueueUnavailable {
+                        path: ancestor.to_path_buf(),
+                        reason: format!("resolve user-owned task-lock directory: {source}"),
+                    });
+                }
+            }
+        }
+        Err(KvistError::TaskQueueUnavailable {
+            path: directory.to_path_buf(),
+            reason:
+                "task-lock state has no accessible directory ancestor; check XDG_STATE_HOME or HOME"
+                    .to_owned(),
+        })
     }
 
     fn lock_filename(project: &Path, component: &Path) -> String {

@@ -349,11 +349,11 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             "Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution.".into()
         }
         CheckpointBlocker::DefinitionMismatch { .. } => format!(
-            "Run `{}` to inspect recovery. A Git commit alone does not clear this blocker. Do not remove or edit the ledger.",
+            "Run `{}` to preview the recovery, then approve it to clear the retained run. A Git commit alone does not clear this blocker. Do not remove or edit the ledger.",
             task_commands::run_recovery_command(component)
         ),
         CheckpointBlocker::PendingCheckpoint { .. } => format!(
-            "Run `{}` to inspect the exact prepared checkpoint without starting work.",
+            "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
             task_commands::run_recovery_command(component)
         ),
         CheckpointBlocker::Unavailable { .. } => {

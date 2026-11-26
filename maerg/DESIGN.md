@@ -1847,6 +1847,11 @@ ledger. Repeating an interrupted operation must not act on a different run.
 Treat unauthenticated bytes as evidence only, not a basis for task or Git
 effects. Explain next steps for locks, uncertain attempts and dirty scope.
 Keep this service independent of terminal rendering and the agent runner.
+The workspace displays the structured preview in its ordinary confirmation
+overlay and dispatches the same exact-token apply command only on approval.
+The application rechecks the preview even when approved in the same session.
+Preview and apply both check lock storage against the canonical project and
+the storage path's existing ancestors before any lock directory is created.
 
 ### Human decision and blocker presentation
 

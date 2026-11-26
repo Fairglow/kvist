@@ -571,7 +571,7 @@ pub enum KvistError {
     },
     /// An authenticated retained run cannot adopt the current definitions.
     #[error(
-        "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to inspect retained ledger {ledger}"
+        "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to preview recovery of {ledger}, then approve the proposed action"
     )]
     ContinuousDefinitionMismatch {
         /// Component-root-relative component path.

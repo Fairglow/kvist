@@ -5439,18 +5439,50 @@ fn run_recovery_archives_exact_opaque_ledger_without_running_work() {
     let preview = run_kvist(&project, &["--json", "recover", "src", "run", "--archive"]);
     assert!(preview.status.success(), "{preview:?}");
     let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "preview");
     let approval = report["result"]["approval"].as_str().unwrap();
+    assert_eq!(
+        report["result"]["apply_command"],
+        format!("kvist recover . run --archive --approve {approval}")
+    );
+    assert!(
+        report["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing has changed")
+    );
     assert_eq!(fs::read(&ledger).unwrap(), original);
+
+    let bad_state = project.path().join("not-created-state");
+    for args in [
+        vec!["recover", "src", "run", "--archive"],
+        vec!["recover", "src", "run", "--archive", "--approve", approval],
+    ] {
+        let refused = Command::new(env!("CARGO_BIN_EXE_kvist"))
+            .args(args)
+            .current_dir(project.path())
+            .env("XDG_STATE_HOME", &bad_state)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("outside the project"));
+        assert!(!bad_state.exists());
+        assert_eq!(fs::read(&ledger).unwrap(), original);
+    }
 
     fs::write(&ledger, b"different contents").unwrap();
     let apply_args = ["recover", "src", "run", "--archive", "--approve", approval];
     let stale = run_kvist(&project, &apply_args);
     assert!(!stale.status.success(), "{stale:?}");
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("run --archive"));
     assert_eq!(fs::read(&ledger).unwrap(), b"different contents");
 
     fs::write(&ledger, original).unwrap();
-    let applied = run_kvist(&project, &apply_args);
+    let json_args = [&["--json"][..], &apply_args].concat();
+    let applied = run_kvist(&project, &json_args);
     assert!(applied.status.success(), "{applied:?}");
+    let report: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "applied");
     assert!(!ledger.exists());
     assert_eq!(fs::read(&queue).unwrap(), before);
     let archive = ledger.parent().unwrap().join(format!(
@@ -5458,8 +5490,14 @@ fn run_recovery_archives_exact_opaque_ledger_without_running_work() {
         approval.trim_start_matches("sha256:")
     ));
     assert_eq!(fs::read(archive).unwrap(), original);
-    let repeated = run_kvist(&project, &apply_args);
+    let repeated = run_kvist(&project, &json_args);
     assert!(repeated.status.success(), "{repeated:?}");
+    let report: serde_json::Value = serde_json::from_slice(&repeated.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "already_applied");
+    let empty = run_kvist(&project, &["--json", "recover", "src", "run"]);
+    assert!(empty.status.success(), "{empty:?}");
+    let report: serde_json::Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "no_retained_run");
 }
 
 #[cfg(target_os = "linux")]
