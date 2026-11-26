@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:824bda14c8ed18735fc88fd369d5168a512ffa4e4830d11f893d94ff2ecb1a2b"
-  contract_revision: "sha256:43130558dc71940df3d3f3e6c6d2ede1973fc6693fb0db4511c23c509c033fb9"
-  design_revision: "sha256:638500085afce19f771122d0057c2ee52c5b2ccbb46ef45f7e4149dcb87910cc"
+  requirements_revision: "sha256:89c091eb4315e9fd5674c328549bbe1098822e299ac8694a7aac273e63600f86"
+  contract_revision: "sha256:b77543d30ab470aadfdf3d9e7a457e5604c9585d28c7aaf368213495dac204d5"
+  design_revision: "sha256:cdf71de1383295983681174ba34b8d83f124bf09fb316dd320cadc8074e2c942"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-26T08:37:19Z"
+    checked_at: "2026-11-26T12:44:05Z"
     stale_since: null
     causes: []
 tasks:
@@ -7750,8 +7750,12 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-RUN-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T11:37:44Z", updated_at: "2026-11-26T11:37:44Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T11:37:44Z"
+      updated_at: "2026-11-26T11:37:44Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "run-recovery-implement-code"
@@ -7762,9 +7766,14 @@ tasks:
     expected_outcome: "A clean stale run can be archived; a prepared checkpoint can be reconciled without invoking the runner."
     kind: implementation
     status: pending
-    depends_on: ["run-recovery-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-RUN-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T11:37:44Z", updated_at: "2026-11-26T11:37:44Z", completed_at: null}
+    depends_on:
+      - "run-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T11:37:44Z"
+      updated_at: "2026-11-26T11:37:44Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "run-recovery-security-audit"
@@ -7775,9 +7784,14 @@ tasks:
     expected_outcome: "Retain scoped findings and cite evidence."
     kind: security-audit
     status: pending
-    depends_on: ["run-recovery-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-RUN-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T11:37:44Z", updated_at: "2026-11-26T11:37:44Z", completed_at: null}
+    depends_on:
+      - "run-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T11:37:44Z"
+      updated_at: "2026-11-26T11:37:44Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "run-recovery-compliance-review"
@@ -7788,8 +7802,13 @@ tasks:
     expected_outcome: "Report supported clauses, discrepancies and limits without certifying the implementer's work."
     kind: compliance-review
     status: pending
-    depends_on: ["run-recovery-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-RUN-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T11:37:44Z", updated_at: "2026-11-26T11:37:44Z", completed_at: null}
+    depends_on:
+      - "run-recovery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T11:37:44Z"
+      updated_at: "2026-11-26T11:37:44Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null

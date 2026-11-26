@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:39ad7d6641c1872c6ef9e7ecb936d11b384ac1039e2da60ae6064616d23c5e3b"
-  contract_revision: "sha256:e32ade87f5302430ce5a08ff978224cf838bb248f4770fc01077ae3b097508bc"
-  design_revision: "sha256:abed7d9300b69dda62b8564fab429afccc773d374f369a69d8e4530a9c9ac501"
+  requirements_revision: "sha256:c3eb788c7c25b20b1d5690a9feb2f43591fa7f15f4b511fdcea9c0d49ae4ac4a"
+  contract_revision: "sha256:c9b4375e56978fd265e00212b84663912eddee6ca4e6ae9cbf1f28cda4162f8c"
+  design_revision: "sha256:01ded610039f6ee1b88596c522f8e3177ac18fc8dbe9aba8f378b4d2e50bfe52"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-25T16:43:52Z"
+    checked_at: "2026-11-25T22:22:06Z"
     stale_since: null
     causes: []
 tasks:
@@ -1989,10 +1989,11 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-25T16:44:59Z"
+      updated_at: "2026-11-25T22:22:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-10-implement-code"
     title: "Implement bounded native agent loop"
     description: "Implement the standalone-owned loop over the approved transport and typed broker mechanism with sequential calls, explicit budgets, deterministic context, typed recovery, runtime checkpoint events, cancellation, and no direct execution authority."
