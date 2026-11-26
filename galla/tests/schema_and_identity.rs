@@ -390,6 +390,7 @@ mod support;
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn runtime_verifies_runner_identity() {
+    support::require_outer_host();
     let probe = support::probe();
 
     // Real host origins so the runner can authorize the mount sources after
@@ -440,6 +441,7 @@ fn runtime_verifies_runner_identity() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn runtime_verifies_policy_identity() {
+    support::require_outer_host();
     let probe = support::probe();
 
     // Use the correct runner identity but wrong policy identity.
@@ -465,6 +467,7 @@ fn runtime_verifies_policy_identity() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn runtime_verifies_command_identity() {
+    support::require_outer_host();
     let probe = support::probe();
 
     let mut request = valid_request();
@@ -488,6 +491,7 @@ fn runtime_verifies_command_identity() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn runtime_verifies_mount_plan_identity() {
+    support::require_outer_host();
     let probe = support::probe();
 
     let mut request = valid_request();

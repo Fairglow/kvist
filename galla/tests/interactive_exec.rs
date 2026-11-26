@@ -10,6 +10,8 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::pty::{OpenptFlags, grantpt, ioctl_tiocgptpeer, openpt, unlockpt};
 use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 
+mod support;
+
 const GALLA: &str = env!("CARGO_BIN_EXE_galla");
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -128,6 +130,7 @@ fn set_size(terminal: &std::fs::File, rows: u16, cols: u16) {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap and a PTY"]
 fn bash_prompt_uses_a_private_controlling_terminal() {
+    support::require_outer_host();
     let workspace = tempfile::tempdir().unwrap();
     let mut terminal = Terminal::spawn(
         workspace.path(),
@@ -166,6 +169,7 @@ fn bash_prompt_uses_a_private_controlling_terminal() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap and a PTY"]
 fn terminal_output_is_bounded() {
+    support::require_outer_host();
     let workspace = tempfile::tempdir().unwrap();
     let mut terminal = Terminal::spawn(workspace.path(), &["exec", "/usr/bin/yes"]);
     assert_eq!(terminal.wait().code(), Some(3));
@@ -178,6 +182,7 @@ fn terminal_output_is_bounded() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap and a PTY"]
 fn host_termination_restores_the_terminal() {
+    support::require_outer_host();
     let workspace = tempfile::tempdir().unwrap();
     let mut terminal = Terminal::spawn(
         workspace.path(),
@@ -192,6 +197,7 @@ fn host_termination_restores_the_terminal() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn redirected_exec_keeps_closed_input_and_separate_output() {
+    support::require_outer_host();
     let workspace = tempfile::tempdir().unwrap();
     let input = workspace.path().join("input");
     std::fs::write(&input, b"must not reach the payload\n").unwrap();

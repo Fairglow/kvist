@@ -144,6 +144,7 @@ fn valid_request() -> Value {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn inherited_hard_limit_failure_is_reported() {
+    support::require_outer_host();
     let temp = tempfile::tempdir().unwrap();
     let req_file = temp.path().join("REQUIREMENTS.md");
     std::fs::write(&req_file, "intent").unwrap();
@@ -172,6 +173,7 @@ fn inherited_hard_limit_failure_is_reported() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn file_size_limit_enforced() {
+    support::require_outer_host();
     let mut request = valid_request();
     request["resources"]["max_file_bytes"] = json!(1024);
     // Write a file larger than 1024 bytes - should fail with EFBIG
@@ -203,6 +205,7 @@ fn file_size_limit_enforced() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn process_count_limit_enforced() {
+    support::require_outer_host();
     let temp = tempfile::tempdir().unwrap();
     let requirements = temp.path().join("REQUIREMENTS.md");
     let tests = temp.path().join("tests");
@@ -240,6 +243,7 @@ fn process_count_limit_enforced() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn output_limit_enforced() {
+    support::require_outer_host();
     let mut request = valid_request();
     request["resources"]["max_output_bytes"] = json!(100);
     // Print more than 100 bytes
@@ -263,6 +267,7 @@ fn output_limit_enforced() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn wall_time_limit_enforced() {
+    support::require_outer_host();
     let mut request = valid_request();
     request["resources"]["wall_time_ms"] = json!(100);
     // Sleep longer than the limit
@@ -284,6 +289,7 @@ fn wall_time_limit_enforced() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn successful_execution_within_limits() {
+    support::require_outer_host();
     // Real host origins so the runner authorizes the mount sources.
     let temp = tempfile::tempdir().unwrap();
     let req_file = temp.path().join("REQUIREMENTS.md");

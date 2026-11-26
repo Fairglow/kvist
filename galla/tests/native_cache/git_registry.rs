@@ -1,4 +1,4 @@
-use super::{execute_request, metadata_request, validate};
+use super::{execute_request, metadata_request, support, validate};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -164,6 +164,7 @@ fn sole_directory(parent: &Path) -> PathBuf {
 #[test]
 #[ignore = "explicit real Git-index trial requires installed Rust, Git and Bubblewrap"]
 fn native_git_registry_metadata_resolves_cargo_populated_index_without_network() {
+    support::require_outer_host();
     let root = tempfile::Builder::new()
         .prefix(".native-git-registry-")
         .tempdir_in(env!("CARGO_MANIFEST_DIR"))

@@ -3,6 +3,8 @@
 
 use std::process::Command;
 
+mod support;
+
 #[test]
 fn status_is_honest_about_enforcement() {
     let status = galla::IMPLEMENTATION_STATUS;
@@ -13,6 +15,7 @@ fn status_is_honest_about_enforcement() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn probe_invocation_succeeds() {
+    support::require_outer_host();
     let output = Command::new(env!("CARGO_BIN_EXE_galla"))
         .arg("--kvist-sandbox-probe-v1")
         .env_clear()

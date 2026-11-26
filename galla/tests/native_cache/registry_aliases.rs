@@ -1,4 +1,4 @@
-use super::{execute_request, metadata_request, request, validate};
+use super::{execute_request, metadata_request, request, support, validate};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Command;
@@ -171,6 +171,8 @@ fn native_registry_aliases_reject_credentials_injection_duplicates_and_unbound_s
 #[ignore = "explicit native trial requires installed Rust, Bubblewrap and cached crates.io hex"]
 fn native_named_registry_metadata_uses_only_declared_private_alias_config() {
     use std::os::unix::fs::symlink;
+
+    support::require_outer_host();
 
     let root = tempfile::Builder::new()
         .prefix(".native-registry-alias-")

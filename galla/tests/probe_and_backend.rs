@@ -23,6 +23,7 @@ mod support;
 #[test]
 #[ignore = "requires an outer Linux host to exercise probe execution"]
 fn probe_executes_bwrap_to_test_namespaces() {
+    support::require_outer_host();
     // Create a temp directory with a fake bwrap that fails
     let temp = tempfile::tempdir().expect("create temp dir");
     let fake_bwrap = temp.path().join("bwrap");
@@ -58,6 +59,7 @@ fn probe_executes_bwrap_to_test_namespaces() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn probe_succeeds_with_working_bwrap() {
+    support::require_outer_host();
     let probe = support::probe();
 
     // Verify the probe reports the backend
@@ -103,6 +105,7 @@ fn probe_succeeds_with_working_bwrap() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn probe_backend_path_is_canonical_not_symlink() {
+    support::require_outer_host();
     let probe = support::probe();
 
     let backend_path = probe
@@ -136,6 +139,7 @@ fn probe_backend_path_is_canonical_not_symlink() {
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap"]
 fn probe_backend_digest_matches_binary() {
+    support::require_outer_host();
     let probe = support::probe();
 
     let backend_path = probe

@@ -140,7 +140,7 @@ fn process_record(content: &str) -> Result<(u32, u32, u64), String> {
 /// - It takes a snapshot of /proc once, then processes it
 /// - It handles missing or changed stat files gracefully
 /// - It validates that the pgid actually belongs to child_pid
-fn count_processes_in_pgid(child_pid: u32) -> u64 {
+pub(crate) fn count_processes_in_pgid(child_pid: u32) -> u64 {
     let mut pids = std::collections::BTreeSet::new();
     let mut tasks = std::collections::BTreeMap::new();
     pids.insert(child_pid);
@@ -653,6 +653,8 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
     let mut exit_status = None;
     let mut timeout_breached = false;
     let mut specific_breach = None;
+    let mut next_sample = start_time;
+    const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 
     while start_time.elapsed() < timeout {
         if let Ok(Some(status)) = child.try_wait() {
@@ -663,11 +665,15 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
             break;
         }
 
-        if count_processes_in_pgid(child_pid) > limits.max_processes {
-            specific_breach = Some(crate::protocol::PROCESS_LIMIT_DIAGNOSTIC);
-            let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
-            let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
-            break;
+        let now = Instant::now();
+        if now >= next_sample && exit_status.is_none() {
+            if count_processes_in_pgid(child_pid) > limits.max_processes {
+                specific_breach = Some(crate::protocol::PROCESS_LIMIT_DIAGNOSTIC);
+                let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
+                let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
+                break;
+            }
+            next_sample = now + SAMPLE_INTERVAL;
         }
 
         // The file-size and scratch-size bounds are both enforced by the
@@ -750,7 +756,7 @@ mod tests {
     #[test]
     fn sampled_task_records_handle_spaces_parentheses_and_threads() {
         let record = "42 (worker ) with spaces) S 7 42 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4";
-        assert_eq!(process_record(record).unwrap(), (7, 42, 4));
+        assert_eq!(process_record(record).as_ref(), Ok(&(7, 42, 4)));
         assert!(process_record("incomplete").is_err());
     }
 
