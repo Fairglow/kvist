@@ -21,6 +21,7 @@ posture, and the agent runtime analysis.
 | [Logging and Observability Guide](logging.md) | How Kvist logs and why: the two audiences (human operators and the runtime), levels, and what is recorded. |
 | [Sandbox Toolchains and Vendoring](sandbox-toolchains-and-vendoring.md) | How toolchains and their dependencies are mounted into the sandbox, how they are discovered and used, and how to add or change vendored dependencies per toolchain. |
 | [Offline dependencies](offline-dependencies.md) | Native caches, necessary installation artifacts, incremental preparation and offline limitations for every supported package manager. |
+| [Gren decision inbox](gren.md) | The planned workspace view for making decisions while Kvist continues independent work. |
 
 ## Agent runtime
 

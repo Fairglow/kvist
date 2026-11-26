@@ -22,29 +22,29 @@ review is recorded as ordinary feedback, not an implemented receipt.
 
 Activity is not proof of progress. Useful evidence includes newly observed file
 pages/revisions and changed verification diagnostics. Repetitive generation is
-interrupted before accepting proposals; completed effects remain. Each stalled
-prompt (or protected authoring-and-repair sequence) allows two real correction
-opportunities, not one charge per duplicate call. Progress clears local streaks,
-not spent corrections. Guidance and compaction cannot replenish that allowance.
-Uncertain effects
+interrupted before accepting proposals; completed effects remain. Sav's native
+driver allows two corrections per prompt. For protected Kvist tasks, two
+generation corrections are shared across authoring and repair; progress, guidance
+and compaction do not replenish them.
+
+Repeated tool activity in a protected task instead triggers concise steering
+in the same attempt. Kvist says what repeated, points the model to a useful
+next action, and explains that completed effects remain and withheld calls
+did not run. Persistent recurrence prompts the model to return to the next
+unmet requirement, not to ask the user to clear a breaker. Operators see
+periodic notices; every intervention is recorded in the live journal. The
+approved limits and the decision workflow still apply. Uncertain effects
 require reconciliation, never blind replay.
+
+The steering follows [context-engineering guidance for long-running agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents):
+use a short directive and refer to evidence already in context instead of
+copying whole tool results or restarting on every stall.
 
 Failure messages identify what failed, what remains known, the recovery action
 and the next safe step. Missing offline resources are host prerequisites, not
 permission to download or broaden tool authority. Explicit budgets retain their
 resource identity. Opaque external-agent output is not native tool evidence.
 
-## Evidence ledger
-
-Ordinary clean-slate local advisory reviews found that universal semantic-loop
-guarantees, correction reset rules and aggregate verification accounting were
-underspecified. Those findings were acknowledged and the intent narrowed to
-documented bounded heuristics, two corrections for the whole prompt/sequence,
-four outer repair rounds and explicit resource/replay rules. No Kvist receipt,
-component acceptance or compliance evidence is claimed by these reviews.
-
-Phase-specific executed commands, regression results, independent observations,
-comparison limitations and commit identities are recorded here as delivery
 Protected task requests allow 4,096 processes and threads. If Galla ends
 a native Cargo verification stage at that limit, Kvist records the failure
 and retries the same check in the same attempt with one Cargo job and one
@@ -57,6 +57,17 @@ process-limit blocker, not a task timeout. Upgrade Kvist and Galla together,
 then run `kvist task approve-policy` to approve the new runner and process
 allowance.
 
+## Evidence ledger
+
+Ordinary clean-slate local advisory reviews found that universal semantic-loop
+guarantees, correction reset rules and aggregate verification accounting were
+underspecified. Those findings were acknowledged and the intent narrowed to
+documented bounded heuristics, two corrections for the whole prompt/sequence,
+four outer repair rounds and explicit resource/replay rules. No Kvist receipt,
+component acceptance or compliance evidence is claimed by these reviews.
+
+Phase-specific executed commands, regression results, independent observations,
+comparison limitations and commit identities are recorded here as delivery
 proceeds. Evidence does not claim exhaustive detection, compliance certification,
 rollback or successful live-model qualification.
 
