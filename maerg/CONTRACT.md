@@ -801,6 +801,12 @@ become a request for human input. Novel read-only inspection has no turn cap.
 Read suppression requires the same observed content revision; a covered range
 alone cannot hide changed bytes. Failed inspections/edits are failed results,
 not successful process observations.
+In a validated model turn, malformed `read_file` or `list_files` arguments
+are failed tool results, not permission denials. Kvist allows two corrections
+in the same attempt, shared across authoring and repair with no budget reset.
+It withholds same-batch writes, dependency acquisition and decisions. A third malformed batch blocks
+the task without replay; independent ready work continues after durable
+reconciliation. Scope violations and unknown tools remain fail-closed.
 To report a blocker for the current task, a tool-free final answer starts with
 `KVIST_TASK_BLOCKED:` followed by the reason. This blocks authoring rather than
 entering verification and is not a request for a human decision. Elsewhere,
@@ -1300,8 +1306,11 @@ The Skott pane uses its standalone multiline
 prompt and statistics; prompts use the project’s Skott configuration and
 sandbox. Free-form sessions retain their conversation between prompts and
 view changes. During a protected native task the Skott pane shows live
-model and tool events, including the reasoning effort sent on the current
-request. Until a request supplies that value, the pane shows `unknown`.
+model and tool events, including each tool proposal with its path or
+destination, read range/search, dependency identity or decision summary as
+applicable. Details are bounded and redacted; raw argument objects, edit
+excerpts and payloads are not displayed. The pane also shows the reasoning
+effort sent on the current request, or `unknown` before it is observed.
 The pane cannot change the approved task's model or effort. Its prompt sends
 supplemental guidance through the
 private supervised control, which the workspace enables on its owned task

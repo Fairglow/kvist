@@ -277,19 +277,24 @@ impl TaskView {
                 self.app.push_event(Event::Note(message.to_owned()));
                 self.progress(None, None, 0);
             }
-            "tool_dispatch" | "tool_result" => {
+            "workspace_tool_call" | "tool_result" => {
                 let name = data["name"].as_str().unwrap_or("tool").to_owned();
-                if kind == "tool_dispatch" {
+                if kind == "workspace_tool_call" {
                     s.tools = s.tools.saturating_add(1);
                     self.app.push_event(Event::ToolCall {
-                        description: name.clone(),
+                        description: data["description"].as_str().unwrap_or(&name).to_owned(),
                         name,
                     });
                 } else {
+                    let not_executed = data["not_executed"].as_bool() == Some(true);
                     self.app.push_event(Event::ToolResult {
-                        description: name.clone(),
+                        description: if not_executed {
+                            format!("{name} (not executed)")
+                        } else {
+                            name.clone()
+                        },
                         name,
-                        failed: data["applied"].as_bool() == Some(false),
+                        failed: not_executed || data["applied"].as_bool() == Some(false),
                     });
                 }
             }

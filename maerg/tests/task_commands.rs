@@ -2364,6 +2364,127 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
 
 #[test]
 #[cfg(target_os = "linux")]
+fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{Arc, Mutex};
+
+    for recovers in [true, false] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let gateway = MockGateway::serve(
+            move |body| {
+                let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+                if !body.to_string().contains("fixture-malformed-read") || !body["tools"].is_array()
+                {
+                    return gateway_text_body(
+                        r#"{"report":"Fixture evidence.","decision_required":false}"#,
+                    );
+                }
+                let mut requests = captured.lock().unwrap();
+                requests.push(body);
+                let calls = match (recovers, requests.len()) {
+                    (true, 2) => serde_json::json!([
+                        {"id":"corrected","type":"function","function":{
+                            "name":"read_file","arguments":"{\"path\":\"TODOS.yaml\",\"start_line\":1,\"end_line\":2}"
+                        }}
+                    ]),
+                    (true, 3) => return gateway_text_body("Done inspecting the fixture."),
+                    _ => serde_json::json!([
+                        {"id":"missing-path","type":"function","function":{
+                            "name":"read_file","arguments":"{}"
+                        }},
+                        {"id":"withheld","type":"function","function":{
+                            "name":"write_file","arguments":"{\"destination\":\"tests/unexpected.rs\",\"content\":\"not applied\"}"
+                        }}
+                    ]),
+                };
+                serde_json::json!({
+                    "model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls",
+                    "message":{"role":"assistant","content":"","tool_calls":calls}}]
+                })
+                .to_string()
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "item");
+        add_continuous_peer(&project);
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(5);
+        queue.tasks[1].description = "fixture-malformed-read".into();
+        queue.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        let commit = Command::new("git")
+            .args(["commit", "--quiet", "-am", "Stage malformed read fixture"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(commit.status.success(), "{commit:?}");
+
+        let output = run_kvist(&project, &["task", "run"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("Component `z-peer` execution is complete"),
+            "{text}"
+        );
+        assert!(!project.path().join("src/tests/unexpected.rs").exists());
+        assert_eq!(read().tasks[4].status, TaskStatus::Completed);
+
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let messages = requests[1]["messages"].as_array().unwrap();
+        for (id, expected) in [
+            ("missing-path", "missing required argument `path`"),
+            ("withheld", "not executed"),
+        ] {
+            assert!(
+                messages.iter().any(|message| {
+                    message["role"] == "tool"
+                        && message["tool_call_id"] == id
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(expected))
+                }),
+                "{messages:?}"
+            );
+        }
+        let attempt = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(attempt.matches(r#""phase":"agent-execution""#).count(), 1);
+        let queue = read();
+        if recovers {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
+            assert!(
+                requests[2]["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|message| {
+                        message["role"] == "tool" && message["tool_call_id"] == "corrected"
+                    })
+            );
+        } else {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+            assert!(
+                queue.tasks[1]
+                    .blocked_reason
+                    .as_deref()
+                    .unwrap()
+                    .contains("read argument correction allowance exhausted")
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_task_run_does_not_checkpoint_past_a_blocked_task() {
     assert_workspace_run_isolates_verification_failure("task", 1, None);
 }

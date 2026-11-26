@@ -230,13 +230,15 @@ pub enum ReadOutcome {
     Advisory,
     /// A decision proposal needs correction before any same-turn effects.
     DecisionRevision,
+    /// A known read tool has malformed arguments; the batch needs correction.
+    ArgumentRevision,
 }
 
 impl ReadOutcome {
     pub(crate) fn exit_code(self) -> i32 {
         i32::from(matches!(
             self,
-            Self::Failed | Self::TimedOut | Self::DecisionRevision
+            Self::Failed | Self::TimedOut | Self::DecisionRevision | Self::ArgumentRevision
         ))
     }
 }
@@ -534,6 +536,22 @@ fn classify_intent(
             Err(reason) => BrokerOutcome::Read(decision::revision(intent, &reason)),
         };
     }
+    if matches!(intent.name.as_str(), "read_file" | "list_files")
+        && let Some(reason) = read_argument_error(intent)
+    {
+        let guidance = if intent.name == "read_file" {
+            "Supply a component-relative file `path`; use `list_files` if you do not know it."
+        } else {
+            "Supply a component-relative directory `path`, or omit it to list the component root."
+        };
+        return BrokerOutcome::Read(ReadRecord {
+            outcome: ReadOutcome::ArgumentRevision,
+            call_id: intent.id.clone(),
+            tool: intent.name.clone(),
+            path: "invalid-read-arguments".into(),
+            content: format!("not executed: {reason}. {guidance}"),
+        });
+    }
     let Some(obj) = intent.arguments.as_object() else {
         return BrokerOutcome::Drop(format!(
             "tool `{}` arguments must be a JSON object",
@@ -600,6 +618,37 @@ fn classify_intent(
             intent.name, ALLOWED_TOOLS
         )),
     }
+}
+
+fn read_argument_error(intent: &ToolIntent) -> Option<String> {
+    let Some(obj) = intent.arguments.as_object() else {
+        return Some("arguments must be a JSON object".into());
+    };
+    if obj.contains_key("_malformed_arguments_error") {
+        return Some("arguments were malformed or truncated JSON".into());
+    }
+    if intent.name == "read_file" || obj.contains_key("path") {
+        match obj.get("path") {
+            Some(value) if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {}
+            Some(_) => return Some("argument `path` must be a non-empty string".into()),
+            None => return Some("missing required argument `path`".into()),
+        }
+    }
+    if intent.name == "read_file" {
+        for key in ["start_line", "end_line"] {
+            if obj.get(key).is_some_and(|value| {
+                !value
+                    .as_u64()
+                    .is_some_and(|line| line > 0 && usize::try_from(line).is_ok())
+            }) {
+                return Some(format!("argument `{key}` must be a positive line number"));
+            }
+        }
+        if obj.get("search").is_some_and(|value| !value.is_string()) {
+            return Some("argument `search` must be a string".into());
+        }
+    }
+    None
 }
 
 /// The set of host substrings that mark an origin private, link-local, loopback,
@@ -1880,6 +1929,48 @@ mod tests {
             name: name.to_owned(),
             arguments: args,
         }
+    }
+
+    #[test]
+    fn malformed_reads_are_revisable_but_scope_denials_are_not() {
+        let dir = tempdir().unwrap();
+        for (name, args, expected) in [
+            (
+                "read_file",
+                serde_json::json!({}),
+                "missing required argument `path`",
+            ),
+            (
+                "read_file",
+                serde_json::json!({"path":"src/lib.rs","end_line":-1}),
+                "`end_line`",
+            ),
+            (
+                "read_file",
+                serde_json::json!({"_malformed_arguments_error":"EOF"}),
+                "malformed or truncated JSON",
+            ),
+            (
+                "list_files",
+                serde_json::json!({"path":42}),
+                "`path` must be a non-empty string",
+            ),
+        ] {
+            let plan = authorize_intents(dir.path(), &[intent(name, args)], &policy());
+            assert!(plan.dropped.is_empty(), "{plan:?}");
+            assert_eq!(plan.reads[0].outcome, ReadOutcome::ArgumentRevision);
+            assert!(plan.reads[0].content.contains(expected), "{plan:?}");
+        }
+        let denied = authorize_intents(
+            dir.path(),
+            &[intent(
+                "read_file",
+                serde_json::json!({"path":"../outside.txt"}),
+            )],
+            &policy(),
+        );
+        assert!(denied.reads.is_empty(), "{denied:?}");
+        assert_eq!(denied.dropped.len(), 1);
     }
 
     fn write_intent(destination: &str, content: &str) -> ToolIntent {

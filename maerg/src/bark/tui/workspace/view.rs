@@ -474,6 +474,10 @@ mod tests {
             json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":9,"reasoning_effort":"xhigh"}}),
             json!({"type":"reasoning","data":"Only in Skott.\n\n"}),
             json!({"type":"text","data":"Visible model answer.\n\n"}),
+            json!({"type":"workspace_tool_call","data":{"name":"read_file","description":"read_file src/lib.rs (lines 2–5)"}}),
+            json!({"type":"workspace_tool_call","data":{"name":"edit_file","description":"edit_file tests/example.rs"}}),
+            json!({"type":"tool_dispatch","data":{"name":"read_file","call_id":"read"}}),
+            json!({"type":"tool_result","data":{"name":"edit_file","not_executed":true}}),
             json!({"type":"model_result","data":{
                 "usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15},
                 "timings":{"generation_seconds":0.5}
@@ -502,6 +506,10 @@ mod tests {
             .unwrap();
         assert!(capture(&mut workspace).contains("thinking: xhigh"));
         assert!(first.contains("Visible model answer."));
+        assert!(first.contains("read_file src/lib.rs (lines 2–5)"));
+        assert!(first.contains("edit_file tests/example.rs"));
+        assert_eq!(first.matches("→ tool:").count(), 2);
+        assert!(first.contains("edit_file (not executed) failed"));
         assert!(first.contains("prompt · Enter send"));
         assert_eq!(
             workspace
@@ -537,7 +545,7 @@ mod tests {
         assert!(
             workspace
                 .source
-                .contains("2 turns | 2 attempts | 0 tools | 28 in / 7 out | 2.5s")
+                .contains("2 turns | 2 attempts | 2 tools | 28 in / 7 out | 2.5s")
         );
         assert!(!workspace.source.contains("Visible model answer."));
         assert!(!workspace.source.contains("Repeated read;"));

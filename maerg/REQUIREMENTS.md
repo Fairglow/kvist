@@ -846,6 +846,17 @@ Non-ignored tests MUST build a real multi-crate workspace with inherited
 package/dependency fields, verify immutable provider source/metadata and
 unchanged host locks, and cover invalid dependency paths.
 
+### REQ-READ-ARGUMENT-RECOVERY
+
+Malformed arguments to known protected read tools MUST receive a precise failed
+tool result and a bounded correction opportunity within the same attempt and
+approved limits. Do not execute effects or surface decisions from that batch,
+guess a target, broaden read scope, or replay earlier work. Actual denials
+remain fail-closed. If corrections are exhausted with effects accounted for,
+durably block only the affected task and continue independent work under
+REQ-CONTINUOUS-EXECUTION. This human-directed increment uses the same scoped
+advisory exception; independent review and acceptance remain separate.
+
 ### REQ-CONTINUOUS-EXECUTION
 
 Bare `task run COMPONENT` MUST execute dependency-ready tasks iteratively,
@@ -1250,6 +1261,9 @@ the standalone prompt editor, transcript rendering and model statistics,
 and MUST accept sandboxed work when Kvist is not running a task, including
 steering an active free-form turn. A supervised native task MUST display
 live model/tool output, model metrics and the requested effort in Skott.
+Protected tool proposals MUST show the tool and useful bounded, redacted
+details (such as the path, destination, or read range), including refused
+proposals. Do not display write payloads or raw argument objects.
 If the effort has not been observed, the display MUST say it is unknown.
 Steering MUST go through
 the supervised guidance control, never command stdin or a parallel agent.

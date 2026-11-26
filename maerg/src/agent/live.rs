@@ -4,7 +4,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sav::observation::RunJournal;
-use sav::{CancellationToken, ModelRequest, ModelStreamEvent, ModelTransport, ModelTurn};
+use sav::{
+    CancellationToken, ModelRequest, ModelStreamEvent, ModelTransport, ModelTurn, ToolIntent,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -64,6 +66,14 @@ impl LiveRun {
         }
     }
 
+    pub(super) fn propose_tools(&self, intents: &[ToolIntent], redactions: &[String]) {
+        if self.presenting() {
+            for intent in intents {
+                self.present(&tool_preview(intent, redactions));
+            }
+        }
+    }
+
     pub(super) fn record(&self, event: &serde_json::Value, checkpoint: bool) -> sav::Result<()> {
         let mut journal = self.journal.lock().map_err(|_| sav::Error::Observation {
             reason: "required live journal lock is poisoned".into(),
@@ -80,7 +90,6 @@ impl LiveRun {
                 "model_request"
                     | "model_result"
                     | "model_failure"
-                    | "tool_dispatch"
                     | "tool_result"
                     | "context_compaction"
                     | "context_rollover"
@@ -144,6 +153,141 @@ impl LiveRun {
             );
         }
     }
+}
+
+fn tool_preview(intent: &ToolIntent, redactions: &[String]) -> serde_json::Value {
+    let display = |value: &str| {
+        let safe = redact_bounded(value, redactions, 256);
+        redact_bounded(&safe.escape_debug().to_string(), &[], 256)
+    };
+    let text = |key| {
+        intent
+            .arguments
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+    };
+    let target = |key, default: &str| {
+        text(key)
+            .filter(|value| !value.trim().is_empty())
+            .map_or_else(|| default.to_owned(), display)
+    };
+    let name = display(&intent.name);
+    let details = match intent.name.as_str() {
+        "read_file" => {
+            let number = |key| {
+                intent
+                    .arguments
+                    .get(key)
+                    .and_then(serde_json::Value::as_u64)
+            };
+            let range = match (number("start_line"), number("end_line")) {
+                (Some(start), Some(end)) => format!(" (lines {start}–{end})"),
+                (Some(start), None) => format!(" (from line {start})"),
+                (None, Some(end)) => format!(" (through line {end})"),
+                (None, None) => String::new(),
+            };
+            let search = text("search")
+                .filter(|search| !search.is_empty())
+                .map_or_else(String::new, |search| {
+                    format!(" search: {}", display(search))
+                });
+            format!(
+                "{}{range}{search}",
+                target("path", "<missing or invalid path>")
+            )
+        }
+        "list_files" => {
+            if intent.arguments.as_object().is_some_and(|obj| {
+                !obj.contains_key("path") && !obj.contains_key("_malformed_arguments_error")
+            }) {
+                ".".into()
+            } else {
+                target("path", "<invalid path>")
+            }
+        }
+        "edit_file" | "write_file" => target("destination", "<missing or invalid destination>"),
+        "request_dependency" => {
+            let dependency = target("name", "<missing dependency name>");
+            text("origin")
+                .filter(|origin| !origin.is_empty())
+                .map_or_else(
+                    || dependency.clone(),
+                    |origin| {
+                        if origin.len() <= 64
+                            && origin
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+                        {
+                            format!("{dependency} @ {}", display(origin))
+                        } else {
+                            format!("{dependency} (non-registry origin)")
+                        }
+                    },
+                )
+        }
+        "propose_decision" => {
+            let summary = target("summary", "<missing summary>");
+            match text("intent_reference") {
+                Some(reference) => format!("{summary} ({})", display(reference)),
+                None => summary,
+            }
+        }
+        _ => String::new(),
+    };
+    let description = if details.is_empty() {
+        name.clone()
+    } else {
+        format!("{name} {details}")
+    };
+    json!({"type":"workspace_tool_call","data":{"name":name,"description":description}})
+}
+
+#[cfg(test)]
+#[test]
+fn protected_tool_preview_shows_only_redacted_metadata() {
+    let describe = |name: &str, arguments| {
+        let intent = ToolIntent {
+            id: "call".into(),
+            provider_id: None,
+            name: name.into(),
+            arguments,
+        };
+        tool_preview(&intent, &["sensitive-value".into()])["data"]["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let read = describe(
+        "read_file",
+        json!({
+            "path": "src/sensitive-value.rs", "start_line": 2, "end_line": 5, "search": "fn run\n",
+        }),
+    );
+    assert!(read.contains("src/") && read.contains("(lines 2–5) search: fn run\\n"));
+    assert!(!read.contains("sensitive-value"));
+    assert_eq!(describe("list_files", json!({})), "list_files .");
+    assert!(describe("read_file", json!({})).contains("invalid path"));
+    let edit = describe(
+        "edit_file",
+        json!({
+            "destination":"tests/example.rs","replace":"private excerpt","content":"private payload"
+        }),
+    );
+    assert_eq!(edit, "edit_file tests/example.rs");
+    assert_eq!(
+        describe(
+            "request_dependency",
+            json!({"name":"example","origin":"https://user:password@example.org"})
+        ),
+        "request_dependency example (non-registry origin)",
+    );
+    assert_eq!(
+        describe(
+            "propose_decision",
+            json!({"summary":"Choose the parser","intent_reference":"CONTRACT.md#parser","patch":"private patch"})
+        ),
+        "propose_decision Choose the parser (CONTRACT.md#parser)",
+    );
 }
 
 pub(super) fn redact_values(value: &mut serde_json::Value, redactions: &[String]) {

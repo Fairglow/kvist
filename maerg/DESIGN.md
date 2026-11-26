@@ -806,6 +806,13 @@ intervention terminates the run in awaiting-decision rather than continuing, and
 a fatal
 transport or gateway failure terminates it in fatal.
 
+Validate read argument shape separately from path authorization. The broker
+returns a revision observation for malformed syntax or fields, never for a
+scope denial. The supervised loop pairs that observation and withheld siblings
+with failed tool results before dispatching effects or publishing decisions.
+The authoring sequence owns the correction counter across context changes and
+verification repair; exhaustion uses the reconciled task-local stop path.
+
 Reads execute within a bounded read scope: the whole current project plus
 approved dependency source, constrained by per-file, per-turn, and directory-depth
 limits. Reads are logged to the per-run trajectory with the run's redaction
@@ -1755,8 +1762,11 @@ command has a five-minute deadline; test hooks may shorten that deadline.
 The workspace drives `task run` through its existing supervised command
 subprocess instead of finalizing embedded agent answers. An optional private
 local telemetry channel projects redacted host-side events into a separate
-Skott app. Read the effort from the same `ModelRequest` passed to the
-transport; clear the observation when a new task starts and never use the
+Skott app. Publish one presentation-only summary per proposal in a validated
+turn, before broker or steering disposition, using an allowlist of short
+argument fields. Keep actual dispatch in the diagnostic journal; do not
+present it as a second proposal. Read the effort from the same `ModelRequest`
+passed to the transport; clear the observation when a new task starts and never use the
 free-form default for a protected request. Telemetry cannot change task
 state or signal completion. The
 workspace supplies steering exclusively through the existing private runtime

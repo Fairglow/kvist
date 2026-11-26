@@ -7883,3 +7883,78 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "read-argument-recovery-write-tests"
+    title: "Test malformed read recovery and embedded tool details"
+    description: "Exercise corrected and repeated malformed reads, withheld siblings, independent work, and redacted Skott summaries."
+    context: "A missing read path blocked Maerg while independent work was ready."
+    purpose: "Pin the task-local recovery and presentation boundaries."
+    expected_outcome: "Fixtures reproduce the stop and distinguish proposed calls from executed effects."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
+      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+    timestamps:
+      created_at: "2026-11-26T18:11:48Z"
+      updated_at: "2026-11-26T18:11:48Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "read-argument-recovery-implement-code"
+    title: "Correct read arguments in place and display tool details"
+    description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott."
+    context: "Reuse the protected broker, sequence budgets, and workspace feed."
+    purpose: "Continue safe work without a human reset and show what the model is trying to do."
+    expected_outcome: "Safe corrections preserve authority and the task view shows bounded redacted summaries."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "read-argument-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
+      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+    timestamps:
+      created_at: "2026-11-26T18:11:48Z"
+      updated_at: "2026-11-26T18:11:48Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "read-argument-recovery-security-audit"
+    title: "Audit correction authority and summary redaction"
+    description: "Independently inspect scope denials, effect withholding, accounting, and redaction boundaries."
+    context: "Tool proposals remain untrusted and may contain private payloads."
+    purpose: "Find any authority expansion or disclosure in the correction and presentation paths."
+    expected_outcome: "Retain scoped findings without certifying compliance."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "read-argument-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
+      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+    timestamps:
+      created_at: "2026-11-26T18:11:48Z"
+      updated_at: "2026-11-26T18:11:48Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "read-argument-recovery-compliance-review"
+    title: "Compare read correction and tool details against intent"
+    description: "Compare independently observed behavior and test evidence against the approved contract."
+    context: "Implementation evidence alone does not establish compliance."
+    purpose: "Separate execution evidence from acceptance."
+    expected_outcome: "Record discrepancies and evidence limits for human arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "read-argument-recovery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
+      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+    timestamps:
+      created_at: "2026-11-26T18:11:48Z"
+      updated_at: "2026-11-26T18:11:48Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

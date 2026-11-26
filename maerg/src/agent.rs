@@ -1257,6 +1257,7 @@ fn summarize_effect(
 }
 
 const BLOCKED_REPORT_PREFIX: &str = "KVIST_TASK_BLOCKED:";
+const MAX_READ_ARGUMENT_CORRECTIONS: u8 = 2;
 
 /// The bounded reason a model turn or its effects produced no usable result.
 #[derive(Clone)]
@@ -1529,6 +1530,7 @@ fn execute_agent_inner(
         generation: accepted_generation,
         corrections_used,
         provider_grammar_corrected,
+        read_argument_corrections,
         tool_interventions,
         ..
     } = sequence;
@@ -1797,6 +1799,7 @@ fn execute_agent_inner(
                     && turn.finish_reason != sav::FinishReason::Length
                 {
                     sav::runtime::validate_turn(&turn)?;
+                    live.propose_tools(&turn.tool_intents, &redactions);
                     conversation.apply_assistant(turn.clone());
                     steering.skip_calls(turn.tool_intents.iter(), &[], &mut conversation)?;
                 }
@@ -1978,6 +1981,7 @@ fn execute_agent_inner(
 
             // Feed the assistant message back so the model observes its own output.
             conversation.apply_assistant(turn.clone());
+            live.propose_tools(&turn.tool_intents, &redactions);
             if controls.has_pending() {
                 steering.skip_calls(turn.tool_intents.iter(), &[], &mut conversation)?;
                 continue;
@@ -1993,13 +1997,66 @@ fn execute_agent_inner(
             "decisions":plan.decisions.len(),"dependency_requests":plan.dependency_requests.len()
         }}), true)?;
 
+            let malformed_read = plan
+                .reads
+                .iter()
+                .find(|read| read.outcome == ReadOutcome::ArgumentRevision);
+            if let Some(read) = malformed_read
+                && plan.dropped.is_empty()
+            {
+                progress::reject_malformed_read_batch(
+                    current,
+                    &plan.reads,
+                    &steering,
+                    &mut conversation,
+                )?;
+                let exhausted = *read_argument_corrections == MAX_READ_ARGUMENT_CORRECTIONS;
+                let notice = if exhausted {
+                    format!(
+                        "Protected read argument correction allowance exhausted: {}: {}",
+                        read.tool, read.content
+                    )
+                } else {
+                    *read_argument_corrections += 1;
+                    format!(
+                        "Correcting {} arguments ({}/{}): {}",
+                        read.tool,
+                        *read_argument_corrections,
+                        MAX_READ_ARGUMENT_CORRECTIONS,
+                        read.content
+                    )
+                };
+                live.record(
+                    &serde_json::json!({"type":"tool_recovery","data":{
+                        "kind":"read_argument_revision","notice":notice,
+                        "corrections_used":*read_argument_corrections,"exhausted":exhausted
+                    }}),
+                    true,
+                )?;
+                if exhausted {
+                    return Ok(Some(TurnFailure {
+                        reason: notice,
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        task_local: true,
+                    }));
+                }
+                if !live.presenting() {
+                    eprintln!("{notice}");
+                }
+                last_action_label = "read argument correction".into();
+                continue;
+            }
+
             // 2a. An impactful, uncovered decision pauses the run for the human
             //     before any effect applies: record each surfaced decision as durable
             //     evidence and stop the run without applying this turn's effects. A
             //     decision takes precedence over a dropped intent so a decision-worthy
             //     issue is never masked by a turn failure; the turn still records the
             //     dropped intents for the evidence trail.
-            if !plan.decisions.is_empty() {
+            if malformed_read.is_none() && !plan.decisions.is_empty() {
                 let mut recorded = Vec::with_capacity(plan.decisions.len());
                 for (index, decision) in plan.decisions.iter().enumerate() {
                     let identity = format!("{session_id}:{turn_index}:{index}");
@@ -2033,7 +2090,7 @@ fn execute_agent_inner(
             for dep_request in plan
                 .dependency_requests
                 .iter()
-                .filter(|_| !decision_revision)
+                .filter(|_| !decision_revision && malformed_read.is_none())
             {
                 let path =
                     record_dependency_evidence(request.target_dir, dep_request, &redactions)?;

@@ -150,6 +150,39 @@ pub(super) fn interrupt_batch(
     )
 }
 
+pub(super) fn reject_malformed_read_batch(
+    turn: &mut RunTurn,
+    reads: &[crate::authoring::ReadRecord],
+    steering: &RunControls<'_>,
+    session: &mut AgentSession,
+) -> Result<()> {
+    use sav::runtime::{EffectCertainty, ToolFailureCategory};
+
+    let mut revisions = reads
+        .iter()
+        .filter(|read| read.outcome == crate::authoring::ReadOutcome::ArgumentRevision)
+        .peekable();
+    for intent in &turn.turn.tool_intents {
+        let reason = if let Some(read) = revisions.next_if(|read| read.call_id == intent.id) {
+            super::failure::record(
+                steering.live,
+                &read.tool,
+                &read.call_id,
+                ToolFailureCategory::InvalidRequest,
+                EffectCertainty::NotExecuted,
+                &read.content,
+                steering.redactions,
+            )?;
+            turn.reads.push(read.clone());
+            &read.content
+        } else {
+            "not executed: another call in this batch needs corrected read arguments; resubmit only necessary calls"
+        };
+        steering.skip_calls_with_reason(std::iter::once(intent), session, reason)?;
+    }
+    Ok(())
+}
+
 pub(super) fn skip_remaining_batch(
     turn: &RunTurn,
     steering: &RunControls<'_>,
