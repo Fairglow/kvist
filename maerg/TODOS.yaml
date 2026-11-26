@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:a2bfa428a2c47d34adc25a88a2fc5b45acba8100ff9d796ecdea0dab9c0cedf1"
-  contract_revision: "sha256:376019cbedf584517d2705f45a19814a0c6c5894a7d2328100627a2864f0afb0"
-  design_revision: "sha256:ffe8783fedb068c5fd5ffbb2613a769a72876304dc3c58b2c536a161649173ae"
+  requirements_revision: "sha256:a397d700b338783004a00d08fbb00af1228621b2807b8c9aebfb4f31806dec9f"
+  contract_revision: "sha256:cc208a558ce04324bed6e3578853e088ac9258b104c3188c5dca79415d5de94e"
+  design_revision: "sha256:ea8cdfdcaad47371968bc9dcaeac9791b7d524bab26e46edf0ace087d4ac2c54"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-26T13:33:20Z"
+    checked_at: "2026-11-26T14:12:35Z"
     stale_since: null
     causes: []
 tasks:
@@ -7821,8 +7821,12 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T13:40:41Z"
+      updated_at: "2026-11-26T13:40:41Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "baseline-recovery-implement-code"
@@ -7833,9 +7837,14 @@ tasks:
     expected_outcome: "A verified stale queue index entry can be repaired without committing or rewriting work."
     kind: implementation
     status: pending
-    depends_on: ["baseline-recovery-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    depends_on:
+      - "baseline-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T13:40:41Z"
+      updated_at: "2026-11-26T13:40:41Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "baseline-recovery-security-audit"
@@ -7846,9 +7855,14 @@ tasks:
     expected_outcome: "Report evidence and any preservation or authority gaps."
     kind: security-audit
     status: pending
-    depends_on: ["baseline-recovery-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    depends_on:
+      - "baseline-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T13:40:41Z"
+      updated_at: "2026-11-26T13:40:41Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "baseline-recovery-compliance-review"
@@ -7859,8 +7873,13 @@ tasks:
     expected_outcome: "Report discrepancies without inferring acceptance."
     kind: compliance-review
     status: pending
-    depends_on: ["baseline-recovery-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-BASELINE-RECOVERY"]
-    timestamps: {created_at: "2026-11-26T13:40:41Z", updated_at: "2026-11-26T13:40:41Z", completed_at: null}
+    depends_on:
+      - "baseline-recovery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+    timestamps:
+      created_at: "2026-11-26T13:40:41Z"
+      updated_at: "2026-11-26T13:40:41Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
