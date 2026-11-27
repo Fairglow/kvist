@@ -140,8 +140,14 @@ pub(super) fn run(
     stream: bool,
     allow_control: bool,
 ) -> Result<String> {
-    run_inner(project_dir, component_path, stream, allow_control)
-        .map_err(|error| attention::failure(project_dir, component_path, None, error, None, None))
+    run_inner(
+        project_dir,
+        component_path,
+        stream,
+        allow_control,
+        &mut BTreeSet::new(),
+    )
+    .map_err(|error| attention::failure(project_dir, component_path, None, error, None, None))
 }
 
 fn run_inner(
@@ -149,6 +155,7 @@ fn run_inner(
     component_path: &Path,
     stream: bool,
     allow_control: bool,
+    deferred: &mut BTreeSet<String>,
 ) -> Result<String> {
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
@@ -163,8 +170,11 @@ fn run_inner(
         &approval,
         &secret,
         &lock,
-        stream,
-        allow_control,
+        Pass {
+            stream,
+            allow_control,
+            deferred,
+        },
     );
     match (result, lock.release()) {
         (result, Ok(())) => result,
@@ -177,12 +187,14 @@ pub(super) fn run_workspace_component(
     context: &TaskContext,
     stream: bool,
     allow_control: bool,
+    deferred: &mut BTreeSet<String>,
 ) -> Result<String> {
     run_inner(
         &context.project_dir,
         &context.component_path,
         stream,
         allow_control,
+        deferred,
     )
     .map_err(|error| {
         if is_component_fence(&error) {
@@ -215,14 +227,23 @@ fn component_fence(source: KvistError) -> KvistError {
     }
 }
 
+struct Pass<'a> {
+    stream: bool,
+    allow_control: bool,
+    deferred: &'a mut BTreeSet<String>,
+}
+
 fn run_locked(
     context: &TaskContext,
     config: &crate::config::ProjectConfig,
     approval: &ExecutionApproval,
     secret: &[u8],
     lock: &TaskLock,
-    stream: bool,
-    allow_control: bool,
+    Pass {
+        stream,
+        allow_control,
+        deferred,
+    }: Pass<'_>,
 ) -> Result<String> {
     let queue = read_queue(&context.component_dir).map_err(component_fence)?;
     ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
@@ -448,6 +469,7 @@ fn run_locked(
         }
         let selected = queue.tasks.iter().find(|task| {
             task_is_ready(task, &queue.tasks)
+                && !deferred.contains(&task.id)
                 && ledger.active_item.as_ref().is_none_or(|item| {
                     groups.as_ref().is_some_and(|groups| {
                         groups.get(item).is_some_and(|ids| ids.contains(&task.id))
@@ -459,7 +481,7 @@ fn run_locked(
                 && queue
                     .tasks
                     .iter()
-                    .any(|task| task_is_ready(task, &queue.tasks))
+                    .any(|task| task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id))
             {
                 // The original baseline must not be published under a different item's name.
                 ledger.defer_checkpoints = true;
@@ -491,7 +513,8 @@ fn run_locked(
                 .collect::<Vec<_>>()
                 .join("\n");
             let awaiting = crate::task_queue::awaiting_decision_count(&queue.tasks);
-            if awaiting > 0
+            if !deferred.is_empty()
+                || awaiting > 0
                 || queue
                     .tasks
                     .iter()
@@ -500,11 +523,25 @@ fn run_locked(
                 let component = decisions::component_argument(&context.component_path);
                 let guidance = if awaiting > 0 {
                     format!("Use `kvist decision {component}` to review queued decisions.")
+                } else if !deferred.is_empty() {
+                    format!(
+                        "Use `kvist task run {component}` to retry deferred tasks after reviewing their context diagnostics."
+                    )
                 } else {
-                    format!("Use `kvist status {component} --unfinished` to inspect blocked tasks.")
+                    format!(
+                        "Use `kvist status {component} --unfinished` to inspect remaining tasks."
+                    )
+                };
+                let deferred_summary = if deferred.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\nDeferred until a later run (see task logs): {}.",
+                        deferred.iter().cloned().collect::<Vec<_>>().join(", ")
+                    )
                 };
                 return Ok(format!(
-                    "Component `{}` has no ready tasks. Tasks awaiting decisions: {awaiting}.\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
+                    "Component `{}` has no more ready work for this pass. Tasks awaiting decisions: {awaiting}.{deferred_summary}\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
                     context.component_path.display(),
                 ));
             }
@@ -554,11 +591,21 @@ fn run_locked(
             Phase::Paused
         };
         save(context, &mut ledger, secret)?;
-        if let Err(diagnostic @ KvistError::TaskLocallyBlocked { .. }) = &outcome
-            && status == TaskStatus::Blocked
+        let reconciled = matches!(
+            (&outcome, status),
+            (
+                Err(KvistError::TaskLocallyBlocked { .. }),
+                TaskStatus::Blocked
+            ) | (Err(KvistError::TaskDeferred { .. }), TaskStatus::Pending)
+        );
+        if reconciled
+            && let Err(diagnostic) = &outcome
             && !sav::take_interrupted()
         {
             ensure_component_attempts_recovered_except(&context.component_dir, &after, None)?;
+            if status == TaskStatus::Pending {
+                deferred.insert(task.id.clone());
+            }
             eprintln!("{diagnostic}\nContinuing with independent ready work.");
             continue;
         }
@@ -1217,8 +1264,10 @@ pub(super) fn execute_review(
         let latest = review_dir.join(format!("{}.json", task.id));
         let attempt_json = format!("{}.{attempt_id}.json", task.id);
         let attempt_markdown = format!("{}.{attempt_id}.md", task.id);
+        let recorded_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         let encoded = serde_json::to_string_pretty(&serde_json::json!({
         "schema_version":1, "task_id":task.id, "attempt_id":attempt_id, "source_digest":source_digest,
+        "recorded_at":recorded_at,
         "observed":observed, "comparison_or_audit":report,
         "human_acceptance":false,
     })).map_err(|err| review_evidence_error(format!("encode independent review report: {err}")))?;
@@ -1233,6 +1282,7 @@ pub(super) fn execute_review(
                 context,
                 &task.id,
                 attempt_id,
+                &recorded_at,
                 &source_digest,
                 observed.as_ref(),
                 &report,
@@ -1284,7 +1334,7 @@ pub(super) fn execute_review(
             stderr: String::new(),
             timed_out: false,
             output_limit_exceeded: false,
-            task_local_failure: false,
+            halt_scheduling: false,
         })
     })();
     let disposition = match &outcome {
@@ -1304,13 +1354,7 @@ pub(super) fn execute_review(
         )
     });
     match (outcome, finished) {
-        (
-            Err(
-                KvistError::Sav(sav::Error::RepetitiveGeneration { .. })
-                | KvistError::ReviewReportInvalid { .. },
-            ),
-            Ok(()),
-        ) if session.is_cancelled() => Err(sav::Error::ModelTransportCancelled.into()),
+        (_, Ok(())) if session.is_cancelled() => Err(sav::Error::ModelTransportCancelled.into()),
         (Err(error @ KvistError::ReviewReportInvalid { .. }), Ok(())) => {
             let mut reason = error.to_string();
             if let Some(message) = retained {
@@ -1327,7 +1371,7 @@ pub(super) fn execute_review(
                 stderr: reason,
                 timed_out: false,
                 output_limit_exceeded: false,
-                task_local_failure: true,
+                halt_scheduling: false,
             })
         }
         (Ok(result), Ok(())) => Ok(result),

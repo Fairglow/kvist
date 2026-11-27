@@ -25,8 +25,7 @@ pub(super) fn definition() -> ToolDefinition {
         name: NAME.to_owned(),
         description: "Pause only for a material choice that local intent does not settle and \
             that you cannot safely make. Do not use this for clarification of routine work, \
-            progress or completion. When work is complete, reply with a plain-text summary \
-            without tool calls."
+            progress or completion. Use `report_result` when work is ready for verification."
             .to_owned(),
         parameters: json!({
             "type":"object",
@@ -130,7 +129,7 @@ pub(super) fn revision(intent: &ToolIntent, reason: &str) -> ReadRecord {
             "Decision not surfaced: {reason}. No writes or acquisitions from this turn ran. \
              If local intent already settles this or it is routine work, continue within the \
              approved task and resubmit only needed actions. If the work already meets the task, \
-             report the result without tool calls so Kvist can verify it. If human input really \
+             use `report_result` alone so Kvist can verify it. If human input really \
              is required, state the choice, supply `intent_reference`, explain why authorized \
              work cannot proceed, give distinct `alternatives` with consequences, and recommend \
              one with a rationale."

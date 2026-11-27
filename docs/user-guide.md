@@ -84,6 +84,18 @@ binding and mediated vendor repacking exist; it never falls back to host
 package managers. Explicit human `kvist vendor` remains separate. Protected
 model text deltas require `--stream`; other progress is journaled without it.
 
+Protected agents can submit `report_result` with a summary and references to
+files they changed. Reads and no-op writes do not count. Kvist still owns
+verification and completion; for independent audits and reviews it writes a
+timestamped report without granting the reviewer write tools.
+Use `propose_decision` for a concrete choice that needs human authority.
+Oversized tool proposals are rejected before dispatch, with guidance to
+shrink the proposal or reissue it in fresh context. If recovery is exhausted,
+continuous execution leaves that task pending for a later run, reports the
+deferral, and continues independent work when the attempt is reconciled.
+Exhausted transient model failures also defer the affected task; isolated
+proposal errors receive focused correction before a task is blocked.
+
 An explicitly selected external profile can run through terminal Skott using
 `--model NAME --allow-host-execution "PROMPT"` after acknowledging
 **HOST UNCONFINED** authority. Its CLI owns its loop and Sav supervises it once.

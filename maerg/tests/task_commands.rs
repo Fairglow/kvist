@@ -87,6 +87,11 @@ printf '%s' "${KVIST_UNAPPROVED_ENV-unset}" > runner-ambient-env.txt
 case "$request" in
   *'authoring-apply'*)
     printf '%s' "$request" > agent-sandbox-request.json
+    if [ -f src/tests/result-evidence.txt ]; then
+      set -- src/.kvist/authoring/*.json
+      [ "$#" -eq 1 ] || exit 1
+      exec '"#, env!("CARGO_BIN_EXE_kvist"), r#"' authoring-apply --component src --intent-file "$1"
+    fi
     if [ -f src/tests/atomic-edit-fixture.txt ]; then
       if ! grep -q '^external$' src/tests/atomic-edit-fixture.txt; then
         printf 'external\n' >> src/tests/atomic-edit-fixture.txt
@@ -2195,7 +2200,16 @@ fn add_continuous_peer(project: &TempDir) {
 #[cfg(target_os = "linux")]
 fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
     let gateway = MockGateway::serve(
-        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        |body| {
+            let body = String::from_utf8_lossy(body);
+            if body.contains("Phase `source-only-security`")
+                && !body.contains("previous response was rejected")
+            {
+                gateway_text_body("Audit report in the wrong format.")
+            } else {
+                gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+            }
+        },
         std::time::Duration::ZERO,
     );
     let project = continuous_project(&gateway.endpoint, "task");
@@ -2219,6 +2233,21 @@ fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
         let report: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         assert_eq!(report["state"], "awaiting-approval");
         assert_eq!(report["human_acceptance"], false);
+        for task in ["one-security-audit", "one-compliance-review"] {
+            let path = project.path().join(component).join(format!(
+                ".kvist/continuous-reviews/{task}.attempt-0001.json"
+            ));
+            let evidence: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let at = evidence["recorded_at"].as_str().unwrap();
+            assert!(at.contains('T') && at.ends_with('Z'), "{evidence}");
+            assert_eq!(evidence["task_id"], task);
+            assert!(
+                fs::read_to_string(path.with_extension("md"))
+                    .unwrap()
+                    .contains(at)
+            );
+        }
     }
     let output = run_kvist(&project, &["--json", "task", "run"]);
     assert!(output.status.success(), "{output:?}");
@@ -2481,6 +2510,363 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
             );
         }
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
+    let gateway = MockGateway::serve(
+        |body| {
+            let body = String::from_utf8_lossy(body);
+            if !body.contains("fixture-budget-and-report") {
+                return gateway_text_body(
+                    r#"{"report":"Fixture evidence.","decision_required":false}"#,
+                );
+            }
+            let result_args = serde_json::json!({"summary":"Updated fixture",
+                "evidence":[{"path":"tests/result-evidence.txt","observation":"Fixture content changed"}]});
+            let call = |id, name, args: serde_json::Value| {
+                serde_json::json!({
+                    "id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}
+                })
+            };
+            let calls = if body.contains("changed-write") {
+                vec![call("report-valid", "report_result", result_args)]
+            } else if body.contains("report-after-noop") {
+                vec![call(
+                    "changed-write",
+                    "write_file",
+                    serde_json::json!({
+                        "destination":"tests/result-evidence.txt","content":"new contents\n"
+                    }),
+                )]
+            } else if body.contains("noop-write") {
+                vec![call("report-after-noop", "report_result", result_args)]
+            } else if body.contains("must be submitted alone") {
+                vec![call(
+                    "noop-write",
+                    "write_file",
+                    serde_json::json!({
+                        "destination":"tests/result-evidence.txt","content":"original\n"
+                    }),
+                )]
+            } else if body.contains("report-after-read") {
+                vec![
+                    call("report-mixed", "report_result", result_args),
+                    call(
+                        "mixed-write",
+                        "write_file",
+                        serde_json::json!({
+                            "destination":"tests/must_not_write.rs","content":"not authorized in a report batch"
+                        }),
+                    ),
+                ]
+            } else if body.contains("read-evidence") {
+                vec![call("report-after-read", "report_result", result_args)]
+            } else if body.contains("report-premature") {
+                vec![call(
+                    "read-evidence",
+                    "read_file",
+                    serde_json::json!({"path":"tests/result-evidence.txt"}),
+                )]
+            } else if body.contains("does not fit") {
+                vec![call(
+                    "report-premature",
+                    "report_result",
+                    serde_json::json!({"summary":"Premature report",
+                    "evidence":[{"path":"not-observed.rs","observation":"Unverified claim"}]}),
+                )]
+            } else {
+                vec![call(
+                    "large-write",
+                    "write_file",
+                    serde_json::json!({"destination":"tests/must_not_write.rs",
+                    "content":"x".repeat(90_000)}),
+                )]
+            };
+            serde_json::json!({
+                "model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls",
+                "message":{"role":"assistant","content":"","tool_calls":calls}}]
+            })
+            .to_string()
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    queue.tasks[1].description = "fixture-budget-and-report".into();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let evidence = project.path().join("src/tests/result-evidence.txt");
+    fs::create_dir_all(evidence.parent().unwrap()).unwrap();
+    fs::write(&evidence, "original\n").unwrap();
+    let output = run_kvist(&project, &["task", "run", "src", "one-implement-code"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Updated fixture"), "{text}");
+    assert!(text.contains("Fixture content changed"), "{text}");
+    assert_eq!(fs::read_to_string(evidence).unwrap(), "new contents\n");
+    assert!(!project.path().join("src/tests/must_not_write.rs").exists());
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-implement-code.jsonl"),
+    )
+    .unwrap();
+    assert_eq!(journal.matches(r#""phase":"agent-execution""#).count(), 1);
+    assert_eq!(journal.matches(r#""phase":"verification""#).count(), 1);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    for detail in [
+        "does not fit",
+        "input tokens",
+        "reserved output tokens",
+        "(limit ",
+    ] {
+        assert!(diagnostics.contains(detail), "{diagnostics}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let proposals = Arc::new(AtomicUsize::new(0));
+    let count = proposals.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            if !String::from_utf8_lossy(body).contains("fixture-deferrable-context") {
+                return gateway_text_body("Independent work complete.");
+            }
+            if count.fetch_add(1, Ordering::Relaxed) >= 6 {
+                return gateway_text_body("Unexpected extra retry.");
+            }
+            serde_json::json!({"model":"fixture","choices":[{
+                "index":0,"finish_reason":"tool_calls","message":{
+                    "role":"assistant","content":"","tool_calls":[{
+                        "id":"large-write","type":"function","function":{
+                            "name":"write_file","arguments":serde_json::json!({
+                                "destination":"tests/must_not_write.rs","content":"x".repeat(90_000)
+                            }).to_string()
+                        }
+                    }]
+                }
+            }]})
+            .to_string()
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut tasks = read();
+    tasks.tasks.truncate(5);
+    tasks.tasks[0].description = "fixture-deferrable-context".into();
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+    let commit = Command::new("git")
+        .args(["commit", "--quiet", "-am", "Set up context deferral"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    for (index, selection) in [vec!["task", "run", "src"], vec!["task", "run"]]
+        .iter()
+        .enumerate()
+    {
+        let output = run_kvist(&project, selection);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("Deferred until a later run (see task logs): one-write-tests"),
+            "{output:?}"
+        );
+        let tasks = read();
+        assert_eq!(tasks.tasks[0].status, TaskStatus::Pending);
+        assert_eq!(tasks.tasks[1].status, TaskStatus::Pending);
+        assert_eq!(tasks.tasks[4].status, TaskStatus::Completed);
+        assert_eq!(proposals.load(Ordering::Relaxed), 3 * (index + 1));
+        assert!(!project.path().join("src/tests/must_not_write.rs").exists());
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_defers_local_preflight_without_sending_the_request() {
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let requested = seen.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            if String::from_utf8_lossy(body).contains("fixture-infeasible-initial-context") {
+                requested.store(true, std::sync::atomic::Ordering::Relaxed);
+                return gateway_text_body("Unexpected request beyond the local context bound.");
+            }
+            gateway_text_body("Independent work complete.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut tasks = read();
+    tasks.tasks.truncate(5);
+    tasks.tasks[0].description = format!("fixture-infeasible-initial-context {}", "x".repeat(4000));
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+    let registry = project.path().join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "{}\ncontext_limit = 8192\n",
+            fs::read_to_string(&registry).unwrap()
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Deferred until a later run (see task logs): one-write-tests"),
+        "{output:?}"
+    );
+    let tasks = read();
+    assert_eq!(
+        tasks.tasks[0].status,
+        maerg::task_queue::TaskStatus::Pending
+    );
+    assert_eq!(
+        tasks.tasks[4].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    let attempts = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-write-tests.jsonl"),
+    )
+    .unwrap();
+    assert!(attempts.contains("Context recovery allowance exhausted"));
+    assert!(!seen.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
+    use maerg::task_queue::TaskStatus;
+    for uncertain in [false, true] {
+        let gateway = MockGateway::serve(
+            move |body| {
+                if !String::from_utf8_lossy(body).contains("fixture-isolated-outcome") {
+                    return gateway_text_body("Independent work complete.");
+                }
+                let name = if uncertain {
+                    "write_file"
+                } else {
+                    "unknown_tool"
+                };
+                let args =
+                    serde_json::json!({"destination":"tests/fixture.rs","content":"fixture"});
+                serde_json::json!({"model":"fixture","choices":[{
+                    "index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
+                    "content":"","tool_calls":[{
+                        "id":"refused-or-uncertain","type":"function",
+                        "function":{"name":name,"arguments":args.to_string()}
+                    }]}
+                }]})
+                .to_string()
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "manual");
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut tasks = read();
+        tasks.tasks.truncate(5);
+        tasks.tasks[0].description = "fixture-isolated-outcome".into();
+        tasks.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+        let output = run_kvist(&project, &["task", "run"]);
+        assert_eq!(output.status.success(), !uncertain, "{output:?}");
+        let tasks = read();
+        assert_eq!(tasks.tasks[0].status, TaskStatus::Blocked);
+        assert_eq!(tasks.tasks[1].status, TaskStatus::Pending);
+        assert_eq!(
+            tasks.tasks[4].status,
+            if uncertain {
+                TaskStatus::Pending
+            } else {
+                TaskStatus::Completed
+            }
+        );
+        assert_eq!(
+            project.path().join("agent-sandbox-request.json").exists(),
+            uncertain
+        );
+        if !uncertain {
+            let reason = tasks.tasks[0].blocked_reason.as_deref().unwrap();
+            assert!(
+                reason.contains("proposal correction allowance exhausted"),
+                "{reason}"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_defers_transient_transport_exhaustion() {
+    let gateway = MockGateway::serve_with_status(
+        |request| {
+            if request.starts_with(b"GET ") {
+                return (404, "{}".into());
+            }
+            if String::from_utf8_lossy(request).contains("fixture-temporary-provider-outage") {
+                return (503, "{}".into());
+            }
+            (200, gateway_text_body("Independent work complete."))
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut tasks = read();
+    tasks.tasks.truncate(5);
+    tasks.tasks[0].description = "fixture-temporary-provider-outage".into();
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Deferred until a later run"));
+    let tasks = read();
+    assert_eq!(
+        tasks.tasks[0].status,
+        maerg::task_queue::TaskStatus::Pending
+    );
+    assert_eq!(
+        tasks.tasks[4].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-write-tests.jsonl"),
+    )
+    .unwrap();
+    assert!(
+        journal.contains("stopped after 5/5 attempt(s)"),
+        "{journal}"
+    );
 }
 
 #[test]
@@ -5487,8 +5873,10 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
     );
     let project = continuous_project(&gateway.endpoint, "manual");
     let output = run_kvist(&project, &["task", "run", "."]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid report JSON"));
+    assert!(output.status.success(), "{output:?}");
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("invalid report JSON"), "{diagnostic}");
+    assert!(diagnostic.contains("regenerating"), "{diagnostic}");
     let brief = fs::read_to_string(
         project
             .path()
@@ -6262,7 +6650,7 @@ fn unavailable_capacity_preserves_inference_retry_limits_and_persisted_state() {
         "{diagnostic}"
     );
     assert!(
-        diagnostic.contains("transitioned to blocked"),
+        diagnostic.contains("deferred until the next run"),
         "{diagnostic}"
     );
     assert!(!diagnostic.contains("could not persist"), "{diagnostic}");
@@ -6602,7 +6990,14 @@ command = "/usr/bin/bash -c : verify"
     assert!(String::from_utf8_lossy(&output.stderr).contains("timed out"));
     let queue_contents =
         fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("read queue");
-    assert!(queue_contents.contains("agent execution timed out"));
+    let task = maerg::task_queue::parse(&queue_contents)
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == "implement-code")
+        .unwrap();
+    assert_eq!(task.status, maerg::task_queue::TaskStatus::Pending);
+    assert!(task.blocked_reason.is_none());
     assert!(
         project
             .path()

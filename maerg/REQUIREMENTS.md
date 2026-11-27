@@ -857,6 +857,26 @@ durably block only the affected task and continue independent work under
 REQ-CONTINUOUS-EXECUTION. This human-directed increment uses the same scoped
 advisory exception; independent review and acceptance remain separate.
 
+### REQ-AUTHORING-OUTCOMES
+
+Protected authoring MUST reject tool batches that cannot fit in a follow-up
+request without dispatching them. Feedback MUST distinguish narrowing a
+proposal from reissuing it after a bounded fresh-context handoff. Fit paged
+observations within the model's available budget without truncating durable
+evidence or expanding approved limits. A reconciled task that still cannot
+fit MUST be deferred, not completed or treated as a human decision.
+
+The agent MUST be offered a structured `report_result` with a summary and
+specific file evidence changed by a confirmed authoring effect in the
+current run. Reading a file or writing identical bytes is not evidence of
+work. Independent audits and reviews MUST leave a timestamped, attempt-bound
+report persisted by the host, without acquiring authoring authority. Invalid
+submissions receive correction feedback. A report asks the host to verify;
+it never authorizes effects, claims acceptance, or overrides verification.
+Decision proposals retain the concrete choice, intent reference, alternatives
+and consequences required by the decision contract. This increment uses the
+scoped advisory exception; independent review and acceptance remain separate.
+
 ### REQ-CONTINUOUS-EXECUTION
 
 Bare `task run COMPONENT` MUST execute dependency-ready tasks iteratively,
@@ -877,6 +897,13 @@ its selected scope, including decisions already queued before the run.
 Count tasks awaiting decisions, not their dependents or other blockers.
 Project-wide results MUST identify the components with queued decisions so
 operators can review them together later.
+Continue by default after a durably reconciled task outcome. Stop only when
+cancellation or an explicit safety fence prevents continuation, including
+uncertain effects, missing evidence, or invalid shared execution/checkpoint
+state. Do not retry a deferred task in the same scheduling pass. Exhausted
+temporary model availability failures MUST defer a reconciled task rather
+than block it. Recoverable invalid output and proposals MUST get focused
+feedback before repeated failure can block that task alone.
 A task whose ordinary verification failure is fully observed or whose
 tool-free review generation stalls MUST NOT stop independent ready work once
 the failed attempt is durably blocked and reconciled. Do not replay the task

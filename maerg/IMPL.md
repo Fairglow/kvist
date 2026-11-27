@@ -1,6 +1,46 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped protected authoring outcome observations
+
+A source-only observer found that the host budgets a complete prospective
+tool group before broker dispatch. Budget feedback distinguishes a smaller
+proposal from a fresh-context handoff. Recovery preserves the task and
+confirmed effects without replaying the rejected proposals.
+
+`report_result` is submitted alone; the broker withholds sibling calls.
+A source-only observer found that cited paths must have acknowledged writes
+whose resulting digests differ from their first tracked revisions in the
+current authoring run. Reads and identical writes add no evidence; restoring
+the tracked baseline removes it. Reports are advisory and do not certify
+their observations. Tool-free summaries still reach the existing host
+verification flow. Independent audits and reviews remain tool-free; the host
+persists timestamped attempt JSON and Markdown before recording an outcome.
+Malformed review responses can receive a bounded correction.
+
+Context and exhausted transient model failures can defer a task with a
+committed return to pending bound to the attempt. The continuous scheduler
+excludes that task for the current pass
+without completing its dependents. It continues after a reconciled refusal
+but stops on uncertain effects. Checkpoint grouping does not publish an
+unfinished item's changes under a later item's name.
+
+Loopback gateway and fake-runner fixtures exercise oversized, mixed, read-only,
+and no-op write reports, host verification after a real change, timestamped
+review publication, local preflight without a model request, retry on a
+subsequent invocation, transient outage isolation, and repeated refusal versus
+uncertain dispatch. They do not directly exercise a change followed by a
+revert and do not establish
+real provider capacity, native sandbox containment, or the accuracy of
+model-authored claims.
+
+A separate source-blind comparison found no contradiction in the scoped
+record for structured reporting and timestamped review evidence. It noted
+that reverted changes are excluded without a direct revert fixture, and
+that the record does not establish every safety fence, the full contents
+of a fresh handoff, or evidence retention under all paging cases. This is
+not a security audit or human approval.
+
 ## Scoped independent review report bounds
 
 A source-only observer found that final review prompts target 8,192

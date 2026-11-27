@@ -780,6 +780,23 @@ for additions; changes to paused work continue through `decision plan`.
 
 ## Protected resilience
 
+Tool-batch budget feedback reports the estimated input, output reserve and
+context bound before dispatch. The model can narrow the batch or reissue one
+that fits after a bounded fresh-context handoff; old calls are never replayed.
+A context deferral leaves the task pending and skips it for the current pass.
+Use `report_result` alone with a nonempty summary and evidence entries
+(`path`, `observation`). Each entry must name a file changed by a confirmed
+authoring effect in the current run. Reads and unchanged writes do not
+qualify. Independent audits and reviews stay tool-free; Kvist persists their
+timestamped reports before recording an outcome. The report enters the existing host verification
+path, not an automatic completion or acceptance path. Existing tool-free
+summaries remain supported.
+An exhausted transient model outage defers only the affected task when its
+effect state is reconciled. A rejected proposal or unsubstantiated blocker
+first receives bounded same-attempt correction, not an immediate run stop.
+A verified process-limit termination or observed nested-test failure may
+isolate a failed repair; an ambiguous runner exit cannot.
+
 Protected resilience retains the selected model, approved grant and original
 task. Detection uses bounded deterministic heuristics, not semantic
 certification.

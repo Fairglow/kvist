@@ -40,6 +40,7 @@
 
 pub mod apply;
 pub(crate) mod decision;
+pub(crate) mod report;
 
 use std::{
     fs,
@@ -63,6 +64,7 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "edit_file",
     "propose_decision",
     "request_dependency",
+    report::NAME,
 ];
 
 /// Documents that must never be writable inside an authoring ancestor. These are
@@ -232,13 +234,19 @@ pub enum ReadOutcome {
     DecisionRevision,
     /// A known read tool has malformed arguments; the batch needs correction.
     ArgumentRevision,
+    /// A result report needs correction before verification.
+    ResultRevision,
 }
 
 impl ReadOutcome {
     pub(crate) fn exit_code(self) -> i32 {
         i32::from(matches!(
             self,
-            Self::Failed | Self::TimedOut | Self::DecisionRevision | Self::ArgumentRevision
+            Self::Failed
+                | Self::TimedOut
+                | Self::DecisionRevision
+                | Self::ArgumentRevision
+                | Self::ResultRevision
         ))
     }
 }
@@ -287,6 +295,9 @@ pub struct AuthoringPlan {
     pub decisions: Vec<ProposedDecision>,
     /// Accepted dependency requests, in proposal order, for acquisition.
     pub dependency_requests: Vec<DependencyRequest>,
+    /// Attempt-bound result candidate. No sibling calls were brokered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_call: Option<String>,
     /// Refused intents, in proposal order, for the audit trail.
     pub dropped: Vec<DroppedIntent>,
 }
@@ -449,6 +460,13 @@ pub fn authorize_intents(
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
     use std::collections::BTreeMap;
+
+    if let Some(intent) = intents.iter().find(|intent| intent.name == report::NAME) {
+        return AuthoringPlan {
+            result_call: Some(intent.id.clone()),
+            ..AuthoringPlan::default()
+        };
+    }
 
     let destinations = intents
         .iter()
@@ -978,6 +996,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        report::definition(),
     ]
 }
 

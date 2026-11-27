@@ -96,7 +96,8 @@ pub(super) fn failure(
     inherited_lock: Option<&TaskLock>,
 ) -> KvistError {
     // No queue/ledger mutation or model call: even preflight failures can be explained.
-    let task_only = matches!(error, KvistError::TaskLocallyBlocked { .. });
+    let deferred = matches!(error, KvistError::TaskDeferred { .. });
+    let task_only = deferred || matches!(error, KvistError::TaskLocallyBlocked { .. });
     let (component, config) = match context::normalize_component_path(component_path).and_then(
         |component| {
             let config = crate::config::load(project_dir)?;
@@ -169,6 +170,10 @@ pub(super) fn failure(
     let task_id = task.unwrap_or("continuous-run");
     let component = decisions::component_argument(&context.component_path);
     let actions = match task.map(argument) {
+        Some(task) if deferred => format!(
+            "## Deferred\n\nThe task is pending. Independent ready work remains eligible. \
+             Inspect `kvist task log {component} {task}`; a later run can retry without a status reset.\n"
+        ),
         Some(task) if task_only => format!(
             "## Retry after review\n\n\
              No human decision was requested for this failure. Independent ready tasks remain eligible.\n\n\
@@ -191,7 +196,9 @@ pub(super) fn failure(
         ),
     };
 
-    let title = if task_only {
+    let title = if deferred {
+        "Task deferred"
+    } else if task_only {
         "Task blocked"
     } else {
         "Work stopped"
@@ -224,7 +231,9 @@ pub(super) fn failure(
                 "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
                 path.display()
             );
-            if task_only {
+            if deferred {
+                KvistError::TaskDeferred { task_id, reason }
+            } else if task_only {
                 KvistError::TaskLocallyBlocked { task_id, reason }
             } else {
                 KvistError::TaskRunFailed { task_id, reason }
@@ -352,6 +361,7 @@ pub(super) fn review(
     context: &TaskContext,
     task: &str,
     attempt: &str,
+    recorded_at: &Timestamp,
     source_digest: &str,
     observed: Option<&crate::agent::review::ReviewReport>,
     report: &crate::agent::review::ReviewReport,
@@ -370,7 +380,7 @@ pub(super) fn review(
         )
     };
     format!(
-        "# Independent review report\n\nTask: `{task}`. Attempt: `{attempt}`.\n\
+        "# Independent review report\n\nTask: `{task}`. Attempt: `{attempt}`. Recorded at: `{recorded_at}`.\n\
          Source evidence digest: `{source_digest}`.\n\n\
          This is agent-written advisory evidence, not human acceptance or \
          verified facts. Inspect current source/evidence freshness before acting.\n\n\

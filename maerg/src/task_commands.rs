@@ -125,9 +125,20 @@ fn transition_locked(
     })?;
     lock.revalidate()?;
     let attempt_path = attempt_path(&context.component_dir, task_id)?;
+    let deferred_attempt = (from == TaskStatus::InProgress && target == TaskStatus::Pending)
+        .then_some(permitted_attempt)
+        .flatten();
     append_attempt(
         &attempt_path,
-        AttemptRecord::new("prepared", task_id, from, target, timestamp, reason),
+        AttemptRecord::new(
+            "prepared",
+            task_id,
+            from,
+            target,
+            timestamp,
+            reason,
+            deferred_attempt,
+        ),
     )?;
     lock.revalidate()?;
     replace_file_atomically(
@@ -138,7 +149,15 @@ fn transition_locked(
     )?;
     append_attempt(
         &attempt_path,
-        AttemptRecord::new("committed", task_id, from, target, timestamp, reason),
+        AttemptRecord::new(
+            "committed",
+            task_id,
+            from,
+            target,
+            timestamp,
+            reason,
+            deferred_attempt,
+        ),
     )?;
     Ok(format!("transitioned {task_id} to {}", status_name(target)))
 }
@@ -1290,6 +1309,8 @@ struct AttemptRecord<'a> {
     to_status: &'a str,
     timestamp: &'a Timestamp,
     reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deferred_attempt: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -1306,6 +1327,8 @@ struct AgentExecutionRecord<'a> {
     stderr: &'a str,
     cancelled: bool,
     surfaced_decision: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deferred: bool,
     model_sequence: Option<serde_json::Value>,
     log_path: Option<String>,
 }
@@ -1327,6 +1350,7 @@ impl<'a> AttemptRecord<'a> {
         to: TaskStatus,
         timestamp: &'a Timestamp,
         reason: Option<&'a str>,
+        deferred_attempt: Option<&'a str>,
     ) -> Self {
         Self {
             phase,
@@ -1337,6 +1361,7 @@ impl<'a> AttemptRecord<'a> {
             reason: matches!(to, TaskStatus::Blocked | TaskStatus::AwaitingDecision)
                 .then_some(reason)
                 .flatten(),
+            deferred_attempt,
         }
     }
 }
@@ -1826,6 +1851,7 @@ struct AssessedAttempt {
     lifecycle_advanced: bool,
     execution_observed: bool,
     execution_disposed: bool,
+    deferred: bool,
 }
 
 impl AssessedAttempt {
@@ -1872,12 +1898,18 @@ fn assess_attempt_journal(
                     Some("blocked" | "completed" | "awaiting-decision")
                 )
             });
+            let returned_to_pending = event.get("from_status").and_then(Value::as_str)
+                == Some("in-progress")
+                && event.get("to_status").and_then(Value::as_str) == Some("pending")
+                && event.get("deferred_attempt").and_then(Value::as_str)
+                    == active_attempt_id.as_deref()
+                && event.get("task_id").and_then(Value::as_str) == Some(task_id);
             if event.get("phase").and_then(Value::as_str) == Some("committed")
-                && has_disposition
                 && let Some(attempt) = active_attempt_id
                     .as_ref()
                     .and_then(|id| attempts.get_mut(id))
                 && attempt.execution_observed
+                && (has_disposition || (attempt.deferred && returned_to_pending))
             {
                 attempt.execution_disposed = true;
             }
@@ -1953,6 +1985,9 @@ fn assess_attempt_journal(
             | "verification-environment-recovery"
             | "continuation" => {
                 attempt.execution_observed = true;
+                attempt.deferred = event.get("deferred").and_then(Value::as_bool) == Some(true)
+                    && event.get("success").and_then(Value::as_bool) == Some(false)
+                    && event.get("cancelled").and_then(Value::as_bool) == Some(false);
             }
             "pre-spawn-failure" => {
                 if attempt.prepared.is_none()
@@ -5342,7 +5377,8 @@ fn execute_task_under_lock(
             journal: &agent_attempt_path,
             redactions: &redactions,
         };
-        let run_result = attempt.record("agent-execution", execution, None, sequence.as_ref())?;
+        let run_result =
+            attempt.record("agent-execution", execution, None, sequence.as_ref(), true)?;
         *explanation = Some(run_result.stdout.clone());
 
         // 7. Transition task status depending on outcome
@@ -5450,7 +5486,12 @@ fn execute_task_under_lock(
                                     .diagnostics(sav::runtime::StopReason::Failed)
                                     .message(),
                             );
-                            return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                            return Err(attempt.block_verification(
+                                &reason,
+                                &run_result.log_path,
+                                &verify_res,
+                                continuous && !sequence.cancellation().is_cancelled(),
+                            )?);
                         }
                         resource_recovery_started = true;
                         eprintln!(
@@ -5460,7 +5501,7 @@ fn execute_task_under_lock(
                             "{prompt}\n\n## Verification resource recovery\n\
                              {verification_cause} This is not a compiler or test failure.\n\
                              {guidance}\n{}\n\
-                             After any focused changes, reply with a plain-text summary and no tool calls so Kvist can verify again.",
+                             After any focused changes, submit `report_result` alone with file evidence so Kvist can verify again.",
                             repair::PROCESS_RECOVERY_ACTION
                         )
                     } else if verify_res.nested_sandbox {
@@ -5473,7 +5514,12 @@ fn execute_task_under_lock(
                                     history.cause(),
                                 ),
                             );
-                            return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                            return Err(attempt.block_verification(
+                                &reason,
+                                &run_result.log_path,
+                                &verify_res,
+                                continuous && !sequence.cancellation().is_cancelled(),
+                            )?);
                         }
                         environment_recovery_started = true;
                         eprintln!(
@@ -5484,7 +5530,7 @@ fn execute_task_under_lock(
                              {verification_cause}\n\
                              {}\n\
                              Inspect the relevant failing tests below and make any focused changes. \
-                             Then reply with a plain-text summary and no tool calls so Kvist can verify again.\n\n\
+                             Then submit `report_result` alone with file evidence so Kvist can verify again.\n\n\
                              {}",
                             repair::NESTING_RECOVERY_ACTION,
                             repair::failure_details(&verify_res, &redactions),
@@ -5530,8 +5576,8 @@ fn execute_task_under_lock(
                          {runtime_context}\n\
                          Inspect the compiler or test failure output below, use `read_file` with `search` (e.g. `{{\"path\": \"src/...\", \"search\": \"fn ...\"}}`) \
                          or `start_line`/`end_line` to jump directly to the relevant code in `src/` or `tests/`, \
-                         fix the root cause using `edit_file` or `write_file`, and then reply with a plain-text summary \
-                         and NO tool calls so Kvist can re-run verification.\n\n\
+                         fix the root cause using `edit_file` or `write_file`, then submit `report_result` alone \
+                         with file evidence so Kvist can re-run verification.\n\n\
                          {details}",
                             verify_res.command, verify_res.exit_code
                         )
@@ -5567,6 +5613,7 @@ fn execute_task_under_lock(
                         repair_execution,
                         Some(&history.cause()),
                         Some(sequence),
+                        agent_outcome::reconciled_verification_failure(&verify_res),
                     )?;
                     *explanation =
                         (!repair_run.stdout.trim().is_empty()).then(|| repair_run.stdout.clone());
@@ -5586,7 +5633,8 @@ fn execute_task_under_lock(
                             &reason,
                             &repair_run,
                             Some(sequence),
-                            continuous && agent_outcome::isolated_verification_failure(&verify_res),
+                            continuous
+                                && agent_outcome::reconciled_verification_failure(&verify_res),
                         )?);
                     }
                     attempt.digests(&history.cause(), &repair_run.log_path)?;
@@ -5869,7 +5917,9 @@ fn execute_task_under_lock(
         (Err(error), Some(attempt_id))
             if !matches!(
                 error,
-                KvistError::TaskRunFailed { .. } | KvistError::TaskLocallyBlocked { .. }
+                KvistError::TaskRunFailed { .. }
+                    | KvistError::TaskLocallyBlocked { .. }
+                    | KvistError::TaskDeferred { .. }
             ) =>
         {
             Err(KvistError::TaskRunFailed {
@@ -6020,6 +6070,7 @@ pub(crate) fn run_selection(
     sav::install_handler();
     let mut reports = Vec::new();
     let mut skipped = BTreeSet::new();
+    let mut deferred = BTreeMap::<PathBuf, BTreeSet<String>>::new();
     let (awaiting, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
@@ -6040,13 +6091,18 @@ pub(crate) fn run_selection(
                     continue;
                 }
             };
+            let deferred_tasks = deferred.entry(context.component_path.clone()).or_default();
             if !skipped.contains(&context.component_path)
-                && queue
-                    .tasks
-                    .iter()
-                    .any(|task| task_is_ready(task, &queue.tasks))
+                && queue.tasks.iter().any(|task| {
+                    task_is_ready(task, &queue.tasks) && !deferred_tasks.contains(&task.id)
+                })
             {
-                match continuous::run_workspace_component(context, stream, allow_control) {
+                match continuous::run_workspace_component(
+                    context,
+                    stream,
+                    allow_control,
+                    deferred_tasks,
+                ) {
                     Ok(report) => {
                         reports.push(report);
                         ran = true;
@@ -6069,7 +6125,9 @@ pub(crate) fn run_selection(
             break (awaiting, components);
         }
     };
-    let exhaustion = if skipped.is_empty() {
+    let exhaustion = if deferred.values().any(|tasks| !tasks.is_empty()) {
+        "No more ready work for this pass; deferred tasks remain pending."
+    } else if skipped.is_empty() {
         "No more ready tasks in eligible components."
     } else {
         "No more runnable tasks outside the components skipped above."

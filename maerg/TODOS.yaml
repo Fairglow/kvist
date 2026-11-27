@@ -7958,3 +7958,67 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "authoring-outcomes-write-tests"
+    title: "Test budget-aware execution and evidence-backed reports"
+    description: "Exercise oversized proposals, same-attempt handoff, safe deferral, and rejection of result reports without a confirmed file change."
+    context: "A local context preflight stopped a component with ready work."
+    purpose: "Pin recovery without weakening execution fences."
+    expected_outcome: "Fixtures continue safe work and retain evidence of reported results."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    timestamps:
+      created_at: "2026-11-27T06:47:19Z"
+      updated_at: "2026-11-27T06:47:19Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "authoring-outcomes-implement-code"
+    title: "Recover protected tasks and verify structured reports"
+    description: "Require changed-file evidence, persist timestamped independent reports, correct recoverable proposals, and defer exhausted transient model failures."
+    context: "The broker and checkpoint authority must remain unchanged."
+    purpose: "Keep ready work running within the approved limits."
+    expected_outcome: "Verified outcomes advance normally; context-limited tasks remain pending."
+    kind: implementation
+    status: pending
+    depends_on: ["authoring-outcomes-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    timestamps:
+      created_at: "2026-11-27T06:47:19Z"
+      updated_at: "2026-11-27T06:47:19Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "authoring-outcomes-security-audit"
+    title: "Audit recovery fences and result evidence"
+    description: "Independently check effect certainty, budget enforcement, and reported evidence scope."
+    context: "The model may propose but never authorize effects or certify completion."
+    purpose: "Identify unsafe continuation or disclosure."
+    expected_outcome: "Retain scoped findings for explicit arbitration."
+    kind: security-audit
+    status: pending
+    depends_on: ["authoring-outcomes-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"]
+    timestamps:
+      created_at: "2026-11-27T06:47:19Z"
+      updated_at: "2026-11-27T06:47:19Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "authoring-outcomes-compliance-review"
+    title: "Compare observed authoring outcomes to intent"
+    description: "Compare independent observations and test evidence to the exact recovery and report clauses."
+    context: "Successful tests do not imply acceptance."
+    purpose: "Separate implementation from compliance and human approval."
+    expected_outcome: "Report discrepancies and evidence limits."
+    kind: compliance-review
+    status: pending
+    depends_on: ["authoring-outcomes-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"]
+    timestamps:
+      created_at: "2026-11-27T06:47:19Z"
+      updated_at: "2026-11-27T06:47:19Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

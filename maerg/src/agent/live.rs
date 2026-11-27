@@ -232,6 +232,25 @@ fn tool_preview(intent: &ToolIntent, redactions: &[String]) -> serde_json::Value
                 None => summary,
             }
         }
+        "report_result" => {
+            let summary = target("summary", "<missing summary>");
+            let paths = intent
+                .arguments
+                .get("evidence")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(3)
+                .filter_map(|entry| entry.get("path").and_then(serde_json::Value::as_str))
+                .map(display)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if paths.is_empty() {
+                summary
+            } else {
+                format!("{summary} ({paths})")
+            }
+        }
         _ => String::new(),
     };
     let description = if details.is_empty() {
@@ -288,6 +307,15 @@ fn protected_tool_preview_shows_only_redacted_metadata() {
         ),
         "propose_decision Choose the parser (CONTRACT.md#parser)",
     );
+    let report = describe(
+        "report_result",
+        json!({"summary":"Ready to verify","evidence":[
+            {"path":"tests/example.rs","observation":"private observation"},
+            {"path":"src/sensitive-value.rs","observation":"private source"}
+        ]}),
+    );
+    assert!(report.contains("tests/example.rs") && report.contains("src/"));
+    assert!(!report.contains("private") && !report.contains("sensitive-value"));
 }
 
 pub(super) fn redact_values(value: &mut serde_json::Value, redactions: &[String]) {

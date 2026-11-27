@@ -20,7 +20,6 @@ pub(super) struct RunHistory<'a> {
     decisions: String,
     answer: String,
     usable_answer: bool,
-    dropped: bool,
     unapplied: bool,
     surfaced_decision: bool,
     pub(super) turns: usize,
@@ -63,7 +62,6 @@ impl<'a> RunHistory<'a> {
             decisions: String::new(),
             answer: String::new(),
             usable_answer: false,
-            dropped: false,
             unapplied: false,
             surfaced_decision: false,
             turns: 0,
@@ -80,13 +78,16 @@ impl<'a> RunHistory<'a> {
         let turn = &current.turn;
         self.turns += 1;
         self.reported += usize::from(turn.usage.is_some());
-        self.dropped |= !current.drops.is_empty();
         self.surfaced_decision |= !current.surfaced_decisions.is_empty();
         if turn.finish_reason == sav::FinishReason::Length {
             self.discard_answer();
         } else {
             self.usable_answer = !turn.text.trim().is_empty() || !turn.tool_intents.is_empty();
-            self.answer = redact_bounded(&turn.text, self.redactions, self.max_bytes);
+            let text = current
+                .result_report
+                .as_ref()
+                .map_or(turn.text.as_str(), |(_, report)| report);
+            self.answer = redact_bounded(text, self.redactions, self.max_bytes);
         }
         push(
             &mut self.prose,
@@ -112,6 +113,18 @@ impl<'a> RunHistory<'a> {
             new_tokens: turn.usage.map(|usage| usage.input_tokens),
             eval_duration_ms: None,
         })?;
+        if let Some((call_id, report)) = &current.result_report {
+            self.tool(
+                call_id,
+                crate::authoring::report::NAME,
+                serde_json::json!({}),
+                report,
+                "",
+                0,
+                report.len(),
+                false,
+            )?;
+        }
         for read in &current.reads {
             self.reads += 1;
             push(
@@ -273,11 +286,8 @@ impl<'a> RunHistory<'a> {
         failure: Option<&TurnFailure>,
         tokens: &TokenBudget,
     ) -> Result<AgentRunResult> {
-        let success = self.usable_answer
-            && failure.is_none()
-            && !self.dropped
-            && !self.unapplied
-            && !self.surfaced_decision;
+        let success =
+            self.usable_answer && failure.is_none() && !self.unapplied && !self.surfaced_decision;
         let usage = tokens.known_usage();
         let tokens_input = usage.map(|usage| usage.input_tokens.min(usize::MAX as u64) as usize);
         let tokens_output = usage.map(|usage| usage.output_tokens.min(usize::MAX as u64) as usize);
@@ -361,13 +371,9 @@ impl<'a> RunHistory<'a> {
             output_limit_exceeded: self.output_limit_exceeded
                 || failure.is_some_and(|failure| failure.output_limit_exceeded),
             surfaced_decision: self.surfaced_decision,
-            task_local_failure: failure.is_some_and(|failure| failure.task_local)
-                && !self.dropped
-                && !self.unapplied
-                && !self.cancelled
-                && !self.timed_out
-                && !self.output_limit_exceeded
-                && !self.surfaced_decision,
+            halt_scheduling: failure.is_some_and(|failure| failure.halt_scheduling)
+                || self.unapplied
+                || self.cancelled,
         })
     }
 }

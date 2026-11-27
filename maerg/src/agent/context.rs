@@ -218,6 +218,11 @@ pub(super) fn system_context(request: &AgentExecutionRequest<'_>, system: &str) 
     prompt.push_str(
         "` followed by the concrete blocker. Do not use the marker for notes about future work.",
     );
+    prompt.push_str(
+        "\nWhen the work is ready, prefer `report_result` alone and cite a file you changed \
+         in this run. Reads and unchanged writes are not evidence. Kvist decides whether verification passed. For a material choice \
+         needing human authority, use `propose_decision` with the relevant intent and alternatives.",
+    );
     prompt.push_str("\n\nOriginal approved task (unchanged by supplemental guidance):\n");
     prompt.push_str(&serde_json::Value::String(request.prompt.to_owned()).to_string());
     if !files.is_empty() {

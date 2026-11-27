@@ -691,7 +691,8 @@ impl<'a> ReviewSession<'a> {
         }
         let retry_policy = model_retry_policy(native);
         let mut attempts = 0;
-        let turn = loop {
+        let mut corrected_report = false;
+        let report = loop {
             request.max_output_tokens = Some(current_reserve);
             let limits = serde_json::json!({
                 "type":"review_limits", "data":{
@@ -843,12 +844,8 @@ impl<'a> ReviewSession<'a> {
                     continue;
                 }
             }
-            if structured_decision_json
-                && turn.tool_intents.is_empty()
-                && attempts < retry_policy.max_attempts
-                && !self.cancellation.is_cancelled()
-                && !self.budget.remaining().is_zero()
-                && let Err(error) = parse_review_report(
+            let parsed = if turn.tool_intents.is_empty() {
+                parse_review_report(
                     &turn,
                     phase,
                     &self.choice.model,
@@ -856,13 +853,57 @@ impl<'a> ReviewSession<'a> {
                     current_reserve,
                     &self.redactions,
                 )
-                && self.tokens.preflight(&request).is_ok()
+            } else {
+                Err(KvistError::ReviewReportInvalid {
+                    phase,
+                    reason: "tool-free review returned tool calls; no calls were executed".into(),
+                })
+            }
+            .map_err(|error| match error {
+                KvistError::AgentEvidenceFailed { reason } if !decision_support => {
+                    KvistError::ReviewReportInvalid { phase, reason }
+                }
+                error => error,
+            });
+            if (structured_decision_json || (!decision_support && !corrected_report))
+                && attempts < retry_policy.max_attempts
+                && !self.cancellation.is_cancelled()
+                && !self.budget.remaining().is_zero()
+                && let Err(error) = &parsed
             {
+                let mut correction = request.clone();
+                if !decision_support
+                    && let Some(sav::ModelMessage::System(prompt)) = correction.messages.first_mut()
+                {
+                    prompt.push_str("\nThe previous response was rejected. Return only the specified JSON with a nonempty report, no tool calls, and concrete alternatives if requesting a decision.");
+                }
+                let corrected_input = sav::runtime::context::estimate_request(&correction);
+                let corrected_max = native
+                    .and_then(|model| model.context_limit)
+                    .map_or(max_context_reserve, |limit| {
+                        limit.saturating_sub(corrected_input).min(1_048_576) as u32
+                    });
+                let corrected_reserve = current_reserve.min(corrected_max);
+                correction.max_output_tokens = Some(corrected_reserve);
+                if corrected_reserve < min_input_reserve
+                    || self.tokens.preflight(&correction).is_err()
+                {
+                    break parsed?;
+                }
+                corrected_report = true;
+                request = correction;
+                estimated_input = corrected_input;
+                max_context_reserve = corrected_max;
+                current_reserve = corrected_reserve;
+                self.log(&serde_json::json!({
+                    "type":"review_report_correction","phase":phase,"failed_attempt":attempts,
+                    "cause":error.to_string(),"proposals_executed":false
+                }))?;
                 eprintln!(
                     "{}",
                     redact_bounded(
                         &format!(
-                            "Advisory decision support: {phase} returned invalid inner JSON ({error}); regenerating (attempt {}/{}) for strict JSON.",
+                            "Review: {phase} returned an invalid response ({error}); regenerating (attempt {}/{}) for strict JSON.",
                             attempts + 1,
                             retry_policy.max_attempts,
                         ),
@@ -872,22 +913,8 @@ impl<'a> ReviewSession<'a> {
                 );
                 continue;
             }
-            break turn;
+            break parsed?;
         };
-        if !turn.tool_intents.is_empty() {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason: "tool-free independent review returned tool calls; no calls were executed"
-                    .into(),
-            });
-        }
-        let report = parse_review_report(
-            &turn,
-            phase,
-            &self.choice.model,
-            &self.task_id,
-            current_reserve,
-            &self.redactions,
-        )?;
         self.min_reserve = self.min_reserve.max(current_reserve);
         let response = redact_bounded_report(report, &self.redactions, phase, fragment)?;
         let mut decisions = Vec::new();

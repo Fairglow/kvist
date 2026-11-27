@@ -95,7 +95,13 @@ impl ModelRetry<'_> {
                 }
                 return Err(KvistError::Sav(source));
             }
-            let stop = if !super::is_retryable_transport_error(&source) {
+            let invalid_response = matches!(
+                source,
+                ModelError::MalformedModelResponse { .. }
+                    | ModelError::DuplicateToolCall
+                    | ModelError::ModelProviderStreamError
+            );
+            let stop = if !invalid_response && !super::is_retryable_transport_error(&source) {
                 Some("non-transient failure; retry refused")
             } else if self.budget.remaining().is_zero() {
                 Some("approved task wall budget exhausted")
@@ -135,7 +141,12 @@ impl ModelRetry<'_> {
                 "{}",
                 redact_bounded(
                     &format!(
-                        "Transient model failure during {} for `{}` at {} (attempt {}/{}): {}. Retrying automatically in {:.3}s; remaining task budget: {}.",
+                        "{} during {} for `{}` at {} (attempt {}/{}): {}. Retrying automatically in {:.3}s; remaining task budget: {}.",
+                        if invalid_response {
+                            "Invalid model response"
+                        } else {
+                            "Transient model failure"
+                        },
                         self.phase,
                         self.model,
                         self.endpoint,

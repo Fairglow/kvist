@@ -730,6 +730,7 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
             drops: vec![],
             surfaced_decisions: vec![],
             accepted_requests: vec![],
+            result_report: None,
         };
         let mut calls = 0;
         let error = apply_authoring_effects_with(
@@ -911,6 +912,7 @@ fn outcome_reports_known_cumulative_usage_without_treating_missing_reports_as_ze
             drops: vec![],
             surfaced_decisions: vec![],
             accepted_requests: vec![],
+            result_report: None,
         });
     }
     let mut profile = tests::test_profile("");

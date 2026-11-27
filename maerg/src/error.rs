@@ -579,6 +579,14 @@ pub enum KvistError {
         /// Bounded, redacted failure diagnostic.
         reason: String,
     },
+    /// A reconciled task returned to pending without replay.
+    #[error("task `{task_id}` deferred until the next run: {reason}")]
+    TaskDeferred {
+        /// The deferred task.
+        task_id: String,
+        /// Bounded, redacted failure and recovery detail.
+        reason: String,
+    },
     /// An authenticated retained run cannot adopt the current definitions.
     #[error(
         "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to preview recovery of {ledger}, then approve the proposed action"

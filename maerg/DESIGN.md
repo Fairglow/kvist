@@ -813,6 +813,25 @@ with failed tool results before dispatching effects or publishing decisions.
 The authoring sequence owns the correction counter across context changes and
 verification repair; exhaustion uses the reconciled task-local stop path.
 
+Preflight the follow-up tool group against the actual context limit with
+bounded result envelopes, before broker dispatch. Use short observation pages
+when headroom is low. If the required group still does not fit, discard the
+unexecuted proposal, use a bounded fresh handoff with the original goal,
+guidance and recent observations, and let the model propose a new call.
+Exhaustion returns a durable pending disposition and a per-pass exclusion.
+The continuous loop revalidates the attempt journal before continuing; it
+never publishes an unfinished item's effects as another item's checkpoint.
+Completed and durably disposed task failures continue by default; unsafe
+effects, shared execution failures and recording errors remain fences.
+`report_result` refers only to paths observed changing through confirmed
+authoring effects. Its bounded summary is retained as advisory attempt
+evidence before host verification. Bind independent reviews to a
+host-timestamped report; the reviewer remains tool-free. Use a typed
+transient model error after retry exhaustion to defer the task through the
+same durable pending disposition as context exhaustion. Record focused
+correction and withhold the entire rejected proposal group before deciding
+that a repeated proposal or unsupported blocker has stalled the task.
+
 Reads execute within a bounded read scope: the whole current project plus
 approved dependency source, constrained by per-file, per-turn, and directory-depth
 limits. Reads are logged to the per-run trajectory with the run's redaction
