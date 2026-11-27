@@ -8022,3 +8022,51 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "focused-task-context-write-tests"
+    title: "write_tests: bound protected task startup"
+    description: "Use large local artifacts in a protected request and exercise exact on-demand clause reads."
+    context: "The process-recovery test started with 151515 input tokens. Pin authored brief size, snapshot lookup, and fail-closed behavior."
+    purpose: "Prevent unrelated component text from consuming startup context."
+    expected_outcome: "Fixtures distinguish the authored task, linked previews, and available read-only artifacts."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null
+  - id: "focused-task-context-implement-code"
+    title: "implement_code: use an authored brief and report measured phases"
+    description: "Materialize only the selected brief and linked previews; report provider and local compaction timings separately."
+    context: "Use the existing task context and requirements locators; preserve exact selected text through brokered reads."
+    purpose: "Reduce startup latency and make model performance attributable."
+    expected_outcome: "Bounded authoring messages retain role, evidence, and scope; completed measurements are visible without server management."
+    kind: implementation
+    status: pending
+    depends_on: ["focused-task-context-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null
+  - id: "focused-task-context-security-audit"
+    title: "security_audit: inspect protected context authority"
+    description: "Check snapshots, path scope, telemetry bounds, and the unchanged review inputs."
+    context: "Virtual read aliases must not grant listing, redirection or effects."
+    purpose: "Preserve approved execution and evidence boundaries."
+    expected_outcome: "Independent findings or explicit evidence gaps are retained."
+    kind: security-audit
+    status: pending
+    depends_on: ["focused-task-context-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null
+  - id: "focused-task-context-compliance-review"
+    title: "compliance_review: compare the focused context and diagnostics"
+    description: "Compare requirements with source-derived observations and execution evidence."
+    context: "The comparison must not read the implementation."
+    purpose: "Keep implementation and certification separate."
+    expected_outcome: "A separate comparison records any discrepancy for human disposition."
+    kind: compliance-review
+    status: pending
+    depends_on: ["focused-task-context-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null

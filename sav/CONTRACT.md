@@ -222,6 +222,12 @@ compaction metadata and retains the fitted conversation only on success.
 Preflight also compacts before exceeding the shared transport's 1024-message
 bound, even when a large token window has not reached its warm-up threshold.
 
+`ModelTurn.timings` may include `ModelTimings.prompt_eval_tokens` and
+`generation_tokens` in addition to the elapsed phase times and cached input
+count. Llama-server's phase counts represent actual evaluation, not the full
+context; missing optional measurements remain `None`. These are observations,
+not replacements for usage or enforcement counters.
+
 ## Shared registry configuration (ADR 0015)
 
 `sav::registry` owns the canonical schema-one TOML registry. Its root contains

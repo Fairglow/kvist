@@ -300,9 +300,23 @@ control for capacity and retry tests.
 
 Build and validate the selected local context before probing metadata. Parse
 the entire bounded queue with the existing strict parser, select the exact task
-ID and serialize only its authored fields as quoted JSON data under the original
-artifact path. Missing tasks and malformed queues fail rather than disappearing.
-Keep raw-file byte accounting before projection; never truncate other artifacts.
+ID and serialize its authored fields as quoted data. Keep raw-file byte accounting
+and descriptor-relative no-follow validation before projection. Snapshot the
+selected documents once, reuse existing Markdown locators, and attach short
+whole-line previews in task link order only when the escaped message budget
+allows. Keep links even when unresolved or when previews don't fit. Do not rank
+by guessed relevance or invoke another model. Exact artifact aliases resolve
+only in `read_file` using the existing search and page formatter; they cannot be
+used to list, edit, or resolve arbitrary mounted paths. Missing tasks and
+malformed queues fail before inference.
+
+Observe provider timings on completed responses using Sav's optional typed
+measurements. Compute phase rates only with measured duration and known phase
+token counts, and attach a short note to the existing model-result event. Measure
+host preparation with a monotonic clock and attach it to successful compaction
+events; preparation time includes request fitting and isn't presented as llama
+evaluation. No second request, server process, or additional lifecycle probe is
+required.
 
 Use one optional capacity probe, clipped to the smaller of one second and 10%
 of remaining task time. Do not retry metadata. Reuse transport transient-error

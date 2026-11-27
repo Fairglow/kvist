@@ -5351,6 +5351,7 @@ fn execute_task_under_lock(
                     role,
                     policy_identity: &policy_identity,
                 },
+                None,
                 allow_control,
                 sequence,
             )
@@ -5590,7 +5591,7 @@ fn execute_task_under_lock(
                         crate::agent::AgentExecutionRequest {
                             project_root: project_dir,
                             vcs_selection: config.vcs,
-                            prompt: &repair_prompt,
+                            prompt: &prompt,
                             context_paths: &context_files,
                             read_only_mounts: &read_only_mounts,
                             target_dir: &context.component_dir,
@@ -5599,6 +5600,7 @@ fn execute_task_under_lock(
                             role,
                             policy_identity: &policy_identity,
                         },
+                        Some(&repair_prompt),
                         allow_control,
                         sequence,
                     );

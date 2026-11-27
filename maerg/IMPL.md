@@ -1,6 +1,36 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped task brief and timing observations
+
+A clean-slate source observer found that `system_context`, `read_file` and
+`selected_task` validate up to seven selected inputs, including the queue,
+with 1 MiB per file and 4 MiB total. The remaining six inputs can be
+snapshotted for lookup. The brief includes the selected task rather than the
+queue, lookup aliases, and up to six 384-byte clause previews.
+Mandatory escaped system and original user text exceeding 8 KiB is rejected,
+not truncated. `execute_agent_inner` prepares the brief before inference and
+passes snapshots to the broker; `authorize_read_file` uses the existing
+bounded line and search page formatter for snapshot aliases.
+
+`ObservedTransport::result` records redacted diagnostics with optional usage
+and timings and formats measured llama-server rates and cache counts.
+Compaction counts and local preparation time are recorded as noncanonical
+diagnostics. The embedded task view presents separate performance and
+compaction notices.
+
+The scoped fixtures assert snapshot content after mutation, denial of
+unselected or non-read aliases, two backend paths for on-demand reads, a
+first request below 10 KiB with a large local artifact, and pre-inference
+refusal of an oversized brief. A provider fixture asserts exact phase rates
+and redaction; no real server load, prefill, or GPU throughput was measured.
+
+The separate source-blind comparison found the observed brief, snapshot
+reads and phase separation consistent with the scoped intent. Its evidence
+gaps include a direct standalone CLI presentation assertion, an end-to-end
+timed compaction, and a repair fixture with supplemental text over 8 KiB.
+This comparison does not certify compliance or record acceptance.
+
 ## Scoped protected authoring outcome observations
 
 A source-only observer found that the host budgets a complete prospective

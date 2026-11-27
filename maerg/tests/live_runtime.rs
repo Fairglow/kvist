@@ -55,7 +55,7 @@ fn invoke(workdir: &Path, profile: &AgentProfile) {
             project_root: workdir,
             vcs_selection: VcsSelection::Git,
             prompt: "fixture task",
-            context_paths: &[],
+            context_paths: &["/workspace/component/REQUIREMENTS.md".into()],
             read_only_mounts: &[],
             target_dir: workdir,
             task_id: "live-task",
@@ -71,19 +71,30 @@ fn invoke(workdir: &Path, profile: &AgentProfile) {
 #[test]
 fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
     let dir = tempfile::tempdir().expect("workspace");
+    fs::write(
+        dir.path().join("REQUIREMENTS.md"),
+        "Unrelated intent outside the brief.\n".repeat(17_000),
+    )
+    .expect("large local document");
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let endpoint = format!("http://{}", listener.local_addr().expect("address"));
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let provider = thread::spawn(move || {
-        let (mut stream, _) = accept_request(&listener);
+        let (mut stream, request) = accept_request(&listener);
+        let wire = request.to_string();
+        assert!(wire.contains("REQUIREMENTS.md"));
+        assert!(!wire.contains("Unrelated intent"));
+        assert!(wire.len() < 10 * 1024, "{} wire bytes", wire.len());
         started_tx.send(()).expect("started");
         release_rx
             .recv_timeout(Duration::from_secs(3))
             .expect("release");
         let body = serde_json::json!({
-            "model":"private-value","message":{"role":"assistant","content":"done private-value"},
-            "done":true,"done_reason":"stop"
+            "model":"private-value",
+            "choices":[{"message":{"role":"assistant","content":"done private-value"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":105,"completion_tokens":14,"total_tokens":119},
+            "timings":{"prompt_n":20,"prompt_ms":2000,"cache_n":80,"predicted_n":12,"predicted_ms":500}
         })
         .to_string();
         write!(
@@ -100,7 +111,7 @@ fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
             name: "shared-fixture".into(),
             profile: sav::registry::Profile::new(sav::registry::Backend::Native({
                 let mut native = sav::registry::NativeModel::new(
-                    sav::LocalModelProvider::Ollama,
+                    sav::LocalModelProvider::LlamaServer,
                     endpoint,
                     "fixture".into(),
                 );
@@ -133,9 +144,13 @@ fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
     worker.join().expect("worker");
     provider.join().expect("provider");
     let tail = follower.poll().expect("terminal records");
-    assert!(
-        tail.iter()
-            .any(|record| record.event["type"] == "model_result")
+    let result = tail
+        .iter()
+        .find(|record| record.event["type"] == "model_result")
+        .expect("measured model result");
+    assert_eq!(
+        result.event["data"]["performance"],
+        "llama-server: prefill 2.000s (20 tok, 10.0 tok/s) | generation 0.500s (12 tok, 24.0 tok/s) | 80 cached input tok"
     );
     assert!(follower.is_finished());
     let text = fs::read_to_string(journal).expect("journal text");
@@ -309,7 +324,10 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<serde_json::Value> {
         bytes.extend_from_slice(&chunk[..count]);
         if let Some(split) = bytes.windows(4).position(|tail| tail == b"\r\n\r\n") {
             let header = String::from_utf8_lossy(&bytes[..split]).to_ascii_lowercase();
-            if header.starts_with("get /api/ps ") {
+            if header.starts_with("get /api/ps ")
+                || header.starts_with("get /models ")
+                || header.starts_with("get /props?")
+            {
                 write!(
                     stream,
                     "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
@@ -317,7 +335,11 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<serde_json::Value> {
                 .expect("capacity is unavailable; retain the fixture's configured hint");
                 return None;
             }
-            assert!(header.starts_with("post /api/chat "), "{header}");
+            assert!(
+                header.starts_with("post /api/chat ")
+                    || header.starts_with("post /v1/chat/completions "),
+                "{header}"
+            );
             let length = header
                 .lines()
                 .find_map(|line| line.strip_prefix("content-length:").map(str::trim))
@@ -1415,40 +1437,64 @@ fn multi_day_explicit_endpoint_run_accepts_repeated_human_guidance() {
 }
 
 #[test]
-fn approved_context_reaches_native_and_explicit_endpoint_requests() {
+fn approved_context_is_read_on_demand_with_native_and_explicit_endpoints() {
     for shared in [true, false] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        let root = dir.path().canonicalize().expect("absolute workspace");
+        let project = dir.path().canonicalize().expect("absolute workspace");
+        let root = project.join("component");
+        fs::create_dir(&root).expect("component");
         fs::write(root.join("REQUIREMENTS.md"), "local-context-marker").expect("local");
-        fs::write(root.join("ROOT_CONTRACT.md"), "root-context-marker").expect("root");
-        fs::write(root.join("PARENT_CONTRACT.md"), "parent-context-marker").expect("parent");
-        fs::write(root.join("peer.rs"), "never-include-peer-marker").expect("peer");
+        fs::write(project.join("ROOT_CONTRACT.md"), "root-context-marker").expect("root");
+        fs::write(project.join("PARENT_CONTRACT.md"), "parent-context-marker").expect("parent");
+        fs::write(project.join("peer.rs"), "never-include-peer-marker").expect("peer");
         let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
         let endpoint = format!("http://{}", listener.local_addr().expect("address"));
         let provider = thread::spawn(move || {
-            loop {
-                let (mut stream, _) = listener.accept().expect("accept");
-                if let Some(request) = read_request(&mut stream) {
-                    let text = request.to_string();
-                    for marker in [
-                        "local-context-marker",
-                        "root-context-marker",
-                        "parent-context-marker",
-                        "fixture task",
-                    ] {
-                        assert!(text.contains(marker), "missing selected context: {marker}");
-                    }
-                    assert!(!text.contains("never-include-peer-marker"));
-                    respond(&mut stream, 10, 4);
-                    break;
-                }
+            let (mut stream, request) = accept_request(&listener);
+            let text = request.to_string();
+            let paths = [
+                "REQUIREMENTS.md",
+                "/workspace/context/ROOT_CONTRACT.md",
+                "/workspace/context/PARENT_CONTRACT.md",
+            ];
+            let markers = [
+                "local-context-marker",
+                "root-context-marker",
+                "parent-context-marker",
+            ];
+            assert!(text.contains("fixture task"));
+            for (path, marker) in paths.iter().zip(markers) {
+                assert!(text.contains(path), "missing lookup path: {path}");
+                assert!(!text.contains(marker), "inlined artifact: {marker}");
             }
+            respond_with_tools(
+                &mut stream,
+                10,
+                4,
+                serde_json::Value::Array(paths.iter().map(|path| serde_json::json!({
+                    "function":{"name":"read_file","arguments":{"path":path,"start_line":1,"end_line":1}}
+                })).collect()),
+            );
+            drop(stream);
+
+            let (mut stream, request) = accept_request(&listener);
+            let observations = decision_tool_feedback(&request);
+            assert_eq!(observations.len(), 3);
+            for marker in markers {
+                assert!(
+                    observations.iter().any(|text| text.contains(marker)),
+                    "missing {marker}"
+                );
+            }
+            assert!(!request.to_string().contains("never-include-peer-marker"));
+            respond(&mut stream, 20, 4);
         });
-        let selected = if shared {
+        let mut selected = if shared {
             shared_profile(&endpoint, 8192)
         } else {
             profile(&endpoint)
         };
+        selected.timeout_seconds = Some(SCRIPTED_TIMEOUT_SECONDS);
         let context = [
             "/workspace/component/REQUIREMENTS.md".into(),
             "/workspace/context/ROOT_CONTRACT.md".into(),
@@ -1456,11 +1502,11 @@ fn approved_context_reaches_native_and_explicit_endpoint_requests() {
         ];
         let mounts = [
             maerg::sandbox::ReadOnlyMount::file(
-                root.join("ROOT_CONTRACT.md"),
+                project.join("ROOT_CONTRACT.md"),
                 "/workspace/context/ROOT_CONTRACT.md",
             ),
             maerg::sandbox::ReadOnlyMount::file(
-                root.join("PARENT_CONTRACT.md"),
+                project.join("PARENT_CONTRACT.md"),
                 "/workspace/context/PARENT_CONTRACT.md",
             ),
         ];
@@ -1475,7 +1521,7 @@ fn approved_context_reaches_native_and_explicit_endpoint_requests() {
             None,
             None,
             AgentExecutionRequest {
-                project_root: &root,
+                project_root: &project,
                 vcs_selection: VcsSelection::Git,
                 prompt: "fixture task",
                 context_paths: &context,
@@ -1742,44 +1788,20 @@ fn cancelled_generation_keeps_earlier_turn_evidence_and_usage() {
 }
 
 #[test]
-fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
+fn oversized_task_brief_refuses_before_contacting_the_provider() {
     for shared in [true, false] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        fs::write(
-            dir.path().join("REQUIREMENTS.md"),
-            "selected artifact ".repeat(4096),
-        )
-        .expect("selected artifact");
+        fs::write(dir.path().join("REQUIREMENTS.md"), "selected artifact")
+            .expect("selected artifact");
         let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
         listener.set_nonblocking(true).expect("nonblocking");
         let endpoint = format!("http://{}", listener.local_addr().expect("address"));
-        let metadata = shared.then(|| {
-            let listener = listener.try_clone().expect("duplicate listener");
-            thread::spawn(move || {
-                let start = Instant::now();
-                loop {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            assert!(read_request(&mut stream).is_none(), "unexpected inference");
-                            break;
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            assert!(
-                                start.elapsed() < Duration::from_secs(3),
-                                "expected capacity probe"
-                            );
-                            thread::sleep(Duration::from_millis(1));
-                        }
-                        Err(error) => panic!("accept capacity probe: {error}"),
-                    }
-                }
-            })
-        });
         let selection = if shared {
             shared_profile(&endpoint, 8192)
         } else {
             profile(&endpoint)
         };
+        let oversized = "fixture task ".repeat(1024);
         let context = ["/workspace/component/REQUIREMENTS.md".into()];
         let error = execute_agent(
             &selection,
@@ -1794,7 +1816,7 @@ fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
             AgentExecutionRequest {
                 project_root: dir.path(),
                 vcs_selection: VcsSelection::Git,
-                prompt: "fixture task",
+                prompt: &oversized,
                 context_paths: &context,
                 read_only_mounts: &[],
                 target_dir: dir.path(),
@@ -1804,11 +1826,8 @@ fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
                 policy_identity: "fixture",
             },
         )
-        .expect_err("cannot fit selected context");
-        assert!(error.to_string().contains("context"), "{error}");
-        if let Some(metadata) = metadata {
-            metadata.join().expect("metadata probe");
-        }
+        .expect_err("cannot fit authored task");
+        assert!(error.to_string().contains("above 8 KiB"), "{error}");
         assert_eq!(
             listener.accept().expect_err("no inference").kind(),
             std::io::ErrorKind::WouldBlock

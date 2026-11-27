@@ -2193,6 +2193,8 @@ impl OpenAiStreamState {
                 prompt_seconds: timing.prompt_seconds.or(prior.prompt_seconds),
                 generation_seconds: timing.generation_seconds.or(prior.generation_seconds),
                 cached_input_tokens: timing.cached_input_tokens.or(prior.cached_input_tokens),
+                prompt_eval_tokens: timing.prompt_eval_tokens.or(prior.prompt_eval_tokens),
+                generation_tokens: timing.generation_tokens.or(prior.generation_tokens),
             });
         }
         let choices = match chunk.get("choices") {
@@ -2422,8 +2424,10 @@ fn llama_timings(root: &Value) -> Option<ModelTimings> {
         generation_seconds: seconds(root.pointer("/timings/predicted_ms"), 1000.0),
         cached_input_tokens: root
             .pointer("/usage/prompt_tokens_details/cached_tokens")
-            .or_else(|| root.pointer("/timings/cache_n"))
-            .and_then(Value::as_u64),
+            .and_then(Value::as_u64)
+            .or_else(|| root.pointer("/timings/cache_n").and_then(Value::as_u64)),
+        prompt_eval_tokens: root.pointer("/timings/prompt_n").and_then(Value::as_u64),
+        generation_tokens: root.pointer("/timings/predicted_n").and_then(Value::as_u64),
     };
     (timings != ModelTimings::default()).then_some(timings)
 }
@@ -2432,7 +2436,7 @@ fn ollama_timings(root: &Value) -> Option<ModelTimings> {
     let timings = ModelTimings {
         prompt_seconds: seconds(root.get("prompt_eval_duration"), 1e9),
         generation_seconds: seconds(root.get("eval_duration"), 1e9),
-        cached_input_tokens: None,
+        ..ModelTimings::default()
     };
     (timings != ModelTimings::default()).then_some(timings)
 }

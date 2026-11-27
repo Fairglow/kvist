@@ -264,6 +264,17 @@ Task context MUST include only the selected task's authored queue definition,
 not unrelated tasks or queue lifecycle evidence; the complete queue MUST still
 be validated and bounded before projection. Startup diagnostics MUST distinguish
 capacity discovery from inference and report estimated request size.
+Protected test and implementation tasks MUST start with their exact authored
+brief, bounded previews of explicitly linked clauses, and a lookup path to the
+rest of the selected artifacts. Initial message text, including JSON escaping,
+MUST fit an 8 KiB budget or fail with actionable guidance before inference; tool
+schemas are accounted for separately. Exact clauses MUST remain available
+through bounded read-only tools without expanding scope. Review evidence bundles
+MUST retain their separate independence boundaries.
+Protected-run diagnostics MUST distinguish provider prompt evaluation, output
+evaluation, cache reuse, and local history compaction where measured. Unknown
+measurements MUST NOT be presented as zero or guessed from total elapsed time.
+Instrumentation MUST NOT manage the provider lifecycle or change execution limits.
 For embedded Skott, the TUI MUST share the standalone model metrics, and
 separately report task identity, task elapsed time, turns and harness phase.
 This human-requested repair has an explicit advisory exception while receipts

@@ -459,6 +459,11 @@ wrapper alone infers `Stop` or `ToolCalls` for absent/null native reasons and
 normal native stop. Other explicit reasons and malformed field failures pass
 through unchanged. Neither parsing path authorizes tools.
 
+Read llama-server `timings.prompt_n` and `timings.predicted_n` with the
+existing phase durations and cache count. Merge optional streaming fields
+independently so a final usage-only record cannot erase earlier measurements.
+Do not request extra progress traffic or infer lifecycle from timings.
+
 The private streaming body callback reports whether decoding advanced
 generation, independently of public event delivery. Decoder progress includes
 nonempty text/reasoning and validated tool name/argument fragments; native

@@ -91,7 +91,7 @@ pub(super) fn stage_with(
                 "document_edits":[{"path":"REQUIREMENTS.md", "before":"unique exact excerpt", "after":"replacement with stable clause"}],
                 "items":[{
                     "id":"a-new-kebab-case-stem", "title":"One bounded outcome",
-                    "context":"Known prerequisites and starting state", "purpose":"Why the outcome matters",
+                    "context":"Short task-specific starting facts, constraints and prerequisites; link to exact clauses instead of copying documents", "purpose":"Why the outcome matters",
                     "requirements":["REQUIREMENTS.md#REQ-ID"], "depends_on":[], "regression_tests":[],
                     "write_tests":phase, "implement_code":phase,
                     "security_audit":phase, "compliance_review":phase

@@ -366,13 +366,23 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
 
     fn result(&self, turn: &sav::Result<ModelTurn>) -> sav::Result<()> {
         match turn {
-            Ok(turn) => self.record(&json!({"type":"model_result","data":{
-                "model":turn.model,"text":redact_bounded(&turn.text,self.redactions,8192),
-                "text_truncated":turn.text.len()>8192,
-                "reasoning_bytes":turn.reasoning.as_ref().map_or(0, String::len),
-                "finish_reason":turn.finish_reason,
-                "tool_count":turn.tool_intents.len(),"usage":turn.usage,"timings":turn.timings
-            }})),
+            Ok(turn) => {
+                let performance = llama_performance(turn);
+                self.record(&json!({"type":"model_result","data":{
+                    "model":turn.model,"text":redact_bounded(&turn.text,self.redactions,8192),
+                    "text_truncated":turn.text.len()>8192,
+                    "reasoning_bytes":turn.reasoning.as_ref().map_or(0, String::len),
+                    "finish_reason":turn.finish_reason,
+                    "tool_count":turn.tool_intents.len(),"usage":turn.usage,"timings":turn.timings,
+                    "performance":performance
+                }}))?;
+                if self.live.is_some_and(|live| !live.presenting())
+                    && let Some(performance) = performance
+                {
+                    eprintln!("\n{}", redact_bounded(&performance, self.redactions, 1024));
+                }
+                Ok(())
+            }
             Err(error) => self.record(&json!({"type":"model_failure","data":{
                 "message":redact_bounded(&error.to_string(),self.redactions,1024)
             }})),
@@ -399,6 +409,41 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
         }));
         Err(sav::Error::Observation { reason })
     }
+}
+
+fn llama_performance(turn: &ModelTurn) -> Option<String> {
+    if turn.provider != sav::LocalModelProvider::LlamaServer {
+        return None;
+    }
+    let timings = turn.timings?;
+    let mut phases = Vec::new();
+    let mut phase = |label, seconds: Option<f64>, tokens: Option<u64>| {
+        if let Some(seconds) = seconds.filter(|s| s.is_finite() && *s > 0.0) {
+            let mut value = format!("{label} {seconds:.3}s");
+            if let Some(tokens) = tokens {
+                use std::fmt::Write as _;
+                let rate = tokens as f64 / seconds;
+                if rate.is_finite() {
+                    let _ = write!(value, " ({tokens} tok, {rate:.1} tok/s)");
+                }
+            }
+            phases.push(value);
+        }
+    };
+    phase(
+        "prefill",
+        timings.prompt_seconds,
+        timings.prompt_eval_tokens,
+    );
+    phase(
+        "generation",
+        timings.generation_seconds,
+        timings.generation_tokens,
+    );
+    if let Some(tokens) = timings.cached_input_tokens {
+        phases.push(format!("{tokens} cached input tok"));
+    }
+    (!phases.is_empty()).then(|| format!("llama-server: {}", phases.join(" | ")))
 }
 
 impl<T: ModelTransport> ModelTransport for ObservedTransport<'_, T> {

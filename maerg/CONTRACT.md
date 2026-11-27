@@ -314,18 +314,37 @@ logs, streaming and opt-in cancellation. They explicitly reject `guide` without
 injecting or recording its text, because guidance would violate their
 clean-slate context boundaries. Ctrl-C cooperatively cancels quiet inference.
 
-The native request materializes only selected local artifacts and exact
-root/parent contract mounts. `TODOS.yaml` is strictly validated in full, then
-represented by its schema version and the selected task's exact `id`, `title`,
-`description`, `context`, `purpose`, `expected_outcome`, `kind`, `depends_on`
-and `requirements`. Other tasks, component revision metadata and lifecycle
-evidence are not inline model context. Other selected artifacts remain exact.
-Reads reject links, non-regular files, traversal,
-invalid text and size overflow; invalid selected context fails instead of
-disappearing. Profile token limits cover the cumulative run, including
+The native authoring request starts with a compact brief, not complete
+artifacts. `TODOS.yaml` is strictly validated in full. Its authored task fields,
+including regression selectors, are kept exact; `context` records the curated
+task-specific starting facts and `requirements` the explicit clause links.
+Resolved links may carry exact, bounded previews; a preview is not the whole
+clause. No unrelated tasks or queue lifecycle history are sent; bounded direct
+prerequisite observations may be included and are not current verification.
+Startup reports the initial message-text budget (8 KiB including JSON escaping;
+tool schemas and request framing separate). Overlong authored content fails with
+guidance instead of truncating the task. This does not change independent review
+inputs. Supplemental verification-repair diagnostics remain subject to their
+existing bounds, not the new-task brief budget.
+
+Use `read_file` with a line range or literal search for the full selected local
+documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `IMPL.md`) or the exact
+selected virtual path `/workspace/context/ROOT_CONTRACT.md` and, when present,
+`/workspace/context/PARENT_CONTRACT.md`. These reads use the same validated
+snapshot as the brief, without write, list, or arbitrary absolute-path access.
+Selected inputs, including the separate `TODOS.yaml` used for projection, are
+bounded to 1 MiB per file and 4 MiB total. Reads reject links, non-regular files,
+traversal, invalid text and size overflow.
+Profile token limits cover the cumulative run, including
 conservative reservations for unknown/interrupted attempts. Known provider
 usage remains distinct from those estimates. Errors and cancellation retain
 known usage and observed or uncertain effects; they do not authorize replay.
+
+Completed llama-server responses expose the available measured prefill and
+generation durations and rates, with cached input separate, in the protected
+run's diagnostic journal and CLI/embedded detail. Local history compaction
+reports elapsed preparation time separately; it is not model work. Providers
+without timings do not acquire estimated provider timings or new API calls.
 
 Protected model-requested dependency fulfillment currently fails explicitly:
 there is no exact request-to-lock binding and no mediated vendor-repack

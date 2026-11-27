@@ -457,11 +457,9 @@ fn selected_context_is_bounded_and_never_follows_links_or_expands_source() {
     request.context_paths = &selected;
     let artifact = root.join("REQUIREMENTS.md");
     fs::write(&artifact, "chosen context").expect("artifact");
-    assert!(
-        context::system_context(&request, "")
-            .expect("context")
-            .contains("chosen context")
-    );
+    let prepared = context::system_context(&request, "").expect("context");
+    assert!(prepared.system.contains("REQUIREMENTS.md"));
+    assert!(!prepared.system.contains("chosen context"));
 
     fs::remove_file(&artifact).expect("remove");
     fs::write(root.join("outside"), "must not follow").expect("outside");
@@ -485,7 +483,7 @@ fn selected_context_is_bounded_and_never_follows_links_or_expands_source() {
 }
 
 #[test]
-fn selected_context_aggregate_bound_and_context_window_fail_without_omission() {
+fn large_selected_artifacts_fit_a_small_initial_prompt_but_remain_bounded() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
     let root = dir.path().canonicalize().expect("absolute workspace");
     let names = ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md", "IMPL.md"];
@@ -496,26 +494,23 @@ fn selected_context_aggregate_bound_and_context_window_fail_without_omission() {
     }
     let mut request = tests::test_execution_request(&root);
     request.context_paths = &selected;
-    let system = context::system_context(&request, "").expect("exactly 4 MiB");
+    let prepared = context::system_context(&request, "").expect("exactly 4 MiB");
     let mut model_request = ModelRequest {
         model: "fixture".into(),
         messages: vec![
-            sav::ModelMessage::System(system),
-            sav::ModelMessage::User("task".into()),
+            sav::ModelMessage::System(prepared.system),
+            sav::ModelMessage::User(request.prompt.into()),
         ],
-        tools: vec![],
-        tool_choice: sav::ToolChoice::None,
+        tools: authoring::authoring_tool_definitions(),
+        tool_choice: sav::ToolChoice::Auto,
         reasoning_effort: None,
         output_schema: None,
         max_output_tokens: None,
     };
-    let before = model_request.messages.clone();
     let mut manager = sav::runtime::ContextManager::new(8192, 4);
-    assert!(manager.prepare(&mut model_request, 256).is_err());
-    assert_eq!(
-        model_request.messages, before,
-        "selected context must not be dropped to fit"
-    );
+    assert_eq!(manager.prepare(&mut model_request, 256).expect("fit"), None);
+    let bytes = serde_json::to_vec(&model_request).unwrap().len();
+    assert!(bytes < 10 * 1024, "initial request = {bytes} bytes");
 
     fs::write(root.join("ROOT_CONTRACT.md"), "one byte beyond aggregate").expect("root");
     let mut extended = selected.clone();
@@ -559,11 +554,24 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     let contents = crate::task_queue::serialize(&queue).unwrap();
     fs::write(dir.path().join("TODOS.yaml"), &contents).unwrap();
     let mut request = tests::test_execution_request(dir.path());
-    let selected = [PathBuf::from("/workspace/component/TODOS.yaml")];
+    fs::write(
+        dir.path().join("REQUIREMENTS.md"),
+        format!(
+            "## REQ-FIXTURE\n\nThe linked clause.\n\n## Unrelated\n{}",
+            "large unrelated intent\n".repeat(10_000)
+        ),
+    )
+    .unwrap();
+    let selected = [
+        PathBuf::from("/workspace/component/TODOS.yaml"),
+        PathBuf::from("/workspace/component/REQUIREMENTS.md"),
+    ];
     request.context_paths = &selected;
     request.task_id = "selected";
-    let system = context::system_context(&request, "").unwrap();
+    let system = context::system_context(&request, "").unwrap().system;
     assert!(system.contains("exact selected context"));
+    assert!(system.contains("The linked clause"));
+    assert!(!system.contains("large unrelated intent"));
     assert!(!system.contains("unrelated history"));
     assert!(!system.contains("requirements_revision"));
     assert!(!system.contains("timestamps"));
@@ -577,6 +585,65 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     )
     .unwrap();
     assert!(context::system_context(&request, "").is_err());
+}
+
+#[test]
+fn selected_context_rejects_an_oversize_escaped_task_without_truncating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = tests::test_execution_request(dir.path());
+    let escaped = "\"".repeat(4096);
+    request.prompt = &escaped;
+    let error = context::system_context(&request, "")
+        .err()
+        .expect("reject oversize escaped prompt");
+    assert!(error.to_string().contains("8 KiB"), "{error}");
+}
+
+#[test]
+fn selected_contract_snapshot_only_resolves_exact_read_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = tests::test_execution_request(dir.path());
+    let approved = "/workspace/context/ROOT_CONTRACT.md";
+    let unselected = "/workspace/context/PARENT_CONTRACT.md";
+    let root = dir.path().join("root-contract.md");
+    fs::write(&root, "# Root\nGoverning detail\n").unwrap();
+    let mounts = [sandbox::ReadOnlyMount::file(root.clone(), approved)];
+    let selected = [PathBuf::from(approved)];
+    request.context_paths = &selected;
+    request.read_only_mounts = &mounts;
+    let prepared = context::system_context(&request, "").unwrap();
+    assert!(prepared.system.contains(approved));
+    assert!(!prepared.system.contains("Governing detail"));
+    fs::write(&root, "changed after selection").unwrap();
+    let mut turn = effect_turn();
+    turn.tool_intents = [
+        ("read_file", approved),
+        ("read_file", unselected),
+        (
+            "read_file",
+            "/workspace/context/../context/ROOT_CONTRACT.md",
+        ),
+        ("list_files", approved),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (name, path))| sav::ToolIntent {
+        id: format!("context-{index}"),
+        provider_id: None,
+        name: name.into(),
+        arguments: serde_json::json!({"path":path}),
+    })
+    .collect();
+    let plan = authoring::authorize_turn_with_context(
+        request.target_dir,
+        &turn,
+        &BrokerPolicy::default(),
+        &prepared.documents,
+    );
+    assert_eq!(plan.dropped.len(), 3);
+    assert_eq!(plan.reads.len(), 1);
+    assert!(plan.reads[0].content.contains("Governing detail"));
+    assert!(!plan.reads[0].content.contains("changed after selection"));
 }
 
 fn effect_turn() -> ModelTurn {

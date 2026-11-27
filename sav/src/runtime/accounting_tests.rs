@@ -437,6 +437,7 @@ impl ModelTransport for OverflowTransport {
                     generation_seconds: Some(0.5),
                     prompt_seconds: Some(0.25),
                     cached_input_tokens: Some(16),
+                    ..crate::ModelTimings::default()
                 });
                 Ok(turn)
             }

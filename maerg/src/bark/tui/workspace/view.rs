@@ -480,8 +480,10 @@ mod tests {
             json!({"type":"tool_result","data":{"name":"edit_file","not_executed":true}}),
             json!({"type":"model_result","data":{
                 "usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15},
-                "timings":{"generation_seconds":0.5}
+                "timings":{"generation_seconds":0.5},
+                "performance":"llama-server: prefill 0.250s (4 tok, 16.0 tok/s)"
             }}),
+            json!({"type":"context_compaction","data":{"notice":"Context compaction 1: local preparation 0.001s."}}),
         ]);
         let mut terminal = Terminal::new(TestBackend::new(200, 30)).unwrap();
         let mut capture = |workspace: &mut Workspace| {
@@ -510,6 +512,8 @@ mod tests {
         assert!(first.contains("edit_file tests/example.rs"));
         assert_eq!(first.matches("→ tool:").count(), 2);
         assert!(first.contains("edit_file (not executed) failed"));
+        assert!(first.contains("llama-server: prefill 0.250s (4 tok, 16.0 tok/s)"));
+        assert!(first.contains("Context compaction 1: local preparation 0.001s."));
         assert!(first.contains("prompt · Enter send"));
         assert_eq!(
             workspace

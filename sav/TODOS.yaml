@@ -2752,3 +2752,51 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "provider-timings-write-tests"
+    title: "write_tests: retain llama-server phase counts"
+    description: "Exercise phase timings independently of usage, including partial streaming and missing fields."
+    context: "Total input usage can include a cached prefix; prompt_n measures only evaluated input."
+    purpose: "Prevent misleading prefill and decode throughput."
+    expected_outcome: "Transport fixtures distinguish phase, cache, and usage counts."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null
+  - id: "provider-timings-implement-code"
+    title: "implement_code: expose optional provider phase counts"
+    description: "Normalize measured llama-server prompt and generation counts in terminal results."
+    context: "Reuse existing optional ModelTimings; do not make a new provider request."
+    purpose: "Permit accurate phase-specific observations."
+    expected_outcome: "Optional counts survive streaming merges without affecting usage or transport limits."
+    kind: implementation
+    status: pending
+    depends_on: ["provider-timings-write-tests"]
+    requirements: ["REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null
+  - id: "provider-timings-security-audit"
+    title: "security_audit: inspect optional timing parsing"
+    description: "Check malformed fields, bounded parsing, and unchanged transport authority."
+    context: "Timing fields remain advisory data from an untrusted provider."
+    purpose: "Keep measurements out of enforcement decisions."
+    expected_outcome: "Independent findings or evidence gaps are recorded."
+    kind: security-audit
+    status: pending
+    depends_on: ["provider-timings-implement-code"]
+    requirements: ["REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null
+  - id: "provider-timings-compliance-review"
+    title: "compliance_review: compare phase-count observations"
+    description: "Compare the contract with source-derived observations and transport evidence without source."
+    context: "Receipt-independent comparison does not imply acceptance."
+    purpose: "Retain independent evidence for the runtime contract."
+    expected_outcome: "Any discrepancy is reported for human disposition."
+    kind: compliance-review
+    status: pending
+    depends_on: ["provider-timings-security-audit"]
+    requirements: ["REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"]
+    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    blocked_reason: null

@@ -260,6 +260,9 @@ impl TaskView {
                 let usage = serde_json::from_value::<sav::ModelUsage>(data["usage"].clone()).ok();
                 let timings =
                     serde_json::from_value::<sav::ModelTimings>(data["timings"].clone()).ok();
+                if let Some(performance) = data["performance"].as_str() {
+                    self.app.push_event(Event::Note(performance.to_owned()));
+                }
                 if let Some(usage) = usage {
                     s.usage.input_tokens = s.usage.input_tokens.saturating_add(usage.input_tokens);
                     s.usage.output_tokens =
@@ -298,7 +301,12 @@ impl TaskView {
                     });
                 }
             }
-            "context_compaction" => s.compactions = s.compactions.saturating_add(1),
+            "context_compaction" => {
+                s.compactions = s.compactions.saturating_add(1);
+                if let Some(notice) = data["notice"].as_str() {
+                    self.app.push_event(Event::Note(notice.to_owned()));
+                }
+            }
             "context_rollover" => {
                 s.rollovers = s.rollovers.saturating_add(1);
                 if let Some(notice) = data["notice"].as_str() {

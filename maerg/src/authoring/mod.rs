@@ -43,6 +43,7 @@ pub(crate) mod decision;
 pub(crate) mod report;
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -420,7 +421,16 @@ pub fn authorize_turn(
     turn: &ModelTurn,
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
-    let mut plan = authorize_intents(component_root, &turn.tool_intents, policy);
+    authorize_turn_with_context(component_root, turn, policy, &Default::default())
+}
+
+pub(crate) fn authorize_turn_with_context(
+    component_root: &Path,
+    turn: &ModelTurn,
+    policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+) -> AuthoringPlan {
+    let mut plan = authorize_with_context(component_root, &turn.tool_intents, policy, documents);
 
     let mut retained_drops = Vec::new();
     for dropped in plan.dropped.drain(..) {
@@ -459,8 +469,15 @@ pub fn authorize_intents(
     intents: &[ToolIntent],
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
-    use std::collections::BTreeMap;
+    authorize_with_context(component_root, intents, policy, &Default::default())
+}
 
+fn authorize_with_context(
+    component_root: &Path,
+    intents: &[ToolIntent],
+    policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+) -> AuthoringPlan {
     if let Some(intent) = intents.iter().find(|intent| intent.name == report::NAME) {
         return AuthoringPlan {
             result_call: Some(intent.id.clone()),
@@ -509,7 +526,7 @@ pub fn authorize_intents(
             }
             continue;
         }
-        match classify_intent(component_root, intent, policy) {
+        match classify_intent(component_root, intent, policy, documents) {
             BrokerOutcome::Read(read) => plan.reads.push(read),
             BrokerOutcome::Effect(checked) => plan.effects.push(checked),
             BrokerOutcome::Decision(decision) => plan.decisions.push(decision),
@@ -538,6 +555,7 @@ fn classify_intent(
     component_root: &Path,
     intent: &ToolIntent,
     policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
 ) -> BrokerOutcome {
     if intent.name.trim().is_empty() {
         return BrokerOutcome::Drop("tool name is empty".to_owned());
@@ -558,7 +576,7 @@ fn classify_intent(
         && let Some(reason) = read_argument_error(intent)
     {
         let guidance = if intent.name == "read_file" {
-            "Supply a component-relative file `path`; use `list_files` if you do not know it."
+            "Supply a component-relative file `path` or an exact context path from the task brief."
         } else {
             "Supply a component-relative directory `path`, or omit it to list the component root."
         };
@@ -597,7 +615,7 @@ fn classify_intent(
     }
     warn_extra_tool_arguments(&intent.name, obj);
     match intent.name.as_str() {
-        "read_file" => match authorize_read_file(component_root, intent, obj) {
+        "read_file" => match authorize_read_file(component_root, intent, obj, documents) {
             Ok(read) => BrokerOutcome::Read(read),
             Err(reason) => BrokerOutcome::Drop(reason),
         },
@@ -1616,19 +1634,16 @@ fn authorize_read_file(
     component_root: &Path,
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
+    documents: &BTreeMap<&str, String>,
 ) -> Result<ReadRecord, String> {
     let raw_path = string_arg(obj, "path", false)?;
+    if let Some(text) = documents.get(raw_path.as_str()) {
+        return Ok(render_file_page(intent, obj, raw_path, text));
+    }
     let (resolved, rel) = resolve_safe_read_path(component_root, &raw_path, false)?;
-    let start_line = obj
-        .get("start_line")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(1)
-        .max(1) as usize;
-    let end_line = obj
-        .get("end_line")
-        .and_then(serde_json::Value::as_u64)
-        .map(|line| (line as usize).max(start_line))
-        .unwrap_or_else(|| start_line.saturating_add(DEFAULT_READ_LINES - 1));
+    if let Some(text) = documents.get(rel.as_str()) {
+        return Ok(render_file_page(intent, obj, rel, text));
+    }
 
     let metadata = match fs::symlink_metadata(&resolved) {
         Ok(metadata) => metadata,
@@ -1668,16 +1683,35 @@ fn authorize_read_file(
     }
     let text = crate::file_io::read_text_bounded(&resolved, MAX_CONTENT_BYTES)
         .map_err(|error| format!("file `{rel}` could not be read as UTF-8: {error}"))?;
+    Ok(render_file_page(intent, obj, rel, &text))
+}
+
+fn render_file_page(
+    intent: &ToolIntent,
+    obj: &serde_json::Map<String, serde_json::Value>,
+    rel: String,
+    text: &str,
+) -> ReadRecord {
+    let start_line = obj
+        .get("start_line")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(1)
+        .max(1) as usize;
+    let end_line = obj
+        .get("end_line")
+        .and_then(serde_json::Value::as_u64)
+        .map(|line| (line as usize).max(start_line))
+        .unwrap_or_else(|| start_line.saturating_add(DEFAULT_READ_LINES - 1));
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();
     if total_lines == 0 {
-        return Ok(ReadRecord {
+        return ReadRecord {
             outcome: ReadOutcome::Inspection,
             call_id: intent.id.clone(),
             tool: "read_file".to_owned(),
             path: rel.clone(),
             content: format!("File: {rel} (empty, 0 lines)\n"),
-        });
+        };
     }
     if let Some(query) = obj
         .get("search")
@@ -1692,7 +1726,7 @@ fn authorize_read_file(
             }
         }
         if match_lines.is_empty() {
-            return Ok(ReadRecord {
+            return ReadRecord {
                 outcome: ReadOutcome::Inspection,
                 call_id: intent.id.clone(),
                 tool: "read_file".to_owned(),
@@ -1700,7 +1734,7 @@ fn authorize_read_file(
                 content: format!(
                     "File: {rel} ({total_lines} lines) — no occurrences of `{query}` found.\n"
                 ),
-            });
+            };
         }
         let mut out = format!(
             "File: {rel} ({total_lines} lines) — found {} match(es) for `{query}` at line(s) {:?}:\n",
@@ -1723,13 +1757,13 @@ fn authorize_read_file(
                 printed_up_to = line_no;
             }
         }
-        return Ok(ReadRecord {
+        return ReadRecord {
             outcome: ReadOutcome::Inspection,
             call_id: intent.id.clone(),
             tool: "read_file".to_owned(),
             path: rel,
             content: out,
-        });
+        };
     }
     let from = start_line.min(total_lines);
     let to = end_line.min(total_lines);
@@ -1753,13 +1787,13 @@ fn authorize_read_file(
     }
     header.push('\n');
     header.push_str(&output);
-    Ok(ReadRecord {
+    ReadRecord {
         outcome: ReadOutcome::Inspection,
         call_id: intent.id.clone(),
         tool: "read_file".to_owned(),
         path: rel,
         content: header,
-    })
+    }
 }
 
 fn authorize_list_files(

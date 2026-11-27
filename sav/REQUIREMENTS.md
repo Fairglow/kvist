@@ -180,6 +180,14 @@ validate bounded messages, and acknowledge actual acceptance/delivery.
 External-agent execution MUST require an explicit execution boundary and MUST
 NOT silently become an unconfined native transport.
 
+### AR-REQ-MODEL-TIMINGS
+
+Completed llama-server streaming and unary responses MUST retain available
+provider evaluation durations, evaluated prompt tokens, generated tokens and
+cached tokens independently of total usage. Missing or invalid optional
+measurements MUST remain unknown, not zero. No extra inference or provider
+lifecycle authority is required.
+
 ### AR-REQ-ACTIVE-MODEL
 
 Read-only loaded-model discovery MUST recognize llama-server router metadata:

@@ -1489,6 +1489,7 @@ pub fn execute_agent_with_controls(
         expected_runner,
         probe,
         request,
+        None,
         allow_control,
         &mut AuthoringSequence::new(profile)?,
     )
@@ -1510,6 +1511,7 @@ pub fn execute_agent_controlled(
         expected_runner,
         probe,
         request,
+        None,
         controls,
         cancellation,
         false,
@@ -1525,6 +1527,7 @@ pub(crate) fn execute_agent_in_sequence(
     expected_runner: Option<&crate::sandbox::RunnerIdentity>,
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
+    repair_prompt: Option<&str>,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
@@ -1536,6 +1539,7 @@ pub(crate) fn execute_agent_in_sequence(
         expected_runner,
         probe,
         request,
+        repair_prompt,
         &sav::runtime::ControlMailbox::default(),
         &cancellation,
         allow_control,
@@ -1550,11 +1554,13 @@ fn execute_agent_inner(
     expected_runner: Option<&crate::sandbox::RunnerIdentity>,
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
+    repair_prompt: Option<&str>,
     controls: &sav::runtime::ControlMailbox,
     cancellation: &CancellationToken,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
+    let execution_prompt = repair_prompt.unwrap_or(request.prompt);
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
     let choice = select_model_choice(profile, request.role, None)?;
@@ -1615,7 +1621,8 @@ fn execute_agent_inner(
         live.record(
             &serde_json::json!({"type":"profile_selected","data":{
                 "profile":resolved.name,"source":resolved.source,"digest":resolved.digest,
-                "kind":"native","model":choice.model
+                "kind":"native","model":choice.model,"role":request.role.as_str(),
+                "reasoning_effort":effort.as_str()
             }}),
             true,
         )?;
@@ -1653,6 +1660,21 @@ fn execute_agent_inner(
         } else {
             None
         };
+        let task_context = context::system_context(
+            &request,
+            choice.system_prompt.as_deref().unwrap_or_default(),
+        )?;
+        live.record(
+            &serde_json::json!({"type":"task_context_prepared","data":{
+                "message_bytes":task_context.message_bytes,
+                "read_only_artifacts":task_context.documents.len()
+            }}),
+            true,
+        )?;
+        eprintln!(
+            "Task brief and original instructions: {} bytes (8 KiB limit; tool schemas and framing separate).",
+            task_context.message_bytes
+        );
         let mut conversation = sav::runtime::AgentSession::new(
             sav::runtime::ModelIdentity {
                 id: choice.model.clone(),
@@ -1665,12 +1687,9 @@ fn execute_agent_inner(
             },
             effort,
             authoring::authoring_tool_definitions(),
-            context::system_context(
-                &request,
-                choice.system_prompt.as_deref().unwrap_or_default(),
-            )?,
+            task_context.system,
         );
-        conversation.begin_task(request.prompt);
+        conversation.begin_task(execution_prompt);
         let initial_request = conversation.next_request().ok_or_else(|| {
             KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
                 reason: "protected conversation lost its original task".into(),
@@ -1756,7 +1775,7 @@ fn execute_agent_inner(
             let fresh_context = step.attempt == step.limit;
             let mut feedback = report.feedback(step);
             if fresh_context {
-                conversation.restart_context(request.prompt, None);
+                conversation.restart_context(execution_prompt, None);
                 context.clear_history();
                 feedback.push_str(
                     " Fresh context: verify the latest relevant observation and take one concrete authorized step. For a rejected edit, reread only the affected file range and use a small exact replacement.",
@@ -1791,7 +1810,7 @@ fn execute_agent_inner(
             }
             let feedback = last_tool_feedback.take();
             if let Some(action) = focus.at_boundary(Instant::now()) {
-                action.apply(&live, &mut conversation, request.prompt, &redactions)?;
+                action.apply(&live, &mut conversation, execution_prompt, &redactions)?;
                 if action != progress::Refocus::Nudge {
                     if let Some(feedback) = feedback {
                         conversation.push_user(feedback);
@@ -1812,6 +1831,7 @@ fn execute_agent_inner(
             //    as the durable log.
             generations = generations.saturating_add(1);
             let operation = sav::runtime::Operation::start(cancellation, controls)?;
+            let preparation_started = Instant::now();
             let (model_request, compaction) = match conversation
                 .prepare_request(&mut context, reserve)
             {
@@ -1828,7 +1848,7 @@ fn execute_agent_inner(
                     else {
                         return Ok(Some(context_deferred(error.to_string())));
                     };
-                    conversation.restart_context(request.prompt, None);
+                    conversation.restart_context(execution_prompt, None);
                     context.clear_history();
                     if let Some(feedback) = budget_feedback.as_ref() {
                         conversation.push_user(feedback.clone());
@@ -1840,12 +1860,14 @@ fn execute_agent_inner(
                 Err(error) => return Err(error.into()),
             };
             if let Some(compaction) = compaction {
-                live.record(&serde_json::json!({"type":"context_compaction","data":{"completed_groups":compaction.compacted_turns,"compactions":context.compactions(),"lossy":true,"canonical_evidence":false}}),true)?;
-                eprintln!(
-                    "Context compaction {}: condensed {} completed turn groups.",
+                let preparation_seconds = preparation_started.elapsed().as_secs_f64();
+                let notice = format!(
+                    "Context compaction {}: condensed {} completed turn groups (local preparation {preparation_seconds:.3}s).",
                     context.compactions(),
                     compaction.compacted_turns
                 );
+                live.record(&serde_json::json!({"type":"context_compaction","data":{"completed_groups":compaction.compacted_turns,"compactions":context.compactions(),"lossy":true,"canonical_evidence":false,"preparation_seconds":preparation_seconds,"notice":notice}}),true)?;
+                eprintln!("{notice}");
             }
             let est_input = sav::runtime::context::estimate_request(&model_request);
             // One rich status line, rewritten in place every turn so the
@@ -2017,7 +2039,7 @@ fn execute_agent_inner(
                     eprintln!(
                         "Provider context exhausted after generation {generations}; opening a fresh conversation for the same task."
                     );
-                    conversation.restart_context(request.prompt, None);
+                    conversation.restart_context(execution_prompt, None);
                     if let Some(feedback) = budget_feedback.as_ref() {
                         conversation.push_user(feedback.clone());
                     }
@@ -2085,7 +2107,7 @@ fn execute_agent_inner(
                     eprintln!("{notice}");
                     *provider_grammar_corrected = true;
                     *corrections_used = corrections_used.saturating_add(1);
-                    conversation.restart_context(request.prompt, None);
+                    conversation.restart_context(execution_prompt, None);
                     conversation.push_user(
                         "The server could not finish the previous generation. None of that turn's \
                          tool calls ran. Use the retained observations and confirmed workspace state. \
@@ -2140,7 +2162,7 @@ fn execute_agent_inner(
                     "Model output was truncated. Discarding the incomplete turn and refocusing in fresh context (correction {}/{}).",
                     step.attempt, step.limit,
                 );
-                conversation.restart_context(request.prompt, None);
+                conversation.restart_context(execution_prompt, None);
                 context.clear_history();
                 conversation.push_user(
                     "The previous generation hit the provider's output-token limit. Earlier confirmed edits are retained, but none of the incomplete turn's calls ran. Do not retrace the full investigation. Inspect only the most relevant existing evidence, then make one small, concrete authorized change or give a brief final answer if the work is ready."
@@ -2180,7 +2202,7 @@ fn execute_agent_inner(
                         return Ok(Some(context_deferred(rejected.reason)));
                     };
                     if rejected.fits_fresh {
-                        conversation.restart_context(request.prompt, None);
+                        conversation.restart_context(execution_prompt, None);
                         context.clear_history();
                     }
                     budget_feedback = Some(notice.clone());
@@ -2198,8 +2220,12 @@ fn execute_agent_inner(
             }
 
             // 2. Broker: reduce untrusted intents to capability-bound effects.
-            let plan =
-                authoring::authorize_turn(request.target_dir, &turn, &BrokerPolicy::default());
+            let plan = authoring::authorize_turn_with_context(
+                request.target_dir,
+                &turn,
+                &BrokerPolicy::default(),
+                &task_context.documents,
+            );
             current.drops = plan.dropped.clone();
             live.record(&serde_json::json!({"type":"broker_decision","data":{
             "reads":plan.reads.len(),

@@ -44,6 +44,11 @@ follow-up work. See the [command reference](command-set.md#45-the-interactive-tu
 | References and dependencies | Cite exact `DOCUMENT.md#LOCATOR` entries and only real prerequisites. Use local requirements, contract and design, the root contract, or the immediate parent contract. Prefer stable requirement IDs over broad headings. |
 | Expected evidence | Name the fixture, exact check, or review deliverable and the result that counts. Include a positive case and a meaningful boundary case when relevant. “Tests pass” or “review complete” alone isn't enough. |
 
+Protected authoring starts from this task definition, not the full intent
+documents or queue. Keep the task-specific `context` to a few sentences and
+put clause locators in `requirements`; the agent can look up the full clauses
+as needed. The task brief and initial instructions share an 8 KiB budget.
+
 Use the four phases for distinct outcomes: **tests** demonstrate the starting
 behavior or named regression; **implementation** satisfies the requirement
 and rechecks the regression; **audit** records scoped independent findings

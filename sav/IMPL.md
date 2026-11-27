@@ -1,6 +1,26 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped provider phase measurement observations
+
+A clean-slate source observer found that `ModelTimings` keeps phase seconds,
+cached input tokens, and phase token counts optional and separate from usage.
+`llama_timings` converts finite positive milliseconds to seconds, accepts
+unsigned counts including zero, and prefers usage cache detail over
+`cache_n`. `parse_openai_unary` reads the terminal fields; streaming retains
+the last valid value per field across timing-only and usage-only chunks.
+Absent measurements remain unknown.
+
+Transport fixtures assert independent input, cache and generation counts
+across separate streaming chunks. The unary fixture asserts that explicit
+zero cache in usage takes precedence over `cache_n`, and that unavailable
+generation measurements stay unknown.
+
+The separate source-blind comparison found the observed phase fields and
+merge behavior consistent with the scoped intent. Fixtures exercise selected
+invalid values, not every malformed representation, and do not measure a
+real server. This comparison does not record acceptance.
+
 ## Scoped streaming provider-failure observations
 
 A source-only observer found that the llama-server SSE decoder checks context

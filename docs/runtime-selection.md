@@ -105,21 +105,23 @@ profile's `context_limit` to the actual per-request serving window for predictab
 compaction; context size does not measure throughput or predict prefill duration.
 Skott's separate workspace startup still requires configured or discovered capacity.
 
-The reported 2026-10-29 Maerg attempt-0002 reached inference: its journal records
-`context_limit: 262144`, then an inference request before the 300-second timeout.
-The server was still processing a roughly 130000-token prompt when Kvist
-cancelled it. That is not failed capacity discovery. Protected prompts previously
-included the entire local task queue (about 280 KB in this incident), including
-unrelated completed-task history. They now validate the complete queue but inline
-only the selected task's authored definition; all other selected artifacts remain
-exact. Diagnostics announce inference separately, with estimated input, output
-reserve and remaining approved time. Estimates are not exact provider token counts.
-Large intent documents or a slow/cold model can still exhaust five minutes.
-Choose a faster model or explicitly increase the architect role's
-`timeout_seconds` and, if needed, its shared profile's `deadline_secs` (maximum
-86400 per request), then review and reapprove policy. Existing explicit limits
-and approvals are not silently increased, and this repair does not rerun or
-complete the blocked task.
+Protected test and implementation tasks start with an 8 KiB escaped
+message-text budget; provider tool schemas and protocol framing are separate.
+Write `context` in `TODOS.yaml` as a short set of task-specific facts and add
+exact intent locators to `requirements`. The host validates the full queue
+but emits only the selected definition, bounded prerequisite observations,
+small previews of linked clauses and a read-only document map. The model can
+look up full clauses by line range or literal search. Large documents alone
+no longer enlarge the initial prompt. Oversized authored text fails before
+inference rather than being silently shortened. Independent review inputs
+remain separate.
+
+For completed llama-server requests, the CLI and embedded detail show
+available prefill time/rate, cache reuse and generation time/rate. The
+diagnostic journal preserves the provider measurements beside the request's
+model and reasoning effort. Local history compaction reports host preparation
+time separately. Missing provider metrics remain unknown, and no server
+process is started, stopped, or polled for these measurements.
 
 ### Response-byte limits and slow local models
 
