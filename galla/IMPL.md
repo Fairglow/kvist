@@ -5,42 +5,52 @@
 
 Aggregate of 2 evidence fragments; not acceptance.
 
-## Synthesis of fresh source-only fragment observations
+Source-only synthesis of the two supplied fragments. These are observations derived in this phase, not prior reviews or acceptance.
 
-Scope: Two supplied fragment observations were synthesized. This is source-only observation; no execution result is accepted as a pass/fail conclusion, and no prior review or acceptance is implied.
+## Verified source observations
 
-### Verified from fragment 1
-- `cache::promote` stages under a trusted parent, uses `RENAME_NOREPLACE`, re-verifies source and staging, and returns `Durability`. Tests assert reuse, collision, and modes.
-- `enforcement::inspect_and_promote_cache` does not invoke `cache::promote`; when promotion is enabled it returns an error, and tests assert that wording.
-- Session `owns_process_group` returns true. No spawned-payload reap test appears in this fragment.
-- Proxy/network tests exercise loopback `CONNECT`, headers, and timeouts. Many native/resource executable tests are `#[ignore]` because they require an outer host.
+Fragment 1 (cache/enforcement):
+- `cache.rs` exposes `promote` and `inspect_source`.
+- Cache tests assert immutable publication, reuse/collision behavior, checksum/bounds checks, and `Synced` durability.
+- `enforcement.rs::inspect_and_promote_cache` returns `Err` whenever `cache.promotion.enabled` is set. It locates only a source grant; it does not construct `TrustedGenerationParent` or call `cache::promote`.
+- `finish` converts that post-success error to exit 3.
+- Enforcement tests assert error text contains “immutable cache-generation API” and “provider-owned generation-parent capability.” One test named or commented as verifying the primitive only asserts that error text, not an enforcement call into `cache::promote`.
+- Separate tests call `cache::promote` directly.
+- `protocol.rs::CachePromotion` contains only `enabled` and `source`; no generation-parent capability is represented on the wire in this fragment.
 
-### Verified from fragment 2
-- `support/mod.rs` `test_revision` documentation says test binary, but code reads `CARGO_BIN_EXE_galla`; therefore it returns the runner digest. As a consequence, test-only stale revisions would not be detected by that value.
-- `schema_and_identity.rs` has non-ignored schema tests and ignored outer-host identity tests. A comment says a policy test will fail until runtime verifies policy, but runtime source is absent, so the outcome is unknown.
-- `session_mode.rs` and `security_audit_session_mode.rs` assert `galla::session` validation, stdio, IPC, cancellation, loopback/egress, and legacy rejection. Outer-host/exec tests are ignored.
-- Two recorded verifications both have `matches_current_source_scopes:false`. First: success, `toolchain_e2e` 4 passed / 0 ignored, but the supplied fragment marks two native tests `#[ignore]`. Second: success, compiles session tests, shows unit `session::tests` passing, but truncates before integration results. Current-source pass is not established.
+Fragment 2 (recorded runs/tests evidence):
+- Two recorded runs identify different package identities: `galla v0.3.0` in `/workspace/component` and `kvist-galla v0.3.2` in `/rust/project/galla`.
+- Both runs flag `matches_current_source_scopes: false`, meaning they are not current-source under the supplied evidence.
+- `support::test_revision()` reads `CARGO_BIN_EXE_galla`, the same file as `runner_digest()`, despite documentation describing it as a test binary. In this fragment it equals `runner_digest` by construction.
+- First run lists `system_toolchains_...` and `rustup_reports_...` as ok; current source marks both `#[ignore]`.
+- First run executed 4 integration binaries; second executed 13, adding `schema_and_identity`, `security_audit_session_mode`, `session_mode`, and `test_lanes`.
+- Fragment 2 begins truncated, and the second-run stdout is truncated.
 
-### Concrete discrepancies and limitations
-- Documentation/code mismatch in `test_revision`: docs say test binary, code uses the `galla` runner executable. Source-only evidence does not establish which target was intended.
-- The first verification summary says 0 ignored while the visible fragment marks two native tests ignored. This may be a scope mismatch, missing test list, or outdated result, but it cannot be reconciled from the supplied fragments.
-- The policy-test comment predicts failure until runtime verifies policy, but runtime source is missing, so no conclusion can be drawn.
-- The second verification is truncated before integration results; compile/unit success does not establish full current-source test passage.
-- Ignored outer-host tests limit assurance for identity, execution, and native behavior. Non-ignored tests only establish source-level behavior in the supplied excerpts.
+## Combined underlying issue
 
-### Tradeoffs and design implications, without inferring intent
-- If `test_revision` is meant to detect stale test-side code, using the runner digest may miss test-only changes. Using a test-binary digest, or tracking both runner and test digests, would broaden detection but may increase coupling, build complexity, or maintenance burden.
-- `enforcement::inspect_and_promote_cache` rejecting promotion rather than invoking `cache::promote` keeps inspection non-mutating. If the intended design is for that path to promote, the missing call is a functional gap. Source-only evidence does not establish the intended enforcement behavior.
-- `cache::promote` itself appears to implement staged, collision-safe promotion with durability reporting, but its integration into the observed enforcement path is absent in the supplied fragments.
+The same gap recurs across both fragments: the supplied source and recorded evidence do not establish an end-to-end capability path. Fragment 1 shows the cache primitive exists and is tested directly, but enforcement does not wire a generation-parent capability into `cache::promote`; it only errors with capability-related text when promotion is enabled. Fragment 2 shows recorded runs that are not current-source and whose package identities differ from one another. Together, the evidence indicates that promotion and current-source behavior are not fully connected or established in the supplied materials.
 
-### Missing evidence
-- Full execution logs and complete test lists/scopes for the recorded verifications.
-- Full `tests/scaffold.rs`, complete `tests/support`, Cargo manifests, schema files, and runtime policy source.
-- Current-source scope mapping for the recorded verification results.
-- Any spawned-payload reaping test, if expected for session process-group behavior.
+## Reassessment of suggested characterization
 
-### Decision status
-No concrete human decision is required by the supplied source-only evidence. The discrepancies and missing evidence are follow-up clarifications, not a blocker with materially different approved paths. If the intent of `test_revision` or the enforcement promotion path is challenged in a later phase, that may become a concrete decision point.
+The fragment description of enforcement promotion as “fail-closed/deferred” is supported by the observed `Err` behavior, but it is an inferred characterization, not verified intent. The source shows an error path and missing wire fields; it does not establish that deferral or fail-closed behavior is the intended design. This should not be promoted into a pause, acceptance, or design endorsement.
+
+## Differing facts preserved
+
+- Fragment 1 focuses on source-level cache/enforcement/protocol fields.
+- Fragment 2 focuses on recorded run metadata, package names/paths/versions, source-scope flags, a revision helper, integration binary counts, and truncated outputs.
+- The two recorded runs name different packages and versions; the fragments do not explain whether these represent the same artifact, different build contexts, or stale evidence.
+
+## Not established
+
+- Whether fail-closed or deferred cache promotion is intended design.
+- Whether a generation-parent capability exists elsewhere, for example in missing `src/*`, schema, integration sources, or another fragment.
+- Behavior of `galla::session` and `galla::protocol::{command,mount_plan}_identity`; only assertions are supplied, not implementation behavior.
+- Schema JSON content and D-1/D-2 intent claims.
+- Full session integration results and complete second-run stdout.
+
+## Missing evidence
+
+Missing `src/*` for session and protocol identity, missing schema, missing full second stdout, missing cross-fragment artifact metadata, and missing fragment 2/2 if it contains capability or integration details. Because of these limits, conclusions about intended enforcement wiring, current-source validity, package identity, and schema claims remain source-only observations, not verified design decisions.
 
 ## Observed requirements and constraints
 

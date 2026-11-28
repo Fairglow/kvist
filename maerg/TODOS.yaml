@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:d31e2746c3ec9c77695925d1400c11d145c6809dd40eaf9c71a6de0221c94e9b"
-  contract_revision: "sha256:e5d62c20bf0c51c023f0fb197e09d0c197a305460e7944df0d849b8f6fc0ea5d"
-  design_revision: "sha256:b38bb1a0189b901107e1373a87957c6328b84841480d1285e1e341546cd3ce5c"
+  requirements_revision: "sha256:41b21a50a6fedaf24d02873237422ea4987dacf70887dad948c0b107c0646819"
+  contract_revision: "sha256:d4fb0ed78b93cdcfaaa46eb89aafed21e47f378606598b89af1df7d68248e46a"
+  design_revision: "sha256:369d9c60e0b2bc82a5ccebc0d49f70be90def4333c4e5c5c61a1e0c9b33846ae"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-28T11:22:12Z"
+    checked_at: "2026-11-28T12:49:47Z"
     stale_since: null
     causes: []
 tasks:
@@ -8331,7 +8331,8 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     regression_tests:
       - "cancelled_review_returns_to_pending_and_stops_scheduling"
       - "continuous_review_only_pauses_for_a_scoped_final_choice"
@@ -8349,8 +8350,10 @@ tasks:
     expected_outcome: "Relevant evidence is discoverable without automatically exposing files, and cancelled reviews can be retried explicitly."
     kind: implementation
     status: pending
-    depends_on: ["lean-review-context-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    depends_on:
+      - "lean-review-context-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     regression_tests:
       - "cancelled_review_returns_to_pending_and_stops_scheduling"
       - "continuous_review_only_pauses_for_a_scoped_final_choice"
@@ -8368,8 +8371,10 @@ tasks:
     expected_outcome: "Record concrete findings and unverified cases."
     kind: security-audit
     status: pending
-    depends_on: ["lean-review-context-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    depends_on:
+      - "lean-review-context-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-28T12:32:23Z"
       updated_at: "2026-11-28T12:32:23Z"
@@ -8384,8 +8389,10 @@ tasks:
     expected_outcome: "Retain findings and their evidence limits for human disposition."
     kind: compliance-review
     status: pending
-    depends_on: ["lean-review-context-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    depends_on:
+      - "lean-review-context-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-28T12:32:23Z"
       updated_at: "2026-11-28T12:32:23Z"

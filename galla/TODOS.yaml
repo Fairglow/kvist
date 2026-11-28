@@ -73,7 +73,7 @@ tasks:
     purpose: "Compare observed session lane behavior with local intent."
     expected_outcome: "A comparison record states which current-source session obligations have evidence and which remain retained findings."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "session-lane-current-evidence-security-audit"
     requirements:
@@ -81,8 +81,8 @@ tasks:
       - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-28T11:22:49Z"
-      completed_at: null
+      updated_at: "2026-11-28T12:17:49Z"
+      completed_at: "2026-11-28T12:17:49Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -1921,7 +1921,7 @@ tasks:
       - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-CACHE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-28T11:22:49Z"
+      updated_at: "2026-11-28T12:50:20Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
