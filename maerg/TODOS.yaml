@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:a397d700b338783004a00d08fbb00af1228621b2807b8c9aebfb4f31806dec9f"
-  contract_revision: "sha256:cc208a558ce04324bed6e3578853e088ac9258b104c3188c5dca79415d5de94e"
-  design_revision: "sha256:ea8cdfdcaad47371968bc9dcaeac9791b7d524bab26e46edf0ace087d4ac2c54"
+  requirements_revision: "sha256:d31e2746c3ec9c77695925d1400c11d145c6809dd40eaf9c71a6de0221c94e9b"
+  contract_revision: "sha256:e5d62c20bf0c51c023f0fb197e09d0c197a305460e7944df0d849b8f6fc0ea5d"
+  design_revision: "sha256:b38bb1a0189b901107e1373a87957c6328b84841480d1285e1e341546cd3ce5c"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-26T14:12:35Z"
+    checked_at: "2026-11-28T11:22:12Z"
     stale_since: null
     causes: []
 tasks:
@@ -23,10 +23,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-PLANNING"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-11-24T12:43:00Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "task-planning-implement-code"
     title: "Stage and schedule new component work"
     description: "Connect typed work-item planning to existing transaction and numbered approval facilities."
@@ -130,10 +131,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
       created_at: "2026-11-23T11:39:15Z"
-      updated_at: "2026-11-23T11:39:15Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "task-stall-watchdog-compliance-review"
     title: "compliance_review: compare continuation with approved intent"
     description: "Compare source-derived observations and test evidence against the continuation and operation boundaries."
@@ -201,10 +203,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
       created_at: "2026-11-23T08:20:57Z"
-      updated_at: "2026-11-23T08:20:57Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "tool-loop-steering-compliance-review"
     title: "compliance_review: compare protected tool continuation with intent"
     description: "Compare source-derived observations and test evidence with the controlled recovery intent."
@@ -272,10 +275,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
-      updated_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "provider-runtime-progress-compliance-review"
     title: "compliance_review: protected continuation and harness metrics"
     description: "Compare independent observations and fixture evidence with the controlled intent."
@@ -6553,7 +6557,7 @@ tasks:
     purpose: "Independently verify that the implemented behavior satisfies the updated requirements and contract before acceptance."
     expected_outcome: "A compliance review record with the compared artifacts, observed evidence, and any discrepancies for arbitration."
     kind: compliance-review
-    status: in-progress
+    status: pending
     depends_on:
       - "pager-status-security-audit"
     requirements:
@@ -6564,10 +6568,11 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-10-05T08:30:00Z"
-      updated_at: "2026-10-05T09:20:00Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "md-output-write-tests"
     title: "write_tests: pin command output as well-formed Markdown"
     description: "Write failing tests that every command's result is a well-formed Markdown document: the status overview, the tasks table, blocked/awaiting-decision reasons, and stale-document revision details render as Markdown headings, tables, lists, and fenced code rather than unstyled text, and the stable `status --format text` and `--format json` report forms are byte-for-byte unchanged so scripts are unaffected."
@@ -6978,10 +6983,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-22T20:37:40Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "task-run-quality-implement-code"
     title: "implement_code: unify task execution and enforce Rust quality"
     description: "Use the supervised task executor in the TUI, expose checkpoint policy and live progress, and gate Rust authoring completion on all four checks."
@@ -7087,10 +7093,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-22T23:47:00Z"
-      updated_at: "2026-11-22T23:47:00Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "workspace-task-run-compliance-review"
     title: "compliance_review: compare automatic scheduling against intent"
     description: "Compare independent observations and regression test evidence against the controlled intent."
@@ -7158,10 +7165,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
     timestamps:
       created_at: "2026-11-23T06:38:00Z"
-      updated_at: "2026-11-23T06:38:00Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "workspace-skott-compliance-review"
     title: "compliance_review: compare Skott views and task metrics with intent"
     description: "Compare independent source observations and executable evidence with the workspace contract."
@@ -7193,10 +7201,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-23T15:17:11Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "verification-process-recovery-implement-code"
     title: "implement_code: recover protected verification from process-limit interruptions"
     description: "Use the protocol ceiling, retain interruption evidence and retry the native Cargo stage with bounded parallelism."
@@ -7264,10 +7273,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-23T19:15:21Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "verification-nesting-implement-code"
     title: "implement_code: steer verification toward the correct test lane"
     description: "Teach authoring about nesting and keep failed Rust test diagnostics actionable within approved bounds."
@@ -7335,10 +7345,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-11-23T21:27:13Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "atomic-edit-batches-implement-code"
     title: "implement_code: commit ordered edits once per file"
     description: "Bind one starting revision and approved result to a staged file batch; steer on confirmed no-write rejection."
@@ -7407,10 +7418,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-11-23T22:24:00Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "verification-syntax-recovery-implement-code"
     title: "implement_code: defer syntax to verification and change recovery context"
     description: "Remove the brace heuristic, clarify exact-match failures, and use the existing context handoff at correction two."
@@ -7480,10 +7492,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-11-24T06:59:40Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "actionable-decision-gate-implement-code"
     title: "implement_code: validate actionable authoring decisions"
     description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch."
@@ -7553,10 +7566,11 @@ tasks:
       - "gren_inbox_projects_only_awaiting_decisions"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "gren-projection-implement-code"
     title: "implement_code: project a read-only decision inbox"
     description: "Start in src/bark/tui/workspace.rs from the fixture in tests/tui_workspace.rs. Expose a private inbox projection for current awaiting-decision rows; keep Split and existing notices. No details, model calls, writes, or application."
@@ -7884,10 +7898,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
-      updated_at: "2026-11-26T11:37:44Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "run-recovery-implement-code"
     title: "Implement exact continuous-run recovery and guidance"
     description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery."
@@ -7955,10 +7970,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-11-26T13:40:41Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "baseline-recovery-implement-code"
     title: "Implement index-only baseline recovery"
     description: "Expose an exact approval flow and direct dirty-baseline guidance."
@@ -8027,10 +8043,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
-      updated_at: "2026-11-26T18:11:48Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "read-argument-recovery-implement-code"
     title: "Correct read arguments in place and display tool details"
     description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott."
@@ -8097,13 +8114,16 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
-      updated_at: "2026-11-27T06:47:19Z"
+      updated_at: "2026-11-28T11:23:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "authoring-outcomes-implement-code"
     title: "Recover protected tasks and verify structured reports"
     description: "Require changed-file evidence, persist timestamped independent reports, correct recoverable proposals, and defer exhausted transient model failures."
@@ -8112,8 +8132,11 @@ tasks:
     expected_outcome: "Verified outcomes advance normally; context-limited tasks remain pending."
     kind: implementation
     status: pending
-    depends_on: ["authoring-outcomes-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    depends_on:
+      - "authoring-outcomes-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
       updated_at: "2026-11-27T06:47:19Z"
@@ -8128,8 +8151,10 @@ tasks:
     expected_outcome: "Retain scoped findings for explicit arbitration."
     kind: security-audit
     status: pending
-    depends_on: ["authoring-outcomes-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"]
+    depends_on:
+      - "authoring-outcomes-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
       updated_at: "2026-11-27T06:47:19Z"
@@ -8144,8 +8169,10 @@ tasks:
     expected_outcome: "Report discrepancies and evidence limits."
     kind: compliance-review
     status: pending
-    depends_on: ["authoring-outcomes-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"]
+    depends_on:
+      - "authoring-outcomes-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
       updated_at: "2026-11-27T06:47:19Z"
@@ -8161,9 +8188,15 @@ tasks:
     kind: test
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
-    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-28T11:23:15Z"
+      completed_at: null
     blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "focused-task-context-implement-code"
     title: "implement_code: use an authored brief and report measured phases"
     description: "Materialize only the selected brief and linked previews; report provider and local compaction timings separately."
@@ -8172,10 +8205,16 @@ tasks:
     expected_outcome: "Bounded authoring messages retain role, evidence, and scope; completed measurements are visible without server management."
     kind: implementation
     status: pending
-    depends_on: ["focused-task-context-write-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
-    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    depends_on:
+      - "focused-task-context-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-27T10:59:04Z"
+      completed_at: null
     blocked_reason: null
+    recovery_state: null
   - id: "focused-task-context-security-audit"
     title: "security_audit: inspect protected context authority"
     description: "Check snapshots, path scope, telemetry bounds, and the unchanged review inputs."
@@ -8184,10 +8223,16 @@ tasks:
     expected_outcome: "Independent findings or explicit evidence gaps are retained."
     kind: security-audit
     status: pending
-    depends_on: ["focused-task-context-implement-code"]
-    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
-    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    depends_on:
+      - "focused-task-context-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-27T10:59:04Z"
+      completed_at: null
     blocked_reason: null
+    recovery_state: null
   - id: "focused-task-context-compliance-review"
     title: "compliance_review: compare the focused context and diagnostics"
     description: "Compare requirements with source-derived observations and execution evidence."
@@ -8196,10 +8241,16 @@ tasks:
     expected_outcome: "A separate comparison records any discrepancy for human disposition."
     kind: compliance-review
     status: pending
-    depends_on: ["focused-task-context-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
-    timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
+    depends_on:
+      - "focused-task-context-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-27T10:59:04Z"
+      completed_at: null
     blocked_reason: null
+    recovery_state: null
   - id: "scoped-review-choice-write-tests"
     title: "Test which review proposals can pause a task"
     description: "Start at tests/task_commands.rs. Pin continuous_review_only_pauses_for_a_scoped_final_choice with the existing gateway fixture. Exercise an intermediate proposal, an unrelated final proposal, and a final proposal citing the selected task. No live model, authoring tool changes, or queue recovery."

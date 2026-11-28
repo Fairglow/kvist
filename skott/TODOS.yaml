@@ -52,17 +52,18 @@ tasks:
     purpose: "Preserve workspace and diagnostic boundaries."
     expected_outcome: "Independent findings with explicit evidence limits."
     kind: security-audit
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "context-rollover-implement-code"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
-      updated_at: "2026-11-25T17:21:46Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/skott/.kvist/attention/context-rollover-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./skott/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "context-rollover-compliance-review"
     title: "compliance_review: context recovery and observability"
     description: "Compare independent implementation observations and tests with the controlled intent."
@@ -1494,17 +1495,18 @@ tasks:
     purpose: "Prevent implementer self-certification."
     expected_outcome: "Persistent scoped observations and comparison."
     kind: compliance-review
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "shared-runtime-security-audit"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-10-23T22:00:00Z"
-      updated_at: "2026-11-25T17:51:30Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/skott/.kvist/attention/shared-runtime-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./skott/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "lifecycle-write-tests"
     title: "Pin responsive startup and router selection"
     description: "Reproduce router metadata failure and test input, held prompts, explicit-choice precedence, cancellation and concise status. Match reconstructed PTY screen contents across interleaved redraws without accepting erased text or cross-row concatenation."
@@ -3315,10 +3317,11 @@ tasks:
       - "CONTRACT.md#Error-Result"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
-      updated_at: "2026-11-26T10:56:51Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "skott-docs-drift-reconcile"
     title: "Reconcile remaining documentation drift from the implementation review"
     description: "Reconcile the residual doc/impl drift recorded by the independent implementation review: (1) REQUIREMENTS claims additional read roots may be declared in configuration, but no config field exists, and BuildRequest.read_roots is documented as directories while build_context_grant silently skips anything that is not a file; (2) check_writable_scope checks only the top level while docs say the writable scope; (3) DESIGN says Ctrl+Up/Down scrolls while the UI binds plain Up/Down to both scrolling and prompt history; (4) emit_progress's doc comment calls a dropped sink non-fatal while the call propagates the error; (5) session_log's header claims only argument shapes are recorded while full argument values are written, and state_mutated is derived from output presence; (6) record_tool_result is documented redacted and bounded while only bounded is implemented; (7) cosmetic: leading-ellipsis truncation in summarize_path and context truncate/bounded_summary, MAX_SUMMARY_BYTES counting chars, the Debug effort label (Medium vs medium), the config search name skott.toml versus the contract's kvist.toml-style wording, and leading spaces on wrapped lines. Update the affected intent documents and code together for each deliberate decision, with tests where behavior changes."
@@ -3326,7 +3329,7 @@ tasks:
     purpose: "Keep the contract, design, and implementation mutually truthful before the independent compliance review."
     expected_outcome: "Every listed discrepancy is resolved by a code fix or a deliberate doc realignment, with the component queue and document revisions updated."
     kind: implementation
-    status: in-progress
+    status: pending
     depends_on:
       - "skott-compaction-summary-dedup-implement-code"
       - "skott-per-turn-progress-implement-code"
@@ -3338,10 +3341,11 @@ tasks:
       - "REQUIREMENTS.md#Constraints"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
-      updated_at: "2026-09-29T21:21:02Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "skott-security-audit"
     title: "Audit skott authority"
     description: "Review tool rendering, shell denylist, write-root enforcement, sandbox request construction, environment allowlist, fail-closed execution, cancellation, and untrusted-input validation for authority escalation, disclosure, or false enforcement."
@@ -3529,7 +3533,7 @@ tasks:
     purpose: "Retain an independent disposition for the full-bound shell rendering."
     expected_outcome: "A source-blind review records satisfied clauses, discrepancies, and required arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "skott-shell-command-bounds-security-audit"
     requirements:
@@ -3538,8 +3542,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-10-03T16:35:00Z"
-      updated_at: "2026-11-26T10:56:29Z"
-      completed_at: null
+      updated_at: "2026-11-27T20:21:22Z"
+      completed_at: "2026-11-27T20:21:22Z"
     blocked_reason: null
     recovery_state: null
   - id: "skott-preparation-performance-write-tests"
@@ -3717,10 +3721,11 @@ tasks:
       - "review_model_selection_prefers_cli_then_config"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-11-26T10:57:04Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "skott-review-implement-code"
     title: "Resolve reviewer model policy before provider I/O"
     description: "Start at src/config.rs from review_model_selection_prefers_cli_then_config. Parse [review], validate max_turns 1..=500, unknown keys and budgets, and wire the review CLI overrides to policy/model resolution. No provider requests, phase execution, report rendering, or new grants."
@@ -3959,10 +3964,11 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-10-20T07:30:44Z"
-      updated_at: "2026-10-20T07:30:44Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "skott-reasoning-md-compliance-review"
     title: "Review reasoning-rendering compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with the requirements, contract, and design in a source-blind context, retaining discrepancies for human arbitration."
@@ -3997,10 +4003,11 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-28T11:23:48Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "external-session-implement-code"
     title: "implement_code: sandboxed external-agent session"
     description: "Implement the sandboxed external-agent session: explicit versioned provisioning (resolve the actual Linux executable/bundle, record the observed version and runtime identity, never install/auto-update/acquire on run startup), a pinned profile (backend, transport, selected model, workspace, network policy), an absolute shell-free launch target with sandbox-relative paths and a purpose-built environment (private HOME/COPILOT_HOME, Skott-supplied secret-free provider configuration, no inherited host tokens, credential sockets, SSH agents, Docker sockets, or operator controls). Minimize the workspace grant (writable mount permits direct writes throughout that mount; .gitignore and Copilot tool settings are not exclusions; secrets, canonical Kvist artifacts, logs, and control files stay out of the granted tree; Git administrative state is excluded initially unless deliberately included in a disposable scope; no host sockets or special files exposed through workspace grants; project hooks, plugins, extension servers, and user settings are not auto-trusted; the run starts with file/search/shell tools, no remote MCP or native Copilot delegation). Separate launch control from payload input (build a versioned Galla session request with bounded launch metadata on a dedicated descriptor and stdio reserved for ACP; the prompt is not passed through argv; the Skott owner holds the session and cancellation capability; Galla owns and reaps the namespace; one-shot v1 behavior for existing tools is preserved). Use a run-private relay on sandbox loopback crossing the boundary only via an explicitly granted IPC capability; the broker binds one approved upstream and model server-side, constructs its own request, and adds credentials only on the host when needed; it allows only POST /v1/chat/completions and rejects arbitrary authorities, redirects, payload-supplied authorization headers, and unrelated endpoints; request and response size, concurrency, idle and total time, and observable model usage/cost are bounded; broker lifetime and cancellation are tied to the run; the channel carries only inference, not arbitrary HTTP, command spawning, or credentials; default is local inference and remote BYOK requires an explicit architecture decision and independent opt-in policy. Expose the same backend in TUI and headless mode with a scope badge and a readable, bounded, redacted host-owned transcript; do not copy the opaque runner's raw-byte logging into the new path; cap frame sizes, queue lengths, and total throughput; protocol and stderr stay separate; interactive permission dialogs or a preapproved headless policy can only narrow the sandbox grant. Cancellation acknowledges, asks ACP to stop, and enforces a deadline before tearing down the sandbox and broker; dropping an observer does not cancel the owner; a mandatory recording failure does; the run reports whether the agent finished, was denied, failed, was cancelled, or left uncertain edits; process exit is never presented as human acceptance or rollback; follow-up prompts are supported at turn boundaries; there is no persisted Copilot resume; live steering, resume, token or tool limits are exposed only when the selected transport implements them."

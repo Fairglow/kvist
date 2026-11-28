@@ -1838,17 +1838,18 @@ tasks:
     purpose: "Identify unintended authority changes."
     expected_outcome: "Audit findings and limits are retained."
     kind: security-audit
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "cargo-quality-implement-code"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-CACHE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-23T20:06:18Z"
+      updated_at: "2026-11-28T11:22:49Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions surfaced and require a human decision before implementation continues. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/cargo-quality-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "cargo-quality-compliance-review"
     title: "compliance_review: compare native Cargo quality evidence"
     description: "Independently derive observations, then compare them with the requirements and contract in a separate source-blind context."
@@ -1980,17 +1981,18 @@ tasks:
     purpose: "Protect the closed protocol and phase boundaries."
     expected_outcome: "Record any reachability of new settings outside the exact native verification surface."
     kind: security-audit
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "native-cargo-serial-retry-implement-code"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PRODUCTION-RUNNER"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-24T14:05:01Z"
+      updated_at: "2026-11-28T11:22:49Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions surfaced and require a human decision before implementation continues. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/native-cargo-serial-retry-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "native-cargo-serial-retry-compliance-review"
     title: "compliance_review: compare native serial retry evidence with runner intent"
     description: "Compare independent implementation observations and validator evidence with the runner's requirements and contract."
@@ -2054,7 +2056,7 @@ tasks:
     purpose: "Independently assess current-source enforcement lane evidence without changing code."
     expected_outcome: "An independent record identifies the exact evidence and distinguishes missing coverage, sandbox-local traffic, and boundary failures without waiving enforcement issues."
     kind: security-audit
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "enforcement-lane-current-evidence-implement-code"
     requirements:
@@ -2062,10 +2064,11 @@ tasks:
       - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-25T00:04:22Z"
+      updated_at: "2026-11-28T11:22:49Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/enforcement-lane-current-evidence-security-audit.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "enforcement-lane-current-evidence-compliance-review"
     title: "compliance_review: compare current-source enforcement lane evidence with intent"
     description: "Compare current-source enforcement evidence with the test-lane and production runner obligations, including stale-evidence rejection, host versus sandbox-local loopback, traffic in both directions across the boundary, and link confinement. Record discrepancies separately from session findings."
@@ -2148,7 +2151,7 @@ tasks:
     purpose: "Compare observed session lane behavior with local intent."
     expected_outcome: "A comparison record states which current-source session obligations have evidence and which remain retained findings."
     kind: compliance-review
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "session-lane-current-evidence-security-audit"
     requirements:
@@ -2156,10 +2159,11 @@ tasks:
       - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
     timestamps:
       created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-25T07:26:52Z"
+      updated_at: "2026-11-28T11:22:49Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/galla/.kvist/attention/session-lane-current-evidence-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./galla/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "verification-lanes-write-tests"
     title: "write_tests: preserve native coverage without nested execution"
     description: "Exercise the portable suite under Galla and the outer-host assertions with real enforcement."

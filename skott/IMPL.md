@@ -5,42 +5,46 @@
 
 Aggregate of 3 evidence fragments; not acceptance.
 
-## Source-only synthesis
-All findings are fresh observations from supplied fragments only; no prior review or acceptance is implied. No compile, test execution, or runtime pass/fail results were provided, so test presence is not verification.
+# Synthesized source-only observations
 
-### Fragment 1/3
-- Source and test excerpts cover skott Rust CLI, config, sandbox/file tools, session run, TUI app, review/evidence, and Rust environment areas.
-- Tests are present for blocks, CLI, config, executor/progress, process, run, session read_cursor, toolchain, and related areas.
-- Observed local behavior includes O_NOFOLLOW reads for file/config/history, bounded sizes, canonical-path validation in file tools, and tests asserting symlink rejection, bounds, and continuation policy.
-- Supplied text is truncated in src/tui/app.rs ending at self.status = format!("guid, with no closing file or JSON evidence. This limits certainty about the complete TUI state-update logic.
-- Missing fragments and executed output prevent cross-file or intended-design conclusions.
+Phase: source-only observation for three fragments. These are new observations, not prior reviews or acceptance. No build/test execution evidence was provided; all pass/fail claims remain unknown.
 
-### Fragment 2/3
-- src/tui/app.rs shows event folding, stats, reasoning markdown/collapse, themes, clipboard, resize, and key handling, with tests exercising App.
-- src/tui/render.rs draws header/stats/overlays, with tests inspecting buffers.
-- src/tui/startup.rs has a non-blocking Job; tests show polling does not block input.
-- src/tui/theme/* parses TOML themes; tests cover built-in and custom files.
-- Loop/file-tool/sandbox tests assert progress, budgets, and file mutation bounds.
-- Limitations: no execution results and not the full crate; intent or compliance cannot be certified.
-- Concrete gaps: tests/compliance_review_progress_visibility.rs has empty #[test] bodies, so claimed findings are not asserted. tests/progress_display_boundary.rs tests local copies of bounded/printable logic rather than crate symbols directly. tests/compliance_review_transcript_scoping_rotation.md is prose claiming correspondence and contains no executable assertions.
+## Fragment 1
+- Partial source: tui/app.rs ends mid-format!; later fragments absent.
+- Tests observed encode constraints:
+  - CLI: host-turn/host-exec constraints and headless prompt requirement.
+  - Config resolver: local precedence then XDG.
+  - BlockBuffer: paragraph and fence flushing.
+  - file_tools: no-follow, bounded pages, atomic replace, strict patch.
+  - session_log: private no-clobber files.
+- Suspected unverified discrepancies:
+  - ToolPolicy::from_policy_table appears private in config but is called via crate::tools::ToolPolicy in Config::validate.
+  - sandbox::filter_environment may allow caller-provided HOME/PATH to override sandbox defaults.
+  - rust_environment test comment claims same-length fixtures, but observed byte lengths differ.
+  - file_tool.rs uses nix::libc flags while other files use nix::fcntl::OFlag.
+- Missing: full TUI, sav/galla contracts, build/test output.
 
-### Fragment 3/3
-- Fragment is source-only Rust test code with per-file SHA-256 digests; test_evidence is empty, so no execution pass/fail is verified.
-- It starts mid-expression (orkdir.join), so the file top, imports, and helper definitions are absent.
-- Visible tests exercise SandboxExecutor/galla/bwrap, cargo/rustup offline behavior, toolchain discovery, hostile pin rejection, subprocess capture/cleanup, transcript symlink safety, and CLI/config.
-- Many tests hard-depend on host state: /usr/bin/bwrap, rustup toolchains/components, cargo-nextest, GCC, python3, galla runner, repo Cargo.lock, .config/nextest.toml, and justfile. Without that state they would fail, and no evidence establishes that state exists.
-- security_audit.rs contains an empty test, no_automatic_fallback_or_silent_retries, with no assertions.
+## Fragment 2
+- Fragment starts mid-expression; earlier source absent.
+- TUI app/render/mod/startup/theme files include unit tests for event folding, stats formatting, reasoning collapse/resize/theme, menu keys, OSC-52 clipboard, layout backgrounds, turn-cap resolution.
+- compliance_review_progress_visibility.rs contains #[test] functions with comments only and no assertions; they would pass trivially if compiled.
+- progress_display_boundary.rs redefines local bounded_text/printable and does not call production crate functions, so it does not verify the live/transcript pipeline.
+- compliance_review_transcript_scoping_rotation.md is prose; referenced transcript_recording.rs is absent, so claims are unverified.
+- Integration tests reference CARGO_BIN_EXE_skott, git, and network behavior, but no execution output is provided; pass/fail unknown.
 
-### Tradeoffs and implications
-- Host-dependent integration tests can verify realistic sandbox/toolchain behavior but are not executable in an isolated source-only review and may fail in minimal environments.
-- Local-copy boundary tests improve deterministic checking but do not directly verify the crate's implementation, leaving a coupling gap.
-- Empty tests and prose-only compliance documents can name desired behavior but provide no executable assurance.
-- Source truncations and missing crate context prevent determining intended design or certifying conformance.
+## Fragment 3
+- Fragment is Rust test source; test_evidence is empty, so no run results or pass/fail are observable.
+- Tests assert sandbox/toolchain/file/registry/CLI/PTY/steering/subprocess behavior through SandboxExecutor, ToolRegistry, HostExecutor, canonical_path, etc.
+- Many tests require host prerequisites: bwrap, rustup, galla runner, cargo-nextest, native Rust registry, repo justfile, nextest.toml, installed toolchains/targets.
+- Some tests spawn the current test binary, PTYs, tempdirs, and subprocess fixtures; they assert bounded output, cancellation, cleanup, and no host leakage.
+- Missing: implementation modules, fixture scripts, config/justfile, Cargo.lock, test logs.
 
-### Classification
-- Verified source-only facts: file topics, test presence, specific empty tests, truncation points, host dependencies, and absence of execution evidence.
-- Not verified: compilation, test pass/fail, runtime behavior, intended design, or security/compliance conformance.
-- No concrete unresolved choice requiring human authority is established by the supplied observations.
+## Combined evidence limitations and tradeoffs
+- The fragments are partial and do not establish a complete design, intended behavior, or runtime correctness.
+- Source and test names show intended constraints, but absent execution evidence prevents verification.
+- Several tests are weaker than they appear: comment-only tests provide no behavioral check, and a local-boundary test reimplements helpers instead of exercising production code.
+- Integration and host-dependent tests encode valuable operational constraints but are not verifiable in this evidence set and may require privileged/host tooling.
+- No concrete unresolved human decision is identifiable from the supplied fragments.
 
 ## Observed requirements and constraints
 
