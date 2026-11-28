@@ -10,6 +10,166 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "external-session-write-tests"
+    title: "write_tests: sandboxed external-agent session with a fake ACP agent"
+    description: "Start at tests/external_agent.rs. Add external_session_builds_confined_launch in tests/external_session.rs. Use a disposable workspace and fake installed runtime/launcher to assert an explicit pinned profile produces bounded, shell-free session metadata and only the permitted mounts, environment and stdio/IPC grants. Reject missing runtime or sandbox. No real Copilot, nested Galla, model or network."
+    context: "Proposal sandboxed-external-agents; explicit scoped advisory exception. Focused failing regressions precede the session implementation. The existing opaque host runner and native loop are unchanged."
+    purpose: "Expose missing sandboxed external-agent session behavior before production changes."
+    expected_outcome: "external_session_builds_confined_launch compiles and fails at a runtime assertion before the launch plan exists."
+    regression_tests:
+      - "external_session_builds_confined_launch"
+    kind: test
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-28T11:23:48Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "external-session-implement-code"
+    title: "implement_code: sandboxed external-agent session"
+    description: "Start at src/sandbox.rs and the named regression. Resolve a versioned installed Linux runtime without installing or updating it, build the explicit shell-free launch plan, minimize the workspace grant and give the payload a private home and secret-free configuration. Keep bounded Galla launch metadata separate from ACP stdio; never put the prompt in argv. Do not start a relay or enable a user-facing run yet."
+    context: "The Sandboxed external-agent session contract governs runtime identity, mount exclusions, Git state, hooks, remote tools and environment grants. Fixtures do not claim OS confinement."
+    purpose: "Build a fail-closed launch plan without requiring Sav's session implementation."
+    expected_outcome: "external_session_builds_confined_launch passes with the fake launcher; existing native and opaque paths remain unchanged."
+    regression_tests:
+      - "external_session_builds_confined_launch"
+    kind: implementation
+    status: pending
+    depends_on:
+      - "external-session-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-18T12:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-relay-write-tests"
+    title: "Test the inference-only relay without networking"
+    description: "Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
+    context: "The relay is for inference, not a general proxy. Host IPC and OS confinement are qualified separately."
+    purpose: "Pin the relay's request and resource boundary."
+    expected_outcome: "The named test compiles and fails before the bounded relay policy exists."
+    regression_tests:
+      - "external_session_relay_accepts_only_pinned_inference"
+    kind: test
+    status: pending
+    depends_on:
+      - "external-session-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-28T11:34:38Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-relay-implement-code"
+    title: "Implement the bounded local inference relay"
+    description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure."
+    context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence."
+    purpose: "Provide only the declared local model capability to the external agent."
+    expected_outcome: "The named regression passes without network or a real provider."
+    regression_tests:
+      - "external_session_relay_accepts_only_pinned_inference"
+    kind: implementation
+    status: pending
+    depends_on:
+      - "external-session-relay-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-28T11:34:38Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-owner-write-tests"
+    title: "Test shared external-session ownership and outcomes"
+    description: "Start at tests/external_session.rs. Add external_session_owner_reports_and_cleans_up with fake ACP streams, launcher and relay; assert the same scoped redacted outcome is available to TUI and headless callers, cancellation and recording failure tear down once, and observer detach does not cancel. No provider, nested Galla or host fallback."
+    context: "Cover follow-up turns and truthful finished, denied, failed, cancelled and uncertain outcomes without claiming actual process-group reap."
+    purpose: "Pin the externally visible session lifecycle and evidence shared by both interfaces."
+    expected_outcome: "The named test compiles and fails before session ownership is wired."
+    regression_tests:
+      - "external_session_owner_reports_and_cleans_up"
+    kind: test
+    status: pending
+    depends_on:
+      - "external-session-relay-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-28T11:34:38Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-owner-implement-code"
+    title: "Wire the sandboxed session into Skott"
+    description: "Start with external_session_owner_reports_and_cleans_up. Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No new resume, stronger authority, raw host fallback or native/opaque behavior changes."
+    context: "Before wiring, verify Sav's ACP session and limits implementation and Galla's session runner are available through the approved build inputs. If not, report the exact missing provider/version as a dependency blocker; do not build a parallel ACP client or ship a production mock."
+    purpose: "Make the confined backend usable in both Skott entry points."
+    expected_outcome: "The named portable regression passes with fake ACP and launcher effects; real runtime interoperability and OS cleanup remain host qualification."
+    regression_tests:
+      - "external_session_owner_reports_and_cleans_up"
+    kind: implementation
+    status: pending
+    depends_on:
+      - "external-session-owner-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-28T11:34:38Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-security-audit"
+    title: "security_audit: independently observe sandboxed external-agent session confinement"
+    description: "Parent-arranged independent source/security observation of the sandboxed external-agent session: workspace-grant minimization, launch-metadata bounds, reserved stdio, IPC capability grant/denial, process-group reap, cancellation, and the absence of any host loopback or general egress path."
+    context: "No implementer self-certification or IMPL updates."
+    purpose: "Retain authority and privacy evidence."
+    expected_outcome: "Independent scoped observations for arbitration."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "external-session-owner-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-18T12:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-compliance-review"
+    title: "compliance_review: compare sandboxed external-agent session evidence"
+    description: "Parent-arranged separate source-blind comparison of the sandboxed external-agent session requirement, contract and design against independent observations and attributed tests."
+    context: "Independent records are linked from IMPL.md; evidence limits and historical arbitration remain, with no acceptance or fabricated receipt."
+    purpose: "Retain discrepancies and human arbitration."
+    expected_outcome: "Independent comparison and concrete evidence limits, with the remaining external-session-copilot-trial handed off to the documented outer-host qualification lane."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "external-session-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-18T12:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "context-rollover-write-tests"
     title: "write_tests: provider-first capacity and durable rollover"
     description: "Exercise startup precedence, genuine HTTP context rejection, terminal output and the exact predecessor index."
@@ -3986,101 +4146,6 @@ tasks:
     timestamps:
       created_at: "2026-10-20T07:30:44Z"
       updated_at: "2026-10-20T07:30:44Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "external-session-write-tests"
-    title: "write_tests: sandboxed external-agent session with a fake ACP agent"
-    description: "Add deterministic regressions for the new sandboxed external-agent session using a fake ACP agent and a synthetic inference relay (no external process or model): workspace-grant minimization, launch-metadata bounds, reserved stdio, IPC capability grant/denial, process-group reap, cancellation, and the absence of any host loopback or general egress path. Cover the TUI and headless presentation parity, the scope badge, and the bounded redacted transcript. No real Copilot CLI, model or network is required."
-    context: "Proposal sandboxed-external-agents; explicit scoped advisory exception. Focused failing regressions precede the session implementation. The existing opaque host runner and native loop are unchanged."
-    purpose: "Expose missing sandboxed external-agent session behavior before production changes."
-    expected_outcome: "New external-session regressions fail against the current opaque host runner only."
-    kind: test
-    status: pending
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-28T11:23:48Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
-  - id: "external-session-implement-code"
-    title: "implement_code: sandboxed external-agent session"
-    description: "Implement the sandboxed external-agent session: explicit versioned provisioning (resolve the actual Linux executable/bundle, record the observed version and runtime identity, never install/auto-update/acquire on run startup), a pinned profile (backend, transport, selected model, workspace, network policy), an absolute shell-free launch target with sandbox-relative paths and a purpose-built environment (private HOME/COPILOT_HOME, Skott-supplied secret-free provider configuration, no inherited host tokens, credential sockets, SSH agents, Docker sockets, or operator controls). Minimize the workspace grant (writable mount permits direct writes throughout that mount; .gitignore and Copilot tool settings are not exclusions; secrets, canonical Kvist artifacts, logs, and control files stay out of the granted tree; Git administrative state is excluded initially unless deliberately included in a disposable scope; no host sockets or special files exposed through workspace grants; project hooks, plugins, extension servers, and user settings are not auto-trusted; the run starts with file/search/shell tools, no remote MCP or native Copilot delegation). Separate launch control from payload input (build a versioned Galla session request with bounded launch metadata on a dedicated descriptor and stdio reserved for ACP; the prompt is not passed through argv; the Skott owner holds the session and cancellation capability; Galla owns and reaps the namespace; one-shot v1 behavior for existing tools is preserved). Use a run-private relay on sandbox loopback crossing the boundary only via an explicitly granted IPC capability; the broker binds one approved upstream and model server-side, constructs its own request, and adds credentials only on the host when needed; it allows only POST /v1/chat/completions and rejects arbitrary authorities, redirects, payload-supplied authorization headers, and unrelated endpoints; request and response size, concurrency, idle and total time, and observable model usage/cost are bounded; broker lifetime and cancellation are tied to the run; the channel carries only inference, not arbitrary HTTP, command spawning, or credentials; default is local inference and remote BYOK requires an explicit architecture decision and independent opt-in policy. Expose the same backend in TUI and headless mode with a scope badge and a readable, bounded, redacted host-owned transcript; do not copy the opaque runner's raw-byte logging into the new path; cap frame sizes, queue lengths, and total throughput; protocol and stderr stay separate; interactive permission dialogs or a preapproved headless policy can only narrow the sandbox grant. Cancellation acknowledges, asks ACP to stop, and enforces a deadline before tearing down the sandbox and broker; dropping an observer does not cancel the owner; a mandatory recording failure does; the run reports whether the agent finished, was denied, failed, was cancelled, or left uncertain edits; process exit is never presented as human acceptance or rollback; follow-up prompts are supported at turn boundaries; there is no persisted Copilot resume; live steering, resume, token or tool limits are exposed only when the selected transport implements them."
-    context: "External-session regressions pass. No change to the opaque host runner or the native loop; no host loopback or general egress path is added."
-    purpose: "Allow a sandboxed external agent to run as a first-class Skott path."
-    expected_outcome: "External-session regressions and existing external-runner/native tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "external-session-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "external-session-security-audit"
-    title: "security_audit: independently observe sandboxed external-agent session confinement"
-    description: "Parent-arranged independent source/security observation of the sandboxed external-agent session: workspace-grant minimization, launch-metadata bounds, reserved stdio, IPC capability grant/denial, process-group reap, cancellation, and the absence of any host loopback or general egress path."
-    context: "No implementer self-certification or IMPL updates."
-    purpose: "Retain authority and privacy evidence."
-    expected_outcome: "Independent scoped observations for arbitration."
-    kind: security-audit
-    status: pending
-    depends_on:
-      - "external-session-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "external-session-compliance-review"
-    title: "compliance_review: compare sandboxed external-agent session evidence"
-    description: "Parent-arranged separate source-blind comparison of the sandboxed external-agent session requirement, contract and design against independent observations and attributed tests."
-    context: "Independent records are linked from IMPL.md; evidence limits and historical arbitration remain, with no acceptance or fabricated receipt."
-    purpose: "Retain discrepancies and human arbitration."
-    expected_outcome: "Independent comparison and concrete evidence limits."
-    kind: compliance-review
-    status: pending
-    depends_on:
-      - "external-session-security-audit"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "external-session-copilot-trial"
-    title: "write_tests: one-off Copilot CLI qualification with a cheap local model (opt-in)"
-    description: "Run a one-off, explicitly approved Copilot CLI qualification using a cheap local model (e.g., a small llama-server or Ollama model) to verify the sandboxed external-agent session against a real ACP agent. This is a supportable batch fallback trial, not part of the offline default test suite. It exercises a real edit and an offline test command, verifies the inference relay routes only POST /v1/chat/completions, and confirms the sandbox confines all effects. It is marked as a trial and is never a security boundary or an acceptance receipt."
-    context: "Proposal sandboxed-external-agents; explicit scoped advisory exception. This is a one-off trial using the installed Copilot CLI and a cheap local model; it is not part of the offline default test suite and does not mint canonical evidence or acceptance."
-    purpose: "Qualify the sandboxed external-agent session against a real ACP agent."
-    expected_outcome: "A one-off Copilot trial records a successful sandboxed run with a cheap local model."
-    kind: test
-    status: pending
-    depends_on:
-      - "external-session-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

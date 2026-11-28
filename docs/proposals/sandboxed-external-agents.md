@@ -1,7 +1,41 @@
 # Sandboxed external agents in Skott: Copilot first
 
-**Status:** Proposal for human review, 2026-11-18. Not an accepted design or a
-new Skott interface.
+**Status:** Original proposal, 2026-11-18. The component contracts now govern
+the queued implementation. The full Skott path has not shipped.
+
+## Scheduled delivery
+
+| Component | Priority work |
+| --- | --- |
+| [Galla](../../galla/TODOS.yaml) | The versioned session runner and its original lifecycle are recorded complete. `session-lane-current-evidence-compliance-review` is the remaining current-evidence comparison; host integration evidence is distinct from portable fixtures. |
+| [Sav](../../sav/TODOS.yaml) | `acp-session-write-tests` starts fake-stdio turn coverage, followed by the session backend, fail-closed handling and cleanup handoff, and independent review. |
+| [Skott](../../skott/TODOS.yaml) | `external-session-write-tests` starts the offline launch plan. Relay policy, session ownership and presentation, and independent review follow. |
+
+Gren can proceed independently. Start Sav before Skott's real wiring:
+Skott's launch-plan and relay fixtures can proceed without Sav's new API,
+but `external-session-owner-implement-code` needs the supported Sav API and
+the versioned Galla runner in its approved build inputs. Kvist queues cannot
+express that cross-component gate; do not substitute a production mock or
+copy peer internals if the dependency is missing.
+
+### Host qualification
+
+The normal Kvist lane uses fake ACP, launcher and upstream fixtures. It does
+not require network, a Copilot install, a live model, or a nested Galla
+namespace. A portable pass proves the tested requests, policy decisions and
+cleanup handoff, not actual host transport or OS confinement.
+
+- [ ] **`external-session-copilot-trial` (pending, manual).** After
+  `external-session-compliance-review`, explicitly qualify the real
+  integration **from the outer Linux host**, not via `kvist task run`. This
+  checklist replaces the executable queue entry so the protected scheduler
+  cannot dispatch it. Use a disposable workspace, a pinned Copilot CLI and
+  compatible local model, and the versioned Galla runner. Keep the payload
+  inside Galla. Record versions, commands, actual edit and offline-test
+  results, inference-only access and denied general egress, cancellation and
+  descendant cleanup, and any unverified claims. Do not equate that evidence
+  with acceptance or qualification of other models, transports, or account
+  flows.
 
 ## Recommendation
 
@@ -39,7 +73,7 @@ perform host actions. This proposal is for **Skott workspace runs**. Maerg's
 protected tasks must keep rejecting external agents that cannot satisfy its
 typed broker and evidence contract.
 
-## What exists and what was exercised
+## What existed and what was exercised at proposal time
 
 - **Skott/Sav:** Skott's [external runner](../../skott/src/external.rs) currently
   renders a [Sav external profile](../../sav/src/registry.rs), supervises a

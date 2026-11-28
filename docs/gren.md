@@ -5,6 +5,13 @@ not yet available in the workspace. Gren is Swedish for "branch": this is
 where an operator chooses how paused work should proceed. Current Kvist views
 and decision output stay in place until Gren is ready.
 
+Maerg's priority starts with `gren-write-tests`, a fixture for the read-only
+inbox. The queue then adds choices and background, exact apply, dismissal,
+concurrent approvals, discussion, and workspace cutover, followed by
+independent review. To start only the first task from the project root, use
+`kvist task run maerg gren-write-tests`. CLI decision commands remain
+available while the workspace work is pending.
+
 Kvist can continue independent work while some tasks wait for a human decision.
 Those decisions should accumulate in one place, not in command output the
 operator has to rediscover. Gren should make it easy to answer three questions:

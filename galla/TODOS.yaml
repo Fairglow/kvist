@@ -10,6 +10,82 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "session-lane-current-evidence-write-tests"
+    title: "write_tests: current-source portable and outer-host session evidence"
+    description: "Add portable and outer-host session tests with matching source and test revisions. Verify descriptor bounds, reserved stdio, host-held cancellation and actual process-group reap, and the missing-versus-wrong protocol error distinction. Check denial of host loopback and cross-boundary network traffic in both directions; sandbox-local loopback is not a failure. Record any relay that crosses the boundary as a separate finding."
+    context: "The human decision requires session findings tracked separately from enforcement and not waived."
+    purpose: "Produce current-source session lane evidence without approving relays or general sandbox networking."
+    expected_outcome: "Session evidence is separate from enforcement; stale success is rejected and missing native prerequisites fail. Retain reap and perimeter gaps, distinguish host from sandbox loopback, and report actual protocol error behavior."
+    kind: test
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T00:30:25Z"
+      completed_at: "2026-11-25T00:30:25Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-implement-code"
+    title: "implement_code: support current-source session lane evidence"
+    description: "Extend only the test harness and fixture support needed to collect current-source portable and outer-host session evidence and report session findings separately. Do not add relay, host loopback, acquisition, general egress, or production session authority."
+    context: "Session mode evidence must remain separate from enforcement and unapproved networking must not be treated as accepted."
+    purpose: "Support current-source session evidence collection without changing session authority."
+    expected_outcome: "The harness produces separate current-source session evidence and fails closed when prerequisites, source scope, or boundary assertions are missing."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "session-lane-current-evidence-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T00:51:29Z"
+      completed_at: "2026-11-25T00:51:29Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-security-audit"
+    title: "security_audit: independently inspect current-source session lane evidence"
+    description: "Independently inspect descriptor, stdio, process-group reap, cancellation, protocol error, and network-boundary evidence. Verify that actual native evidence is current and that neither a parser pass nor sandbox-local loopback is mistaken for runtime boundary proof."
+    context: "The paused test-lane audit requires separate, non-waived session findings."
+    purpose: "Independently assess current-source session lane evidence without changing code."
+    expected_outcome: "A read-only record identifies unverified runtime behavior and any cross-boundary relay without granting network authority."
+    kind: security-audit
+    status: completed
+    depends_on:
+      - "session-lane-current-evidence-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-25T07:06:45Z"
+      completed_at: "2026-11-25T07:06:45Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "session-lane-current-evidence-compliance-review"
+    title: "compliance_review: compare current-source session lane evidence with intent"
+    description: "Compare current-source session lane evidence against test-lane and session-mode obligations, including stale-evidence rejection, separate session findings, process-group reap, cancellation, relay boundary, host loopback denial, and general egress denial. Record discrepancies and retained findings without waiving enforcement issues."
+    context: "Enforcement findings must remain separate while session lane evidence is compared."
+    purpose: "Compare observed session lane behavior with local intent."
+    expected_outcome: "A comparison record states which current-source session obligations have evidence and which remain retained findings."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "session-lane-current-evidence-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
+    timestamps:
+      created_at: "2026-11-24T20:37:04Z"
+      updated_at: "2026-11-28T11:22:49Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "diagnostic-deadlock-write-tests"
     title: "write_tests: payload and proxy stderr deadlock"
     description: "Reproduce the real-runner source denial stalled behind payload stderr forwarding."
@@ -2088,82 +2164,6 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "session-lane-current-evidence-write-tests"
-    title: "write_tests: current-source portable and outer-host session evidence"
-    description: "Add portable and outer-host session tests with matching source and test revisions. Verify descriptor bounds, reserved stdio, host-held cancellation and actual process-group reap, and the missing-versus-wrong protocol error distinction. Check denial of host loopback and cross-boundary network traffic in both directions; sandbox-local loopback is not a failure. Record any relay that crosses the boundary as a separate finding."
-    context: "The human decision requires session findings tracked separately from enforcement and not waived."
-    purpose: "Produce current-source session lane evidence without approving relays or general sandbox networking."
-    expected_outcome: "Session evidence is separate from enforcement; stale success is rejected and missing native prerequisites fail. Retain reap and perimeter gaps, distinguish host from sandbox loopback, and report actual protocol error behavior."
-    kind: test
-    status: completed
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
-      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
-    timestamps:
-      created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-25T00:30:25Z"
-      completed_at: "2026-11-25T00:30:25Z"
-    blocked_reason: null
-    recovery_state: null
-  - id: "session-lane-current-evidence-implement-code"
-    title: "implement_code: support current-source session lane evidence"
-    description: "Extend only the test harness and fixture support needed to collect current-source portable and outer-host session evidence and report session findings separately. Do not add relay, host loopback, acquisition, general egress, or production session authority."
-    context: "Session mode evidence must remain separate from enforcement and unapproved networking must not be treated as accepted."
-    purpose: "Support current-source session evidence collection without changing session authority."
-    expected_outcome: "The harness produces separate current-source session evidence and fails closed when prerequisites, source scope, or boundary assertions are missing."
-    kind: implementation
-    status: completed
-    depends_on:
-      - "session-lane-current-evidence-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
-      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
-    timestamps:
-      created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-25T00:51:29Z"
-      completed_at: "2026-11-25T00:51:29Z"
-    blocked_reason: null
-    recovery_state: null
-  - id: "session-lane-current-evidence-security-audit"
-    title: "security_audit: independently inspect current-source session lane evidence"
-    description: "Independently inspect descriptor, stdio, process-group reap, cancellation, protocol error, and network-boundary evidence. Verify that actual native evidence is current and that neither a parser pass nor sandbox-local loopback is mistaken for runtime boundary proof."
-    context: "The paused test-lane audit requires separate, non-waived session findings."
-    purpose: "Independently assess current-source session lane evidence without changing code."
-    expected_outcome: "A read-only record identifies unverified runtime behavior and any cross-boundary relay without granting network authority."
-    kind: security-audit
-    status: completed
-    depends_on:
-      - "session-lane-current-evidence-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
-      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
-    timestamps:
-      created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-25T07:06:45Z"
-      completed_at: "2026-11-25T07:06:45Z"
-    blocked_reason: null
-    recovery_state: null
-  - id: "session-lane-current-evidence-compliance-review"
-    title: "compliance_review: compare current-source session lane evidence with intent"
-    description: "Compare current-source session lane evidence against test-lane and session-mode obligations, including stale-evidence rejection, separate session findings, process-group reap, cancellation, relay boundary, host loopback denial, and general egress denial. Record discrepancies and retained findings without waiving enforcement issues."
-    context: "Enforcement findings must remain separate while session lane evidence is compared."
-    purpose: "Compare observed session lane behavior with local intent."
-    expected_outcome: "A comparison record states which current-source session obligations have evidence and which remain retained findings."
-    kind: compliance-review
-    status: pending
-    depends_on:
-      - "session-lane-current-evidence-security-audit"
-    requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
-      - "REQUIREMENTS.md#SR-REQ-TEST-LANES"
-    timestamps:
-      created_at: "2026-11-24T20:37:04Z"
-      updated_at: "2026-11-28T11:22:49Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
   - id: "verification-lanes-write-tests"
     title: "write_tests: preserve native coverage without nested execution"
     description: "Exercise the portable suite under Galla and the outer-host assertions with real enforcement."

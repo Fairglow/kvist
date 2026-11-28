@@ -508,6 +508,7 @@ mod tests {
             "tree",
             "doctor",
             "repair",
+            "recover",
             "reverse-discover",
             "prompt",
             "status",
@@ -521,7 +522,7 @@ mod tests {
         ] {
             assert!(root.find_subcommand(name).is_some(), "missing {name}");
         }
-        assert_eq!(root.subcommands.len(), 17 + 12);
+        assert_eq!(root.subcommands.len(), 18 + 12);
     }
 
     #[test]
