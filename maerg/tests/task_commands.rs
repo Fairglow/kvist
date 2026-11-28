@@ -2199,6 +2199,110 @@ fn add_continuous_peer(project: &TempDir) {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn workspace_finalization_fences_staged_overlap_without_replaying_completed_tasks() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "component");
+    add_continuous_peer(&project);
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    git(&["config", "commit.gpgsign", "true"]);
+    git(&[
+        "config",
+        "gpg.program",
+        "/nonexistent-kvist-signing-fixture",
+    ]);
+    let failed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("signing"),
+        "{failed:?}"
+    );
+    git(&["config", "commit.gpgsign", "false"]);
+    let queue_path = project.path().join("src/TODOS.yaml");
+    let queue = fs::read_to_string(&queue_path).unwrap();
+    assert!(
+        maerg::task_queue::parse(&queue)
+            .unwrap()
+            .tasks
+            .iter()
+            .all(|task| task.status == maerg::task_queue::TaskStatus::Completed)
+    );
+    let attempt = project
+        .path()
+        .join("src/.kvist-attempts/one-write-tests.jsonl");
+    let journal = fs::read(&attempt).unwrap();
+    let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("still needs finalization"),
+        "{status:?}"
+    );
+
+    git(&["add", "src/TODOS.yaml"]);
+    let run = run_kvist(&project, &["task", "run"]);
+    assert!(run.status.success(), "{run:?}");
+    let summary = String::from_utf8(run.stdout).unwrap();
+    assert!(
+        summary.contains("Skipped component `src`") && summary.contains("staged changes overlap"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Component `z-peer` execution is complete"),
+        "{summary}"
+    );
+    let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        status.contains("retained_recovery") && status.contains("staged changes overlap"),
+        "{status}"
+    );
+    let head = git(&["rev-parse", "HEAD"]);
+    let staged = git(&["ls-files", "--stage", "--", "src"]);
+    let preview = run_kvist(
+        &project,
+        &[
+            "--json",
+            "recover",
+            "src",
+            "run",
+            "--keep-work",
+            "--paths-per-page",
+            "1000",
+        ],
+    );
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let token = report["result"]["approval"].as_str().unwrap();
+    let applied = run_kvist(
+        &project,
+        &["recover", "src", "run", "--keep-work", "--approve", token],
+    );
+    assert!(applied.status.success(), "{applied:?}");
+    let resumed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(
+        String::from_utf8_lossy(&resumed.stdout).contains("awaiting human approval"),
+        "{resumed:?}"
+    );
+    assert_eq!(fs::read_to_string(queue_path).unwrap(), queue);
+    assert_eq!(fs::read(attempt).unwrap(), journal);
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["ls-files", "--stage", "--", "src"]), staged);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
     let gateway = MockGateway::serve(
         |body| {

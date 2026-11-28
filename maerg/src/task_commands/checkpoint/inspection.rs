@@ -75,7 +75,7 @@ pub(in crate::task_commands) fn inspect_scope(context: &TaskContext) -> Result<S
     })
 }
 
-fn read_blobs<'a>(
+pub(super) fn read_blobs<'a>(
     context: &TaskContext,
     worktree: &super::Snapshot,
     index: &'a Entries,

@@ -1,6 +1,84 @@
 use super::*;
 
 #[test]
+fn keep_work_pages_hundreds_of_paths_but_approves_the_entire_snapshot() {
+    let (_project, context, _) = recovery_fixture();
+    let directory = context.component_dir.join(REVIEW_PATH);
+    fs::create_dir_all(&directory).unwrap();
+    for i in 0..250 {
+        fs::write(directory.join(format!("report-{i:03}.md")), "review\n").unwrap();
+    }
+    let secret = || Ok(b"recovery fixture".to_vec());
+    let preview =
+        |page, size| recovery::recover_keep_work_page(&context, None, secret, page, size).unwrap();
+    let first = preview(1, 50);
+    let last = preview(5, 50);
+    assert!(first.message.contains("250 changed checkpoint paths"));
+    assert!(first.message.contains("report-000.md"));
+    assert!(!first.message.contains("report-249.md"));
+    assert!(last.message.contains("report-249.md"));
+    assert_eq!(first.approval, last.approval);
+    assert!(preview(1, 1000).message.contains("report-249.md"));
+    assert!(recovery::recover_keep_work_page(&context, None, secret, 6, 50).is_err());
+    let token = first.approval.unwrap();
+    let lock = TaskLock::for_context(&context, "fixture", &Timestamp::now().unwrap()).unwrap();
+    fs::write(directory.join("report-249.md"), "changed unseen file\n").unwrap();
+    assert!(
+        recovery::recover_keep_work_page(&context, Some((&token, &lock)), secret, 1, 50).is_err()
+    );
+    fs::write(directory.join("report-249.md"), "review\n").unwrap();
+    let head = checkpoint::head_branch(&context).unwrap();
+    let index =
+        checkpoint::index_digest(&context, &checkpoint::capture(&context).unwrap()).unwrap();
+    recovery::recover_keep_work_page(&context, Some((&token, &lock)), secret, 1, 50).unwrap();
+    assert!(
+        load(&context, &secret().unwrap())
+            .unwrap()
+            .unwrap()
+            .manual_recovery
+    );
+    assert_eq!(checkpoint::head_branch(&context).unwrap(), head);
+    assert_eq!(
+        checkpoint::index_digest(&context, &checkpoint::capture(&context).unwrap()).unwrap(),
+        index
+    );
+    lock.release().unwrap();
+}
+
+#[test]
+fn mismatched_retained_baseline_is_not_replaced_by_a_dirty_snapshot() {
+    let (_project, context, mut ledger) = recovery_fixture();
+    let secret = b"recovery fixture";
+    let directory = context.component_dir.join(REVIEW_PATH);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("prior.md"), "historical review\n").unwrap();
+    ledger.baseline = checkpoint::capture(&context).unwrap();
+    let original_anchor = ledger.expected_head.clone();
+    ledger.expected_effects = effect_digest(&context).unwrap();
+    ledger.definition_digest =
+        definition_digest(&read_queue(&context.component_dir).unwrap()).unwrap();
+    save(&context, &mut ledger, secret).unwrap();
+    let before = ledger.baseline.clone();
+    let cancellation = checkpoint::capture(&context).unwrap();
+    let lock = TaskLock::for_context(&context, "fixture", &Timestamp::now().unwrap()).unwrap();
+    let result = reconcile_checkpoint(&context, &mut ledger, &cancellation);
+    let error =
+        persist_checkpoint_conflict(&context, &mut ledger, secret, &lock, result).unwrap_err();
+    assert!(is_component_fence(&error));
+    let retained = load(&context, secret).unwrap().unwrap();
+    assert_eq!(retained.baseline, before);
+    assert_eq!(retained.expected_head, original_anchor);
+    assert!(retained.pending.is_none());
+    assert!(
+        retained
+            .checkpoint_recovery
+            .unwrap()
+            .contains("dirty inventory")
+    );
+    lock.release().unwrap();
+}
+
+#[test]
 fn retry_a_blocked_task_preserves_local_work_and_other_task_records() {
     let (project, context, _) = recovery_fixture();
     let queue_path = context.component_dir.join("TODOS.yaml");
@@ -182,7 +260,7 @@ fn stale_run_recovery_preserves_work_and_can_finish_an_interrupted_archive() {
         held.to_string().contains("operation lock is held"),
         "{held}"
     );
-    let error = recovery::keep_work(project.path(), Path::new("."), None)
+    let error = recovery::keep_work(project.path(), Path::new("."), None, 1, 50)
         .err()
         .unwrap();
     assert!(
@@ -308,6 +386,8 @@ pub(super) fn recovery_fixture() -> (tempfile::TempDir, TaskContext, Ledger) {
         completed_items: BTreeSet::new(),
         baseline: checkpoint::capture(&context).unwrap(),
         expected_head: Some(checkpoint::head_branch(&context).unwrap().0),
+        expected_branch: None,
+        checkpoint_recovery: None,
         expected_effects: effect_digest(&context).unwrap(),
         pending: None,
         authentication_tag: String::new(),
@@ -352,6 +432,8 @@ fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
         completed_items: BTreeSet::new(),
         baseline: checkpoint::capture(&context).unwrap(),
         expected_head: None,
+        expected_branch: None,
+        checkpoint_recovery: None,
         expected_effects: String::from("fixture"),
         pending: None,
         authentication_tag: String::new(),

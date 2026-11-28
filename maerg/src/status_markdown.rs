@@ -490,7 +490,8 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
                 );
             }
         }
-        CheckpointBlocker::Unavailable { reason } => {
+        CheckpointBlocker::Unavailable { reason }
+        | CheckpointBlocker::RetainedRecovery { reason } => {
             let _ = writeln!(output, "{}", literal(reason));
         }
         CheckpointBlocker::PendingCheckpoint { commit } => {

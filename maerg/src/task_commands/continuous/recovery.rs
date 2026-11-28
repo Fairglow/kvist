@@ -104,19 +104,44 @@ pub(crate) fn keep_work(
     project_dir: &Path,
     component: &Path,
     approval: Option<&str>,
+    page: usize,
+    paths_per_page: usize,
 ) -> Result<RecoveryReport> {
     let context = validate_inspection_context(project_dir, component)?;
     let command = keep_work_command(&context.component_path);
     with_recovery_lock(&context, "run-recovery", &command, approval, |apply| {
-        recover_keep_work(&context, apply, load_existing_recovery_secret)
+        recover_keep_work_page(
+            &context,
+            apply,
+            load_existing_recovery_secret,
+            page,
+            paths_per_page,
+        )
     })
 }
 
+#[cfg(test)]
 pub(super) fn recover_keep_work(
     context: &TaskContext,
     apply: Option<(&str, &TaskLock)>,
     load_secret: impl FnOnce() -> Result<Vec<u8>>,
 ) -> Result<RecoveryReport> {
+    recover_keep_work_page(context, apply, load_secret, 1, 50)
+}
+
+pub(super) fn recover_keep_work_page(
+    context: &TaskContext,
+    apply: Option<(&str, &TaskLock)>,
+    load_secret: impl FnOnce() -> Result<Vec<u8>>,
+    page: usize,
+    paths_per_page: usize,
+) -> Result<RecoveryReport> {
+    if page == 0 || !(1..=1000).contains(&paths_per_page) {
+        return Err(error(
+            context,
+            "--page must be positive and --paths-per-page must be between 1 and 1000",
+        ));
+    }
     validate_directory(&context.component_dir.join(".kvist"))?;
     let path = context.component_dir.join(LEDGER_PATH);
     let Some(original) = read_original(&path)? else {
@@ -152,12 +177,6 @@ pub(super) fn recover_keep_work(
     let config = crate::config::load(&context.project_dir)?;
     let policy = config.task_run;
     let dirty = inspection.changes;
-    if dirty.len() > 64 {
-        return Err(error(
-            context,
-            "more than 64 changed checkpoint paths; set unrelated drafts aside or review and commit intended baseline changes first",
-        ));
-    }
     let definition = definition_digest(&queue)?;
     let identity = context
         .component_dir
@@ -201,10 +220,22 @@ pub(super) fn recover_keep_work(
         ));
     }
     let Some((supplied, lock)) = apply else {
+        let pages = dirty.len().div_ceil(paths_per_page).max(1);
+        if page > pages {
+            return Err(error(
+                context,
+                &format!(
+                    "keep-work preview has {pages} page(s); choose --page between 1 and {pages}"
+                ),
+            ));
+        }
+        let command = keep_work_command(&context.component_path);
         let listing = if dirty.is_empty() {
             "No changed checkpoint paths.".to_owned()
         } else {
-            dirty
+            let start = (page - 1) * paths_per_page;
+            let end = (start + paths_per_page).min(dirty.len());
+            let paths = dirty[start..end]
                 .iter()
                 .map(|path| {
                     format!(
@@ -214,14 +245,27 @@ pub(super) fn recover_keep_work(
                     )
                 })
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n");
+            let navigation = if pages > 1 {
+                let other = if page < pages { page + 1 } else { page - 1 };
+                format!(
+                    "\n\nSee another page with `{command} --page {other} --paths-per-page {paths_per_page}`. Approval covers all paths, including those not displayed."
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "{} changed checkpoint paths ({}–{end}, page {page}/{pages}):\n\n{paths}{navigation}",
+                dirty.len(),
+                start + 1
+            )
         };
         return Ok(RecoveryReport::preview(
             format!(
                 "**Nothing has changed.** Review these current files and staged changes before keeping them:\n\n{listing}\n\nArchive the old ledger and install a fresh paused run with automatic checkpoints disabled. Keep all files, journal evidence, task statuses, and Git state as they are. This does not accept a task result or start work."
             ),
             approval,
-            &keep_work_command(&context.component_path),
+            &command,
         ));
     };
     if supplied != approval {
@@ -253,6 +297,8 @@ pub(super) fn recover_keep_work(
         completed_items: BTreeSet::new(),
         baseline: scope,
         expected_head: None,
+        expected_branch: None,
+        checkpoint_recovery: None,
         expected_effects: effects,
         pending: None,
         authentication_tag: String::new(),

@@ -43,6 +43,10 @@ struct Ledger {
     completed_items: BTreeSet<String>,
     baseline: Snapshot,
     expected_head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint_recovery: Option<String>,
     expected_effects: String,
     pending: Option<PreparedCommit>,
     authentication_tag: String,
@@ -60,7 +64,32 @@ impl Ledger {
     }
 
     fn can_adopt_definition(&self) -> bool {
-        self.phase == Phase::Paused && self.pending.is_none()
+        self.phase == Phase::Paused && self.pending.is_none() && self.checkpoint_recovery.is_none()
+    }
+}
+
+fn tasks_completed(queue: &TaskQueue) -> bool {
+    !queue.tasks.is_empty()
+        && queue
+            .tasks
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+}
+
+pub(super) fn needs_finalization(context: &TaskContext, queue: &TaskQueue) -> Result<bool> {
+    if !tasks_completed(queue) {
+        return Ok(false);
+    }
+    let path = context.component_dir.join(LEDGER_PATH);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => Ok(load(context, &load_existing_recovery_secret()?)?
+            .is_some_and(|ledger| ledger.phase != Phase::AwaitingApproval)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(KvistError::Io {
+            operation: "inspect retained component finalization",
+            path,
+            source,
+        }),
     }
 }
 
@@ -133,6 +162,12 @@ pub(super) fn inspect_checkpoint(
                         .pending
                         .map(|prepared| CheckpointBlocker::PendingCheckpoint {
                             commit: prepared.commit_id,
+                        })
+                        .or_else(|| {
+                            ledger.checkpoint_recovery
+                                .or_else(|| (ledger.phase != Phase::AwaitingApproval && tasks_completed(queue))
+                                    .then(|| "All tasks completed, but the retained run still needs finalization.".to_owned()))
+                                .map(|reason| CheckpointBlocker::RetainedRecovery { reason })
                         })
                 },
             );
@@ -325,59 +360,59 @@ fn run_locked(
                 }
                 ledger.policy_identity = approval.approval_digest.clone();
             }
-            // Orphaned checkpoint: HEAD advanced past the checkpoint's parent
-            // (external commits) while it was retained, so `finish` would
-            // reject because HEAD is neither the expected parent nor the
-            // commit. Recover it before the effect-digest check so the run
-            // continues instead of wedging. No task is replayed.
-            recover_orphaned_checkpoint(context, &mut ledger, secret)
-                .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
-            if (ledger.phase != Phase::Paused || ledger.manual_recovery)
+            if (ledger.phase != Phase::Paused
+                || ledger.manual_recovery
+                || ledger.expected_head.is_some()
+                || ledger.pending.is_some())
                 && ledger.expected_effects != effect_digest(context)?
             {
+                if tasks_completed(&queue)
+                    && ledger.phase != Phase::AwaitingApproval
+                    && ledger.pending.is_none()
+                {
+                    return Err(record_checkpoint_recovery(
+                        context,
+                        &mut ledger,
+                        secret,
+                        lock,
+                        "All tasks and attempts are reconciled, but current files differ from recorded run effects. Finalization cannot safely checkpoint these files.",
+                    )?);
+                }
                 return Err(retained_run_error(
                     context,
                     "continuous-run files changed outside recorded execution; inspect retained effects before continuing; no task was replayed",
                 ));
             }
-            // Bounded re-baseline: when HEAD has advanced past the ledger's
-            // recorded expected_head (commits were made outside this run) and
-            // there is no pending checkpoint, a stale worktree baseline would
-            // otherwise diff against pre-HEAD state and mint no-op changes for
-            // every path that was committed in the interim. If the worktree is
-            // provably clean relative to the new HEAD (no orphaned uncommitted
-            // work, no staged overlap), refresh the baseline and expected_head
-            // so the ledger self-heals. When the worktree is dirty the stale
-            // baseline is left intact: the checkpoint's no-op tolerance then
-            // carries the genuine, still-uncommitted delta to publication.
-            // ensure_clean returns the HEAD only when the worktree and index
-            // are clean relative to it; a dirty worktree yields Err and the
-            // stale baseline is left intact for the no-op tolerance to carry.
             if ledger.pending.is_none()
-                && let Some(expected) = ledger.expected_head.clone()
-                && let Ok(worktree) = checkpoint::capture(context)
-                && let Ok(head) = checkpoint::ensure_clean(context, &worktree)
-                && head != expected
+                && frequency != CommitFrequency::Manual
+                && ledger.phase != Phase::AwaitingApproval
             {
-                ledger.baseline = worktree;
-                ledger.expected_head = Some(head);
+                let after = checkpoint::capture(context)?;
+                let reconciled = reconcile_checkpoint(context, &mut ledger, &after);
+                persist_checkpoint_conflict(context, &mut ledger, secret, lock, reconciled)?;
             }
             ledger
         }
         None => {
             let baseline = checkpoint::capture(context)?;
-            let head = if config.task_run.commit == CommitFrequency::Manual {
-                None
+            let (head, branch) = if config.task_run.commit == CommitFrequency::Manual {
+                (None, None)
             } else {
-                Some(
-                    checkpoint::ensure_clean(context, &baseline).map_err(|error| {
-                        if matches!(error, KvistError::DirtyCheckpointScope { .. }) {
-                            component_fence(dirty_baseline_error(context, error))
-                        } else {
-                            error
-                        }
-                    })?,
-                )
+                let anchor = checkpoint::head_branch(context)?;
+                let head = checkpoint::ensure_clean(context, &baseline).map_err(|error| {
+                    if matches!(error, KvistError::DirtyCheckpointScope { .. }) {
+                        component_fence(dirty_baseline_error(context, error))
+                    } else {
+                        error
+                    }
+                })?;
+                if head != anchor.0 || checkpoint::head_branch(context)? != anchor {
+                    return Err(error(
+                        context,
+                        "HEAD or branch changed during run admission",
+                    ));
+                }
+                (Some(head), Some(anchor.1))
             };
             Ledger {
                 version: LEDGER_VERSION,
@@ -406,6 +441,8 @@ fn run_locked(
                     .unwrap_or_default(),
                 baseline,
                 expected_head: head,
+                expected_branch: branch,
+                checkpoint_recovery: None,
                 expected_effects: effect_digest(context)?,
                 pending: None,
                 authentication_tag: String::new(),
@@ -481,6 +518,8 @@ fn run_locked(
                 if !manual_recovery
                     && (frequency == CommitFrequency::Component || ledger.defer_checkpoints)
                 {
+                    ledger.expected_effects = effect_digest(context)?;
+                    save(context, &mut ledger, secret)?;
                     create_checkpoint(context, &mut ledger, secret, lock, "component")?;
                 }
                 ledger.phase = Phase::AwaitingApproval;
@@ -710,7 +749,15 @@ fn create_checkpoint(
     lock: &TaskLock,
     item: &str,
 ) -> Result<()> {
+    if effect_digest(context)? != ledger.expected_effects {
+        return Err(retained_run_error(
+            context,
+            "files changed before checkpoint preparation; inspect retained effects",
+        ));
+    }
     let after = checkpoint::capture(context)?;
+    let reconciled = reconcile_checkpoint(context, ledger, &after);
+    persist_checkpoint_conflict(context, ledger, secret, lock, reconciled)?;
     if after != ledger.baseline {
         let head = ledger
             .expected_head
@@ -723,17 +770,95 @@ fn create_checkpoint(
         eprintln!(
             "Preparing local unaccepted checkpoint for `{item}`; existing Git signing policy remains in effect."
         );
-        ledger.pending = Some(checkpoint::prepare(
-            context,
-            head,
-            &ledger.baseline,
-            &after,
-            &message,
-        )?);
+        let prepared = checkpoint::prepare(context, head, &ledger.baseline, &after, &message);
+        let prepared = persist_checkpoint_conflict(context, ledger, secret, lock, prepared)?;
+        if ledger.expected_branch.as_ref() != Some(&prepared.branch) {
+            let conflict = Err::<(), _>(KvistError::DirtyCheckpointScope {
+                reason: "branch changed during checkpoint preparation".into(),
+            });
+            persist_checkpoint_conflict(context, ledger, secret, lock, conflict)?;
+        }
+        ledger.pending = Some(prepared);
         save(context, ledger, secret)?;
         finish_checkpoint(context, ledger, secret, lock)?;
     }
     Ok(())
+}
+
+fn reconcile_checkpoint(
+    context: &TaskContext,
+    ledger: &mut Ledger,
+    after: &Snapshot,
+) -> Result<()> {
+    let head = ledger
+        .expected_head
+        .as_deref()
+        .ok_or_else(|| error(context, "automatic checkpoint has no recorded HEAD"))?;
+    let anchor = checkpoint::head_branch(context)?;
+    if ledger
+        .expected_branch
+        .as_ref()
+        .is_some_and(|branch| *branch != anchor.1)
+    {
+        return Err(KvistError::DirtyCheckpointScope {
+            reason:
+                "branch differs from the retained checkpoint; switch back to the recorded branch"
+                    .into(),
+        });
+    }
+    let (head, baseline) = checkpoint::reconcile_baseline(context, head, &ledger.baseline, after)?;
+    if checkpoint::head_branch(context)? != (head.clone(), anchor.1.clone()) {
+        return Err(KvistError::DirtyCheckpointScope {
+            reason: "HEAD or branch changed while reconciling the retained checkpoint".into(),
+        });
+    }
+    ledger.expected_head = Some(head);
+    ledger.expected_branch = Some(anchor.1);
+    ledger.baseline = baseline;
+    ledger.checkpoint_recovery = None;
+    Ok(())
+}
+
+fn persist_checkpoint_conflict<T>(
+    context: &TaskContext,
+    ledger: &mut Ledger,
+    secret: &[u8],
+    lock: &TaskLock,
+    result: Result<T>,
+) -> Result<T> {
+    let Err(failure @ KvistError::DirtyCheckpointScope { .. }) = result else {
+        return result;
+    };
+    lock.revalidate()?;
+    if ledger.pending.is_some() || effect_digest(context)? != ledger.expected_effects {
+        return Err(retained_run_error(context, &failure.to_string()));
+    }
+    let queue = read_queue(&context.component_dir)?;
+    if definition_digest(&queue)? != ledger.definition_digest {
+        return Err(retained_run_error(context, &failure.to_string()));
+    }
+    guard_known_attempt_journals(&context.component_dir, &queue)?;
+    ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)?;
+    Err(record_checkpoint_recovery(
+        context,
+        ledger,
+        secret,
+        lock,
+        &failure.to_string(),
+    )?)
+}
+
+fn record_checkpoint_recovery(
+    context: &TaskContext,
+    ledger: &mut Ledger,
+    secret: &[u8],
+    lock: &TaskLock,
+    reason: &str,
+) -> Result<KvistError> {
+    lock.revalidate()?;
+    ledger.checkpoint_recovery = Some(reason.to_owned());
+    save(context, ledger, secret)?;
+    Ok(component_fence(retained_run_error(context, reason)))
 }
 
 fn finish_checkpoint(
@@ -778,6 +903,7 @@ fn finish_checkpoint(
     let commit = checkpoint::finish(context, prepared)?;
     eprintln!("Local unaccepted checkpoint: {commit}");
     ledger.expected_head = Some(commit);
+    ledger.expected_branch = Some(prepared.branch.clone());
     ledger.baseline = checkpoint::capture(context)?;
     let head = checkpoint::ensure_clean(context, &ledger.baseline)?;
     if ledger.expected_head.as_deref() != Some(&head) {
@@ -792,78 +918,15 @@ fn finish_checkpoint(
 }
 
 pub(super) fn decision_preflight(context: &TaskContext, secret: &[u8]) -> Result<()> {
-    if let Some(mut ledger) = load(context, secret)?
+    if let Some(ledger) = load(context, secret)?
         && (ledger.pending.is_some()
+            || ledger.checkpoint_recovery.is_some()
             || !matches!(ledger.phase, Phase::Paused | Phase::AwaitingApproval))
     {
-        // A retained checkpoint may be orphaned by external commits; recover
-        // it so the decision command sees a clean, paused ledger.
-        recover_orphaned_checkpoint(context, &mut ledger, secret)?;
-        if ledger.pending.is_some()
-            || !matches!(ledger.phase, Phase::Paused | Phase::AwaitingApproval)
-        {
-            return Err(error(
-                context,
-                "decision changes require a paused continuous run with no pending checkpoint; finish or inspect retained work first",
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Recover an orphaned pending checkpoint so the run can resume. A prepared
-/// checkpoint whose commit is not an ancestor of HEAD was never published:
-/// HEAD advanced past its parent (external commits) while it was retained, so
-/// `finish` would reject because HEAD is neither the expected parent nor the
-/// commit. When the worktree still matches the checkpoint's after-snapshot,
-/// re-prepare it against the current HEAD so the retained delta is published.
-/// When the worktree has moved on (later tasks ran and were not checkpointed),
-/// the retained delta is superseded; discard the checkpoint, pause the run,
-/// and re-baseline. Either way the ledger is re-baselined so the run
-/// continues. No task is replayed.
-fn recover_orphaned_checkpoint(
-    context: &TaskContext,
-    ledger: &mut Ledger,
-    secret: &[u8],
-) -> Result<()> {
-    let Some(prepared) = ledger.pending.as_ref() else {
-        return Ok(());
-    };
-    let Ok((head, branch)) = checkpoint::head_branch(context) else {
-        return Ok(());
-    };
-    if head == prepared.expected_head || head == prepared.commit_id {
-        return Ok(());
-    }
-    if branch != prepared.branch {
         return Err(error(
             context,
-            "branch changed while the checkpoint was retained; switch back to the recorded branch before resuming",
+            "decision changes require a paused continuous run with no checkpoint recovery; finish or inspect retained work first",
         ));
-    }
-    if checkpoint::capture(context)? == prepared.after {
-        eprintln!(
-            "Retained checkpoint was orphaned by external commits; re-preparing it against the current HEAD."
-        );
-        ledger.pending = Some(checkpoint::reprepare(
-            context,
-            prepared,
-            &format!(
-                "checkpoint({}): re-prepare orphaned {} execution (unaccepted)",
-                context.component_path.display(),
-                ledger.active_item.as_deref().unwrap_or("component")
-            ),
-        )?);
-        save(context, ledger, secret)?;
-    } else {
-        eprintln!(
-            "Retained checkpoint was superseded by later work; discarding the orphaned checkpoint and re-baselining."
-        );
-        ledger.pending = None;
-        ledger.phase = Phase::Paused;
-        ledger.baseline = checkpoint::capture(context)?;
-        ledger.expected_effects = effect_digest(context)?;
-        save(context, ledger, secret)?;
     }
     Ok(())
 }

@@ -8399,3 +8399,81 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "retained-checkpoint-recovery-write-tests"
+    title: "Test large keep-work previews and retained checkpoint reconciliation"
+    description: "Use disposable Git fixtures to cover a large paginated keep-work preview, exact approval, and clean versus overlapping Git changes."
+    context: "Do not touch live operator recovery state."
+    purpose: "Pin checkpoint recovery independently of model execution."
+    expected_outcome: "Fixtures expose blocked finalization, retain completed work and preserve unrelated staging."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    regression_tests:
+      - "keep_work_pages_hundreds_of_paths_but_approves_the_entire_snapshot"
+      - "mismatched_retained_baseline_is_not_replaced_by_a_dirty_snapshot"
+      - "workspace_finalization_fences_staged_overlap_without_replaying_completed_tasks"
+    timestamps:
+      created_at: "2026-11-28T20:46:08Z"
+      updated_at: "2026-11-28T20:46:08Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "retained-checkpoint-recovery-implement-code"
+    title: "Reconcile exact checkpoint baselines and page recovery previews"
+    description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory."
+    context: "Do not bypass publication or acceptance boundaries."
+    purpose: "Continue independent work and let operators recover without editing Git internals."
+    expected_outcome: "Verified nonconflicting deltas resume automatically; other cases have a visible in-Kvist recovery path."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "retained-checkpoint-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    regression_tests:
+      - "checkpoint_reanchors_exact_published_paths_without_absorbing_overlap"
+      - "checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit"
+    timestamps:
+      created_at: "2026-11-28T20:46:08Z"
+      updated_at: "2026-11-28T20:46:08Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "retained-checkpoint-recovery-security-audit"
+    title: "Inspect checkpoint recovery authority"
+    description: "Observe how baseline inputs, approval scope and publication are separated."
+    context: "Keep operator files and journals read-only."
+    purpose: "Check that recovery cannot claim ambiguous work."
+    expected_outcome: "Record concrete authority findings and limitations."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "retained-checkpoint-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-28T20:46:08Z"
+      updated_at: "2026-11-28T20:46:08Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "retained-checkpoint-recovery-compliance-review"
+    title: "Compare checkpoint recovery with approved intent"
+    description: "Compare source-only observations and test evidence without reading source."
+    context: "Keep human acceptance separate."
+    purpose: "Identify discrepancies in recovery, status and scheduling."
+    expected_outcome: "Retain the comparison and its limits."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "retained-checkpoint-recovery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-28T20:46:08Z"
+      updated_at: "2026-11-28T20:46:08Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

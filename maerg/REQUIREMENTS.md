@@ -1373,6 +1373,16 @@ Operators MUST be able to approve preserving a stale run's current files, close
 its authenticated ledger when no checkpoint is prepared, and continue without
 automatic checkpoints in the replacement run. Retained files MUST NOT be
 accepted or staged by this operation.
+Keep-work MUST NOT impose a separate changed-path count limit. Its preview
+MUST page the complete, approval-bound inventory and allow an invocation
+to select a larger page without changing what is approved.
+Before resuming inference, the executor MUST validate the retained checkpoint
+baseline. It MAY reconcile an advanced Git tip without replay only if the
+old snapshot matches its anchor, overlapping staging is absent, recorded
+effects still match, and each committed in-scope change agrees with the
+current file. A known pre-publication conflict MUST be durable and visible
+even when all tasks completed. It MUST stop only the affected component;
+uncertain effects and publication failures MUST remain fenced.
 Operators MUST be able to reset a selected failed or unresolved task by task
 ID without finding an attempt ID themselves. The exact preview MUST preserve
 committed work, local file contents, and journal evidence while returning only

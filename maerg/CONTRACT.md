@@ -517,8 +517,8 @@ components skipped because they had no ready or runnable work and name the
 corresponding `kvist decision COMPONENT_DIR` commands. Decision resolutions are explicit
 and still require the component operation lock. With `--json`,
 `component_dir` and `task_id` are `null`
-for a project-wide run. To retry a retained checkpoint in a component with no
-ready tasks, name that component explicitly.
+for a project-wide run. A retained run with all tasks completed is eligible
+for finalization even with no ready tasks; it can also be retried explicitly.
 Newly authored unfinished work after an awaiting-approval run starts a fresh
 run from the current clean checkpoint baseline under current approved policy;
 previous work is neither replayed nor implicitly accepted. A retained
@@ -559,6 +559,17 @@ Only changed approved source/test paths and host-owned workflow evidence enter
 a checkpoint. Overlapping dirty/staged files are refused before execution;
 unrelated work and staged changes are preserved. Commit failure retains the pending checkpoint; repeating `task run COMPONENT_DIR`
 retries it without rerunning tasks.
+Before resuming a retained run, Kvist checks its recorded Git baseline.
+It can re-anchor a verified baseline to an advanced tip and preserve only
+the remaining exact delta. Overlapping staging, conflicting files and an
+invalid recorded baseline are not absorbed into new commits. A known
+pre-publication conflict is a component checkpoint blocker, not a task
+failure or decision. Status, including `--unfinished`, shows it even with
+no ready tasks. Project-wide execution reports the local blocker and
+continues eligible peers.
+If all attempts are reconciled but finalization finds a different file effect
+digest and no prepared commit, it fences that component for explicit review
+without recording the newer files as execution effects.
 
 `recover COMPONENT_DIR run` inspects retained continuous state without
 starting a task. It names the held operation lock, exact prepared checkpoint,
@@ -580,6 +591,11 @@ files and queue, even when the checkpoint scope is dirty. It refuses a prepared
 checkpoint or unresolved attempt. Automatic checkpoints are disabled for the
 replacement run; the configured policy is not changed. No files are staged,
 no task result is certified, and independent pending work can resume.
+Keep-work has no separate changed-path cap; normal inventory resource
+bounds still apply. The read-only preview lists 50 paths per page by
+default. `--page N` selects a page, and `--paths-per-page N` sets a one-off
+page size from 1 through 1,000. All pages authorize the same complete
+snapshot; neither option changes recovery scope.
 `recover COMPONENT_DIR task TASK_ID` previews resetting one non-completed task
 to pending, selecting its current unresolved attempt when required and safe.
 Approval records the retry disposition without rolling back files, deleting

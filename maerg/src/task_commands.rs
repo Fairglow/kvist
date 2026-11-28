@@ -223,6 +223,9 @@ pub(crate) enum CheckpointBlocker {
     PendingCheckpoint {
         commit: String,
     },
+    RetainedRecovery {
+        reason: String,
+    },
     Unavailable {
         reason: String,
     },
@@ -6175,9 +6178,9 @@ pub(crate) fn run_selection(
             };
             let deferred_tasks = deferred.entry(context.component_path.clone()).or_default();
             if !skipped.contains(&context.component_path)
-                && queue.tasks.iter().any(|task| {
+                && (queue.tasks.iter().any(|task| {
                     task_is_ready(task, &queue.tasks) && !deferred_tasks.contains(&task.id)
-                })
+                }) || continuous::needs_finalization(context, &queue)?)
             {
                 match continuous::run_workspace_component(
                     context,

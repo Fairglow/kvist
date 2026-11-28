@@ -489,32 +489,153 @@ fn entries(
 
 fn verify_tree(context: &TaskContext, snapshot: &Snapshot, tree: &Entries) -> Result<()> {
     if snapshot.entries.len() != tree.len() {
-        return Err(KvistError::DirtyCheckpointScope {
-            reason: "dirty inventory: missing tracked or new untracked files; commit/stash explicitly",
-        });
+        return Err(dirty(
+            "dirty inventory: missing tracked or new untracked files; commit/stash explicitly",
+        ));
     }
-    let mut total = 0u64;
+    let blobs = inspection::read_blobs(context, snapshot, tree)?;
     for (path, expected) in &snapshot.entries {
-        let entry = tree.get(path).ok_or(KvistError::DirtyCheckpointScope {
-            reason: "dirty overlapping checkpoint path; commit or stash it explicitly",
+        let entry = tree.get(path).ok_or_else(|| {
+            dirty("dirty overlapping checkpoint path; commit or stash it explicitly")
         })?;
-        let blob = git(
-            context,
-            None,
-            &["cat-file", "blob", &entry.oid],
-            &[],
-            MAX_SCOPE_FILE_BYTES,
-        )?;
-        total = total.saturating_add(blob.len() as u64);
-        reject(
-            total > MAX_SCOPE_TOTAL_BYTES,
-            "tracked checkpoint content exceeds its byte limit",
-        )?;
-        if expected.mode != entry.mode || !matches_blob(expected, &blob) {
-            return Err(KvistError::DirtyCheckpointScope {
-                reason: "dirty overlapping content or mode; commit/stash explicitly",
-            });
+        if expected.mode != entry.mode
+            || !blobs
+                .get(entry.oid.as_str())
+                .is_some_and(|blob| matches_blob(expected, blob))
+        {
+            return Err(dirty(
+                "dirty overlapping content or mode; commit/stash explicitly",
+            ));
         }
+    }
+    Ok(())
+}
+
+fn dirty(reason: impl Into<String>) -> KvistError {
+    KvistError::DirtyCheckpointScope {
+        reason: reason.into(),
+    }
+}
+
+pub(super) fn reconcile_baseline(
+    context: &TaskContext,
+    expected_head: &str,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<(String, Snapshot)> {
+    let ((head, _), rebased, _) = checked_baseline(context, expected_head, before, after)?;
+    Ok((head, rebased))
+}
+
+fn checked_baseline(
+    context: &TaskContext,
+    expected_head: &str,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<((String, String), Snapshot, Entries)> {
+    before.validate(context)?;
+    after.validate(context)?;
+    reject(
+        !valid_oid(expected_head),
+        "invalid recorded checkpoint HEAD",
+    )?;
+    let anchor = head_branch(context)?;
+    let original = entries(context, before, Some(expected_head), None)?;
+    verify_tree(context, before, &original)?;
+    let (tree, rebased) = if anchor.0 == expected_head {
+        (original, before.clone())
+    } else {
+        let tree = entries(context, before, Some(&anchor.0), None)?;
+        let rebased = reanchor(
+            context,
+            expected_head,
+            &anchor.0,
+            &original,
+            &tree,
+            before,
+            after,
+        )?;
+        (tree, rebased)
+    };
+    if entries(context, before, None, None)? != tree {
+        return Err(dirty(
+            "staged changes overlap the retained checkpoint; preserve or unstage them explicitly",
+        ));
+    }
+    if capture(context)? != *after || head_branch(context)? != anchor {
+        return Err(dirty(
+            "HEAD, branch or worktree changed during checkpoint inspection",
+        ));
+    }
+    Ok((anchor, rebased, tree))
+}
+
+fn reanchor(
+    context: &TaskContext,
+    expected_head: &str,
+    head: &str,
+    original: &Entries,
+    tree: &Entries,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<Snapshot> {
+    verify_descent(context, expected_head, head)?;
+    let mut rebased = before.clone();
+    let mut bytes = 0u64;
+    for path in original
+        .keys()
+        .chain(tree.keys().filter(|p| !original.contains_key(*p)))
+    {
+        if original.get(path) == tree.get(path) {
+            continue;
+        }
+        match (tree.get(path), after.entries.get(path)) {
+            (None, None) => {
+                rebased.entries.remove(path);
+            }
+            (Some(entry), Some(state)) if entry.mode == state.mode => {
+                let blob = git(
+                    context,
+                    None,
+                    &["cat-file", "blob", &entry.oid],
+                    &[],
+                    MAX_SCOPE_FILE_BYTES,
+                )?;
+                bytes = bytes.saturating_add(blob.len() as u64);
+                reject(
+                    bytes > MAX_SCOPE_TOTAL_BYTES,
+                    "published checkpoint changes exceed their byte limit",
+                )?;
+                if !matches_blob(state, &blob) {
+                    return Err(dirty(format!(
+                        "published change conflicts with retained checkpoint path {path:?}"
+                    )));
+                }
+                rebased.entries.insert(path.clone(), state.clone());
+            }
+            _ => {
+                return Err(dirty(format!(
+                    "published change conflicts with retained checkpoint path {path:?}"
+                )));
+            }
+        }
+    }
+    rebased.validate(context)?;
+    Ok(rebased)
+}
+
+fn verify_descent(context: &TaskContext, expected_head: &str, head: &str) -> Result<()> {
+    let ancestry = format!("--ancestry-path={expected_head}");
+    let exclude = format!("^{expected_head}");
+    if git_text(
+        context,
+        None,
+        &["rev-list", "--max-count=1", &ancestry, head, &exclude],
+    )? != head
+    {
+        return Err(dirty(
+            "current HEAD is not descended from the recorded checkpoint baseline",
+        ));
     }
     Ok(())
 }
@@ -534,9 +655,9 @@ pub(super) fn ensure_clean(context: &TaskContext, snapshot: &Snapshot) -> Result
     let tree = entries(context, snapshot, Some(&head), None)?;
     verify_tree(context, snapshot, &tree)?;
     if capture(context)? != *snapshot || entries(context, snapshot, None, None)? != tree {
-        return Err(KvistError::DirtyCheckpointScope {
-            reason: "dirty overlapping worktree or staging; commit/stash explicitly",
-        });
+        return Err(dirty(
+            "dirty overlapping worktree or staging; commit/stash explicitly",
+        ));
     }
     reject(
         head_branch(context)? != (head.clone(), branch),
@@ -645,28 +766,13 @@ pub(super) fn prepare(
     after: &Snapshot,
     message: &str,
 ) -> Result<PreparedCommit> {
-    before.validate(context)?;
-    after.validate(context)?;
     reject(
-        !valid_oid(expected_head)
-            || message.trim().is_empty()
-            || message.len() > 16384
-            || message.contains('\0'),
-        "invalid expected HEAD or checkpoint message",
+        message.trim().is_empty() || message.len() > 16384 || message.contains('\0'),
+        "invalid checkpoint message",
     )?;
-    let (head, branch) = head_branch(context)?;
+    let ((head, branch), before, baseline) =
+        checked_baseline(context, expected_head, before, after)?;
     let real_index = index_path(context)?;
-    let expected_baseline = entries(context, before, Some(expected_head), None)?;
-    verify_tree(context, before, &expected_baseline)?;
-    let baseline = if head == expected_head {
-        expected_baseline.clone()
-    } else {
-        entries(context, before, Some(&head), None)?
-    };
-    reject(
-        entries(context, before, None, None)? != baseline || capture(context)? != *after,
-        "worktree or staged overlap changed before preparation",
-    )?;
     let mut changes = BTreeMap::new();
     for path in before
         .entries
@@ -677,10 +783,7 @@ pub(super) fn prepare(
         if changes.contains_key(path) {
             continue;
         }
-        // Fast path: unchanged since the run started and HEAD is consistent.
-        if before.entries.get(path) == after.entries.get(path)
-            && baseline.get(path) == expected_baseline.get(path)
-        {
+        if before.entries.get(path) == after.entries.get(path) {
             continue;
         }
         let post = match after.entries.get(path) {
@@ -748,12 +851,14 @@ pub(super) fn prepare(
         MAX_GIT_OUTPUT,
     )?)?;
     reject(!valid_oid(&commit_id), "Git produced an invalid commit ID")?;
-    reject(
-        head_branch(context)? != (head.clone(), branch.clone())
-            || capture(context)? != *after
-            || entries(context, before, None, None)? != baseline,
-        "HEAD, branch, worktree or staged overlap changed during preparation",
-    )?;
+    if head_branch(context)? != (head.clone(), branch.clone())
+        || capture(context)? != *after
+        || entries(context, &before, None, None)? != baseline
+    {
+        return Err(dirty(
+            "HEAD, branch, worktree or staged overlap changed during preparation",
+        ));
+    }
     Ok(PreparedCommit {
         commit_id,
         expected_head: head,
@@ -973,7 +1078,7 @@ pub(super) fn reprepare(
     prepared: &PreparedCommit,
     message: &str,
 ) -> Result<PreparedCommit> {
-    prepared.after.validate(context)?;
+    let prepared = without_noops(prepared);
     reject(
         message.trim().is_empty() || message.len() > 16384 || message.contains('\0'),
         "invalid checkpoint message",
@@ -989,43 +1094,29 @@ pub(super) fn reprepare(
         capture(context)? != prepared.after,
         "worktree no longer matches the orphaned checkpoint's after-snapshot; inspect retained effects before re-preparing",
     )?;
+    let (original, post) = verify_prepared(context, &prepared, &prepared.expected_head, &branch)?;
+    verify_descent(context, &prepared.expected_head, &head)?;
     let real_index = index_path(context)?;
     let baseline = entries(context, &prepared.after, Some(&head), None)?;
-    let mut changes = BTreeMap::new();
-    for path in baseline.keys().chain(prepared.after.entries.keys()) {
-        if changes.contains_key(path) {
-            continue;
+    reject(
+        entries(context, &prepared.after, None, None)? != baseline,
+        "staged overlap changed before re-preparation",
+    )?;
+    for path in original
+        .keys()
+        .chain(baseline.keys().filter(|p| !original.contains_key(*p)))
+    {
+        if original.get(path) != baseline.get(path) && baseline.get(path) != post.get(path) {
+            return Err(dirty(format!(
+                "published change conflicts with prepared checkpoint path {path:?}"
+            )));
         }
-        let post = match prepared.after.entries.get(path) {
-            Some(expected) => {
-                let (actual, bytes) = read_local(context, path)?;
-                reject(actual != *expected, "content changed during re-preparation")?;
-                let oid = text(git(
-                    context,
-                    None,
-                    &["hash-object", "-w", "--no-filters", "--stdin"],
-                    &bytes,
-                    128,
-                )?)?;
-                reject(!valid_oid(&oid), "Git produced an invalid blob ID")?;
-                Some(GitEntry {
-                    mode: actual.mode,
-                    oid,
-                })
-            }
-            None => None,
-        };
-        if baseline.get(path) == post.as_ref() {
-            continue;
-        }
-        changes.insert(
-            path.clone(),
-            Change {
-                before: baseline.get(path).cloned(),
-                after: post,
-            },
-        );
     }
+    let changes: BTreeMap<_, _> = prepared
+        .changes
+        .into_iter()
+        .filter(|(path, change)| baseline.get(path) != change.after.as_ref())
+        .collect();
     reject(
         changes.is_empty(),
         "orphaned checkpoint has no inventory changes against the current HEAD",
@@ -1061,7 +1152,8 @@ pub(super) fn reprepare(
     reject(!valid_oid(&commit_id), "Git produced an invalid commit ID")?;
     reject(
         head_branch(context)? != (head.clone(), branch.clone())
-            || capture(context)? != prepared.after,
+            || capture(context)? != prepared.after
+            || entries(context, &prepared.after, None, None)? != baseline,
         "HEAD, branch, worktree or staged overlap changed during re-preparation",
     )?;
     Ok(PreparedCommit {

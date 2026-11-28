@@ -207,7 +207,8 @@ fn render_text(
                         output.push_str(&escape_text(item));
                     }
                 }
-                CheckpointBlocker::Unavailable { reason } => {
+                CheckpointBlocker::Unavailable { reason }
+                | CheckpointBlocker::RetainedRecovery { reason } => {
                     output.push_str("\n    ");
                     output.push_str(&escape_text(reason));
                 }
@@ -408,6 +409,7 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
         }
         CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
         CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
+        CheckpointBlocker::RetainedRecovery { .. } => "Retained run needs checkpoint recovery",
     }
 }
 
@@ -434,6 +436,11 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
         CheckpointBlocker::PendingCheckpoint { .. } => format!(
             "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
             task_commands::run_recovery_command(component)
+        ),
+        CheckpointBlocker::RetainedRecovery { .. } => format!(
+            "Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work without automatic checkpoints.",
+            task_commands::decisions::component_argument(component),
+            task_commands::keep_run_work_command(component)
         ),
         CheckpointBlocker::Unavailable { .. } => {
             format!(

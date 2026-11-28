@@ -1,6 +1,34 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Retained checkpoint recovery
+
+A source-only observer found that the continuous runner checks the queue and
+attempt journals before resuming, and that project-wide scheduling also
+selects nonterminal retained runs with all tasks completed. It reports
+component fences separately from task decisions. The retained baseline is
+compared with its recorded Git tree; a descendant tip can replace the
+baseline only for paths already matching the captured worktree. Overlapping
+staging is refused. Re-preparing an orphaned checkpoint checks the original
+prepared delta and the current snapshot instead of discarding the checkpoint
+when the files have changed. Preparation can leave unreachable Git objects;
+publishing still requires a persisted, separately verified prepared commit.
+
+The keep-work preview pages the path list independently of its approval,
+which binds the entire inspected scope. Apply rechecks the inspected inputs
+under the component lock, archives the original ledger and installs a paused
+ledger with automatic checkpoints disabled. It starts no work and does not
+stage or accept files. Fixtures cover 250 changed paths, a stale approval
+caused by an off-page edit, an invalid recorded baseline, an already
+published path with a remaining local delta, and refusal to overwrite a
+conflicting external commit. The project fixture checks that a staged overlap
+remains visible in unfinished status, the peer completes, and keep-work then
+finalization preserves the completed queue, attempt journal, index and HEAD.
+
+A separate source-blind comparison found no material discrepancy in the
+scoped evidence. This does not cover every interruption timing or certify
+human acceptance.
+
 ## Scoped independent review inputs and cancellation
 
 A clean-slate source observer found that `source_snapshot` captures bounded

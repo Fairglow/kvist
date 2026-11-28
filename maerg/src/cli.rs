@@ -119,6 +119,12 @@ pub enum RecoveryCommand {
         /// Preserve current files and continue without automatic checkpoints.
         #[arg(long)]
         keep_work: bool,
+        /// Select a page of changed paths in the keep-work preview (default: 1).
+        #[arg(long, requires = "keep_work", conflicts_with = "approve")]
+        page: Option<usize>,
+        /// Show this many paths per keep-work preview page (default: 50, maximum: 1000).
+        #[arg(long, requires = "keep_work", conflicts_with = "approve")]
+        paths_per_page: Option<usize>,
         /// Apply the exact displayed recovery preview.
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
@@ -170,8 +176,16 @@ pub(crate) fn recover_in_project(
         RecoveryCommand::Run {
             keep_work: true,
             approve,
+            page,
+            paths_per_page,
             ..
-        } => task_commands::keep_run_work(&project.project_dir, &component, approve.as_deref()),
+        } => task_commands::keep_run_work(
+            &project.project_dir,
+            &component,
+            approve.as_deref(),
+            page.unwrap_or(1),
+            paths_per_page.unwrap_or(50),
+        ),
         RecoveryCommand::Run {
             archive, approve, ..
         } => task_commands::recover_run(

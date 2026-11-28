@@ -1776,8 +1776,10 @@ classified as repetition.
 Project scope excludes local admission fences before running a task, as well as
 a retained-definition mismatch, for the current invocation and reports them
 without clearing retained evidence. Dirty overlapping paths can fence a
-new run before preparing any checkpoint; shared policy, ledger authentication
-and failures preparing or publishing a checkpoint are not in that class. It checks
+new run before preparing any checkpoint. A known retained-baseline or
+pre-publication inventory conflict records a local checkpoint diagnostic in
+the authenticated ledger before excluding that component. Shared policy,
+ledger authentication and uncertain publication failures still propagate. It checks
 cancellation between components and does not write a project-wide ledger.
 After a pass that ran work, rescan so
 an earlier component made ready in the meantime is not missed. Count decisions
@@ -1826,6 +1828,19 @@ with compare-and-swap. A prepared commit ID is retained before branch advance;
 recovery recognizes exactly that commit rather than creating a duplicate.
 Only committed paths are synchronized in the real index under its lock, so
 unrelated staging survives. Index/HEAD/worktree drift aborts explicitly.
+Validate the old snapshot against its Git tree before scheduling. For a
+changed tip, compare its scoped tree to the old tree. Update the baseline
+only for paths whose committed replacement or deletion exactly equals the
+recorded worktree, with a matching scoped index. Leave uncommitted changes
+in the recorded delta. Recheck the same invariants during preparation.
+Never replace an invalid baseline with a dirty worktree snapshot or discard
+an orphaned prepared checkpoint because later files differ. Keep-work
+pages presentation separately from the token, which binds the full snapshot.
+Finalization persists the new report digest before preparing a commit.
+An older all-completed ledger may have a stale effect digest after report
+creation failed to lead to a checkpoint. Without a prepared commit, a
+fully reconciled queue with mismatched files is fenced locally without
+claiming the newer files, rather than replaying execution or blocking peers.
 Policy changes require execution reapproval and cannot silently rewrite a
 retained run. Per-task frequency reuses the authenticated checkpoint
 transaction with singleton groups keyed by exact task ID. Component/manual

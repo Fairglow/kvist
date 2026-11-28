@@ -14,6 +14,14 @@ checkpoint scope is clean and its attempt evidence is reconciled. The next
 `kvist task run COMPONENT` starts against the current plan once normal
 admission checks pass. Previously completed tasks stay completed.
 
+If `kvist status --unfinished` reports **Retained run needs checkpoint
+recovery**, the queue can be complete even though the run was not finalized.
+`kvist task run COMPONENT` retries finalization without replaying completed
+tasks. Project-wide runs report a locally fenced component and continue
+eligible peers. If the recorded baseline cannot be verified or current files
+cannot be reconciled, use the keep-work preview below rather than editing
+the ledger.
+
 An eligible prepared checkpoint is published or recognized by its existing
 commit ID; no tasks replay and no new commit is created. If the original
 checkpoint cannot be applied, inspect and explicitly preserve any staged or
@@ -33,6 +41,9 @@ recover` and `kvist task finalize` remain available for exact task attempts.
 - **Keep work:** `kvist recover COMPONENT run --keep-work` previews archiving an
   authenticated stale ledger that has no prepared checkpoint. It lists the
   staged and working-tree paths to review, including ignored review evidence.
+  There is no separate changed-path cap. Use `--page 2` to see the next 50
+  paths or set `--paths-per-page 1000` for a larger one-off view. Each page's
+  approval binds all files, not just those displayed.
   Exact approval records the current files as the baseline of a fresh paused
   run. Then `kvist task run COMPONENT` can continue without automatic
   checkpoints for that run. Nothing is staged or accepted. Files changing

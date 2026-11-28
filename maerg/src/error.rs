@@ -624,7 +624,7 @@ pub enum KvistError {
     #[error("VCS commit automation failed: continuous checkpoint: {reason}")]
     DirtyCheckpointScope {
         /// Details of the local overlap.
-        reason: &'static str,
+        reason: String,
     },
     /// A task requires verification but the test-command policy has changed or is not approved.
     #[error(

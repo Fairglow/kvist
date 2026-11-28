@@ -70,6 +70,40 @@ impl Repo {
 }
 
 #[test]
+fn checkpoint_reanchors_exact_published_paths_without_absorbing_overlap() {
+    let repo = Repo::new();
+    let before = capture(&repo.context).unwrap();
+    let head = head_branch(&repo.context).unwrap().0;
+    repo.write("component/src/main.rs", "already published\n");
+    repo.git(&[
+        "commit",
+        "-qm",
+        "publish one path",
+        "--",
+        "component/src/main.rs",
+    ]);
+    repo.write("component/tests/new.rs", "retained delta\n");
+    let after = capture(&repo.context).unwrap();
+    let (new_head, rebased) = reconcile_baseline(&repo.context, &head, &before, &after).unwrap();
+    assert_ne!(new_head, head);
+    let prepared = prepare(&repo.context, &new_head, &rebased, &after, "checkpoint").unwrap();
+    assert_eq!(
+        prepared.changes.keys().collect::<Vec<_>>(),
+        ["tests/new.rs"]
+    );
+
+    repo.write("component/src/main.rs", "overlapping work\n");
+    let overlapping = capture(&repo.context).unwrap();
+    let error = reconcile_baseline(&repo.context, &head, &before, &overlapping).unwrap_err();
+    assert!(matches!(error, KvistError::DirtyCheckpointScope { .. }));
+    assert!(error.to_string().contains("src/main.rs"));
+    assert_eq!(
+        repo.git(&["show", "HEAD:component/src/main.rs"]),
+        "already published"
+    );
+}
+
+#[test]
 fn checkpoint_sha256_repository_deletions_are_exact() {
     let repo = Repo::with_format("sha256");
     let before = capture(&repo.context).unwrap();
@@ -933,4 +967,33 @@ fn checkpoint_reprepare_refuses_when_worktree_no_longer_matches() {
     repo.write("component/src/main.rs", "tampered\n");
     let error = reprepare(&repo.context, &orphaned, "re-prepared item").unwrap_err();
     assert!(error.to_string().contains("no longer matches"), "{error}");
+}
+
+#[test]
+fn checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit() {
+    let repo = Repo::new();
+    let orphaned = repo.pending();
+    repo.write("component/src/main.rs", "external edit\n");
+    repo.git(&[
+        "commit",
+        "-qm",
+        "external edit",
+        "--",
+        "component/src/main.rs",
+    ]);
+    repo.write("component/src/main.rs", "after\n");
+    let error = reprepare(&repo.context, &orphaned, "re-prepared item").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("conflicts with prepared checkpoint path")
+    );
+    assert_eq!(
+        repo.git(&["show", "HEAD:component/src/main.rs"]),
+        "external edit"
+    );
+    assert_eq!(
+        repo.git(&["show", ":component/src/main.rs"]),
+        "external edit"
+    );
 }
