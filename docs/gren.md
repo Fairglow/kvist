@@ -1,4 +1,4 @@
-Kicv# Gren: a decision inbox for Kvist
+# Gren: a decision inbox for Kvist
 
 **Status:** Planned in Maerg's [implementation queue](../maerg/TODOS.yaml);
 not yet available in the workspace. Gren is Swedish for "branch": this is
@@ -18,12 +18,12 @@ operator has to rediscover. Gren should make it easy to answer three questions:
 **What needs a decision? What would each choice change? What happens after I
 choose?**
 
-| Surface | What the operator gets |
-| --- | --- |
-| **Decisions (Gren)** | A project-wide inbox grouped by component, with one short question per task and a remaining count. If none are waiting, say "No decisions awaiting your input." |
-| **Choices** | One question, why it is blocking work, comparable options and their consequences, and a clearly marked advisory recommendation when available. It is just as easy to defer as to inspect. |
-| **Background (Blad)** | A full-screen, read-only view of the rationale, references and evidence. `Esc` returns to the same choice. |
-| **Discuss (Skott)** | A decision-scoped conversation for questions such as "What are we assuming?" or "What would make option B hard to reverse?" The agent advises; only the operator can decide. |
+| Surface               | What the operator gets                                                                                                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Decisions (Gren)**  | A project-wide inbox grouped by component, with one short question per task and a remaining count. If none are waiting, say "No decisions awaiting your input."                           |
+| **Choices**           | One question, why it is blocking work, comparable options and their consequences, and a clearly marked advisory recommendation when available. It is just as easy to defer as to inspect. |
+| **Background (Blad)** | A full-screen, read-only view of the rationale, references and evidence. `Esc` returns to the same choice.                                                                                |
+| **Discuss (Skott)**   | A decision-scoped conversation for questions such as "What are we assuming?" or "What would make option B hard to reverse?" The agent advises; only the operator can decide.              |
 
 Open a task, inspect or discuss as needed, and confirm the exact choice when
 ready. Kvist records it and schedules the resulting work in its normal queue;
