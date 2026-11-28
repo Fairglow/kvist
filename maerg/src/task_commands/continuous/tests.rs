@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn project_status_shows_unmatched_attempts_as_an_execution_fence() {
+    let (project, context, _) = recovery_fixture();
+    let dir = context.component_dir.join(".kvist-attempts");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("removed.jsonl"), "retained evidence\n").unwrap();
+    let inspection = crate::project_state::inspect(project.path()).unwrap();
+    for report in [
+        crate::status::render_summary_markdown(&inspection, false),
+        crate::status::render_overview(&inspection),
+        crate::status::render(
+            &inspection,
+            crate::status::StatusFormat::Json,
+            false,
+            false,
+            false,
+        ),
+    ] {
+        assert!(report.contains("removed.jsonl"), "{report}");
+        assert!(report.contains("recover . attempts"), "{report}");
+        assert!(!report.contains("kvist task run"), "{report}");
+    }
+}
+
+#[test]
+fn retired_attempt_recovery_preserves_exact_bytes_and_does_not_change_the_queue() {
+    let (project, context, _) = recovery_fixture();
+    let dir = context.component_dir.join(".kvist-attempts");
+    fs::create_dir(&dir).unwrap();
+    let journal = dir.join("retired-task.jsonl");
+    let original = b"{\"phase\":\"prepared\",\"attempt_id\":\"attempt-0002\"}\n";
+    fs::write(&journal, original).unwrap();
+    let queue_path = context.component_dir.join("TODOS.yaml");
+    let queue = fs::read(&queue_path).unwrap();
+    let preview = recovery::recover_retired_attempts(project.path(), Path::new("."), None).unwrap();
+    assert!(preview.message.contains("retired-task"));
+    assert!(preview.message.contains("unknown"));
+    let token = preview.approval.unwrap();
+    assert_eq!(fs::read(&journal).unwrap(), original);
+
+    fs::write(&journal, b"{\"phase\":\"different\"}\n").unwrap();
+    assert!(
+        recovery::recover_retired_attempts(project.path(), Path::new("."), Some(&token)).is_err()
+    );
+    fs::write(&journal, original).unwrap();
+    let report =
+        recovery::recover_retired_attempts(project.path(), Path::new("."), Some(&token)).unwrap();
+    assert!(report.message.contains("Archived"));
+    assert!(!journal.exists());
+    let archive = context.component_dir.join(".kvist/run-recovery");
+    let retained = fs::read_dir(archive)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(fs::read(retained).unwrap(), original);
+    assert_eq!(fs::read(queue_path).unwrap(), queue);
+    assert!(context.component_dir.join(LEDGER_PATH).is_file());
+}
+
+#[test]
 fn stale_run_recovery_preserves_work_and_can_finish_an_interrupted_archive() {
     let (project, context, mut ledger) = recovery_fixture();
     let secret = || Ok(b"recovery fixture".to_vec());

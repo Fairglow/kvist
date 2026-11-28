@@ -33,6 +33,7 @@ pub(super) struct TaskContext {
     pub(super) system: String,
     pub(super) documents: BTreeMap<&'static str, String>,
     pub(super) message_bytes: usize,
+    pub(super) requires_net_edit: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -45,6 +46,7 @@ struct TaskBrief {
     definition: serde_json::Value,
     links: Vec<ClauseLink>,
     prerequisites: Vec<serde_json::Value>,
+    requires_net_edit: bool,
 }
 
 fn invalid(reason: impl Into<String>) -> KvistError {
@@ -214,7 +216,9 @@ pub(super) fn system_context(
     prompt.push_str(
         "\nWhen the work is ready, prefer `report_result` alone and cite a file you changed \
          in this run. Reads and unchanged writes are not evidence. Kvist decides whether verification passed. For a material choice \
-         needing human authority, use `propose_decision` with the relevant intent and alternatives.",
+         needing human authority, use `propose_decision` with the relevant intent and alternatives. \
+         Start with the file or fixture named in the brief. If a location is missing, use `search_files` \
+         with a narrow component-relative path and a literal query; do not invoke shell `grep` or `rg`.",
     );
     if let Some(brief) = &brief {
         prompt.push_str(
@@ -242,7 +246,7 @@ pub(super) fn system_context(
              instead of copying document text"
         )));
     }
-    if let Some(brief) = brief {
+    if let Some(brief) = &brief {
         let mut add_optional = |entry: &str| {
             let cost = escaped_bytes(entry) - 2; // The surrounding JSON quotes already exist.
             if message_bytes + cost <= MAX_INITIAL_MESSAGE_BYTES {
@@ -250,7 +254,7 @@ pub(super) fn system_context(
                 message_bytes += cost;
             }
         };
-        for entry in brief.prerequisites {
+        for entry in &brief.prerequisites {
             add_optional(&format!("\nSelected prerequisite (quoted data): {entry}"));
         }
         for link in brief.links.iter().take(MAX_CLAUSE_PREVIEWS) {
@@ -276,6 +280,7 @@ pub(super) fn system_context(
         system: prompt,
         documents,
         message_bytes,
+        requires_net_edit: brief.is_some_and(|brief| brief.requires_net_edit),
     })
 }
 
@@ -394,5 +399,6 @@ fn selected_task(
         definition,
         links,
         prerequisites,
+        requires_net_edit: !task.regression_tests.is_empty(),
     })
 }

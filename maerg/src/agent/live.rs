@@ -205,6 +205,7 @@ fn tool_preview(intent: &ToolIntent, redactions: &[String]) -> serde_json::Value
                 target("path", "<invalid path>")
             }
         }
+        "search_files" => target("path", "<missing or invalid search path>"),
         "edit_file" | "write_file" => target("destination", "<missing or invalid destination>"),
         "request_dependency" => {
             let dependency = target("name", "<missing dependency name>");

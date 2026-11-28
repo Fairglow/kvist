@@ -66,6 +66,25 @@ Protected native authoring sees line hints in its selected intent files and a
 bounded summary of direct prerequisites. A retained verification observation is
 historical, not a fresh pass or a human acceptance decision.
 
+For each test/implementation pair, name **one observable behavior, one starting
+file or fixture, one exact regression, and explicit non-goals**. Make the smallest
+authorized edit that proves or delivers the behavior, then cite the changed file
+in `report_result`. Read-only investigation, identical writes, and reverted edits
+are not file evidence. For tasks with named regressions, the host requires a
+confirmed net edit before starting verification. Use `read_file` for known locations and
+`search_files` for a literal query under a narrow component-relative path.
+Search counts directory entries as it visits them (no pre-scan), shares a 10,000
+entry, 8 MiB, and cooperative two-second budget per tool turn, and labels partial
+results. It does not expose a shell or invoke `grep` or `rg`.
+
+Use the planner to **draft** splits, not to rewrite queued work automatically.
+Keep existing task IDs, history, and open requirements traceable. Pair each red
+test with the implementation that makes it green before introducing another red
+test in the same verification scope. Review the dependency changes and approve
+the exact plan. If work has already paused, revise it through the decision
+workflow; if a retained run no longer matches approved definitions, use
+[run recovery](recovery.md) rather than editing its ledger.
+
 ## Local manual draft
 
 `kvist task plan COMPONENT --import FILE` skips model drafting. Add

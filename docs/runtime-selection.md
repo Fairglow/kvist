@@ -85,9 +85,9 @@ invalid configuration and recording failures stop
 without retry. Tool effects, verification commands and entire tasks are never
 automatically replayed: an interrupted operation may already have changed files.
 
-Protected task startup does not require serving-capacity metadata. A configured
-native `context_limit` skips the probe. Otherwise one optional GET has at most
-one second or 10% of remaining task time, whichever is smaller. Missing capacity,
+Protected task startup does not require serving-capacity metadata. The optional
+probe has at most one second or 10% of remaining task time, whichever is smaller.
+A configured native `context_limit` is a fallback, not an override. Missing capacity,
 an unsupported metadata route or a transient failure produces a warning and a
 `capacity_unavailable` event, then inference proceeds. Invalid metadata,
 authorization failures and cancellation still stop explicitly. Inference retains
@@ -100,6 +100,12 @@ reserve is configured or 8192. Explicit command-endpoint profiles retain their
 existing 8192-token local context and 1024-token output reserve without a probe.
 If estimated initial input, reserve and headroom exceed the provisional ceiling,
 startup fails explicitly rather than silently dropping headroom or input.
+When the first valid model response requests tools and the budget is still
+provisional, Kvist probes the same model once more within the same time bound.
+Confirmed capacity updates the current conversation and live display; an
+unavailable probe leaves the provisional budget in place. The run journal
+records the result as `capacity_refresh`. Kvist does not reuse capacity from
+another attempt.
 The provider can reject a request exceeding its actual window. Set the shared
 profile's `context_limit` to the actual per-request serving window for predictable
 compaction; context size does not measure throughput or predict prefill duration.

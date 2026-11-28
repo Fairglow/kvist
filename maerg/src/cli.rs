@@ -126,13 +126,21 @@ pub enum RecoveryCommand {
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
     },
+    /// Preview or archive unmatched journals of removed tasks without inferring an outcome.
+    Attempts {
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
 }
 
 impl RecoveryCommand {
     pub(crate) fn is_preview(&self) -> bool {
         matches!(
             self,
-            Self::Run { approve: None, .. } | Self::Baseline { approve: None }
+            Self::Run { approve: None, .. }
+                | Self::Baseline { approve: None }
+                | Self::Attempts { approve: None }
         )
     }
 }
@@ -153,6 +161,11 @@ pub(crate) fn recover_in_project(
         RecoveryCommand::Baseline { approve } => {
             task_commands::recover_baseline(&project.project_dir, &component, approve.as_deref())
         }
+        RecoveryCommand::Attempts { approve } => task_commands::recover_retired_attempts(
+            &project.project_dir,
+            &component,
+            approve.as_deref(),
+        ),
     }
 }
 

@@ -5,6 +5,10 @@ use super::{LiveRun, TurnBudget, is_retryable_transport_error, redact_bounded};
 use crate::{KvistError, Result};
 use std::time::Duration;
 
+fn capacity_deadline(budget: &TurnBudget) -> Duration {
+    Duration::from_secs(1).min(budget.remaining() / 10)
+}
+
 pub(super) fn model_context(
     native: Option<&NativeModel>,
     initial_request: &ModelRequest,
@@ -23,7 +27,7 @@ pub(super) fn model_context(
         "provisional"
     };
     if let Some(native) = native {
-        let deadline = Duration::from_secs(1).min(budget.remaining() / 10);
+        let deadline = capacity_deadline(budget);
         let transport = native.transport_bounded(deadline, 1024 * 1024)?;
         live.record(
             &json!({"type":"capacity_probe","data":{
@@ -122,6 +126,48 @@ pub(super) fn model_context(
         );
     }
     Ok((context, reserve))
+}
+
+pub(super) fn reprobe_capacity(
+    native: &NativeModel,
+    context: &mut ContextManager,
+    reserve: u32,
+    budget: &TurnBudget,
+    cancellation: &CancellationToken,
+    live: &LiveRun,
+) -> Result<u32> {
+    budget.model_deadline(cancellation)?;
+    let deadline = capacity_deadline(budget);
+    let transport = native.transport_bounded(deadline, 1024 * 1024)?;
+    let previous = context.limit_tokens();
+    live.record(
+        &json!({"type":"capacity_probe","data":{
+            "model":native.model,"endpoint":native.base_url,
+            "deadline_ms":deadline.as_millis(),"optional":true,"phase":"post_load"
+        }}),
+        true,
+    )?;
+    let reserve =
+        context.refresh_serving(&transport, &native.model, cancellation, deadline, reserve)?;
+    budget.model_deadline(cancellation)?;
+    let limit = context.limit_tokens();
+    let source = context.capacity_source();
+    live.record(
+        &json!({"type":"capacity_refresh","data":{
+            "previous_context_limit":previous,"context_limit":limit,
+            "response_reserve":reserve,"source":source
+        }}),
+        true,
+    )?;
+    live.present(&json!({"type":"workspace_context","data":{"limit":limit,"source":source}}));
+    if source == "provider" {
+        eprintln!("Serving capacity confirmed after inference: {limit} tokens.");
+    } else {
+        eprintln!(
+            "Serving capacity is still unavailable after inference; keeping the provisional {limit}-token budget."
+        );
+    }
+    Ok(reserve)
 }
 
 fn provisional_limit(estimated_input: usize, reserve: u32) -> Result<usize> {

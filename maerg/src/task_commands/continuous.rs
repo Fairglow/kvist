@@ -246,6 +246,7 @@ fn run_locked(
     }: Pass<'_>,
 ) -> Result<String> {
     let queue = read_queue(&context.component_dir).map_err(component_fence)?;
+    guard_known_attempt_journals(&context.component_dir, &queue).map_err(component_fence)?;
     ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
         .map_err(component_fence)?;
     let groups = match config.task_run.commit {

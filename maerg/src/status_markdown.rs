@@ -8,8 +8,8 @@ use crate::project_state::{
     ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection, ProjectState,
 };
 use crate::status::{
-    checkpoint_blocker, checkpoint_guidance, checkpoint_label, checkpoint_path_state, is_finished,
-    read_component_queue,
+    checkpoint_blocker, checkpoint_guidance, checkpoint_label, checkpoint_path_state,
+    execution_blocker, is_finished, read_component_queue,
 };
 use crate::task_commands::{CheckpointBlocker, decisions};
 use crate::task_queue::TaskStatus;
@@ -120,12 +120,23 @@ fn render_details(
     project_details: bool,
 ) -> String {
     let mut output = render_context(inspection, project_details, true);
+    let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
         let queue = read_component_queue(inspection, component);
-        if unfinished && is_finished(component, queue.as_ref().ok()) {
+        let execution = execution_blocker(
+            inspection,
+            component,
+            queue.as_ref().ok(),
+            &execution_policy,
+        );
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        if unfinished
+            && execution.is_none()
+            && checkpoint.is_none()
+            && is_finished(component, queue.as_ref().ok())
+        {
             continue;
         }
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
         let path = if component.path.as_os_str().is_empty() {
             ".".to_owned()
         } else {
@@ -218,7 +229,11 @@ fn render_details(
                 }
                 if let Some(next) = crate::task_queue::next_ready_task_id(&queue.tasks) {
                     let _ = writeln!(output, "\n**Next ready:** {}", literal(&next));
-                    if checkpoint.is_some() {
+                    if execution.is_some() {
+                        output.push_str(
+                            "\nThis task is dependency-ready, but execution is unavailable.\n",
+                        );
+                    } else if checkpoint.is_some() {
                         output.push_str("\n**Continuous run:** see the checkpoint diagnostic below before starting work.\n");
                     } else if let Some(command) = ready_command(inspection, component, &next) {
                         if component.state == ComponentState::Blocked {
@@ -259,6 +274,9 @@ fn render_details(
                 );
             }
         }
+        if let Some(reason) = execution {
+            let _ = writeln!(output, "\n**Execution unavailable:** {}", literal(&reason));
+        }
         if let Some(checkpoint) = checkpoint {
             render_checkpoint(&mut output, &checkpoint, &component.path);
         }
@@ -286,9 +304,21 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
         "\n## Components\n\n| Component | State | Artifacts | Tasks | Next action |\n| --- | --- | --- | --- | --- |\n",
     );
     let mut count = 0;
+    let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
         let queue = read_component_queue(inspection, component);
-        if unfinished && is_finished(component, queue.as_ref().ok()) {
+        let execution = execution_blocker(
+            inspection,
+            component,
+            queue.as_ref().ok(),
+            &execution_policy,
+        );
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        if unfinished
+            && execution.is_none()
+            && checkpoint.is_none()
+            && is_finished(component, queue.as_ref().ok())
+        {
             continue;
         }
         count += 1;
@@ -299,7 +329,6 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
             .count();
         let argument = crate::task_commands::decisions::component_argument(&component.path);
         let mut next = format!("kvist status {argument}");
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
         let progress = match queue {
             Ok(queue) => {
                 let completed = queue
@@ -322,16 +351,27 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                         let _ = write!(progress, "; {count} {}", super::bark::status_label(status));
                     }
                 }
-                if let Some(blocker) = &checkpoint {
+                if let Some(reason) = &execution {
+                    next = format!("Execution unavailable: {reason}");
+                    if let Some(blocker) = &checkpoint {
+                        next.push_str("; ");
+                        next.push_str(checkpoint_label(blocker));
+                    }
+                } else if let Some(blocker) = &checkpoint {
                     next = format!("{}; {next}", checkpoint_label(blocker));
                 } else if let Some(task) = crate::task_queue::next_ready_task_id(&queue.tasks)
                     && let Some(command) = ready_command(inspection, component, &task)
                 {
                     next = command;
+                } else {
+                    next = format!("No ready task; {next}");
                 }
                 progress
             }
-            Err(error) => format!("unavailable: {error}"),
+            Err(error) => {
+                next = format!("Execution unavailable; {next}");
+                format!("unavailable: {error}")
+            }
         };
         let _ = writeln!(
             output,

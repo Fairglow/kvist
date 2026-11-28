@@ -3700,11 +3700,11 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-write-tests"
-    title: "Write tests for the independent headless review phase"
-    description: "Pin the review phase behavior before production code using configuration fixtures, injected transports, and the headless CLI: review triggers exactly once on a completed headless run when enabled and is skipped with a diagnostic on failed/cancelled/exhausted/budget-limited runs; the review session is fresh (no implementation transcript, new journal with the -review- marker and implementation/reviewer model metadata); reviewer model resolution honors --review-model over [review] model over the implementation model and rejects unknown ids before provider I/O; the review prompt embeds the original task prompt and implementation answer as untrusted data and omits the transcript; assess-only mode advertises no write_file/edit_file while apply_fixes advertises the full set; the bounded JSON report parses into review_summary (verdict, findings, fixes_applied, tests_passing) and an unparseable report degrades to report_parsed false without failing the run; on_failure warn preserves the implementation disposition and exit status on review failure while fail exits unsuccessfully after the report; plain output prints the implementation answer then the assessment; max_turns bounds (1..=500), unknown [review] keys, and review budgets are validated at load."
-    context: "RUN-REQ-REVIEW and the CONTRACT 'Independent review extension' define the behavior; the phase reuses the existing headless run, AgentSession, Skott, SessionLog, and NDJSON machinery."
-    purpose: "Define every review-phase behavior as a failing test before implementation."
-    expected_outcome: "The new tests fail on the current code (no review phase exists) and pass once the phase, policy, prompts, and report parsing exist."
+    title: "Write one regression for headless reviewer model selection"
+    description: "Start at tests/model_selection.rs. Use a fixture with distinct implementation, configured reviewer and override models. Verify that headless settings select the override, then the config value, then inherit the implementation model. No real provider, review session, report parsing, or writes."
+    context: "Use the existing model-selection test fixture rather than opening every CONTRACT.md."
+    purpose: "Pin the selected reviewer model before adding the phase."
+    expected_outcome: "review_model_selection_prefers_cli_then_config fails at reviewer policy resolution before review settings exist; an unknown reviewer is rejected before provider I/O."
     kind: test
     status: pending
     depends_on:
@@ -3713,6 +3713,8 @@ tasks:
       - "CONTRACT.md#Independent-review-extension"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "review_model_selection_prefers_cli_then_config"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
       updated_at: "2026-11-26T10:57:04Z"
@@ -3720,11 +3722,11 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-implement-code"
-    title: "Implement the independent headless review phase"
-    description: "Add the [review] policy (RawReview parsing and validation in config.rs), the --review/--no-review/--review-model/--review-apply-fixes flags in cli.rs, and review.rs owning policy resolution, reviewer model selection, pure prompt construction (review system prompt with the fixed rubric, verification and honesty duties, untrusted-data instruction, and fenced-JSON report format; review user prompt embedding the original prompt and implementation answer), assess-only tool-definition filtering, report parsing with bounded shapes and report_parsed degradation, and review_start/review_summary NDJSON events plus plain output. Sequence the phase from headless.rs after a completed implementation run with a fresh AgentSession, ContextManager, transport, executor, and -review- journal, using the reviewer model's resolved budgets and the policy max_turns, with on_failure warn/fail exit semantics. Keep the phase advisory, sandbox-authority-neutral, and free of persistent state."
-    context: "The failing tests from skott-review-write-tests define the behavior; the implementation must not reuse implementation-session state and must not widen sandbox grants."
-    purpose: "Make an automatic fresh-context second-pass review with advisory assessment, and an opt-in reviewer fix pass, available in headless runs."
-    expected_outcome: "All review-phase tests pass, the existing headless/TUI suites stay green, and the workspace build plus strict clippy are clean."
+    title: "Resolve reviewer model policy before provider I/O"
+    description: "Start at src/config.rs from review_model_selection_prefers_cli_then_config. Parse [review], validate max_turns 1..=500, unknown keys and budgets, and wire the review CLI overrides to policy/model resolution. No provider requests, phase execution, report rendering, or new grants."
+    context: "Use the existing profile resolution and execution settings."
+    purpose: "Give headless review a deterministic, validated model choice."
+    expected_outcome: "review_model_selection_prefers_cli_then_config passes; unknown IDs and invalid policy fail before transport."
     kind: implementation
     status: pending
     depends_on:
@@ -3733,6 +3735,128 @@ tasks:
       - "CONTRACT.md#Independent-review-extension"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "review_model_selection_prefers_cli_then_config"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-10-04T21:43:13Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-lifecycle-write-tests"
+    title: "Write one regression for fresh headless review sessions"
+    description: "Start at tests/headless_cli.rs with an injected transport. Drive a completed headless run and inspect the next request and journal. Use disabled and failed, cancelled, exhausted or budget-limited runs as negative cases. No fixes or report policy."
+    context: "Use a sentinel that appears only in the implementation transcript."
+    purpose: "Pin the trigger and fresh-session boundary."
+    expected_outcome: "headless_review_starts_once_with_a_fresh_session fails before phase execution exists; the new request excludes the sentinel and the separate journal identifies both models."
+    kind: test
+    status: pending
+    depends_on:
+      - "skott-review-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "headless_review_starts_once_with_a_fresh_session"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-10-04T21:43:13Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-lifecycle-implement-code"
+    title: "Start a fresh reviewer only after completed headless work"
+    description: "Start from headless_review_starts_once_with_a_fresh_session. In the headless path start a fresh session, context, transport and executor with reviewer budgets, a separate -review- journal, model metadata and review_start. Build the bounded rubric prompt from original task and implementation answer as untrusted data; omit the transcript and report skip reasons. Do not add fix authority or verdict handling."
+    context: "The review is advisory and must not reuse implementation-session state."
+    purpose: "Run an independent second pass only for eligible runs."
+    expected_outcome: "headless_review_starts_once_with_a_fresh_session passes without broader sandbox grants."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "skott-review-lifecycle-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "headless_review_starts_once_with_a_fresh_session"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-10-04T21:43:13Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-tools-write-tests"
+    title: "Write one regression for read-only reviewer tool exposure"
+    description: "Start at tests/headless_cli.rs. Capture the advertised reviewer tools for the default and explicitly enabled apply_fixes modes. Do not make writes, change sandbox policy, or inspect report output."
+    context: "Use the fresh-session fake transport."
+    purpose: "Pin opt-in fix capability without granting additional authority."
+    expected_outcome: "headless_review_withholds_write_tools_without_opt_in fails until the explicit tool boundary is implemented."
+    kind: test
+    status: pending
+    depends_on:
+      - "skott-review-lifecycle-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "headless_review_withholds_write_tools_without_opt_in"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-10-04T21:43:13Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-tools-implement-code"
+    title: "Withhold write tools from assess-only reviewers"
+    description: "Start from headless_review_withholds_write_tools_without_opt_in. Filter write_file and edit_file for assess-only mode in both advertised tools and execution; opted-in fixes retain the standard set and existing authorization. No new grants or reporting work."
+    context: "Review policy may narrow capabilities but never widen the sandbox."
+    purpose: "Separate assessment from authorized fixes."
+    expected_outcome: "headless_review_withholds_write_tools_without_opt_in passes."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "skott-review-tools-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "headless_review_withholds_write_tools_without_opt_in"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-10-04T21:43:13Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-outcome-write-tests"
+    title: "Write one regression for advisory reviewer outcome reporting"
+    description: "Start at tests/headless_cli.rs. Use an injected valid, malformed and failed reviewer response. Assert bounded report fields in NDJSON, implementation answer before assessment in plain output, malformed report_parsed false, and exit behavior for on_failure warn versus fail. No session routing, new tools, or persistent state."
+    context: "Use the existing fresh-session and policy fixtures."
+    purpose: "Pin the observable headless review result and failure disposition."
+    expected_outcome: "headless_review_reports_advisory_outcome fails before report handling exists."
+    kind: test
+    status: pending
+    depends_on:
+      - "skott-review-tools-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "headless_review_reports_advisory_outcome"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-10-04T21:43:13Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-outcome-implement-code"
+    title: "Publish the bounded advisory result using the selected failure policy"
+    description: "Start from headless_review_reports_advisory_outcome. Parse the bounded fenced JSON verdict, findings, fixes_applied and tests_passing; publish review_summary and plain output. Preserve the implementation disposition under warn; fail only after reporting under fail. No authorization, compliance evidence, or persistent state."
+    context: "An invalid advisory payload may be reported as unparsed; distinguish it from a failed review execution."
+    purpose: "Keep implementation and advisory dispositions understandable and separate."
+    expected_outcome: "headless_review_reports_advisory_outcome passes; the headless and TUI suites remain green."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "skott-review-outcome-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "headless_review_reports_advisory_outcome"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
       updated_at: "2026-10-04T21:43:13Z"
@@ -3748,7 +3872,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "skott-review-implement-code"
+      - "skott-review-outcome-implement-code"
     requirements:
       - "CONTRACT.md#Security-and-authority"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"

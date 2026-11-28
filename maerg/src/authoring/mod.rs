@@ -41,6 +41,7 @@
 pub mod apply;
 pub(crate) mod decision;
 pub(crate) mod report;
+mod search;
 
 use std::{
     collections::BTreeMap,
@@ -61,6 +62,7 @@ use sha2::{Digest, Sha256};
 pub const ALLOWED_TOOLS: &[&str] = &[
     "read_file",
     "list_files",
+    "search_files",
     "write_file",
     "edit_file",
     "propose_decision",
@@ -506,6 +508,7 @@ fn authorize_with_context(
     groups.retain(|_, indices| indices.iter().any(|&i| intents[i].name == "edit_file"));
 
     let mut plan = AuthoringPlan::default();
+    let mut search_budget = search::Budget::default();
     for (index, intent) in intents.iter().enumerate() {
         if let Some(path) = destinations[index].as_deref()
             && let Some(indices) = groups.get(path)
@@ -526,7 +529,13 @@ fn authorize_with_context(
             }
             continue;
         }
-        match classify_intent(component_root, intent, policy, documents) {
+        match classify_intent(
+            component_root,
+            intent,
+            policy,
+            documents,
+            &mut search_budget,
+        ) {
             BrokerOutcome::Read(read) => plan.reads.push(read),
             BrokerOutcome::Effect(checked) => plan.effects.push(checked),
             BrokerOutcome::Decision(decision) => plan.decisions.push(decision),
@@ -556,6 +565,7 @@ fn classify_intent(
     intent: &ToolIntent,
     policy: &BrokerPolicy,
     documents: &BTreeMap<&str, String>,
+    search_budget: &mut search::Budget,
 ) -> BrokerOutcome {
     if intent.name.trim().is_empty() {
         return BrokerOutcome::Drop("tool name is empty".to_owned());
@@ -572,11 +582,15 @@ fn classify_intent(
             Err(reason) => BrokerOutcome::Read(decision::revision(intent, &reason)),
         };
     }
-    if matches!(intent.name.as_str(), "read_file" | "list_files")
-        && let Some(reason) = read_argument_error(intent)
+    if matches!(
+        intent.name.as_str(),
+        "read_file" | "list_files" | "search_files"
+    ) && let Some(reason) = read_argument_error(intent)
     {
         let guidance = if intent.name == "read_file" {
             "Supply a component-relative file `path` or an exact context path from the task brief."
+        } else if intent.name == "search_files" {
+            "Supply a narrow component-relative `path` and a single-line literal `query`."
         } else {
             "Supply a component-relative directory `path`, or omit it to list the component root."
         };
@@ -608,7 +622,7 @@ fn classify_intent(
             tool: intent.name.clone(),
             path: "malformed-tool-arguments".to_owned(),
             content: format!(
-                "warning: tool call to `{}` had malformed or truncated JSON arguments ({err}; preview: `{preview}`) and was not applied. If you still need to call `{}`, resend it with valid, smaller JSON arguments; if your task changes are already complete, reply now with a plain-text summary and NO tool calls.",
+                "warning: tool call to `{}` had malformed or truncated JSON arguments ({err}; preview: `{preview}`) and was not applied. If you still need to call `{}`, resend it with valid, smaller JSON arguments; if your task changes are already complete, submit `report_result` with confirmed file evidence.",
                 intent.name, intent.name
             ),
         });
@@ -620,6 +634,10 @@ fn classify_intent(
             Err(reason) => BrokerOutcome::Drop(reason),
         },
         "list_files" => match authorize_list_files(component_root, intent, obj) {
+            Ok(read) => BrokerOutcome::Read(read),
+            Err(reason) => BrokerOutcome::Drop(reason),
+        },
+        "search_files" => match search::authorize(component_root, intent, obj, search_budget) {
             Ok(read) => BrokerOutcome::Read(read),
             Err(reason) => BrokerOutcome::Drop(reason),
         },
@@ -663,11 +681,14 @@ fn read_argument_error(intent: &ToolIntent) -> Option<String> {
     if obj.contains_key("_malformed_arguments_error") {
         return Some("arguments were malformed or truncated JSON".into());
     }
-    if intent.name == "read_file" || obj.contains_key("path") {
+    if matches!(intent.name.as_str(), "read_file" | "search_files") || obj.contains_key("path") {
         match obj.get("path") {
             Some(value) if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {}
             Some(_) => return Some("argument `path` must be a non-empty string".into()),
             None => return Some("missing required argument `path`".into()),
+        }
+        if intent.name == "search_files" {
+            return search::argument_error(obj);
         }
     }
     if intent.name == "read_file" {
@@ -942,6 +963,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        search::definition(),
         ToolDefinition {
             name: "write_file".to_owned(),
             description: "Create or overwrite a single file under src/ or tests/ with \
@@ -1383,7 +1405,7 @@ fn check_manifest_decision(
             call_id: intent.id.clone(),
             tool: intent.name.clone(),
             path: "Cargo.toml".to_owned(),
-            content: "`Cargo.toml` already has that exact content (no changes needed). Note: Kvist runs `cargo test` automatically in the verification sandbox after you finish. If your changes for this task are complete, reply with a plain-text summary and NO tool calls.".to_owned(),
+            content: "`Cargo.toml` already has that exact content; this does not count as a change. Submit `report_result` after a useful authorized edit, and Kvist will run the approved verification.".to_owned(),
         }));
     }
     let mut patch = if !existing.is_empty() {
@@ -1458,7 +1480,7 @@ fn check_write_noop_or_destructive_overwrite(
             tool: "write_file".to_owned(),
             path: rel.clone(),
             content: format!(
-                "`{rel}` already has that exact content (no write needed). Note: Kvist runs `cargo test` automatically in the verification sandbox after you finish. If your changes for this task are complete, reply with a plain-text summary and NO tool calls."
+                "`{rel}` already has that exact content; this does not count as a change. Submit `report_result` after a useful authorized edit, and Kvist will run the approved verification."
             ),
         }));
     }
@@ -1472,7 +1494,7 @@ fn check_write_noop_or_destructive_overwrite(
             tool: "write_file".to_owned(),
             path: rel.clone(),
             content: format!(
-                "refused destructive overwrite of existing module `{rel}` ({} bytes -> {} bytes). Do not replace existing `src/` modules with stubs; call `read_file` on `{rel}` and use `edit_file` for targeted changes. If your task changes are complete, reply with a plain-text summary and NO tool calls so Kvist can run `cargo test`.",
+                "refused destructive overwrite of existing module `{rel}` ({} bytes -> {} bytes). Do not replace existing `src/` modules with stubs; call `read_file` on `{rel}` and use `edit_file` for targeted changes.",
                 existing.len(),
                 content.len()
             ),
@@ -1485,6 +1507,7 @@ fn warn_extra_tool_arguments(tool: &str, obj: &serde_json::Map<String, serde_jso
     let known: &[&str] = match tool {
         "read_file" => &["path", "start_line", "end_line", "search"],
         "list_files" => &["path"],
+        "search_files" => &["path", "query", "file_pattern"],
         "write_file" => &["destination", "content"],
         "edit_file" => &["destination", "replace", "content"],
         "request_dependency" => &["name", "origin", "reason"],
@@ -1974,6 +1997,48 @@ fn collect_directory_entries(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn protected_search_returns_local_matches_without_following_links() {
+        let project = tempdir().unwrap();
+        let root = project.path().join("component");
+        fs::create_dir_all(root.join("src/.kvist")).unwrap();
+        fs::write(project.path().join("outside.rs"), "needle outside").unwrap();
+        fs::write(root.join("src/lib.rs"), "not this\nneedle local\n").unwrap();
+        fs::write(root.join("src/note.txt"), "needle wrong filter").unwrap();
+        fs::write(root.join("src/.kvist/private.rs"), "needle private").unwrap();
+        std::os::unix::fs::symlink(project.path().join("outside.rs"), root.join("src/link.rs"))
+            .unwrap();
+        let call = intent(
+            "search_files",
+            serde_json::json!({"path":"src","query":"needle","file_pattern":".rs"}),
+        );
+        let plan = authorize_intents(&root, &[call], &policy());
+        assert!(plan.dropped.is_empty(), "{:?}", plan.dropped);
+        let read = &plan.reads[0];
+        assert_eq!(read.outcome, ReadOutcome::Inspection);
+        assert!(read.content.contains("src/lib.rs:2: needle local"));
+        for excluded in ["needle wrong filter", "needle outside", "needle private"] {
+            assert!(!read.content.contains(excluded));
+        }
+        assert!(plan.effects.is_empty());
+    }
+
+    #[test]
+    fn protected_search_reports_partial_results_for_broad_queries() {
+        let project = tempdir().unwrap();
+        fs::write(project.path().join("a.rs"), "needle\n".repeat(100)).unwrap();
+        let call = intent(
+            "search_files",
+            serde_json::json!({"path":".","query":"needle"}),
+        );
+        let plan = authorize_intents(project.path(), &[call], &policy());
+        let result = &plan.reads[0].content;
+        assert!(result.starts_with("Partial search:"));
+        assert!(result.contains("narrow"));
+        assert!(result.contains("a.rs:32:"));
+        assert!(!result.contains("a.rs:33:"));
+    }
 
     fn intent(name: &str, args: serde_json::Value) -> ToolIntent {
         ToolIntent {

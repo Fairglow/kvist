@@ -28,6 +28,7 @@ enum RecoveryState {
     Applied,
     AlreadyApplied,
     NoRetainedRun,
+    NoRetiredAttempts,
     CleanBaseline,
 }
 
@@ -66,6 +67,7 @@ impl RecoveryReport {
             RecoveryState::Applied => "Recovery applied",
             RecoveryState::AlreadyApplied => "Recovery already applied",
             RecoveryState::NoRetainedRun => "No retained run",
+            RecoveryState::NoRetiredAttempts => "No unmatched attempt journals",
             RecoveryState::CleanBaseline => "Clean baseline",
         };
         let mut body = self.message.clone();
@@ -87,6 +89,211 @@ pub(crate) fn command(component: &Path) -> String {
         "kvist recover {} run",
         decisions::component_argument(component)
     )
+}
+
+pub(crate) fn attempts_command(component: &Path) -> String {
+    format!(
+        "kvist recover {} attempts",
+        decisions::component_argument(component)
+    )
+}
+
+pub(crate) fn recover_retired_attempts(
+    project_dir: &Path,
+    component: &Path,
+    approval: Option<&str>,
+) -> Result<RecoveryReport> {
+    let context = validate_inspection_context(project_dir, component)?;
+    let command = attempts_command(&context.component_path);
+    with_recovery_lock(&context, "attempt-archive", &command, approval, |apply| {
+        archive_retired_attempts(&context, &command, apply)
+    })
+}
+
+fn archive_retired_attempts(
+    context: &TaskContext,
+    archive_command: &str,
+    apply: Option<(&str, &TaskLock)>,
+) -> Result<RecoveryReport> {
+    use nix::fcntl::{RenameFlags, renameat2};
+    use std::fs::OpenOptions;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let (queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
+    decisions::ensure_no_pending(&context.component_dir)?;
+    let paths = unmatched_attempt_journals(&context.component_dir, &queue)?;
+    if paths.is_empty() {
+        return Ok(RecoveryReport {
+            state: RecoveryState::NoRetiredAttempts,
+            message: "No unmatched attempt journals remain. No task or ledger changed.".into(),
+            approval: None,
+            apply_command: None,
+        });
+    }
+    if paths.len() > 64 {
+        return Err(error(
+            context,
+            "more than 64 unmatched journals require manual inspection",
+        ));
+    }
+    let evidence = |path: &Path| -> Result<Vec<u8>> {
+        let meta = fs::symlink_metadata(path).map_err(|source| KvistError::Io {
+            operation: "inspect retired attempt journal",
+            path: path.to_owned(),
+            source,
+        })?;
+        if !meta.is_file() || is_link_like(&meta) {
+            return Err(journal_error(
+                path,
+                "retired evidence must be a regular, non-link file",
+            ));
+        }
+        read_bounded_regular_file(path, &meta, MAX_ATTEMPT_JOURNAL_BYTES)
+    };
+    let mut journals = Vec::new();
+    for path in &paths {
+        let Some(id) = path.file_stem().and_then(|id| id.to_str()).filter(|id| {
+            path.extension().is_some_and(|ext| ext == "jsonl")
+                && crate::task_queue::valid_task_id(id)
+        }) else {
+            return Err(journal_error(
+                path,
+                "not a journal named for a valid removed task",
+            ));
+        };
+        journals.push((id.to_owned(), digest(&evidence(path)?)));
+    }
+    let scope = checkpoint::capture(context)?;
+    let anchor = checkpoint::head_branch(context)?;
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    let ledger = || {
+        read_original(&context.component_dir.join(LEDGER_PATH))
+            .map(|bytes| bytes.map(|bytes| digest(&bytes)))
+    };
+    let retained_run = ledger()?;
+    let identity = context
+        .component_dir
+        .canonicalize()
+        .map_err(|source| KvistError::Io {
+            operation: "identify component for attempt archive",
+            path: context.component_dir.clone(),
+            source,
+        })?;
+    let token = digest(
+        &serde_json::to_vec(&(
+            "retired-attempt-archive-v1",
+            identity.as_os_str().as_encoded_bytes(),
+            &queue_digest,
+            &journals,
+            &scope,
+            &anchor,
+            &retained_run,
+        ))
+        .map_err(|failure| error(context, &failure.to_string()))?,
+    );
+    let listing = journals
+        .iter()
+        .map(|(id, digest)| format!("- `{id}.jsonl`: `{digest}`"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let directory = context.component_dir.join(ARCHIVES);
+    let run = command(&context.component_path);
+    let Some((supplied, lock)) = apply else {
+        return Ok(RecoveryReport::preview(
+            format!(
+                "**Nothing has changed.** Review the original journals in `.kvist-attempts` and reconcile any intended or uncertain source/test effects before approval.\n\n{listing}\n\nArchive only these exact bytes under `{}`. Effects remain unknown; this does not assert completion, clear a live task, or change the queue, Git, or retained run. After archival, preview `{run}` separately.",
+                directory.display()
+            ),
+            token,
+            archive_command,
+        ));
+    };
+    if supplied != token {
+        return Err(error(
+            context,
+            "retired attempt archive approval is stale; refresh the preview",
+        ));
+    }
+    lock.revalidate()?;
+    checked_directory(&context.component_dir.join(".kvist"))?;
+    checked_directory(&directory)?;
+    let open_dir = |path: &Path| {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|source| KvistError::Io {
+                operation: "open attempt archive directory",
+                path: path.to_owned(),
+                source,
+            })
+    };
+    let source_dir = open_dir(&context.component_dir.join(".kvist-attempts"))?;
+    let archive_dir = open_dir(&directory)?;
+    if current_queue_digest(&context.component_dir)? != queue_digest
+        || unmatched_attempt_journals(&context.component_dir, &queue)? != paths
+        || checkpoint::head_branch(context)? != anchor
+        || checkpoint::capture(context)? != scope
+        || ledger()? != retained_run
+    {
+        return Err(error(
+            context,
+            "archive inputs changed during inspection; refresh the preview",
+        ));
+    }
+    for (path, (id, expected)) in paths.iter().zip(&journals) {
+        lock.revalidate()?;
+        let name = format!("{id}.jsonl");
+        let source = PathBuf::from(format!("/proc/self/fd/{}", source_dir.as_raw_fd())).join(&name);
+        if digest(&evidence(&source)?) != *expected {
+            return Err(journal_error(
+                path,
+                "journal changed; refresh the preview for remaining journals",
+            ));
+        }
+        let archive = format!(
+            "{id}.{}.attempt.jsonl",
+            expected.trim_start_matches("sha256:")
+        );
+        renameat2(
+            &source_dir,
+            name.as_str(),
+            &archive_dir,
+            archive.as_str(),
+            RenameFlags::RENAME_NOREPLACE,
+        )
+        .map_err(|source| KvistError::Io {
+            operation: "archive exact retired task journal without replacement",
+            path: path.clone(),
+            source: source.into(),
+        })?;
+        for dir in [&archive_dir, &source_dir] {
+            dir.sync_all().map_err(|source| KvistError::Io {
+                operation: "synchronize retired attempt archive after moving evidence",
+                path: path.clone(),
+                source,
+            })?;
+        }
+        let archived =
+            PathBuf::from(format!("/proc/self/fd/{}", archive_dir.as_raw_fd())).join(archive);
+        if digest(&evidence(&archived)?) != *expected {
+            return Err(journal_error(
+                &directory,
+                "journal changed during archival; inspect the retained archive before continuing",
+            ));
+        }
+    }
+    Ok(RecoveryReport {
+        state: RecoveryState::Applied,
+        message: format!(
+            "Archived {} retired journal(s) under `{}`. Effects remain unknown. No task, queue or Git state changed. Preview `{run}` separately.",
+            journals.len(),
+            directory.display()
+        ),
+        approval: None,
+        apply_command: None,
+    })
 }
 
 pub(crate) fn recover_run(

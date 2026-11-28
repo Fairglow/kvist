@@ -102,6 +102,21 @@ fn answer(stream: &mut TcpStream) {
     );
 }
 
+fn tool(stream: &mut TcpStream, id: &str, name: &str, args: Value) {
+    reply(
+        stream,
+        200,
+        &json!({"model":"fixture","choices":[{
+            "message":{"role":"assistant","tool_calls":[{
+                "id":id,"type":"function",
+                "function":{"name":name,"arguments":args.to_string()}
+            }]},
+            "finish_reason":"tool_calls"
+        }]})
+        .to_string(),
+    );
+}
+
 fn execute(
     directory: &Path,
     profile: &AgentProfile,
@@ -236,6 +251,72 @@ fn quiet_capacity_probe_cannot_consume_the_whole_task_budget() {
             deadline <= 1000.min(wall_seconds * 100),
             "{deadline}ms for {wall_seconds}s task"
         );
+    }
+}
+
+#[test]
+fn provisional_capacity_is_reprobed_once_after_inference_without_losing_history() {
+    for (loaded_capacity, expected_limit, expected_reserve, source) in [
+        (Some(16384), 16384, 4096, "provider"),
+        (None, 32768, 8192, "provisional"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let selected = profile(format!("http://{}", listener.local_addr().unwrap()), None);
+        let provider = thread::spawn(move || {
+            let (mut stream, header, _) = request(&listener);
+            assert!(header.starts_with("GET /models "));
+            reply(&mut stream, 503, "{}");
+
+            let (mut stream, header, body) = request(&listener);
+            assert!(header.starts_with("POST "));
+            let first: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(first["max_tokens"], 8192);
+            tool(&mut stream, "first-list", "list_files", json!({}));
+
+            let (mut stream, header, _) = request(&listener);
+            assert!(header.starts_with("GET /models "));
+            if let Some(limit) = loaded_capacity {
+                reply(
+                    &mut stream,
+                    200,
+                    &json!({"data":[{"id":"fixture","meta":{"n_ctx":limit}}]}).to_string(),
+                );
+            } else {
+                reply(&mut stream, 503, "{}");
+            }
+
+            for id in ["first-list", "second-list"] {
+                let (mut stream, header, body) = request(&listener);
+                assert!(header.starts_with("POST "));
+                let next: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(next["max_tokens"], expected_reserve);
+                let messages = next["messages"].as_array().unwrap();
+                assert!(
+                    messages
+                        .iter()
+                        .any(|message| message["content"] == "original task")
+                );
+                assert!(messages.iter().any(|message| message["tool_call_id"] == id));
+                if id == "first-list" {
+                    tool(&mut stream, "second-list", "list_files", json!({}));
+                } else {
+                    answer(&mut stream);
+                }
+            }
+        });
+        assert!(execute(directory.path(), &selected, &[]).unwrap().success);
+        provider.join().unwrap();
+        let records = events(directory.path());
+        let refreshes = records
+            .iter()
+            .filter(|event| event["type"] == "capacity_refresh")
+            .collect::<Vec<_>>();
+        assert_eq!(refreshes.len(), 1);
+        let refreshed = &refreshes[0]["data"];
+        assert_eq!(refreshed["previous_context_limit"], 32768);
+        assert_eq!(refreshed["context_limit"], expected_limit);
+        assert_eq!(refreshed["source"], source);
     }
 }
 
@@ -409,9 +490,10 @@ fn invalid_capacity_and_authorization_failures_do_not_become_fallbacks() {
 }
 
 #[test]
-fn provisional_budget_preserves_large_approved_input_without_claiming_capacity() {
+fn provisional_budget_keeps_large_approved_artifacts_available_on_demand() {
     let directory = tempfile::tempdir().unwrap();
-    let contents = "approved intent stays exact\n".repeat(6000);
+    let clause = "exact final clause";
+    let contents = format!("{}{clause}\n", "approved intent stays exact\n".repeat(6000));
     fs::write(directory.path().join("REQUIREMENTS.md"), &contents).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let selected = profile(format!("http://{}", listener.local_addr().unwrap()), None);
@@ -424,14 +506,32 @@ fn provisional_budget_preserves_large_approved_input_without_claiming_capacity()
         let (mut stream, _, _) = request(&listener);
         reply(&mut stream, 200, "{}");
         drop(stream);
-        let (mut stream, _, bytes) = request(&listener);
+        let (mut stream, header, bytes) = request(&listener);
+        assert!(header.starts_with("POST "));
         let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert!(
-            body["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .contains(&json!(contents).to_string())
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("REQUIREMENTS.md"));
+        assert!(!system.contains(clause));
+        tool(
+            &mut stream,
+            "read-clause",
+            "read_file",
+            json!({"path":"REQUIREMENTS.md","start_line":6001,"end_line":6001}),
         );
+
+        let (mut stream, header, _) = request(&listener);
+        assert!(header.starts_with("GET /models "));
+        reply(&mut stream, 503, "{}");
+
+        let (mut stream, header, bytes) = request(&listener);
+        assert!(header.starts_with("POST "));
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body["messages"].as_array().unwrap().iter().any(|message| {
+            message["tool_call_id"] == "read-clause"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|content| content.contains(clause))
+        }));
         answer(&mut stream);
     });
     assert!(
@@ -449,13 +549,8 @@ fn provisional_budget_preserves_large_approved_input_without_claiming_capacity()
         .iter()
         .find(|event| event["type"] == "model_budget")
         .unwrap();
-    assert!(budget["data"]["context_limit"].as_u64().unwrap() > 32768);
+    assert_eq!(budget["data"]["context_limit"], 32768);
     assert_eq!(budget["data"]["serving_capacity_known"], false);
-    let request = records
-        .iter()
-        .find(|event| event["type"] == "model_request")
-        .unwrap();
-    assert!(request["data"]["estimated_input_tokens"].as_u64().unwrap() > 8192);
 }
 
 #[test]

@@ -214,8 +214,9 @@ impl TaskView {
                 s.limit = data["limit"].as_u64().unwrap_or(0) as usize;
                 s.capacity_source = match data["source"].as_str() {
                     Some("provider") => "provider",
-                    Some("configured") => "configured",
-                    Some("local") => "local",
+                    Some("configured" | "configuration") => "configured",
+                    Some("local" | "default") => "local",
+                    Some("provisional") => "provisional",
                     _ => "unavailable",
                 };
             }

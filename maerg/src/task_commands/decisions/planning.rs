@@ -78,11 +78,12 @@ pub(super) fn stage_with(
             serde_json::json!({"id":task.id, "title":task.title, "requirements":task.requirements})
         }).collect::<Vec<_>>();
         let phase = serde_json::json!({
-            "description":"Action, bounded scope and exclusions",
-            "expected_outcome":"Observable result and fixture, test selector or review evidence"
+            "description":"One observable behavior, one starting file or fixture, and explicit non-goals",
+            "expected_outcome":"One exact regression name for test/implementation, or one concrete review deliverable"
         });
         let evidence = serde_json::json!({
             "human_request":guidance,
+            "drafting_guidance":"Propose separate dependency-ordered items when outcomes can be tested independently. For Rust use one exact libtest regression for each test/implementation pair when practical. Do not rewrite or retire existing tasks.",
             "allowed_intent":documents,
             "existing_tasks":queue,
             "draft_schema":{

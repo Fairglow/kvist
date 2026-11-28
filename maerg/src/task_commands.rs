@@ -36,7 +36,8 @@ pub(crate) use checkpoint::publish_accepted_index;
 mod completion;
 mod continuous;
 pub(crate) use continuous::recovery::{
-    RecoveryReport, command as run_recovery_command, recover_run,
+    RecoveryReport, attempts_command as attempt_archive_command, command as run_recovery_command,
+    recover_retired_attempts, recover_run,
 };
 pub mod decisions;
 mod regression;
@@ -237,6 +238,34 @@ pub(crate) fn inspect_checkpoint(
             reason: error.to_string(),
         }),
     }
+}
+
+pub(crate) fn inspect_execution_fence(context: &TaskContext, queue: &TaskQueue) -> Result<()> {
+    let path = TaskLock::resolve_lock_path(&context.project_dir, &context.component_dir, false)?;
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Err(KvistError::TaskQueueUnavailable {
+            path,
+            reason: "a retained task lock prevents a new run; check whether its owner is active before attempting recovery".into(),
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => return Err(KvistError::Io {
+            operation: "inspect retained task lock",
+            path,
+            source,
+        }),
+    }
+    guard_known_attempt_journals(&context.component_dir, queue)?;
+    ensure_component_attempts_recovered_except(&context.component_dir, queue, None)
+}
+
+pub(crate) fn inspect_execution_policy(
+    inspection: &project_state::ProjectInspection,
+) -> Result<()> {
+    if let Some(details) = untracked_durable_artifacts(inspection) {
+        return Err(KvistError::TaskVcsNotCurrent { details });
+    }
+    let config = crate::config::load(&inspection.project_dir)?;
+    check_policy_approved(&inspection.project_dir, &config)
 }
 
 pub(crate) fn validate_continuous_context(
@@ -987,10 +1016,24 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
 }
 
 fn guard_known_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<()> {
+    let unmatched = unmatched_attempt_journals(component, queue)?;
+    if unmatched.is_empty() {
+        return Ok(());
+    }
+    Err(KvistError::RepairFailed {
+        reason: format!(
+            "{} unmatched retained attempt journal(s), including `{}`. Recovery will not discard unresolved evidence.",
+            unmatched.len(),
+            unmatched[0].display(),
+        ),
+    })
+}
+
+fn unmatched_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<Vec<PathBuf>> {
     let path = component.join(".kvist-attempts");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => {
             return Err(KvistError::Io {
                 operation: "inspect retained attempt journals",
@@ -1004,31 +1047,42 @@ fn guard_known_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<(
             reason: "retained attempt storage is not a real directory; use approved --clean-slate to quarantine it".to_owned(),
         });
     }
-    let mut entries = 0_usize;
-    for entry in fs::read_dir(&path).map_err(|source| KvistError::Io {
-        operation: "inspect retained repair journals",
-        path: path.clone(),
-        source,
-    })? {
+    let known = queue
+        .tasks
+        .iter()
+        .map(|task| format!("{}.jsonl", task.id))
+        .collect::<BTreeSet<_>>();
+    let mut unmatched = Vec::new();
+    for (number, entry) in fs::read_dir(&path)
+        .map_err(|source| KvistError::Io {
+            operation: "inspect retained repair journals",
+            path: path.clone(),
+            source,
+        })?
+        .enumerate()
+    {
+        if number >= 10000 {
+            return Err(journal_error(
+                &path,
+                "retained attempt directory exceeds 10000 entries",
+            ));
+        }
         let entry = entry.map_err(|source| KvistError::Io {
             operation: "inspect retained repair journal",
             path: path.clone(),
             source,
         })?;
-        entries += 1;
-        if entries > 10000
-            || (!queue
-                .tasks
-                .iter()
-                .any(|task| entry.file_name() == format!("{}.jsonl", task.id).as_str())
-                && !decisions::recognizes_retired_journal(component, &entry.path())?)
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| known.contains(name))
+            && !decisions::recognizes_retired_journal(component, &entry.path())?
         {
-            return Err(KvistError::RepairFailed {
-                reason: "unmatched or excessive retained attempt journals require approved --clean-slate; repair will not orphan unresolved evidence".to_owned(),
-            });
+            unmatched.push(entry.path());
         }
     }
-    Ok(())
+    unmatched.sort();
+    Ok(unmatched)
 }
 
 impl Drop for TaskLock {
@@ -5184,8 +5238,9 @@ fn execute_task_under_lock(
     let mut active_attempt = None;
     let result = (|| {
         let context = validate(project_dir, component_path)?;
-        ensure_component_attempts_recovered(&context.component_dir)?;
         let mut queue = read_queue(&context.component_dir)?;
+        guard_known_attempt_journals(&context.component_dir, &queue)?;
+        ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)?;
 
         // Revalidate the selected task after acquiring the operation lock.
         let task_index = queue
@@ -6856,6 +6911,10 @@ fn ensure_user_state_directory(path: &Path) -> Result<()> {
         path: path.to_path_buf(),
         source,
     })?;
+    validate_user_state_directory(path)
+}
+
+fn validate_user_state_directory(path: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(path).map_err(|source| KvistError::Io {
         operation: "inspect user approval state directory",
         path: path.to_path_buf(),
@@ -7159,7 +7218,6 @@ fn load_authenticated_execution_approval(
         &canonical_project,
         &canonical_worktree,
     )?;
-    let secret = load_or_create_approval_secret(&state_root)?;
     let metadata = fs::symlink_metadata(&approved_path).map_err(|error| {
         KvistError::UnapprovedExecutionPolicy {
             reason: if error.kind() == io::ErrorKind::NotFound {
@@ -7180,6 +7238,8 @@ fn load_authenticated_execution_approval(
             ),
         });
     }
+    validate_user_state_directory(&state_root)?;
+    let secret = load_existing_recovery_secret()?;
     let contents = fs::read_to_string(&approved_path).map_err(|source| KvistError::Io {
         operation: "read execution approval record",
         path: approved_path.clone(),

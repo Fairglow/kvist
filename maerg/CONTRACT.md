@@ -205,12 +205,11 @@ delegating task approval or effect authority to their clients.
 
 ### Live task diagnostics and controls
 
-Native context configuration bypasses discovery. Without it, startup makes one
-optional metadata request bounded to one second and one tenth of remaining task
-time. Missing capacity, HTTP 404/405/501 and transient availability failures
-continue with a stderr/journal warning. Malformed metadata, other persistent
-errors, cancellation and recording failures remain errors. Discovery is not
-retried and cannot consume the whole approved task budget.
+Native startup makes one optional serving-capacity probe bounded to one second
+and one tenth of remaining task time. Provider capacity takes precedence over
+configuration. Missing capacity, HTTP 404/405/501 and transient availability
+failures continue with a stderr/journal warning. Malformed metadata, other
+persistent errors, cancellation and recording failures remain errors.
 
 When capacity is unknown, a configured limit is only a local hint. Without a
 hint, the local working budget is
@@ -222,7 +221,11 @@ model conversation within the same protected attempt; the predecessor's
 generation boundary is recorded in the private run journal. If estimated initial input, reserve and
 8192-token history headroom exceed that ceiling, startup fails explicitly
 instead of silently reducing headroom or truncating input.
-Known capacity retains the configured
+After the first valid tool turn, a still-provisional budget gets one post-load
+probe of the same selected model under the same time bounds, before dispatch.
+A provider result updates the live context and automatic output reserve for the
+continuing attempt without clearing history. If metadata is still unavailable,
+the task retains its provisional budget. Known capacity retains the configured
 reserve or `min(8192, max(1, context/4))`. Diagnostics identify configured,
 provider or provisional budget provenance, estimated initial input, reserve and
 remaining wall time. Neither discovery nor fallback changes approved limits.
@@ -278,6 +281,17 @@ listing. Hitting the scan bound returns a failed tool result with guidance to
 use a narrower path, not a purported complete listing.
 The host cannot preempt a single blocking filesystem syscall. Protected tools
 do not accept shell commands or arbitrary host search roots.
+
+`search_files` takes an explicit component-relative `path` (file or directory),
+a nonempty single-line literal `query`, and an optional literal `file_pattern`
+path filter. It reports matching paths and 1-based line numbers. Across search
+calls in one tool turn, the broker stops at 10,000 directory entries, 8 MiB of
+file data, or two seconds of cooperative scan time. Each result shows at most
+32 matching lines. Search skips excluded paths, symlinks, nonregular files,
+non-UTF-8 files and files above the broker's ordinary read bound. Limited or
+skipped coverage is reported; narrow the scope or use `read_file` on a known
+file. Search inspects on-disk files, not virtual intent snapshots; use
+`read_file` with the exact approved path for frozen intent. No shell is involved.
 
 Explicit cancellation is carried into an executing sandbox effect and
 terminates/reaps its owned process group; steering alone never cancels that
@@ -808,8 +822,12 @@ Use `report_result` alone with a nonempty summary and evidence entries
 authoring effect in the current run. Reads and unchanged writes do not
 qualify. Independent audits and reviews stay tool-free; Kvist persists their
 timestamped reports before recording an outcome. The report enters the existing host verification
-path, not an automatic completion or acceptance path. Existing tool-free
-summaries remain supported.
+path, not an automatic completion or acceptance path. When an initial
+authoring task declares named regressions, a tool-free summary can reach
+verification only after a confirmed net file change. Tasks without named
+regressions retain their existing tool-free verification path.
+After two refocus-driven fresh contexts without a confirmed edit or new
+operator guidance, the next refocus trigger blocks only that task.
 An exhausted transient model outage defers only the affected task when its
 effect state is reconciled. A rejected proposal or unsubstantiated blocker
 first receives bounded same-attempt correction, not an immediate run stop.

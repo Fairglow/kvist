@@ -1703,6 +1703,7 @@ fn execute_agent_inner(
             &live,
             &redactions,
         )?;
+        let mut post_load_probe_pending = context.capacity_source() == "provisional";
         let remaining = budget.model_deadline(cancellation)?;
         let request_deadline = choice.native.as_ref().map_or(remaining, |native| {
             remaining.min(Duration::from_secs(native.deadline_secs))
@@ -1739,6 +1740,7 @@ fn execute_agent_inner(
         let mut last_file_rejection = None;
         let mut budget_feedback: Option<String> = None;
         let mut blocker_corrected = false;
+        let mut no_edit_corrected = false;
         let mut result_corrections = 0;
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let correct_generation = |report: sav::loop_detection::RepetitionReport,
@@ -1811,6 +1813,18 @@ fn execute_agent_inner(
             let feedback = last_tool_feedback.take();
             if let Some(action) = focus.at_boundary(Instant::now()) {
                 action.apply(&live, &mut conversation, execution_prompt, &redactions)?;
+                if action == progress::Refocus::Exhausted {
+                    return Ok(Some(TurnFailure {
+                        reason: format!(
+                            "no confirmed file change after two refocus restarts; last action: {last_action_label}"
+                        ),
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
                 if action != progress::Refocus::Nudge {
                     if let Some(feedback) = feedback {
                         conversation.push_user(feedback);
@@ -2165,7 +2179,7 @@ fn execute_agent_inner(
                 conversation.restart_context(execution_prompt, None);
                 context.clear_history();
                 conversation.push_user(
-                    "The previous generation hit the provider's output-token limit. Earlier confirmed edits are retained, but none of the incomplete turn's calls ran. Do not retrace the full investigation. Inspect only the most relevant existing evidence, then make one small, concrete authorized change or give a brief final answer if the work is ready."
+                    "The previous generation hit the provider's output-token limit. Earlier confirmed edits are retained, but none of the incomplete turn's calls ran. Do not retrace the full investigation. Inspect only the most relevant evidence, then make one small authorized change or submit `report_result` with a confirmed change if the work is ready."
                         .to_owned(),
                 );
                 model_attempts = 0;
@@ -2174,6 +2188,21 @@ fn execute_agent_inner(
                 continue;
             }
             sav::runtime::validate_turn(&turn)?;
+            if post_load_probe_pending
+                && context.capacity_source() == "provisional"
+                && !turn.tool_intents.is_empty()
+                && let Some(native) = choice.native.as_ref()
+            {
+                post_load_probe_pending = false;
+                reserve = startup::reprobe_capacity(
+                    native,
+                    &mut context,
+                    reserve,
+                    budget,
+                    cancellation,
+                    &live,
+                )?;
+            }
             let turn_index = history.turns;
             let current = current_turn
                 .as_mut()
@@ -2599,7 +2628,10 @@ fn execute_agent_inner(
                         &redactions,
                     )?;
                 }
-                let repeatable = matches!(raw.name.as_str(), "read_file" | "list_files");
+                let repeatable = matches!(
+                    raw.name.as_str(),
+                    "read_file" | "list_files" | "search_files"
+                );
                 if repeatable && !outcome.failed() && tool_tracker.is_new_observation(raw, &outcome)
                 {
                     progress_since_rollover = true;
@@ -2707,6 +2739,32 @@ fn execute_agent_inner(
                             "agent repeated a blocker after focused guidance: {}",
                             redact_bounded(reason, &redactions, 4096),
                         ),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
+                if repair_prompt.is_none()
+                    && task_context.requires_net_edit
+                    && report_evidence.is_empty()
+                {
+                    if !no_edit_corrected {
+                        no_edit_corrected = true;
+                        live.record(
+                            &serde_json::json!({"type":"tool_recovery","data":{
+                                "kind":"completion_without_edits","proposals_executed":false
+                            }}),
+                            true,
+                        )?;
+                        conversation.push_user(
+                            "Kvist cannot verify a prose-only completion: there is no confirmed net file change. Make the smallest authorized test or implementation edit for the next unmet requirement and cite it with `report_result`. Do not invent an edit if a concrete prerequisite is missing; report that blocker instead.",
+                        );
+                        continue;
+                    }
+                    return Ok(Some(TurnFailure {
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        reason: "authoring ended after focused guidance with no confirmed net file change".into(),
                         timed_out: false,
                         output_limit_exceeded: false,
                         cancelled: false,

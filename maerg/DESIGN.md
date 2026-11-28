@@ -310,27 +310,46 @@ only in `read_file` using the existing search and page formatter; they cannot be
 used to list, edit, or resolve arbitrary mounted paths. Missing tasks and
 malformed queues fail before inference.
 
+Protected search opens paths relative to no-follow descriptors and traverses
+in bounded order. Charge each directory entry before storing it and each file
+read against the shared turn budget. Check time between entries, opens and
+reads; do not start a search worker or pre-enumerate the entire tree. Put
+coverage and narrowing guidance before matches so context fitting retains it.
+
+Surface retained-journal inventory and local admission checks in the compact
+status view before suggesting a runnable task. Retired-journal recovery uses
+the component lock and an exact approval binding the queue, journal bytes and
+observed checkpoint scope. Atomically archive only unmatched regular journals
+with valid task identities; preserve recognized retirement records and current
+task attempts. Reconciliation and ledger closure are separate actions.
+
 Observe provider timings on completed responses using Sav's optional typed
 measurements. Compute phase rates only with measured duration and known phase
 token counts, and attach a short note to the existing model-result event. Measure
 host preparation with a monotonic clock and attach it to successful compaction
 events; preparation time includes request fitting and isn't presented as llama
-evaluation. No second request, server process, or additional lifecycle probe is
-required.
+evaluation. Measuring timings adds no requests or server process.
 
-Use one optional capacity probe, clipped to the smaller of one second and 10%
-of remaining task time. Do not retry metadata. Reuse transport transient-error
-classification plus explicit unsupported-route statuses 404/405/501; only these
-and absent capacity can select provisional operation. Propagate malformed input,
-cancellation, expired task time and required-recording failures. Keep configured
-limits authoritative. Estimate the initial complete canonical request with its
-output cap before choosing the provisional working budget and preserve a bounded
-8192-token history allowance. Reject provisional input/reserve/headroom totals
+Use one optional startup capacity probe, clipped to the smaller of one second
+and 10% of remaining task time. Reuse transport transient-error classification
+plus unsupported-route statuses 404/405/501; only these and absent capacity can
+select fallback operation. Propagate malformed input, cancellation, expired
+task time and required-recording failures. Estimate the initial complete
+canonical request with its output cap before choosing the provisional working
+budget and preserve a bounded 8192-token history allowance. Reject provisional input/reserve/headroom totals
 above 1048576 rather than silently losing headroom at the ceiling; ordinary
-preflight still rejects irreducible overflow for known limits. Record provenance and warnings
-before inference, and announce inference separately with estimated input/reserve
-and remaining approved time. No capacity throughput or prefill-time prediction
-is inferred from context-window metadata.
+preflight still rejects irreducible overflow for known limits. Record provenance
+and warnings before inference, and announce inference separately with estimated
+input/reserve and remaining approved time. No capacity throughput or prefill-time
+prediction is inferred from context-window metadata.
+
+On the first valid response with tool intents, refresh a still-provisional
+window once using Sav's same-model refresh under the startup time bound. Do so
+before sizing tool results or dispatching calls. Reuse the existing conversation
+and accounting; record the probe and outcome, and update the live budget
+presentation. Do not start a new metadata request for a terminal plain answer
+or after the optional post-load probe is spent. The existing provider-overflow
+recovery remains independent. No capacity is cached across attempts.
 
 Long-running protected authoring removes only the hard-coded generation
 counter cutoff. `TurnBudget` and optional token accounting remain authoritative
@@ -840,7 +859,13 @@ effects, shared execution failures and recording errors remain fences.
 `report_result` refers only to paths observed changing through confirmed
 authoring effects. Its bounded summary is retained as advisory attempt
 evidence before host verification. Bind independent reviews to a
-host-timestamped report; the reviewer remains tool-free. Use a typed
+host-timestamped report; the reviewer remains tool-free. For initial
+authoring of a task with named regressions, use the same baseline-relative confirmed file revisions to
+reject tool-free completion without a net edit. Give one correction before
+recording a task-local blocker; this does not change decision, review or
+verification-repair authority. The refocus tracker also counts its fresh
+contexts until a confirmed file change or new operator guidance; exhaust the
+allowance with a reconciled task-local stop rather than another restart. Use a typed
 transient model error after retry exhaustion to defer the task through the
 same durable pending disposition as context exhaustion. Record focused
 correction and withhold the entire rejected proposal group before deciding

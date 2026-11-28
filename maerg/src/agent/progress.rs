@@ -8,11 +8,13 @@ use crate::Result;
 
 const FOCUS_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const MAX_RECURRENCES: u8 = 8;
+const MAX_REFOCUS_RESTARTS: u8 = 2;
 
 pub(super) struct Focus {
     last_intervention: Instant,
     warned: bool,
     recurrences: u8,
+    restarts: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,6 +22,7 @@ pub(super) enum Refocus {
     Nudge,
     Elapsed,
     RepeatedTools,
+    Exhausted,
 }
 
 impl Focus {
@@ -28,6 +31,7 @@ impl Focus {
             last_intervention: now,
             warned: false,
             recurrences: 0,
+            restarts: 0,
         }
     }
 
@@ -52,6 +56,10 @@ impl Focus {
         self.last_intervention = now;
         self.warned = true;
         if action != Refocus::Nudge {
+            if self.restarts == MAX_REFOCUS_RESTARTS {
+                return Some(Refocus::Exhausted);
+            }
+            self.restarts += 1;
             self.recurrences = 0;
         }
         Some(action)
@@ -82,6 +90,11 @@ impl Refocus {
                 "repeated_tool_activity",
                 "Repeated tool activity continued after steering. Kvist is continuing the same attempt with a fresh model context.",
             ),
+            Self::Exhausted => (
+                "task_refocus",
+                "refocus_exhausted",
+                "Two refocus restarts did not produce a confirmed file change. Kvist is blocking this task rather than repeating the investigation.",
+            ),
         };
         live.record(
             &serde_json::json!({"type":kind,"data":{
@@ -92,6 +105,9 @@ impl Refocus {
         if !live.presenting() {
             eprintln!("\n{}", redact_bounded(notice, redactions, 4096));
         }
+        if self == Self::Exhausted {
+            return Ok(());
+        }
         if self != Self::Nudge {
             session.restart_context(prompt, None);
         }
@@ -99,8 +115,9 @@ impl Refocus {
             "Kvist refocus: Use the evidence already collected. Identify the next unmet requirement \
              and take one concrete, authorized step toward it. If one fact is still missing, ask \
              one focused tool query for that fact instead of repeating prior exploration. \
-             Read-only work does not require edits. Keep completed changes and do not replay \
-             prior effects. If the task is complete, report the actual result without tool calls; \
+             For test or implementation work make the smallest useful authorized edit, then \
+             cite its changed file in `report_result`. For read-only work report your findings \
+             without inventing edits. Keep completed changes and do not replay prior effects; \
              surface a decision only when a specific choice requires human authority.",
         );
         Ok(())
@@ -241,7 +258,8 @@ pub(super) fn steer(
         "Kvist recovery: {cause}. {next_step}{refocus} \
          Continue the original task. Keep completed changes; no effects ran for calls marked not executed. \
          Do not replay completed or uncertain effects. \
-         If the work is complete, report the actual result in plain text without tool calls. \
+         If test or implementation work is complete, call `report_result` with a confirmed \
+         changed file. Only read-only work should finish with findings in plain text. \
          Use `propose_decision` only for a specific choice requiring human authority; explain why and give concrete alternatives."
     );
     let notice = attempt.is_power_of_two().then(|| {
@@ -295,6 +313,27 @@ mod tests {
         focus.note_recurrence();
         assert_eq!(focus.at_boundary(progress), None);
         assert_eq!(focus.at_boundary(progress + interval), Some(Refocus::Nudge));
+    }
+
+    #[test]
+    fn repeated_inspection_cannot_keep_restarting_a_task() {
+        let now = Instant::now();
+        let mut focus = Focus::new(now);
+        for expected in [
+            Refocus::RepeatedTools,
+            Refocus::RepeatedTools,
+            Refocus::Exhausted,
+        ] {
+            for _ in 0..MAX_RECURRENCES {
+                focus.note_recurrence();
+            }
+            assert_eq!(focus.at_boundary(now), Some(expected));
+        }
+        focus.reset(now);
+        for _ in 0..MAX_RECURRENCES {
+            focus.note_recurrence();
+        }
+        assert_eq!(focus.at_boundary(now), Some(Refocus::RepeatedTools));
     }
 
     fn effect() -> CheckedIntent {

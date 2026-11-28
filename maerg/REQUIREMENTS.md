@@ -249,12 +249,15 @@ the root component.
 ### REQ-SHARED-RUNTIME
 
 Protected task startup MUST NOT require serving-capacity discovery to succeed.
-An explicit native context limit MUST be a fallback hint. A single
-optional metadata probe MUST take at most one second and one tenth of the
+An explicit native context limit MUST be a fallback hint. Each optional startup
+or post-load metadata probe MUST take at most one second and one tenth of the
 remaining task budget. Missing/unsupported metadata and transient availability
-failures MUST produce a visible, recorded warning and permit inference using a
-bounded provisional working budget, not an asserted model capacity. Cancellation,
-malformed metadata, invalid configuration and recording failures MUST still fail.
+failures MUST produce visible, recorded diagnostics and permit inference using
+the configured hint or a bounded provisional working budget, not an asserted
+model capacity. A continuing protected task on a provisional budget MUST take
+one opportunity to discover the now-loaded model's capacity after successful
+inference. Cancellation, malformed metadata, invalid configuration and recording
+failures MUST still fail.
 The provisional budget MUST fit the complete initial request plus its output
 reserve and history headroom, without dropping approved intent or increasing
 approved wall/token/effect authority. Confirmed provider context rejection MUST
@@ -859,6 +862,10 @@ unchanged host locks, and cover invalid dependency paths.
 
 ### REQ-READ-ARGUMENT-RECOVERY
 
+Protected authoring MUST provide read-only literal search of component files.
+Traversal, bytes, results and elapsed work MUST be bounded without pre-counting
+the tree. Incomplete searches MUST identify the limit and suggest narrowing.
+
 Malformed arguments to known protected read tools MUST receive a precise failed
 tool result and a bounded correction opportunity within the same attempt and
 approved limits. Do not execute effects or surface decisions from that batch,
@@ -879,8 +886,12 @@ fit MUST be deferred, not completed or treated as a human decision.
 
 The agent MUST be offered a structured `report_result` with a summary and
 specific file evidence changed by a confirmed authoring effect in the
-current run. Reading a file or writing identical bytes is not evidence of
-work. Independent audits and reviews MUST leave a timestamped, attempt-bound
+current run. Initial test and implementation attempts that declare named
+regressions MUST NOT reach verification on prose alone without a confirmed
+net file change; give focused feedback before blocking. Reading a file, writing identical bytes, or reverting
+every edit is not evidence of work. Repeated no-progress refocus MUST terminate
+with a task-local blocker instead of restarting indefinitely. Independent
+audits and reviews MUST leave a timestamped, attempt-bound
 report persisted by the host, without acquiring authoring authority. Invalid
 submissions receive correction feedback. A report asks the host to verify;
 it never authorizes effects, claims acceptance, or overrides verification.
@@ -1345,6 +1356,11 @@ An exact, explicitly approved recovery MUST preserve task state and attempt
 evidence, start no tasks, and never infer completion or replay effects.
 Status MUST direct operators to run recovery when retained state prevents
 ordinary continuous execution.
+Project-wide status MUST distinguish dependency readiness from known local
+execution fences and name the affected component and next action.
+Operators MUST be able to archive exact unmatched journals of removed tasks
+with explicit approval, preserving their bytes without inferring an outcome,
+changing task state, or assuming that outstanding effects did not occur.
 Preview, applied recovery and no retained run MUST be distinguishable.
 The workspace MUST offer confirmation of the displayed recovery without
 requiring the operator to copy an approval token or leave the workspace.

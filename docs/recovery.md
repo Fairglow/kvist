@@ -28,6 +28,21 @@ unreviewed changes in the checkpoint scope stop recovery. Follow the
 diagnostic for that state; do not remove the ledger. `kvist task recover`
 and `kvist task finalize` remain the separate operations for task attempts.
 
+## Attempt journals for removed tasks
+
+When project status reports unmatched retained attempt journals, preview
+`kvist recover COMPONENT attempts`. Review the listed task IDs and journal
+digests alongside any source/test changes. A journal that ends at `prepared`
+does not prove that no effects ran. Apply only the displayed exact approval
+after reconciling those effects. Kvist moves only the listed files without
+replacing existing evidence, preserving their bytes in `.kvist/run-recovery/`.
+It does not change `TODOS.yaml`, source files, Git, or the retained run.
+
+If inputs change or archival is interrupted, preview again and inspect both
+directories. After the unmatched journals are handled, preview the separate
+`kvist recover COMPONENT run` operation. It may still require you to preserve
+or commit intended staged, modified, or untracked checkpoint files.
+
 ## Dirty checkpoint baseline
 
 Start with `kvist recover COMPONENT baseline`. If an older queue-only

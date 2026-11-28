@@ -2514,6 +2514,43 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn protected_authoring_does_not_verify_a_prose_only_completion() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body("This is done."),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    queue.tasks[1].regression_tests = vec!["protected_fixture_requires_a_useful_edit".into()];
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let output = run_kvist(&project, &["task", "run", "src", "one-implement-code"]);
+    assert!(!output.status.success(), "{output:?}");
+    let queue = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        queue.tasks[1].status,
+        maerg::task_queue::TaskStatus::Blocked
+    );
+    assert!(
+        queue.tasks[1]
+            .blocked_reason
+            .as_deref()
+            .unwrap()
+            .contains("no confirmed net file change")
+    );
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-implement-code.jsonl"),
+    )
+    .unwrap();
+    assert!(!journal.contains(r#""phase":"verification""#));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
     let gateway = MockGateway::serve(
         |body| {
@@ -2716,7 +2753,7 @@ fn workspace_authoring_defers_local_preflight_without_sending_the_request() {
     let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut tasks = read();
     tasks.tasks.truncate(5);
-    tasks.tasks[0].description = format!("fixture-infeasible-initial-context {}", "x".repeat(4000));
+    tasks.tasks[0].description = format!("fixture-infeasible-initial-context {}", "x".repeat(1500));
     tasks.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
 
@@ -2724,7 +2761,7 @@ fn workspace_authoring_defers_local_preflight_without_sending_the_request() {
     fs::write(
         &registry,
         format!(
-            "{}\ncontext_limit = 8192\n",
+            "{}\ncontext_limit = 4096\n",
             fs::read_to_string(&registry).unwrap()
         ),
     )
@@ -5171,11 +5208,27 @@ fn rust_verification_nesting_gets_one_focused_recovery() {
         let observed = prompts.clone();
         let gateway = MockGateway::serve(
             move |body| {
-                observed
-                    .lock()
-                    .unwrap()
-                    .push(extract_user_content(body).unwrap_or_default());
-                gateway_text_body("Work complete.")
+                if String::from_utf8_lossy(body).contains("nesting-write") {
+                    return gateway_text_body("Work complete.");
+                }
+                let prompt = extract_user_content(body).unwrap_or_default();
+                let initial = !prompt.contains("Verification environment recovery");
+                observed.lock().unwrap().push(prompt);
+                if persists && initial {
+                    let arguments = serde_json::json!({
+                        "destination":"tests/fixture_probe.rs",
+                        "content":"#[test]\nfn fixture_probe() { assert!(std::env::var_os(\"FIXTURE_INNER_SANDBOX\").is_none()); }\n"
+                    });
+                    serde_json::json!({
+                        "model":"fixture",
+                        "choices":[{"index":0,"finish_reason":"tool_calls","message":{
+                            "role":"assistant","content":"","tool_calls":[{"id":"nesting-write","type":"function",
+                                "function":{"name":"write_file","arguments":arguments.to_string()}}]
+                        }}]
+                    }).to_string()
+                } else {
+                    gateway_text_body("Work complete.")
+                }
             },
             std::time::Duration::ZERO,
         );
@@ -5185,6 +5238,12 @@ fn rust_verification_nesting_gets_one_focused_recovery() {
             let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
             queue.tasks[0].regression_tests = vec!["fixture_probe".into()];
             fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+            fs::create_dir_all(project.path().join("src/tests")).unwrap();
+            fs::write(
+                project.path().join("src/tests/result-evidence.txt"),
+                "fixture\n",
+            )
+            .unwrap();
         }
         let runner = fake_galla_path(&project);
         let script = fs::read_to_string(&runner).unwrap();
