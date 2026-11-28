@@ -381,10 +381,15 @@ unfinished tool calls. If the failure recurs, Kvist blocks only that task once
 the attempt is safely reconciled. The attention report points to recovery, not
 decision approval; check the provider log or select another authorized model
 before retrying a persistently failing task.
-An independent review must supply a validated question, rationale, distinct
-actions and consequences, and recommendation to queue a decision. A
-decision flag without these details is logged as rejected and the report
-remains advisory.
+Only a final audit or final source-blind comparison can queue a decision.
+It must give one unresolved choice tied to an exact requirement locator from
+the selected task, with rationale, distinct actions and consequences, and a
+recommendation. Missing evidence and routine fixes belong in the report.
+Source-only compliance observations and intermediate reports stay advisory;
+they do not automatically carry proposals into the final result. To dismiss
+a pause without planning a resolution, preview `kvist recover COMPONENT task
+TASK_ID` and apply its exact approval. A retry on unchanged evidence can pause
+again.
 Kvist leaves durable state for explicit decision resolution or recovery.
 With no component, `task run` visits components with current intent and ready
 work in path order. It reports and skips local admission fences such as a

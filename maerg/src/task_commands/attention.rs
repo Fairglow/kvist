@@ -12,6 +12,15 @@ fn resolution(component: &Path, task: Option<&str>) -> String {
         |task| format!("kvist task run {component} {}", argument(task)),
     );
     let selection = task.map_or_else(String::new, |task| format!(" --task {}", argument(task)));
+    let retry = task.map_or_else(String::new, |task| {
+        format!(
+            "To discard this pause without a new decision plan, preview \
+             `kvist recover {component} task {}` and use the exact approval it prints. \
+             Recovery preserves files and evidence, returns the task to pending, and starts \
+             nothing. Retrying unchanged evidence may reproduce the pause.\n\n",
+            argument(task)
+        )
+    });
     format!(
         "## Choose or approve\n\n\
          List existing numbered responses with `kvist decision {component} actions`; \
@@ -31,6 +40,7 @@ fn resolution(component: &Path, task: Option<&str>) -> String {
          Follow-up questions share durable advisory discussion. Answers do not \
          change approved intent and are not compliance evidence.\n\n\
          ## Reject or redirect\n\n\
+         {retry}\
          Stage a new direction, or explicitly request withdrawal with reasons:\n\n\
              kvist decision {component} plan{selection} --guidance 'Reject the proposal; instead ...'\n\n\
          Withdrawal must include the entire dependent closure; completed/live/fenced \
@@ -366,16 +376,12 @@ pub(super) fn review(
     observed: Option<&crate::agent::review::ReviewReport>,
     report: &crate::agent::review::ReviewReport,
 ) -> String {
-    let decisions = format!(
-        "{}{}",
-        observed.map_or_else(String::new, |report| report.decision_markdown()),
-        report.decision_markdown()
-    );
-    let arbitration = if decisions.is_empty() {
+    let decision = report.decision_markdown();
+    let arbitration = if decision.is_empty() {
         String::new()
     } else {
         format!(
-            "## Proposed decisions\n\n{decisions}\n{}",
+            "## Proposed decision\n\n{decision}\n{}",
             resolution(&context.component_path, Some(task))
         )
     };

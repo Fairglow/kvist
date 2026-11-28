@@ -48,6 +48,8 @@ recover` and `kvist task finalize` remain available for exact task attempts.
   or uncertain explicitly fenced execution still needs its own recovery. If
   both the task and the run need recovery, reset the task first, then preview
   normal run recovery or `--keep-work` against the updated queue.
+  This also dismisses an awaiting decision without a model call or an intent
+  change. Retrying on unchanged evidence may produce the same pause.
 - **Retry all unfinished tasks:** `kvist recover COMPONENT task --all`
   previews one batch. Review the tasks returning to pending, including those
   awaiting decisions, and the tasks already pending. Completed tasks and

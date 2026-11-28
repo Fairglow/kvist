@@ -3,16 +3,22 @@ use std::fmt::Write as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{KvistError, Result, authoring::decision as proposal};
+use crate::authoring::decision as proposal;
 
-const MAX_PROPOSALS: usize = 8;
 const MAX_DECISION_BYTES: usize = 2048;
-const FIELDS: [&str; 4] = ["summary", "why", "alternatives", "recommendation"];
+const FIELDS: [&str; 5] = [
+    "summary",
+    "why",
+    "requirement",
+    "alternatives",
+    "recommendation",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct ReviewDecision {
     summary: String,
     why: String,
+    pub(super) requirement: String,
     alternatives: Vec<Alternative>,
     recommendation: String,
 }
@@ -29,6 +35,7 @@ pub(super) fn schema() -> Value {
         "properties":{
             "summary":{"type":"string","description":"The specific question the human must decide."},
             "why":{"type":"string","description":"Explain why human authority is required and what is unresolved in the evidence."},
+            "requirement":{"type":"string","description":"Copy the exact requirement locator from the selected review task."},
             "alternatives":proposal::alternatives_schema(),
             "recommendation":{"type":"string","description":"Recommend one action and explain why."}
         },
@@ -56,6 +63,7 @@ impl ReviewDecision {
         };
         let summary = field("summary")?;
         let why = field("why")?;
+        let requirement = field("requirement")?;
         let recommendation = field("recommendation")?;
         let alternatives = proposal::alternatives(object)?;
         let mut actions = Vec::with_capacity(alternatives.len());
@@ -75,6 +83,7 @@ impl ReviewDecision {
         let decision = Self {
             summary: summary.to_owned(),
             why: why.to_owned(),
+            requirement: requirement.to_owned(),
             recommendation: recommendation.to_owned(),
             alternatives: alternatives
                 .into_iter()
@@ -94,8 +103,8 @@ impl ReviewDecision {
 
     pub(super) fn markdown(&self) -> String {
         let mut out = format!(
-            "### {}\n\n**Why human input is needed:** {}\n\n**Alternatives**\n",
-            self.summary, self.why
+            "### {}\n\n**Why human input is needed:** {}\n\n**Requirement:** {}\n\n**Alternatives**\n",
+            self.summary, self.why, self.requirement
         );
         for (index, alternative) in self.alternatives.iter().enumerate() {
             let _ = write!(
@@ -119,26 +128,6 @@ fn choice_key(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn retain(
-    retained: &mut Vec<ReviewDecision>,
-    decisions: Vec<ReviewDecision>,
-) -> Result<()> {
-    for decision in decisions {
-        if retained.contains(&decision) {
-            continue;
-        }
-        if retained.len() == MAX_PROPOSALS {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason: format!(
-                    "independent review exceeded its {MAX_PROPOSALS} distinct decision proposal bound; no proposal was silently dropped"
-                ),
-            });
-        }
-        retained.push(decision);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +136,7 @@ mod tests {
         json!({
             "summary":"Which format should callers receive?",
             "why":"The supported migration period is a product choice.",
+            "requirement":"REQUIREMENTS.md#REQ-FORMAT",
             "alternatives":[
                 {"action":"Keep both formats","consequence":"Maintains compatibility during migration."},
                 {"action":"Replace the old format","consequence":"Existing callers must migrate immediately."}

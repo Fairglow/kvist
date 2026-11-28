@@ -879,7 +879,14 @@ effects, shared execution failures and recording errors remain fences.
 `report_result` refers only to paths observed changing through confirmed
 authoring effects. Its bounded summary is retained as advisory attempt
 evidence before host verification. Bind independent reviews to a
-host-timestamped report; the reviewer remains tool-free. For initial
+host-timestamped report; the reviewer remains tool-free. Pass a bounded task
+brief as data in audit and comparison requests, including during synthesis.
+Budget it separately from the evidence frame. Source-only compliance
+observation remains unchanged in scope. Log provisional structured
+proposals separately from escalation; synthesize findings rather than
+unioning fragment proposals. Accept at most the final review's single
+proposal, with a matching requirement locator, and distinguish missing
+evidence from choices the contract has not settled. For initial
 authoring of a task with named regressions, use the same baseline-relative confirmed file revisions to
 reject tool-free completion without a net edit. Give one correction before
 recording a task-local blocker; this does not change decision, review or

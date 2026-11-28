@@ -8200,3 +8200,74 @@ tasks:
     requirements: ["REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
     timestamps: {created_at: "2026-11-27T10:59:04Z", updated_at: "2026-11-27T10:59:04Z", completed_at: null}
     blocked_reason: null
+  - id: "scoped-review-choice-write-tests"
+    title: "Test which review proposals can pause a task"
+    description: "Start at tests/task_commands.rs. Pin continuous_review_only_pauses_for_a_scoped_final_choice with the existing gateway fixture. Exercise an intermediate proposal, an unrelated final proposal, and a final proposal citing the selected task. No live model, authoring tool changes, or queue recovery."
+    context: "An intermediate compliance observation or fragment could pause a task despite the final review not escalating."
+    purpose: "Reserve operator attention for choices in the final review's scope."
+    expected_outcome: "Only the final exact locator match creates an awaiting-decision task; the other reports stay advisory."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-28T10:51:56Z"
+      updated_at: "2026-11-28T10:51:56Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "scoped-review-choice-implement-code"
+    title: "Gate escalation on the final scoped review"
+    description: "Start at src/agent/review.rs. Pass the selected task brief only to audits and comparisons, and accept a pause only from a final scoped decision. Do not add a review phase, model call, or tools."
+    context: "The audit and comparison can use the task assignment; the source-only compliance observer cannot."
+    purpose: "Retain findings while avoiding false decision pauses."
+    expected_outcome: "continuous_review_only_pauses_for_a_scoped_final_choice passes without weakening phase isolation."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "scoped-review-choice-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-28T10:51:56Z"
+      updated_at: "2026-11-28T10:51:56Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "scoped-review-choice-security-audit"
+    title: "Check review proposal authority and isolation"
+    description: "Start at src/agent/review.rs. Trace decision eligibility from a model response to a task pause and check what each request can see. Do not change authoring or recovery."
+    context: "Models may return unsolicited proposals even when the response schema omits them."
+    purpose: "Verify the host, not the prompt, controls escalation."
+    expected_outcome: "Record concrete phase, scope, redaction, or bounds findings and identify missing evidence."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "scoped-review-choice-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-28T10:51:56Z"
+      updated_at: "2026-11-28T10:51:56Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "scoped-review-choice-compliance-review"
+    title: "Compare final review choice evidence with intent"
+    description: "Start at IMPL.md and the named integration result. Compare scope, final-only escalation, and advisory retention with local intent without reading raw source."
+    context: "Review evidence is not acceptance, and the fixture cannot prove model judgment."
+    purpose: "Identify any mismatch in the intended escalation boundary."
+    expected_outcome: "Record concrete discrepancies and limits for human disposition."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "scoped-review-choice-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-28T10:51:56Z"
+      updated_at: "2026-11-28T10:51:56Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

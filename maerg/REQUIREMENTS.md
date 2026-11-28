@@ -1569,8 +1569,15 @@ distinct actions with their distinct consequences, and a recommendation with
 rationale. Validate the structure and bounds after redaction. An invalid
 decision request in an otherwise usable report MUST remain advisory:
 retain the report and a rejection diagnostic without blocking progress.
-Fragment synthesis MUST preserve validated proposals without elevating rejected
-decision requests.
+Source-only compliance observations, fragments, and intermediate syntheses
+MUST remain advisory. Only the final scoped audit or comparison may pause,
+and only for one unresolved choice anchored to a requirement referenced by
+the selected task. Missing evidence, already-settled behavior, and routine
+defect remediation MUST be reported as findings, not proposed decisions.
+The host MUST give an audit or comparison a bounded selected-task brief
+without exposing intent to the source-only compliance observer or source to
+the comparison. Synthesis MUST consolidate repeated findings while retaining
+their evidence limits. Keep these review phases tool-free.
 
 When inference or verification fails, the host MUST retain a clearly labelled
 diagnostic brief from observed errors instead of requiring another model call

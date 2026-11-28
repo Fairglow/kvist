@@ -3540,3 +3540,38 @@ A separate source-blind comparison found no demonstrated discrepancy in
 batch admission, reset scope, or exact resumption. It did not establish
 all preview and workspace behavior, lock recovery, decision-evidence
 retention, or cleanup after every interruption. This is not human acceptance.
+
+## Scoped review decision observations
+
+A separate source-only observer found that audit and comparison requests
+receive a bounded brief with the selected task's ID, title, work, context,
+outcome, and up to eight unchanged, redaction-safe requirement locators of at
+most 256 bytes each. The source-only compliance observation receives no
+brief. The comparison receives intent, the retained observation, and
+verification evidence, not the raw source evidence. Review requests have no
+tools.
+
+The session budgets the brief separately from evidence. Oversized evidence
+is split on UTF-8 boundaries and synthesized within the same task budget.
+Comparison fragments share observed/test evidence. Intermediate reports are
+reduced when needed; no progress results in an explicit failure. Prompts ask
+the reviewer to merge repeated findings while retaining differing evidence
+and limitations. Semantic deduplication is not host-verified.
+
+The host can pause only for a valid structured proposal with a matching
+brief locator in the final audit or comparison. Well-formed unsolicited
+proposals from the observer, fragments, and intermediate synthesis go to
+redacted diagnostics, not the final decision list. Missing, invalid, or
+out-of-scope final proposals do not create a pause; their report text is
+retained. The attempt's Markdown presents the final proposal if present
+and directs the operator to exact-approved task retry without accepting work.
+
+The observer inspected `continuous_review_only_pauses_for_a_scoped_final_choice`
+and the independent phase-isolation assertions in `tests/task_commands.rs`.
+These fixtures exercise phase and locator eligibility, not whether a model's
+claimed tradeoff is actually unresolved or its findings are correct.
+
+A separate source-blind comparison found no demonstrated mismatch in the
+phase boundary, locator check, brief scope, or retry guidance. It distinguished
+these enforced boundaries from reviewer judgment about real choices, factual
+findings, and semantic deduplication. This is not human acceptance.

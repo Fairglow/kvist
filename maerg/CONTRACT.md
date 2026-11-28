@@ -643,16 +643,20 @@ separate source-only observation and source-blind comparison requests, without
 authoring tools. Host-written `IMPL.md` and item reports are observations, not
 certification. An independent review may request human arbitration with
 `decision_required: true` and a `decision` object containing `summary`, `why`,
+`requirement` (an exact requirement locator from the selected review task),
 `alternatives` (two to four distinct `{action, consequence}` pairs), and
 `recommendation`. The recommendation explains which action to take and why.
-Only a bounded, valid, redacted proposal can pause the task. A missing or
-invalid proposal leaves the review report advisory and records the rejection;
-it does not create an awaiting-decision task.
+Only one bounded, valid, redacted proposal from the final audit or final
+comparison can pause the task. A missing or invalid proposal leaves the
+review report advisory and records the rejection. Provisional proposals from
+source-only compliance observations, fragments, and intermediate syntheses
+never pause the task or automatically carry forward to the final result.
 Review frames use configured context capacity, or a conservative provisional
 32768-token working budget. Oversized source evidence is reviewed in complete
-UTF-8-safe fragments and synthesized without mixing phases or dropping
-validated proposals. Comparison fragments retain the shared observed/test
-evidence.
+UTF-8-safe fragments and synthesized without mixing phases. Audits and
+comparisons receive a focused task brief. Comparison fragments retain the
+shared observed/test evidence; the source-only compliance observer receives
+no task intent or contract text.
 Aim for 8,192 characters in a final independent review report; this is
 guidance, not a completion condition. The hard limit is 65,536 UTF-8 bytes
 per report, including after redaction. Intermediate fragment and advisory

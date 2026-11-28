@@ -432,6 +432,7 @@ fn gateway_review_body(report: &str, decision_required: bool) -> String {
         response["decision"] = serde_json::json!({
             "summary":"Which output format should be used for existing clients?",
             "why":"Intent does not settle whether existing clients must keep working. Breaking compatibility requires approval.",
+            "requirement":"REQUIREMENTS.md#Task-selection-and-state-updates",
             "alternatives":[
                 {"action":"Preserve the current format","consequence":"Existing clients keep working, but new metadata needs a separate field."},
                 {"action":"Replace the current format","consequence":"One format carries all metadata, but consumers must migrate."}
@@ -3992,12 +3993,33 @@ fn continuous_run_keeps_unactionable_review_requests_advisory() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn continuous_run_retains_a_validated_fragment_decision_omitted_by_synthesis() {
+fn continuous_review_only_pauses_for_a_scoped_final_choice() {
     let gateway = MockGateway::serve(
         move |body| {
-            let decision = extract_user_content(body)
-                .is_some_and(|user| user.starts_with("Evidence fragment 1/"));
-            gateway_review_body("Observed evidence.", decision)
+            let request = String::from_utf8_lossy(body);
+            let Some(user) = extract_user_content(body) else {
+                return gateway_text_body("Authoring finished.");
+            };
+            if user.starts_with("Evidence fragment 1/")
+                || request.contains("source-only-observation")
+            {
+                let report = if request.contains("source-only-observation") {
+                    "The observer found missing execution evidence."
+                } else {
+                    "A fragment found missing execution evidence."
+                };
+                return gateway_review_body(report, true);
+            }
+            if request.contains("source-only-security") && user.contains("Selected review task") {
+                return gateway_review_body("Audit synthesis retained the missing evidence.", true)
+                    .replace(
+                        "REQUIREMENTS.md#Task-selection-and-state-updates",
+                        "REQUIREMENTS.md#Unrelated",
+                    );
+            }
+            let decision =
+                request.contains("independent-comparison") && user.contains("two-scope-marker");
+            gateway_review_body("Final comparison retained its findings.", decision)
         },
         std::time::Duration::ZERO,
     );
@@ -4007,40 +4029,62 @@ fn continuous_run_retains_a_validated_fragment_decision_omitted_by_synthesis() {
         "pub fn observed_marker() {}\n".repeat(9000),
     )
     .unwrap();
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[7].description =
+        "two-scope-marker: inspect the expected compatibility choice.".into();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let output = run_kvist(&project, &["task", "run", "."]);
     assert!(output.status.success(), "{output:?}");
-    let queue = fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap();
+    let queue = fs::read_to_string(path).unwrap();
     let queue = maerg::task_queue::parse(&queue).unwrap();
-    let audit = queue
-        .tasks
-        .iter()
-        .find(|task| task.id == "one-security-audit")
-        .unwrap();
+    let evidence_dir = project.path().join("src/.kvist/continuous-reviews");
+    for label in ["one-security-audit", "one-compliance-review"] {
+        let task = queue.tasks.iter().find(|task| task.id == label).unwrap();
+        assert_eq!(task.status, maerg::task_queue::TaskStatus::Completed);
+        let evidence = fs::read(evidence_dir.join(format!("{label}.attempt-0001.json"))).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&evidence).unwrap();
+        assert!(evidence["observed"]["decisions"].is_null());
+        assert!(evidence["comparison_or_audit"]["decisions"].is_null());
+        assert!(
+            !project
+                .path()
+                .join(format!("src/.kvist/attention/{label}.md"))
+                .exists()
+        );
+        if label == "one-security-audit" {
+            let report = evidence["comparison_or_audit"]["report"].as_str().unwrap();
+            assert!(report.contains("Audit synthesis retained the missing evidence."));
+        }
+    }
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(log.contains("outside the selected review task"), "{log}");
     assert_eq!(
-        audit.status,
+        queue.tasks[7].status,
         maerg::task_queue::TaskStatus::AwaitingDecision
+    );
+    let final_report =
+        fs::read(evidence_dir.join("two-compliance-review.attempt-0001.json")).unwrap();
+    let final_report: serde_json::Value = serde_json::from_slice(&final_report).unwrap();
+    assert!(final_report["observed"]["decisions"].is_null());
+    let choices = final_report["comparison_or_audit"]["decisions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(
+        choices[0]["requirement"],
+        "REQUIREMENTS.md#Task-selection-and-state-updates"
     );
     let brief = fs::read_to_string(
         project
             .path()
-            .join("src/.kvist/attention/one-security-audit.md"),
+            .join("src/.kvist/attention/two-compliance-review.md"),
     )
     .unwrap();
-    assert!(brief.contains("Preserve the current format"), "{brief}");
-    assert!(brief.contains("consumers must migrate"), "{brief}");
-    let evidence_dir = project.path().join("src/.kvist/continuous-reviews");
-    let companion =
-        fs::read_to_string(evidence_dir.join("one-security-audit.attempt-0001.md")).unwrap();
     assert!(
-        companion.contains("Preserve the current format"),
-        "{companion}"
+        brief.contains("kvist recover . task two-compliance-review"),
+        "{brief}"
     );
-    assert!(companion.contains("consumers must migrate"), "{companion}");
-    let evidence = fs::read(evidence_dir.join("one-security-audit.attempt-0001.json")).unwrap();
-    let evidence: serde_json::Value = serde_json::from_slice(&evidence).unwrap();
-    let report = &evidence["comparison_or_audit"];
-    assert!(report["report"].as_str().unwrap().contains("Aggregate of"));
-    assert_eq!(report["decisions"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -4946,9 +4990,9 @@ fn continuous_run_completes_two_items_with_separate_unaccepted_checkpoints() {
         assert!(!request.contains("Define the task-command contract"));
         assert!(!request.contains("requirements_revision"));
         assert!(!request.contains("ROOT_CONTRACT.md"));
+        assert!(!request.contains("Selected review task"));
         assert!(request.contains("human-readable Markdown"));
-        assert!(request.contains("alternatives and their tradeoffs"));
-        assert!(request.contains("advisory recommendation"));
+        assert!(request.contains("This request is advisory only"));
     }
     let comparisons = requests
         .iter()
@@ -4959,6 +5003,11 @@ fn continuous_run_completes_two_items_with_separate_unaccepted_checkpoints() {
         comparisons
             .iter()
             .all(|request| !request.contains("pub fn observed_marker"))
+    );
+    assert!(
+        comparisons
+            .iter()
+            .all(|request| request.contains("Selected review task"))
     );
     let head = Command::new("git")
         .args(["rev-parse", "HEAD"])

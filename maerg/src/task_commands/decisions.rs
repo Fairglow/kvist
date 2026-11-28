@@ -405,6 +405,8 @@ fn instructions(component: &Path, task: &str) -> String {
          - Get stable options: `kvist decision {component} options --task {task}`.\n\
          - Stage a choice: `kvist decision {component} plan --task {task} --option OPTION_ID [--guidance 'Additional direction']`.\n\
          - Reject/redirect: `kvist decision {component} plan --task {task} --guidance 'Reject the suggestions; instead ...'`.\n\
+         - Dismiss and retry: preview `kvist recover {component} task {task}` and use its exact approval. \
+         This returns the task to pending without inference or file rollback; unchanged evidence may cause the same pause.\n\
          - Withdraw: request an explicit withdrawal plan with reasons and the entire dependent closure; this never marks work completed.\n\
          - Manual/offline: `kvist decision {component} plan --task {task} --import draft.json --review-exception 'My explicit intent-review exception'`.\n\n\
          Planning changes nothing controlled. Inspect the generated Markdown and exact JSON plan; \

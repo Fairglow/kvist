@@ -1186,7 +1186,10 @@ pub(super) fn execute_review(
         let source = source_evidence(context)?;
         let source_digest = digest(source.as_bytes());
         let (observed, mut report) = if task.kind == TaskKind::SecurityAudit {
-            (None, session.request("source-only-security", source)?)
+            (
+                None,
+                session.request_for_task("source-only-security", source, task)?,
+            )
         } else {
             let mut observed = session.request("source-only-observation", source)?;
             observed.redact_for_evidence("source-only-observation", &redactions)?;
@@ -1277,7 +1280,7 @@ pub(super) fn execute_review(
             .map_err(|err| {
                 review_evidence_error(format!("encode independent comparison input: {err}"))
             })?;
-            let report = session.request("independent-comparison", evidence)?;
+            let report = session.request_for_task("independent-comparison", evidence, task)?;
             (Some(observed), report)
         };
         let phase = if observed.is_some() {
@@ -1322,16 +1325,10 @@ pub(super) fn execute_review(
             ),
             &redactions,
         )?;
-        let decision_required = report.has_decision()
-            || observed
-                .as_ref()
-                .is_some_and(|report| report.has_decision());
+        let decision_required = report.has_decision();
         let mut transcript = attention::redact(
             &format!(
-                "{}{}{}\n\n{}",
-                observed
-                    .as_ref()
-                    .map_or_else(String::new, |report| report.decision_markdown()),
+                "{}{}\n\n{}",
                 report.decision_markdown(),
                 observed
                     .as_ref()
