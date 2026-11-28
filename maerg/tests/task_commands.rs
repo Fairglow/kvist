@@ -5993,6 +5993,227 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn bulk_retry_resets_unfinished_tasks_without_rolling_back_files() {
+    use maerg::task_queue::{RecoveryState, RecoveryStateKind, TaskStatus};
+
+    let gateway = MockGateway::serve(
+        |_| panic!("bulk retry must not contact the model"),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut queue = read();
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.created_at.clone());
+    queue.tasks[1].status = TaskStatus::Blocked;
+    queue.tasks[1].blocked_reason = Some("fixture failure".into());
+    queue.tasks[2].status = TaskStatus::AwaitingDecision;
+    queue.tasks[2].blocked_reason = Some("fixture decision".into());
+    queue.tasks[3].status = TaskStatus::InProgress;
+    let source = project.path().join("src/src/lib.rs");
+    fs::write(&source, "pub fn operator_draft() {}\n").unwrap();
+    let save_queue = |queue: &maerg::task_queue::TaskQueue| {
+        let contents = maerg::task_queue::serialize(queue).unwrap();
+        fs::write(&path, &contents).unwrap();
+        contents
+    };
+    let original = save_queue(&queue);
+    let args = ["recover", ".", "task", "--all"];
+    let preview = run_kvist(&project, &[&["--json"][..], &args].concat());
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "preview");
+    let message = report["result"]["message"].as_str().unwrap();
+    assert!(message.contains("one-implement-code") && message.contains("blocked"));
+    assert!(message.contains("one-security-audit") && message.contains("awaiting-decision"));
+    assert!(message.contains("two-write-tests") && message.contains("Already pending"));
+    assert!(!message.contains("one-write-tests"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let approval = report["result"]["approval"].as_str().unwrap();
+    let approved = [&args[..], &["--approve", approval]].concat();
+
+    queue.tasks[3].recovery_state = Some(RecoveryState {
+        state: RecoveryStateKind::Fenced,
+        attempt_id: "attempt-0001".into(),
+        reason: "uncertain launch".into(),
+    });
+    let fenced = save_queue(&queue);
+    let refused = run_kvist(&project, &approved);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("one-compliance-review"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), fenced);
+    queue.tasks[3].recovery_state = None;
+    queue.tasks[1].blocked_reason = Some("changed".into());
+    let changed = save_queue(&queue);
+    assert!(!run_kvist(&project, &approved).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    fs::write(&path, &original).unwrap();
+    let decision = project.path().join("src/.kvist/decisions/pending.json");
+    fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    fs::write(&decision, "{}").unwrap();
+    let refused = run_kvist(&project, &approved);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("pending plan transaction"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::remove_file(decision).unwrap();
+
+    let applied = run_kvist(&project, &approved);
+    assert!(applied.status.success(), "{applied:?}");
+    let after = read();
+    assert_eq!(after.tasks[0], queue.tasks[0]);
+    assert_eq!(after.tasks[4..], queue.tasks[4..]);
+    assert!(
+        after.tasks[1..4]
+            .iter()
+            .all(|task| task.status == TaskStatus::Pending && task.blocked_reason.is_none())
+    );
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "pub fn operator_draft() {}\n"
+    );
+    let noop = run_kvist(&project, &[&["--json"][..], &args].concat());
+    assert!(noop.status.success(), "{noop:?}");
+    let report: serde_json::Value = serde_json::from_slice(&noop.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "already_pending");
+    assert!(report["result"]["approval"].is_null());
+    assert!(
+        !run_kvist(
+            &project,
+            &["recover", ".", "task", "one-write-tests", "--all"]
+        )
+        .status
+        .success()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let blocked = Arc::new(AtomicBool::new(true));
+    let block_initially = Arc::clone(&blocked);
+    let gateway = MockGateway::serve(
+        move |request| {
+            if block_initially.load(Ordering::Relaxed)
+                && String::from_utf8_lossy(request).contains("fixture-retry-authoring")
+            {
+                gateway_text_body("KVIST_TASK_BLOCKED: The fixture is initially blocked.")
+            } else {
+                gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let queue_path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+    let mut queue = read();
+    queue.tasks.truncate(4);
+    queue.tasks[0].description = "fixture-retry-authoring".into();
+    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    git(&["commit", "--quiet", "-am", "Prepare retry fixture"]);
+
+    let initial = run_kvist(&project, &["task", "run", "."]);
+    assert!(initial.status.success(), "{initial:?}");
+    let mut queue = read();
+    assert_eq!(queue.tasks[0].status, TaskStatus::Blocked);
+    let journal = project
+        .path()
+        .join("src/.kvist-attempts/one-write-tests.jsonl");
+    let recorded = fs::read_to_string(&journal).unwrap();
+    let mut prefix = String::new();
+    let mut attempt_id = None;
+    for line in recorded.lines() {
+        prefix.push_str(line);
+        prefix.push('\n');
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if event["phase"] == "prepared"
+            && let Some(id) = event["attempt_id"].as_str()
+        {
+            attempt_id = Some(id.to_owned());
+            break;
+        }
+    }
+    let attempt_id = attempt_id.expect("authenticated prepared attempt");
+    // Reconstruct an interruption before execution or its outcome was recorded.
+    fs::write(&journal, &prefix).unwrap();
+    queue.tasks[0].status = TaskStatus::InProgress;
+    queue.tasks[0].blocked_reason = None;
+    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    let original_ledger = fs::read(&ledger).unwrap();
+    let source = project.path().join("src/src/lib.rs");
+    fs::write(&source, "pub fn operator_draft() {}\n").unwrap();
+    let head = git(&["rev-parse", "HEAD"]);
+    let staged = git(&["diff", "--cached", "--name-only"]);
+
+    let retry = ["recover", ".", "task", "one-write-tests"];
+    let keep = ["recover", ".", "run", "--keep-work"];
+    let approve = |args: &[&str], expected: &str| {
+        let result = run_kvist(&project, &[&["--json"][..], args].concat());
+        assert!(result.status.success(), "{result:?}");
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["result"]["state"], "preview");
+        assert!(
+            report["result"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected)
+        );
+        let approval = report["result"]["approval"].as_str().unwrap();
+        let applied = run_kvist(&project, &[args, &["--approve", approval]].concat());
+        assert!(applied.status.success(), "{applied:?}");
+    };
+    approve(&retry, &attempt_id);
+    assert_eq!(read().tasks[0].status, TaskStatus::Pending);
+    let evidence = fs::read_to_string(&journal).unwrap();
+    let appended: serde_json::Value =
+        serde_json::from_str(evidence.strip_prefix(&prefix).unwrap()).unwrap();
+    assert_eq!(appended["attempt_id"], attempt_id);
+    assert_eq!(appended["phase"], "human-finalized");
+    assert_eq!(appended["disposition"], "reset");
+    assert_eq!(fs::read(&ledger).unwrap(), original_ledger);
+    queue = read();
+    queue.tasks[3].title.push_str(" (revised)");
+    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    approve(&keep, "src/src/lib.rs");
+
+    blocked.store(false, Ordering::Relaxed);
+    let resumed = run_kvist(&project, &["task", "run", "."]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(
+        read()
+            .tasks
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed),
+        "{resumed:?}"
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["diff", "--cached", "--name-only"]), staged);
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "pub fn operator_draft() {}\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn run_recovery_archives_exact_opaque_ledger_without_running_work() {
     let gateway = MockGateway::serve(
         |_| panic!("run recovery must not contact the model"),

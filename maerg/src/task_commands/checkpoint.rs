@@ -16,13 +16,14 @@ use tempfile::NamedTempFile;
 
 use super::{
     MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES,
-    ScopeHashBudget, TaskContext,
+    ScopeHashBudget, TaskContext, digest,
 };
 use crate::{KvistError, Result};
 
 pub(super) mod baseline;
 mod inspection;
 mod process;
+pub(super) use inspection::inspect_scope;
 pub(super) use inspection::{DirtyPath, inspect_changes};
 use process::{advance, git};
 
@@ -542,6 +543,16 @@ pub(super) fn ensure_clean(context: &TaskContext, snapshot: &Snapshot) -> Result
         "HEAD or branch changed during preflight",
     )?;
     Ok(head)
+}
+
+pub(super) fn index_digest(context: &TaskContext, snapshot: &Snapshot) -> Result<String> {
+    digest_entries(&entries(context, snapshot, None, None)?)
+}
+
+fn digest_entries(index: &Entries) -> Result<String> {
+    let bytes = serde_json::to_vec(index)
+        .map_err(|error| fail(format!("cannot encode checkpoint index: {error}")))?;
+    Ok(digest(&bytes))
 }
 
 fn signing_policy(context: &TaskContext) -> Result<bool> {

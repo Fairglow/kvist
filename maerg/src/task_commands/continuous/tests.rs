@@ -1,6 +1,99 @@
 use super::*;
 
 #[test]
+fn retry_a_blocked_task_preserves_local_work_and_other_task_records() {
+    let (project, context, _) = recovery_fixture();
+    let queue_path = context.component_dir.join("TODOS.yaml");
+    let mut queue = read_queue(&context.component_dir).unwrap();
+    queue.tasks = parse(include_str!("../../../TODOS.yaml")).unwrap().tasks;
+    let id = queue.tasks[0].id.clone();
+    let other_tasks = queue.tasks[1..].to_vec();
+    queue.tasks[0].status = TaskStatus::Blocked;
+    queue.tasks[0].blocked_reason = Some("fixture failure".into());
+    let before = serialize(&queue).unwrap();
+    fs::write(&queue_path, &before).unwrap();
+    let source = context.component_dir.join("src/lib.rs");
+    fs::write(&source, "a local edit\n").unwrap();
+    let original_ledger = fs::read(context.component_dir.join(LEDGER_PATH)).unwrap();
+
+    let preview = recovery::recover_task_retry(project.path(), Path::new("."), &id, None).unwrap();
+    let token = preview.approval.unwrap();
+    assert_eq!(
+        read_queue(&context.component_dir).unwrap().tasks[0].status,
+        TaskStatus::Blocked
+    );
+    queue.tasks[0].blocked_reason = Some("different failure".into());
+    fs::write(&queue_path, serialize(&queue).unwrap()).unwrap();
+    assert!(
+        recovery::recover_task_retry(project.path(), Path::new("."), &id, Some(&token)).is_err()
+    );
+    fs::write(&queue_path, before).unwrap();
+    fs::write(&source, "new local edit\n").unwrap();
+    recovery::recover_task_retry(project.path(), Path::new("."), &id, Some(&token)).unwrap();
+    let after = read_queue(&context.component_dir).unwrap();
+    assert_eq!(after.tasks[0].status, TaskStatus::Pending);
+    assert!(after.tasks[0].blocked_reason.is_none());
+    assert_eq!(after.tasks[1..], other_tasks);
+    assert_eq!(fs::read_to_string(source).unwrap(), "new local edit\n");
+    assert_eq!(
+        fs::read(context.component_dir.join(LEDGER_PATH)).unwrap(),
+        original_ledger
+    );
+}
+
+#[test]
+fn keep_work_replaces_stale_ledger_without_staging_review_or_source_files() {
+    let (_project, context, _) = recovery_fixture();
+    let secret = || Ok(b"recovery fixture".to_vec());
+    let ledger_path = context.component_dir.join(LEDGER_PATH);
+    let original = fs::read(&ledger_path).unwrap();
+    let source = context.component_dir.join("src/lib.rs");
+    let review = context.component_dir.join(REVIEW_PATH).join("retained.md");
+    fs::create_dir(review.parent().unwrap()).unwrap();
+    fs::write(&source, "local draft\n").unwrap();
+    fs::write(&review, "retained evidence\n").unwrap();
+    let before = checkpoint::capture(&context).unwrap();
+    let index = checkpoint::index_digest(&context, &before).unwrap();
+    let head = checkpoint::head_branch(&context).unwrap();
+    let preview = recovery::recover_keep_work(&context, None, secret).unwrap();
+    assert!(preview.message.contains("retained.md"));
+    assert!(preview.message.contains("automatic checkpoints"));
+    let token = preview.approval.unwrap();
+    assert_eq!(fs::read(&ledger_path).unwrap(), original);
+
+    let lock = TaskLock::for_context(&context, "fixture", &Timestamp::now().unwrap()).unwrap();
+    fs::write(&source, "changed draft\n").unwrap();
+    assert!(recovery::recover_keep_work(&context, Some((&token, &lock)), secret).is_err());
+    fs::write(&source, "local draft\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&context.project_dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["add", "src/src/lib.rs"]);
+    assert!(recovery::recover_keep_work(&context, Some((&token, &lock)), secret).is_err());
+    git(&["restore", "--staged", "src/src/lib.rs"]);
+    recovery::recover_keep_work(&context, Some((&token, &lock)), secret).unwrap();
+    let replacement = load(&context, &secret().unwrap()).unwrap().unwrap();
+    assert!(replacement.manual_recovery);
+    assert_eq!(replacement.phase, Phase::Paused);
+    assert!(replacement.active_item.is_none());
+    assert!(replacement.pending.is_none());
+    assert_eq!(checkpoint::capture(&context).unwrap(), before);
+    assert_eq!(checkpoint::index_digest(&context, &before).unwrap(), index);
+    assert_eq!(checkpoint::head_branch(&context).unwrap(), head);
+    let archive = context
+        .component_dir
+        .join(".kvist/run-recovery")
+        .join(format!("{}.ledger", token.trim_start_matches("sha256:")));
+    assert_eq!(fs::read(archive).unwrap(), original);
+    lock.release().unwrap();
+}
+
+#[test]
 fn project_status_shows_unmatched_attempts_as_an_execution_fence() {
     let (project, context, _) = recovery_fixture();
     let dir = context.component_dir.join(".kvist-attempts");
@@ -89,6 +182,13 @@ fn stale_run_recovery_preserves_work_and_can_finish_an_interrupted_archive() {
         held.to_string().contains("operation lock is held"),
         "{held}"
     );
+    let error = recovery::keep_work(project.path(), Path::new("."), None)
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("operation lock is held"),
+        "{error}"
+    );
     let directory = context.component_dir.join(".kvist/run-recovery");
     fs::create_dir(&directory).unwrap();
     let archived = directory.join(format!("{}.ledger", token.trim_start_matches("sha256:")));
@@ -125,6 +225,18 @@ fn exact_checkpoint_recovery_publishes_or_recognizes_only_the_prepared_commit() 
         .unwrap();
         ledger.pending = Some(prepared.clone());
         save(&context, &mut ledger, &secret().unwrap()).unwrap();
+        let preserved = fs::read(context.component_dir.join(LEDGER_PATH)).unwrap();
+        let refusal = recovery::recover_keep_work(&context, None, secret)
+            .err()
+            .unwrap();
+        assert!(
+            refusal.to_string().contains("no prepared checkpoint"),
+            "{refusal}"
+        );
+        assert_eq!(
+            fs::read(context.component_dir.join(LEDGER_PATH)).unwrap(),
+            preserved
+        );
         let preview = recovery::recover(&context, false, None, secret).unwrap();
         let token = preview.approval.unwrap();
         assert!(preview.message.contains(&prepared.commit_id));
@@ -144,7 +256,7 @@ fn exact_checkpoint_recovery_publishes_or_recognizes_only_the_prepared_commit() 
     }
 }
 
-fn recovery_fixture() -> (tempfile::TempDir, TaskContext, Ledger) {
+pub(super) fn recovery_fixture() -> (tempfile::TempDir, TaskContext, Ledger) {
     let project = tempfile::tempdir().unwrap();
     let context = TaskContext {
         project_dir: project.path().to_path_buf(),
@@ -192,6 +304,7 @@ fn recovery_fixture() -> (tempfile::TempDir, TaskContext, Ledger) {
         phase: Phase::Running,
         active_item: Some("old-run".into()),
         defer_checkpoints: false,
+        manual_recovery: false,
         completed_items: BTreeSet::new(),
         baseline: checkpoint::capture(&context).unwrap(),
         expected_head: Some(checkpoint::head_branch(&context).unwrap().0),
@@ -235,6 +348,7 @@ fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
         phase: Phase::Paused,
         active_item: None,
         defer_checkpoints: false,
+        manual_recovery: false,
         completed_items: BTreeSet::new(),
         baseline: checkpoint::capture(&context).unwrap(),
         expected_head: None,

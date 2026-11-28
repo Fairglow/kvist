@@ -114,8 +114,11 @@ pub enum RecoveryCommand {
     /// Preview or reconcile the component's retained continuous run.
     Run {
         /// Preserve the ledger without publishing its checkpoint.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "keep_work")]
         archive: bool,
+        /// Preserve current files and continue without automatic checkpoints.
+        #[arg(long)]
+        keep_work: bool,
         /// Apply the exact displayed recovery preview.
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
@@ -132,6 +135,17 @@ pub enum RecoveryCommand {
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
     },
+    /// Preview or return unfinished tasks to pending without rolling back files.
+    Task {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        task_id: Option<String>,
+        /// Select all unfinished tasks in the component.
+        #[arg(long)]
+        all: bool,
+        /// Apply the exact displayed retry preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
 }
 
 impl RecoveryCommand {
@@ -141,6 +155,7 @@ impl RecoveryCommand {
             Self::Run { approve: None, .. }
                 | Self::Baseline { approve: None }
                 | Self::Attempts { approve: None }
+                | Self::Task { approve: None, .. }
         )
     }
 }
@@ -152,7 +167,14 @@ pub(crate) fn recover_in_project(
 ) -> Result<task_commands::RecoveryReport> {
     let component = project.resolve_component(Some(component_dir))?;
     match command {
-        RecoveryCommand::Run { archive, approve } => task_commands::recover_run(
+        RecoveryCommand::Run {
+            keep_work: true,
+            approve,
+            ..
+        } => task_commands::keep_run_work(&project.project_dir, &component, approve.as_deref()),
+        RecoveryCommand::Run {
+            archive, approve, ..
+        } => task_commands::recover_run(
             &project.project_dir,
             &component,
             *archive,
@@ -166,6 +188,27 @@ pub(crate) fn recover_in_project(
             &component,
             approve.as_deref(),
         ),
+        RecoveryCommand::Task {
+            task_id: Some(task_id),
+            approve,
+            ..
+        } => task_commands::recover_task_retry(
+            &project.project_dir,
+            &component,
+            task_id,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Task {
+            all: true, approve, ..
+        } => task_commands::recover_all_task_retries(
+            &project.project_dir,
+            &component,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Task { .. } => Err(KvistError::TaskQueueUnavailable {
+            path: component,
+            reason: "task recovery requires TASK_ID or --all".into(),
+        }),
     }
 }
 

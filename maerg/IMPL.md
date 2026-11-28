@@ -3478,3 +3478,65 @@ unsupported. Fixtures inspect delegated arguments and outgoing request bodies;
 they do not establish that a real provider or model honors any specific effort.
 A separate source-blind comparison found no discrepancy in the scoped
 behavior. This does not constitute human acceptance.
+
+## Scoped retained-run and task retry observations
+
+A separate source-only observer found that both recovery forms preview
+without writes, require the exact displayed approval under the component
+operation lock, and neither starts tasks nor accepts results.
+
+`recover COMPONENT run --keep-work` requires an authenticated ledger for
+that component, with no prepared checkpoint, pending decision transaction,
+or unmatched or unresolved attempt evidence. The preview lists up to 64
+changed checkpoint-scope paths and distinguishes staged and working-tree
+changes. Approval binds the component, ledger, queue, journals, scoped
+files and index, HEAD and branch, effects, and run policy. Application
+archives the original bytes, rechecks inputs, and atomically installs an
+authenticated paused ledger without staging, committing, or resetting
+tasks. Resumption still requires ordinary admission and dependency
+readiness; it rejects changed recorded effects and does not create
+automatic checkpoints for that run.
+
+`recover COMPONENT task TASK_ID` binds approval to the component, task,
+queue, and selected journal, not local drafts. It refuses completed or
+explicitly fenced tasks, pending decision transactions, unresolved sibling
+attempts, and ambiguous or legacy trailing prepared evidence. An already
+pending task with no unresolved attempt is unchanged. Application returns
+the named task to pending and clears its blocker. When needed, it appends
+`human-finalized` / `reset` for the exact latest attempt. The queue write
+and journal append are separate; files, commits, prior evidence, and the
+run ledger are not rolled back.
+
+The observer identified fixtures covering draft and staged-only drift,
+prepared-checkpoint refusal, preserved draft and sibling records, exact
+archival and reset evidence, and Linux resumption with unchanged HEAD and
+staging. Those fixtures do not establish atomicity across the queue and
+journal writes or the archival and replacement writes.
+
+A separate source-blind comparison found no concrete discrepancy in the
+observed archival, retry, and resumption behavior. It did not certify
+unchanged configuration, all refusal diagnostics, JSON result distinctions,
+workspace confirmation and decline, or interrupted writes. The Sav preview
+left its ledger and queue hashes unchanged. This is not human acceptance.
+
+### Bulk task retry
+
+A separate source-only observer found that `recover COMPONENT task --all`
+binds approval to the canonical component, exact queue bytes, and
+unfinished-task journal digests. Fences, conflicting transactions,
+ambiguous attempt evidence, and stale approval reject a new batch before
+queue or journal changes. Reset tasks become pending, clear their blocked
+reason and completion time, and record a reset disposition. Completed
+tasks and pending tasks that do not need a reset are left unchanged.
+No task starts and no local file is rolled back.
+
+Journal resets use an authenticated marker that fences other writers.
+The same approval resumes by skipping matching writes, refusing changed
+evidence, and publishing the queue after the journals. The observed
+fixtures cover CLI refusal and preserved drafts, and simulate interruption
+after partial journal publication rather than terminating a process.
+
+A separate source-blind comparison found no demonstrated discrepancy in
+batch admission, reset scope, or exact resumption. It did not establish
+all preview and workspace behavior, lock recovery, decision-evidence
+retention, or cleanup after every interruption. This is not human acceptance.

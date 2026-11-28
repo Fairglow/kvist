@@ -263,6 +263,29 @@ fn render_details(
                         {
                             let _ = writeln!(output, "**Next:**\n\n{}", fence(&next, "sh"));
                         }
+                        if task.recovery_state.is_none() {
+                            let retry =
+                                crate::task_commands::task_retry_command(&component.path, &task.id);
+                            let _ = writeln!(output, "\n**Retry without accepting:** `{retry}`.");
+                        }
+                    }
+                    if queue.tasks.iter().any(|task| {
+                        matches!(
+                            task.status,
+                            crate::task_queue::TaskStatus::Blocked
+                                | crate::task_queue::TaskStatus::AwaitingDecision
+                                | crate::task_queue::TaskStatus::InProgress
+                        )
+                    }) && queue.tasks.iter().all(|task| {
+                        task.status == crate::task_queue::TaskStatus::Completed
+                            || task.recovery_state.is_none()
+                    }) {
+                        let argument =
+                            crate::task_commands::decisions::component_argument(&component.path);
+                        let _ = writeln!(
+                            output,
+                            "\n**Preview retry for all unfinished tasks:** `kvist recover {argument} task --all`."
+                        );
                     }
                 }
             }

@@ -3,6 +3,9 @@
 use super::*;
 use crate::file_io::write_new_bytes_atomically;
 
+pub(in crate::task_commands) mod retry_all;
+pub(crate) use retry_all::recover as recover_all_task_retries;
+
 const ARCHIVES: &str = ".kvist/run-recovery";
 
 fn error(context: &TaskContext, reason: &str) -> KvistError {
@@ -27,6 +30,7 @@ enum RecoveryState {
     Preview,
     Applied,
     AlreadyApplied,
+    AlreadyPending,
     NoRetainedRun,
     NoRetiredAttempts,
     CleanBaseline,
@@ -66,6 +70,7 @@ impl RecoveryReport {
             RecoveryState::Preview => "Recovery preview",
             RecoveryState::Applied => "Recovery applied",
             RecoveryState::AlreadyApplied => "Recovery already applied",
+            RecoveryState::AlreadyPending => "Already pending",
             RecoveryState::NoRetainedRun => "No retained run",
             RecoveryState::NoRetiredAttempts => "No unmatched attempt journals",
             RecoveryState::CleanBaseline => "Clean baseline",
@@ -91,11 +96,336 @@ pub(crate) fn command(component: &Path) -> String {
     )
 }
 
+pub(crate) fn keep_work_command(component: &Path) -> String {
+    format!("{} --keep-work", command(component))
+}
+
+pub(crate) fn keep_work(
+    project_dir: &Path,
+    component: &Path,
+    approval: Option<&str>,
+) -> Result<RecoveryReport> {
+    let context = validate_inspection_context(project_dir, component)?;
+    let command = keep_work_command(&context.component_path);
+    with_recovery_lock(&context, "run-recovery", &command, approval, |apply| {
+        recover_keep_work(&context, apply, load_existing_recovery_secret)
+    })
+}
+
+pub(super) fn recover_keep_work(
+    context: &TaskContext,
+    apply: Option<(&str, &TaskLock)>,
+    load_secret: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<RecoveryReport> {
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    let path = context.component_dir.join(LEDGER_PATH);
+    let Some(original) = read_original(&path)? else {
+        return Ok(RecoveryReport {
+            state: RecoveryState::NoRetainedRun,
+            message: "There is no retained run to replace. Nothing changed.".into(),
+            approval: None,
+            apply_command: None,
+        });
+    };
+    let secret = load_secret()?;
+    let old = decode_ledger(context, &original, &secret)?;
+    if old.component != context.component_path || old.pending.is_some() {
+        return Err(error(
+            context,
+            &format!(
+                "keep-work requires the authenticated ledger for this component with no prepared checkpoint. Inspect `{}` for the exact prepared checkpoint or use `--archive` on a clean scope.",
+                command(&context.component_path)
+            ),
+        ));
+    }
+    let (queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
+    guard_known_attempt_journals(&context.component_dir, &queue)?;
+    ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)?;
+
+    let attempt_dir = context.component_dir.join(".kvist-attempts");
+    let attempts = digest_path_tree(&attempt_dir)?;
+    let inspection = checkpoint::inspect_scope(context)?;
+    let scope = inspection.scope;
+    let index = inspection.index_digest;
+    let anchor = inspection.anchor;
+    let effects = effect_digest(context)?;
+    let config = crate::config::load(&context.project_dir)?;
+    let policy = config.task_run;
+    let dirty = inspection.changes;
+    if dirty.len() > 64 {
+        return Err(error(
+            context,
+            "more than 64 changed checkpoint paths; set unrelated drafts aside or review and commit intended baseline changes first",
+        ));
+    }
+    let definition = definition_digest(&queue)?;
+    let identity = context
+        .component_dir
+        .canonicalize()
+        .map_err(|source| KvistError::Io {
+            operation: "identify component for keep-work approval",
+            path: context.component_dir.clone(),
+            source,
+        })?;
+    let approval = digest(
+        &serde_json::to_vec(&(
+            "run-keep-work-v1",
+            identity.as_os_str().as_encoded_bytes(),
+            digest(&original),
+            &queue_digest,
+            &attempts,
+            &scope,
+            &index,
+            &anchor,
+            &effects,
+            &policy,
+        ))
+        .map_err(|failure| error(context, &failure.to_string()))?,
+    );
+    let unchanged = || -> Result<bool> {
+        Ok(
+            read_original(&path)?.as_deref() == Some(original.as_slice())
+                && current_queue_digest(&context.component_dir)? == queue_digest
+                && digest_path_tree(&attempt_dir)? == attempts
+                && checkpoint::head_branch(context)? == anchor
+                && checkpoint::capture(context)? == scope
+                && checkpoint::index_digest(context, &scope)? == index
+                && effect_digest(context)? == effects
+                && crate::config::load(&context.project_dir)?.task_run == policy,
+        )
+    };
+    if !unchanged()? {
+        return Err(error(
+            context,
+            "keep-work inputs changed during inspection; refresh the preview",
+        ));
+    }
+    let Some((supplied, lock)) = apply else {
+        let listing = if dirty.is_empty() {
+            "No changed checkpoint paths.".to_owned()
+        } else {
+            dirty
+                .iter()
+                .map(|path| {
+                    format!(
+                        "- {} ({})",
+                        crate::presentation::literal(&path.path),
+                        crate::status::checkpoint_path_state(path.staged, path.worktree)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        return Ok(RecoveryReport::preview(
+            format!(
+                "**Nothing has changed.** Review these current files and staged changes before keeping them:\n\n{listing}\n\nArchive the old ledger and install a fresh paused run with automatic checkpoints disabled. Keep all files, journal evidence, task statuses, and Git state as they are. This does not accept a task result or start work."
+            ),
+            approval,
+            &keep_work_command(&context.component_path),
+        ));
+    };
+    if supplied != approval {
+        return Err(error(
+            context,
+            "keep-work approval is stale; refresh the preview",
+        ));
+    }
+    lock.revalidate()?;
+    let destination = retain_original(context, &approval, &original)?;
+    decisions::ensure_no_pending(&context.component_dir)?;
+    lock.revalidate()?;
+    if !unchanged()? {
+        return Err(error(
+            context,
+            "keep-work inputs changed; the original active ledger was not replaced",
+        ));
+    }
+    let mut replacement = Ledger {
+        version: LEDGER_VERSION,
+        component: context.component_path.clone(),
+        policy,
+        policy_identity: old.policy_identity,
+        definition_digest: definition,
+        phase: Phase::Paused,
+        active_item: None,
+        defer_checkpoints: false,
+        manual_recovery: true,
+        completed_items: BTreeSet::new(),
+        baseline: scope,
+        expected_head: None,
+        expected_effects: effects,
+        pending: None,
+        authentication_tag: String::new(),
+    };
+    save(context, &mut replacement, &secret)?;
+    let argument = decisions::component_argument(&context.component_path);
+    Ok(RecoveryReport::baseline_result(
+        format!(
+            "Archived the old ledger at `{}` and initialized a paused recovery run. No files were staged, no task was accepted, and no work started. Resume with `kvist task run {argument}`; automatic checkpoints are disabled for this recovery run.",
+            destination.display(),
+        ),
+        true,
+    ))
+}
+
 pub(crate) fn attempts_command(component: &Path) -> String {
     format!(
         "kvist recover {} attempts",
         decisions::component_argument(component)
     )
+}
+
+pub(crate) fn task_retry_command(component: &Path, task_id: &str) -> String {
+    format!(
+        "kvist recover {} task {task_id}",
+        decisions::component_argument(component)
+    )
+}
+
+pub(crate) fn recover_task_retry(
+    project_dir: &Path,
+    component: &Path,
+    task_id: &str,
+    approval: Option<&str>,
+) -> Result<RecoveryReport> {
+    let context = validate_inspection_context(project_dir, component)?;
+    if !crate::task_queue::valid_task_id(task_id) {
+        return Err(journal_error(&context.component_dir, "invalid task ID"));
+    }
+    let command = task_retry_command(&context.component_path, task_id);
+    with_recovery_lock(&context, "task-retry", &command, approval, |apply| {
+        retry_task(&context, task_id, &command, apply)
+    })
+}
+
+fn retry_task(
+    context: &TaskContext,
+    task_id: &str,
+    command: &str,
+    apply: Option<(&str, &TaskLock)>,
+) -> Result<RecoveryReport> {
+    let (queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
+    let task = task_by_id(&queue.tasks, task_id).ok_or_else(|| KvistError::TaskNotFound {
+        component: context.component_path.clone(),
+        task_id: task_id.to_owned(),
+    })?;
+    let journal_path = existing_attempt_path(&context.component_dir, task_id);
+    if task.status == TaskStatus::Completed || task.recovery_state.is_some() {
+        return Err(journal_error(
+            &journal_path,
+            "retry cannot reopen completed work or clear an explicit recovery fence; use the recovery guidance for that state",
+        ));
+    }
+    ensure_other_task_attempts_recovered(&context.component_dir, &queue, task_id)?;
+    let journal = read_attempt_journal(&journal_path)?;
+    if legacy_trailing_prepared(&journal.events) {
+        return Err(journal_error(
+            &journal_path,
+            "legacy trailing prepared evidence requires separate reconciliation; nothing changed",
+        ));
+    }
+    let journal_digest = journal.digest.clone();
+    let mut unresolved = None;
+    if journal
+        .events
+        .iter()
+        .any(|event| event.get("schema_version").is_some())
+    {
+        let secret = load_existing_recovery_secret()?;
+        let assessed = assess_attempt_journal(&journal_path, journal, task_id, &secret)?;
+        let mut attempts = assessed
+            .attempts
+            .iter()
+            .filter(|(_, attempt)| !attempt.is_fully_recovered(TaskStatus::Pending));
+        if let Some((id, _)) = attempts.next() {
+            let current = read_attempt_journal(&journal_path)?;
+            if attempts.next().is_some() || current.digest != journal_digest {
+                return Err(journal_error(
+                    &journal_path,
+                    "multiple unresolved attempts or changing evidence require explicit reconciliation",
+                ));
+            }
+            validate_finalization_identity(&journal_path, &current, task_id, id)?;
+            unresolved = Some(id.clone());
+        }
+    }
+    if task.status == TaskStatus::Pending && unresolved.is_none() {
+        return Ok(RecoveryReport {
+            state: RecoveryState::AlreadyPending,
+            message: format!("Task `{task_id}` is already pending. Nothing changed."),
+            approval: None,
+            apply_command: None,
+        });
+    }
+    let identity = context
+        .component_dir
+        .canonicalize()
+        .map_err(|source| KvistError::Io {
+            operation: "identify component for task retry approval",
+            path: context.component_dir.clone(),
+            source,
+        })?;
+    let approval = digest(
+        &serde_json::to_vec(&(
+            "task-retry-v1",
+            identity.as_os_str().as_encoded_bytes(),
+            task_id,
+            &queue_digest,
+            &journal_digest,
+            &unresolved,
+        ))
+        .map_err(|failure| journal_error(&journal_path, &failure.to_string()))?,
+    );
+    let argument = decisions::component_argument(&context.component_path);
+    let Some((supplied, lock)) = apply else {
+        let selected = unresolved.as_deref().map_or_else(String::new, |id| {
+            format!(" Disposition the unresolved attempt `{id}` without accepting it.")
+        });
+        return Ok(RecoveryReport::preview(
+            format!(
+                "**Nothing has changed.** Return `{task_id}` from `{}` to `pending` without accepting its result.{selected}\n\nNo local files, commits or prior evidence will be rolled back. If a clean source/test baseline is needed, preserve and set aside known drafts before execution. No task will start. A separately blocked run can be inspected with `{}`.",
+                status_name(task.status),
+                keep_work_command(&context.component_path),
+            ),
+            approval,
+            command,
+        ));
+    };
+    if supplied != approval {
+        return Err(journal_error(
+            &journal_path,
+            "task retry approval is stale; refresh the preview",
+        ));
+    }
+    lock.revalidate()?;
+    if current_queue_digest(&context.component_dir)? != queue_digest
+        || read_attempt_journal(&journal_path)?.digest != journal_digest
+    {
+        return Err(journal_error(
+            &journal_path,
+            "queue or evidence changed; refresh the preview",
+        ));
+    }
+    let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+    if let Some(id) = unresolved {
+        reset_attempt_locked(context, lock, task_id, &id, &timestamp, false)?;
+    } else {
+        transition_locked(
+            context,
+            lock,
+            task_id,
+            TaskStatus::Pending,
+            None,
+            &timestamp,
+            None,
+        )?;
+    }
+    Ok(RecoveryReport::baseline_result(
+        format!(
+            "Task `{task_id}` is pending again. No source, tests, commits or prior evidence were rolled back. Use `kvist status {argument}` to check admission before retrying."
+        ),
+        true,
+    ))
 }
 
 pub(crate) fn recover_retired_attempts(
@@ -328,7 +658,11 @@ pub(in crate::task_commands) fn with_recovery_lock(
             });
         }
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-        let lock = TaskLock::for_context(context, operation, &at)?;
+        let lock = if operation == retry_all::OPERATION {
+            TaskLock::for_retry_batch(context, operation, &at)?
+        } else {
+            TaskLock::for_context(context, operation, &at)?
+        };
         let result = action(Some((approval, &lock)));
         let released = lock.release();
         return result.and_then(|report| released.map(|()| report));
@@ -422,6 +756,25 @@ fn archive_path(context: &TaskContext, token: &str) -> PathBuf {
         .join(format!("{}.ledger", token.trim_start_matches("sha256:")))
 }
 
+fn retain_original(context: &TaskContext, approval: &str, original: &[u8]) -> Result<PathBuf> {
+    validate_directory(&context.component_dir.join(".kvist"))?;
+    let directory = context.component_dir.join(ARCHIVES);
+    checked_directory(&directory)?;
+    let destination = archive_path(context, approval);
+    match read_original(&destination)? {
+        Some(retained) if retained == original => {}
+        Some(_) => {
+            return Err(journal_error(
+                &destination,
+                "recovery archive already exists with different bytes",
+            ));
+        }
+        None => write_new_bytes_atomically(&destination, original)?,
+    }
+    sync_directory(&directory)?;
+    Ok(destination)
+}
+
 fn require_clean_scope(context: &TaskContext, command: &str) -> Result<()> {
     let dirty = checkpoint::inspect_changes(context)?;
     if dirty.is_empty() {
@@ -436,8 +789,10 @@ fn require_clean_scope(context: &TaskContext, command: &str) -> Result<()> {
     Err(error(
         context,
         &format!(
-            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and untracked files directly. Preserve or commit the intended changes, then retry `{command}`. Nothing was discarded.",
+            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. To keep the current files without automatic checkpoints, preview `{}` (authenticated run with no prepared checkpoint). For a clean restart, preserve or commit the intended changes, then retry `{command}`. To retry one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Nothing was discarded.",
             dirty.len(),
+            keep_work_command(&context.component_path),
+            decisions::component_argument(&context.component_path),
         ),
     ))
 }
@@ -611,7 +966,6 @@ pub(super) fn recover(
     ))
     .map_err(|failure| error(context, &failure.to_string()))?;
     let approval = digest(&plan);
-    let destination = archive_path(context, &approval);
     let Some((supplied, lock)) = apply else {
         return Ok(RecoveryReport::preview(
             format!(
@@ -630,20 +984,7 @@ pub(super) fn recover(
         ));
     }
     lock.revalidate()?;
-    validate_directory(&context.component_dir.join(".kvist"))?;
-    let directory = context.component_dir.join(ARCHIVES);
-    checked_directory(&directory)?;
-    match read_original(&destination)? {
-        Some(retained) if retained == original => {}
-        Some(_) => {
-            return Err(journal_error(
-                &destination,
-                "recovery archive already exists with different bytes",
-            ));
-        }
-        None => write_new_bytes_atomically(&destination, &original)?,
-    }
-    sync_directory(&directory)?;
+    let destination = retain_original(context, &approval, &original)?;
     validate_directory(&context.component_dir.join(".kvist"))?;
     if read_original(&path)?.as_deref() != Some(original.as_slice()) {
         return Err(error(

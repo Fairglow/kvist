@@ -156,7 +156,7 @@ pub enum FinalizeDispositionArgument {
     Accept,
     /// The attempt failed and should be blocked.
     Block,
-    /// The attempt's effects are discarded and the task returns to pending.
+    /// The attempt is not accepted and the task returns to pending; files are not rolled back.
     Reset,
 }
 

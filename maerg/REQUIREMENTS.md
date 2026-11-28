@@ -1361,6 +1361,21 @@ execution fences and name the affected component and next action.
 Operators MUST be able to archive exact unmatched journals of removed tasks
 with explicit approval, preserving their bytes without inferring an outcome,
 changing task state, or assuming that outstanding effects did not occur.
+Operators MUST be able to approve preserving a stale run's current files, close
+its authenticated ledger when no checkpoint is prepared, and continue without
+automatic checkpoints in the replacement run. Retained files MUST NOT be
+accepted or staged by this operation.
+Operators MUST be able to reset a selected failed or unresolved task by task
+ID without finding an attempt ID themselves. The exact preview MUST preserve
+committed work, local file contents, and journal evidence while returning only
+the selected task to pending. It MUST NOT assert that unknown effects never
+ran or override live locks, pending transactions, or an explicit recovery fence.
+Bulk retry MUST offer one exact approval for all unfinished tasks in a
+component, listing both affected tasks (including tasks awaiting decisions)
+and unchanged pending tasks. Completed tasks MUST remain unchanged. Any
+unsafe selected task MUST prevent initial application for the entire batch.
+Interrupted applications MUST fence other component writers until the same
+approved plan can safely finish, without replaying tasks or duplicating evidence.
 Preview, applied recovery and no retained run MUST be distinguishable.
 The workspace MUST offer confirmation of the displayed recovery without
 requiring the operator to copy an approval token or leave the workspace.

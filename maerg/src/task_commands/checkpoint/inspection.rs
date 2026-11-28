@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::{
-    Entries, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES, TaskContext, capture, entries, fail, git,
-    head_branch, matches_blob,
+    Entries, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES, Snapshot, TaskContext, capture,
+    digest_entries, entries, fail, git, head_branch, matches_blob,
 };
 use crate::Result;
 
@@ -16,6 +16,17 @@ pub(crate) struct DirtyPath {
 }
 
 pub(in crate::task_commands) fn inspect_changes(context: &TaskContext) -> Result<Vec<DirtyPath>> {
+    Ok(inspect_scope(context)?.changes)
+}
+
+pub(in crate::task_commands) struct ScopeInspection {
+    pub(in crate::task_commands) scope: Snapshot,
+    pub(in crate::task_commands) index_digest: String,
+    pub(in crate::task_commands) anchor: (String, String),
+    pub(in crate::task_commands) changes: Vec<DirtyPath>,
+}
+
+pub(in crate::task_commands) fn inspect_scope(context: &TaskContext) -> Result<ScopeInspection> {
     let (head, branch) = head_branch(context)?;
     let worktree = capture(context)?;
     let tree = entries(context, &worktree, Some(&head), None)?;
@@ -47,7 +58,8 @@ pub(in crate::task_commands) fn inspect_changes(context: &TaskContext) -> Result
             });
         }
     }
-    if head_branch(context)? != (head, branch)
+    let anchor = (head, branch);
+    if head_branch(context)? != anchor
         || entries(context, &worktree, None, None)? != index
         || capture(context)? != worktree
     {
@@ -55,7 +67,12 @@ pub(in crate::task_commands) fn inspect_changes(context: &TaskContext) -> Result
             "checkpoint inputs changed during inspection; refresh status",
         ));
     }
-    Ok(changes)
+    Ok(ScopeInspection {
+        scope: worktree,
+        index_digest: digest_entries(&index)?,
+        anchor,
+        changes,
+    })
 }
 
 fn read_blobs<'a>(

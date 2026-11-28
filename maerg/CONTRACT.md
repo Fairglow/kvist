@@ -574,9 +574,29 @@ An unsafe path or unsatisfied precondition produces a diagnostic and recovery
 guidance, not an approval token. Archive-only closure leaves Git unchanged.
 Neither action changes task statuses, accepts work, or starts a run; the
 next run uses normal admission.
+`recover COMPONENT_DIR run --keep-work` archives the exact authenticated
+ledger and replaces it with a fresh paused run against the reviewed current
+files and queue, even when the checkpoint scope is dirty. It refuses a prepared
+checkpoint or unresolved attempt. Automatic checkpoints are disabled for the
+replacement run; the configured policy is not changed. No files are staged,
+no task result is certified, and independent pending work can resume.
+`recover COMPONENT_DIR task TASK_ID` previews resetting one non-completed task
+to pending, selecting its current unresolved attempt when required and safe.
+Approval records the retry disposition without rolling back files, deleting
+evidence, accepting execution, or starting work. A separate retained-run
+blocker remains a separate recovery decision.
+`recover COMPONENT_DIR task --all` is mutually exclusive with `TASK_ID`.
+It previews all non-completed tasks, including those awaiting decisions, and
+identifies pending no-ops. It never accepts a result or deletes decision or
+attempt evidence. A selected explicit fence, ambiguous evidence, held lock,
+or pending decision transaction prevents application. If interrupted after
+the plan is saved, repeat the same approved command; if the interrupted
+process left a stale operation lock, clear that lock first with `task unlock`.
+Other task writers are fenced until the interrupted plan is reconciled.
 The headless command reports a read-only preview until given exact approval.
-JSON `result.state` distinguishes `preview`, `applied`, `already_applied`, and
-`no_retained_run`; only a preview carries an approval and an `apply_command`.
+Only a preview carries an approval and an `apply_command`. A task already
+pending with no unresolved attempt reports JSON `result.state` as
+`already_pending` and changes nothing.
 Without `--approve` or `--json`, the interactive workspace offers confirmation
 of the same plan in place. Declining makes no recovery changes.
 

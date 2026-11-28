@@ -35,9 +35,12 @@ pub(crate) use checkpoint::baseline::{command as baseline_recovery_command, reco
 pub(crate) use checkpoint::publish_accepted_index;
 mod completion;
 mod continuous;
+use continuous::recovery::retry_all;
 pub(crate) use continuous::recovery::{
     RecoveryReport, attempts_command as attempt_archive_command, command as run_recovery_command,
-    recover_retired_attempts, recover_run,
+    keep_work as keep_run_work, keep_work_command as keep_run_work_command,
+    recover_all_task_retries, recover_retired_attempts, recover_run, recover_task_retry,
+    task_retry_command,
 };
 pub mod decisions;
 mod regression;
@@ -241,6 +244,7 @@ pub(crate) fn inspect_checkpoint(
 }
 
 pub(crate) fn inspect_execution_fence(context: &TaskContext, queue: &TaskQueue) -> Result<()> {
+    retry_all::ensure_no_pending(&context.component_dir)?;
     let path = TaskLock::resolve_lock_path(&context.project_dir, &context.component_dir, false)?;
     match fs::symlink_metadata(&path) {
         Ok(_) => return Err(KvistError::TaskQueueUnavailable {
@@ -576,6 +580,16 @@ pub(crate) struct TaskLock {
 
 impl TaskLock {
     fn for_context(context: &TaskContext, task_id: &str, started_at: &Timestamp) -> Result<Self> {
+        let lock = Self::for_retry_batch(context, task_id, started_at)?;
+        retry_all::ensure_no_pending(&context.component_dir)?;
+        Ok(lock)
+    }
+
+    fn for_retry_batch(
+        context: &TaskContext,
+        task_id: &str,
+        started_at: &Timestamp,
+    ) -> Result<Self> {
         Self::create(&Self::task_lock_path(context)?, task_id, started_at)
     }
 
@@ -617,8 +631,11 @@ impl TaskLock {
         started_at: &Timestamp,
         expected_crashed_lock_digest: &str,
     ) -> Result<Self> {
+        retry_all::ensure_no_pending(&context.component_dir)?;
         let path = Self::task_lock_path(context)?;
-        Self::recover_path(&path, task_id, started_at, expected_crashed_lock_digest)
+        let lock = Self::recover_path(&path, task_id, started_at, expected_crashed_lock_digest)?;
+        retry_all::ensure_no_pending(&context.component_dir)?;
+        Ok(lock)
     }
 
     fn recover_path(
@@ -954,11 +971,13 @@ pub(crate) fn lock_for_repair(project: &Path, component: &Path) -> Result<TaskLo
     let now = Timestamp::now().map_err(|error| KvistError::RepairFailed {
         reason: format!("cannot timestamp recovery operation: {error}"),
     })?;
-    TaskLock::create(
+    let lock = TaskLock::create(
         &TaskLock::path_for_directories(project, component)?,
         "artifact-repair",
         &now,
-    )
+    )?;
+    retry_all::ensure_no_pending(component)?;
+    Ok(lock)
 }
 
 pub(crate) fn release_repair_lock(lock: TaskLock) -> Result<()> {
@@ -1687,6 +1706,7 @@ fn valid_attempt_id(value: &str) -> bool {
 }
 
 fn ensure_component_attempts_recovered(component_dir: &Path) -> Result<()> {
+    retry_all::ensure_no_pending(component_dir)?;
     decisions::ensure_no_pending(component_dir)?;
     let queue = read_queue(component_dir)?;
     ensure_component_attempts_recovered_except(component_dir, &queue, None)
@@ -1837,7 +1857,7 @@ fn unresolved_attempt_error(
              \n\
              Choose the disposition that matches what actually happened.{multiplicity}\n\
              \n\
-             - reset — the attempt's effects are absent or disposable and you want to start over. One step: it discards the effects, returns the task to `pending`, and keeps the journal as evidence. This is the right choice when nothing was written or the work is safe to redo.\n\
+             - retry — preview `kvist recover {component} task {task_id}` to return the task to `pending` without accepting its result. Files and prior evidence are not rolled back; set aside known drafts separately if needed. The exact-attempt alternative is:\n\
                {reset_command}\n\
              \n\
              - block — the attempt hit a real blocker you want to record. It leaves the task `blocked` with your reason, then you clear it with `kvist task transition {component} {task_id} pending` once the blocker is resolved.\n\
@@ -4133,12 +4153,11 @@ fn block_attempt_locked(
     }
 }
 
-/// Discards an unresolved attempt's effects and returns the task to pending.
+/// Dispositions an unresolved attempt without accepting it and returns the task to pending.
 ///
 /// Unlike `block`, reset does not require a reason and does not leave the
 /// task behind in a blocked state: it is the one-step "start over" choice for
-/// an attempt whose effects the human has confirmed are absent or disposable.
-/// The journal is retained as the retained evidence for the discarded attempt.
+/// an attempt whose effects the human has reviewed. Files and journal evidence are preserved.
 #[allow(clippy::too_many_arguments)]
 fn reset_attempt_locked(
     context: &TaskContext,
@@ -4258,7 +4277,7 @@ fn reset_attempt_locked(
         )))?;
     }
     let message = format!(
-        "reset task `{task_id}` (attempt `{attempt_id}`): the attempt's effects are discarded, the task is back at `pending`, and its journal is retained as evidence. Re-run the task with `kvist task run {component} {task_id}`.",
+        "reset task `{task_id}` (attempt `{attempt_id}`): the result was not accepted, the task is back at `pending`, and files and journal evidence were not rolled back. Re-run the task with `kvist task run {component} {task_id}` when ready.",
         component = context.component_path.display(),
     );
     if is_json {
@@ -6061,8 +6080,11 @@ fn blocked_run_error_with_disposition(
         "attempt `{attempt_id}` failed and transitioned to blocked; it was not completed or deferred.\n\
              {cause}{log}\nAttempt journal: {}\n\
              hint: inspect `kvist task log {component} {task_arg}`; after resolving the cause and reviewing retained effects, \
-             run `kvist task transition {component} {task_arg} pending` then `{retry}`. No whole-task replay was attempted.",
+             preview `{}` to retry without accepting the result (files are kept), or \
+             run `kvist task transition {component} {task_arg} pending` for an ordinary lifecycle transition. \
+             Once pending, use `{retry}`. No whole-task replay was attempted.",
         existing_attempt_path(&context.component_dir, task_id).display(),
+        task_retry_command(&context.component_path, task_id),
     );
     let task_id = task_id.to_owned();
     if task_local {

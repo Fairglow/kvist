@@ -23,10 +23,42 @@ an unauthenticated regular ledger verbatim without trusting it. An approved
 recovery keeps the original in the component's private `.kvist/run-recovery/`
 directory and does not resolve or accept any task.
 
-A held operation lock, unresolved attempt or decision transaction, or
-unreviewed changes in the checkpoint scope stop recovery. Follow the
-diagnostic for that state; do not remove the ledger. `kvist task recover`
-and `kvist task finalize` remain the separate operations for task attempts.
+A held operation lock, unresolved attempt, or pending decision transaction
+stops run recovery. Ordinary closure also requires a clean checkpoint scope.
+Follow the diagnostic for that state; do not remove the ledger. `kvist task
+recover` and `kvist task finalize` remain available for exact task attempts.
+
+### Keep the current files or retry a task
+
+- **Keep work:** `kvist recover COMPONENT run --keep-work` previews archiving an
+  authenticated stale ledger that has no prepared checkpoint. It lists the
+  staged and working-tree paths to review, including ignored review evidence.
+  Exact approval records the current files as the baseline of a fresh paused
+  run. Then `kvist task run COMPONENT` can continue without automatic
+  checkpoints for that run. Nothing is staged or accepted. Files changing
+  after approval may require another preview. This is separate from
+  `run --archive`, which still needs a clean scope.
+- **Retry a task:** `kvist recover COMPONENT task TASK_ID` previews returning
+  one unfinished task to pending without accepting its result. Kvist selects
+  the current unresolved attempt when needed and keeps all previous evidence.
+  This resets the task, not Git or the worktree. If the retry needs clean
+  files, first back up and set aside the changes you know are disposable;
+  uncommitted changes may also be yours. Use `kvist status COMPONENT` before
+  retrying. An obsolete run, a live operation, a pending decision transaction,
+  or uncertain explicitly fenced execution still needs its own recovery. If
+  both the task and the run need recovery, reset the task first, then preview
+  normal run recovery or `--keep-work` against the updated queue.
+- **Retry all unfinished tasks:** `kvist recover COMPONENT task --all`
+  previews one batch. Review the tasks returning to pending, including those
+  awaiting decisions, and the tasks already pending. Completed tasks and
+  prior evidence are untouched. A fenced task, ambiguous attempt, held lock,
+  or pending decision transaction prevents application. If interrupted after
+  approving, repeat the same approved command to finish; if it left a stale
+  lock, use `kvist task unlock COMPONENT` first. Do not edit the recovery marker.
+
+Keeping files is not accepting a task result. For a successfully executed
+and verified attempt awaiting disposition, use the exact `kvist task
+finalize COMPONENT TASK_ID ATTEMPT_ID accept` action instead.
 
 ## Attempt journals for removed tasks
 

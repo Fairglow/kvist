@@ -426,8 +426,10 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             }
         ),
         CheckpointBlocker::DefinitionMismatch { .. } => format!(
-            "Run `{}` to preview the recovery, then approve it to clear the retained run. A Git commit alone does not clear this blocker. Do not remove or edit the ledger.",
-            task_commands::run_recovery_command(component)
+            "Preview `{}` for normal recovery, or `{}` to retain the files and suppress automatic checkpoints for the replacement run. A Git commit alone does not clear this blocker. To reset one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Do not remove or edit the ledger.",
+            task_commands::run_recovery_command(component),
+            task_commands::keep_run_work_command(component),
+            task_commands::decisions::component_argument(component),
         ),
         CheckpointBlocker::PendingCheckpoint { .. } => format!(
             "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
@@ -493,6 +495,7 @@ fn guidance_entries(
             "{next}; or analyze options: {}",
             crate::bark::blocked_decision_command(component_path, &task.id)
         );
+        let next = with_retry_guidance(next, component_path, task);
         blocked.push(GuidanceEntry {
             id: task.id.clone(),
             reason: first_line(task.blocked_reason.as_deref().unwrap_or("")),
@@ -508,16 +511,28 @@ fn guidance_entries(
         decisions.push(GuidanceEntry {
             id: task.id.clone(),
             reason: first_line(task.blocked_reason.as_deref().unwrap_or("")),
-            next: format!(
+            next: with_retry_guidance(format!(
                 "human decision needed; kvist decision {} show {} (see 'kvist help task-states')",
                 crate::task_commands::decisions::component_argument(std::path::Path::new(
                     component_path
                 )),
                 crate::task_commands::decisions::shell_token(&task.id),
-            ),
+            ), component_path, task),
         });
     }
     (blocked, decisions)
+}
+
+fn with_retry_guidance(
+    next: String,
+    component_path: &str,
+    task: &crate::task_queue::Task,
+) -> String {
+    if task.recovery_state.is_some() {
+        return next;
+    }
+    let retry = task_commands::task_retry_command(Path::new(component_path), &task.id);
+    format!("{next}; or preview retry without accepting: {retry}")
 }
 
 /// Renders the text-report entries for blocked and decision tasks.

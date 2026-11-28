@@ -37,6 +37,8 @@ struct Ledger {
     active_item: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     defer_checkpoints: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_recovery: bool,
     completed_items: BTreeSet<String>,
     baseline: Snapshot,
     expected_head: Option<String>,
@@ -106,6 +108,14 @@ pub(super) fn inspect_checkpoint(
                     context,
                     "retained continuous run has a different component or commit policy; inspect retained work under its original policy",
                 ));
+            }
+            if ledger.manual_recovery && ledger.expected_effects != effect_digest(context)? {
+                return Ok(Some(CheckpointBlocker::Unavailable {
+                    reason: format!(
+                        "files changed since the approved keep-work baseline; review the changes and preview `{}` again",
+                        recovery::keep_work_command(&context.component_path),
+                    ),
+                }));
             }
             return Ok(
                 if ledger.definition_digest != definition && !ledger.can_adopt_definition() {
@@ -249,7 +259,19 @@ fn run_locked(
     guard_known_attempt_journals(&context.component_dir, &queue).map_err(component_fence)?;
     ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
         .map_err(component_fence)?;
-    let groups = match config.task_run.commit {
+    let definition = definition_digest(&queue)?;
+    let retained = load(context, secret)
+        .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
+    let retained = retained.filter(|ledger| !ledger.starts_new_run(&definition, &queue));
+    let manual_recovery = retained
+        .as_ref()
+        .is_some_and(|ledger| ledger.manual_recovery);
+    let frequency = if manual_recovery {
+        CommitFrequency::Manual
+    } else {
+        config.task_run.commit
+    };
+    let groups = match frequency {
         CommitFrequency::Item => Some(item_groups(&queue.tasks).map_err(component_fence)?),
         CommitFrequency::Task => Some(
             queue
@@ -260,10 +282,6 @@ fn run_locked(
         ),
         CommitFrequency::Component | CommitFrequency::Manual => None,
     };
-    let definition = definition_digest(&queue)?;
-    let retained = load(context, secret)
-        .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
-    let retained = retained.filter(|ledger| !ledger.starts_new_run(&definition, &queue));
     let mut ledger = match retained {
         Some(mut ledger) => {
             if ledger.component != context.component_path || ledger.policy != config.task_run {
@@ -313,7 +331,9 @@ fn run_locked(
             // continues instead of wedging. No task is replayed.
             recover_orphaned_checkpoint(context, &mut ledger, secret)
                 .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
-            if ledger.phase != Phase::Paused && ledger.expected_effects != effect_digest(context)? {
+            if (ledger.phase != Phase::Paused || ledger.manual_recovery)
+                && ledger.expected_effects != effect_digest(context)?
+            {
                 return Err(retained_run_error(
                     context,
                     "continuous-run files changed outside recorded execution; inspect retained effects before continuing; no task was replayed",
@@ -367,6 +387,7 @@ fn run_locked(
                 phase: Phase::Running,
                 active_item: None,
                 defer_checkpoints: false,
+                manual_recovery: false,
                 completed_items: groups
                     .as_ref()
                     .map(|groups| {
@@ -390,6 +411,12 @@ fn run_locked(
             }
         }
     };
+    if manual_recovery {
+        eprintln!(
+            "Continuing `{}` with automatic checkpoints disabled for this recovery run.",
+            context.component_path.display()
+        );
+    }
     save(context, &mut ledger, secret)?;
     if sav::take_interrupted() {
         ledger.phase = Phase::Paused;
@@ -450,7 +477,9 @@ fn run_locked(
         {
             if ledger.phase != Phase::AwaitingApproval {
                 record_final_state(context, &queue, config)?;
-                if ledger.policy.commit == CommitFrequency::Component || ledger.defer_checkpoints {
+                if !manual_recovery
+                    && (frequency == CommitFrequency::Component || ledger.defer_checkpoints)
+                {
                     create_checkpoint(context, &mut ledger, secret, lock, "component")?;
                 }
                 ledger.phase = Phase::AwaitingApproval;
@@ -1072,9 +1101,12 @@ fn error(context: &TaskContext, reason: &str) -> KvistError {
 
 fn retained_run_error(context: &TaskContext, reason: &str) -> KvistError {
     let command = recovery::command(&context.component_path);
+    let keep = recovery::keep_work_command(&context.component_path);
     error(
         context,
-        &format!("{reason}\nInspect retained state with `{command}`."),
+        &format!(
+            "{reason}\nInspect with `{command}`, or preview `{keep}` to retain current files without automatic checkpoints when no checkpoint is prepared."
+        ),
     )
 }
 

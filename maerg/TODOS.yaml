@@ -7873,7 +7873,7 @@ tasks:
     recovery_state: null
   - id: "run-recovery-write-tests"
     title: "Test retained continuous-run recovery"
-    description: "Exercise a stale running ledger, pending checkpoint, held lock, changed approval inputs and interrupted recovery in an isolated project."
+    description: "Exercise stale ledgers and exact retry. Start at tests/task_commands.rs for bulk_retry_resets_unfinished_tasks_without_rolling_back_files; use the recovery unit fixture for interrupted batch resumption. Verify no partial batch begins when a task is fenced; no source rollback or task execution."
     context: "Maerg can have valid ready tasks and an obsolete durable run that refuses resumption."
     purpose: "Pin preservation and no-replay behavior before implementing recovery."
     expected_outcome: "Fixtures show the safe action or refusal and preserve unrelated state."
@@ -7893,7 +7893,7 @@ tasks:
     description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery."
     context: "A run ledger is distinct from a task attempt or an advisory decision."
     purpose: "Let the operator move forward without hand-editing or destroying evidence."
-    expected_outcome: "A clean stale run can be archived; a prepared checkpoint can be reconciled without invoking the runner."
+    expected_outcome: "A stale run can be reconciled without invoking the runner; an exactly approved bulk retry is resumable and resets only unfinished tasks."
     kind: implementation
     status: pending
     depends_on:

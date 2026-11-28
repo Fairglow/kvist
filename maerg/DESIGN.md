@@ -322,6 +322,26 @@ the component lock and an exact approval binding the queue, journal bytes and
 observed checkpoint scope. Atomically archive only unmatched regular journals
 with valid task identities; preserve recognized retirement records and current
 task attempts. Reconciliation and ledger closure are separate actions.
+Keep-work binds the original authenticated ledger, queue, attempt journals,
+branch/HEAD, scoped index and exact worktree snapshot to approval. Persist
+the original in the existing archive before atomically saving a replacement
+paused ledger with an authenticated manual-checkpoint override. The scheduler
+does not group or publish checkpoints for that run. Task retry reuses the
+locked transition or exact attempt reset, choosing by whether the journal
+would be resolved at pending. Its approval binds the component, task,
+queue and selected journal, not the current checkpoint snapshot. A retry
+does not touch those files and remains available if drafts change after
+the preview; any run-baseline reconciliation is separate.
+Bulk retry classifies every unfinished task against its journal as if it were
+pending. Bind the checkout identity, original queue and the per-task journal
+plans to one approval. For journal changes, persist an authenticated pending
+plan with before/after hashes and a fixed queue timestamp, then atomically
+replace each affected journal with its exact original prefix plus one reset
+record. Publish all status changes in one atomic queue write, then remove the
+marker. Resumption only accepts recorded before/after states, and rejects a
+published queue whose journal changes are missing. Ordinary component writers
+check the marker after taking the operation lock. A queue-only batch needs only
+the atomic queue write.
 
 Observe provider timings on completed responses using Sav's optional typed
 measurements. Compute phase rates only with measured duration and known phase
