@@ -109,6 +109,35 @@ impl<'a> LocatorIndex<'a> {
     }
 }
 
+/// Returns a bounded preview and its last line, never an entire artifact.
+pub(crate) fn clause_excerpt(
+    contents: &str,
+    start: usize,
+    max_lines: usize,
+    max_bytes: usize,
+) -> Option<(usize, String)> {
+    let mut preview = String::new();
+    let mut end = start;
+    for (offset, line) in contents
+        .lines()
+        .skip(start.checked_sub(1)?)
+        .take(max_lines)
+        .enumerate()
+    {
+        if (offset > 0 && line.trim_start().starts_with('#'))
+            || preview.len() + line.len() + 1 > max_bytes
+        {
+            break;
+        }
+        preview.push_str(line);
+        preview.push('\n');
+        end = start + offset;
+    }
+    let preview = preview.trim_end_matches('\n');
+    (!preview.is_empty() && preview.trim_end() != contents.trim_end())
+        .then(|| (end, preview.to_owned()))
+}
+
 fn insert(index: &mut BTreeMap<String, Option<usize>>, id: String, line: usize) {
     index
         .entry(id)

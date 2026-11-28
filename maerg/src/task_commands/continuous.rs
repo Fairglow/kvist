@@ -4,6 +4,7 @@ use super::*;
 use crate::config::{CommitFrequency, TaskRunConfig};
 use checkpoint::{PreparedCommit, Snapshot};
 
+mod evidence;
 pub(super) mod recovery;
 
 const LEDGER_VERSION: u32 = 1;
@@ -1134,7 +1135,7 @@ fn record_final_state(
         "human_acceptance":false,
         "task_definition_digest":definition_digest(queue)?,
         "queue_digest":current_queue_digest(&context.component_dir)?,
-        "source_evidence_digest":digest(source_evidence(context)?.as_bytes()),
+        "source_evidence_digest":source_snapshot(context)?.digest,
         "review_report_paths":reports,
         "notice":"Execution and checkpoint commits are not human acceptance. Inspect observed evidence and resolve any discrepancies before approval."
     })).map_err(|err| error(context, &err.to_string()))?;
@@ -1183,15 +1184,19 @@ pub(super) fn execute_review(
     let attempt_id = options.attempt_id;
     let mut retained_observation = None;
     let outcome = (|| {
-        let source = source_evidence(context)?;
-        let source_digest = digest(source.as_bytes());
+        let scope = evidence::Scope::load(context, task)?;
+        let SourceSnapshot {
+            digest: source_digest,
+            files,
+        } = source_snapshot(context)?;
+        let source = scope.source(files);
         let (observed, mut report) = if task.kind == TaskKind::SecurityAudit {
             (
                 None,
-                session.request_for_task("source-only-security", source, task)?,
+                session.request_review("source-only-security", &source, Some(task))?,
             )
         } else {
-            let mut observed = session.request("source-only-observation", source)?;
+            let mut observed = session.request_review("source-only-observation", &source, None)?;
             observed.redact_for_evidence("source-only-observation", &redactions)?;
             checked_directory(&context.component_dir.join(".kvist"))?;
             checked_directory(&context.component_dir.join(REVIEW_PATH))?;
@@ -1227,7 +1232,7 @@ pub(super) fn execute_review(
                 })?;
                 let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
                 intent.insert(
-                    name,
+                    name.to_owned(),
                     String::from_utf8(bytes).map_err(|err| {
                         review_evidence_error(format!(
                             "comparison intent {name} is not UTF-8: {err}"
@@ -1244,7 +1249,7 @@ pub(super) fn execute_review(
                 })?;
             let root = read_bounded_scope_file(&root_path, &root_metadata, &mut budget)?;
             intent.insert(
-                "ROOT_CONTRACT.md",
+                "ROOT_CONTRACT.md".to_owned(),
                 String::from_utf8(root).map_err(|err| {
                     review_evidence_error(format!(
                         "comparison ROOT_CONTRACT.md is not UTF-8: {err}"
@@ -1265,7 +1270,7 @@ pub(super) fn execute_review(
                 })?;
                 let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
                 intent.insert(
-                    "PARENT_CONTRACT.md",
+                    "PARENT_CONTRACT.md".to_owned(),
                     String::from_utf8(bytes).map_err(|err| {
                         review_evidence_error(format!(
                             "comparison parent CONTRACT.md is not UTF-8: {err}"
@@ -1273,14 +1278,8 @@ pub(super) fn execute_review(
                     })?,
                 );
             }
-            let evidence = serde_json::to_string(&serde_json::json!({
-                "intent":intent, "observed":observed_impl,
-                "test_evidence": verification_evidence(context)?,
-            }))
-            .map_err(|err| {
-                review_evidence_error(format!("encode independent comparison input: {err}"))
-            })?;
-            let report = session.request_for_task("independent-comparison", evidence, task)?;
+            let evidence = scope.comparison(intent, task, &observed.report);
+            let report = session.request_review("independent-comparison", &evidence, Some(task))?;
             (Some(observed), report)
         };
         let phase = if observed.is_some() {
@@ -1289,7 +1288,7 @@ pub(super) fn execute_review(
             "source-only-security"
         };
         report.redact_for_evidence(phase, &redactions)?;
-        if digest(source_evidence(context)?.as_bytes()) != source_digest {
+        if source_snapshot(context)?.digest != source_digest {
             return Err(review_evidence_error(
                 "source/test evidence changed during independent review; retained reports are not current and work must be reviewed again",
             ));
@@ -1367,9 +1366,14 @@ pub(super) fn execute_review(
             halt_scheduling: false,
         })
     })();
+    let cancelled = session.is_cancelled()
+        && outcome.as_ref().is_err_and(|error| {
+            crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
+        });
     let disposition = match &outcome {
         Ok(result) if result.surfaced_decision => "awaiting-decision",
         Ok(_) => "completed",
+        Err(_) if cancelled => "cancelled",
         Err(_) => "failed",
     };
     let finished = session.finish(disposition, outcome.as_ref().err());
@@ -1384,7 +1388,14 @@ pub(super) fn execute_review(
         )
     });
     match (outcome, finished) {
-        (_, Ok(())) if session.is_cancelled() => Err(sav::Error::ModelTransportCancelled.into()),
+        (Err(_), Ok(())) if cancelled => {
+            if let Some(message) = retained {
+                eprintln!("{message}");
+            }
+            Err(KvistError::ReviewCancelled {
+                log: session.log_path(),
+            })
+        }
         (Err(error @ KvistError::ReviewReportInvalid { .. }), Ok(())) => {
             let mut reason = error.to_string();
             if let Some(message) = retained {
@@ -1425,13 +1436,19 @@ fn review_evidence_error(reason: impl Into<String>) -> KvistError {
     }
 }
 
-fn source_evidence(context: &TaskContext) -> Result<String> {
+struct SourceSnapshot {
+    digest: String,
+    files: BTreeMap<String, String>,
+}
+
+fn source_snapshot(context: &TaskContext) -> Result<SourceSnapshot> {
     let mut budget = ScopeHashBudget::default();
     let mut pending = vec![
         (context.component_dir.join("src"), 0),
         (context.component_dir.join("tests"), 0),
     ];
-    let mut sources = BTreeMap::new();
+    let mut identities = BTreeMap::new();
+    let mut files = BTreeMap::new();
     while let Some((path, depth)) = pending.pop() {
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
@@ -1451,7 +1468,16 @@ fn source_evidence(context: &TaskContext) -> Result<String> {
             ));
         }
         if metadata.is_dir() {
-            for (_, child) in read_scope_entries(&path, &mut budget)? {
+            let entries = read_scope_entries(&path, &mut budget)?;
+            if entries.iter().any(|(name, _)| {
+                matches!(
+                    name.as_str(),
+                    "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md" | "TODOS.yaml" | "IMPL.md"
+                )
+            }) {
+                continue;
+            }
+            for (_, child) in entries {
                 pending.push((child, depth + 1));
             }
         } else {
@@ -1474,93 +1500,22 @@ fn source_evidence(context: &TaskContext) -> Result<String> {
                 continue;
             }
             let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
-            let hash = digest(&bytes);
-            let length = bytes.len();
-            let content = match String::from_utf8(bytes) {
-                Ok(text) => serde_json::json!({"text":text,"digest":hash}),
-                Err(_) => {
-                    serde_json::json!({"encoding":"binary","bytes":length,"digest":hash,"content_supplied":false})
-                }
-            };
             let relative = path.strip_prefix(&context.component_dir).map_err(|err| {
                 review_evidence_error(format!("resolve component-relative review source: {err}"))
             })?;
-            sources.insert(relative.to_path_buf(), content);
-        }
-    }
-    let evidence = serde_json::to_string(&serde_json::json!({
-        "source_and_tests":sources, "test_evidence":verification_evidence(context)?,
-    }))
-    .map_err(|err| review_evidence_error(format!("encode source and test evidence: {err}")))?;
-    if evidence.len() as u64 > MAX_SCOPE_TOTAL_BYTES {
-        return Err(review_evidence_error(format!(
-            "encoded source and test evidence is {} bytes, exceeding the {MAX_SCOPE_TOTAL_BYTES}-byte input limit; split the component or reduce fixtures; nothing was truncated",
-            evidence.len()
-        )));
-    }
-    Ok(evidence)
-}
-
-fn verification_evidence(context: &TaskContext) -> Result<Vec<Value>> {
-    let queue = read_queue(&context.component_dir)?;
-    let mut evidence = BTreeMap::<(String, bool), (usize, Value)>::new();
-    let current_scopes = serde_json::json!({
-        "src":digest_path_tree(&context.component_dir.join("src"))?,
-        "tests":digest_path_tree(&context.component_dir.join("tests"))?,
-    });
-    for task in queue.tasks.iter().filter(|task| {
-        task.status == TaskStatus::Completed
-            && (task.kind == TaskKind::Implementation
-                || task.kind == TaskKind::Test && !task.regression_tests.is_empty())
-    }) {
-        let path = existing_attempt_path(&context.component_dir, &task.id);
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(KvistError::Io {
-                    operation: "inspect verification observation",
-                    path,
-                    source,
-                });
-            }
-        };
-        let bytes = read_bounded_regular_file(&path, &metadata, MAX_ATTEMPT_JOURNAL_BYTES)?;
-        for line in bytes
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-        {
-            let event: Value = serde_json::from_slice(line).map_err(|err| {
-                review_evidence_error(format!(
-                    "invalid verification journal at {}: {err}",
-                    path.display()
-                ))
-            })?;
-            if event["phase"] == "verification-finished" {
-                let key = serde_json::to_string(&event["command"]).map_err(|err| {
-                    review_evidence_error(format!("encode verification command: {err}"))
-                })?;
-                let record = evidence
-                    .entry((key, task.kind == TaskKind::Test))
-                    .or_insert((0, Value::Null));
-                record.0 += 1;
-                record.1 = serde_json::json!({
-                    "result":event["result"], "command":event["command"],
-                    "task_id":task.id, "attempt_id":event["attempt_id"],
-                    "regression_tests":event["regression_tests"], "expected_test_result":event["expected_test_result"],
-                    "stdout":event["stdout"], "stderr":event["stderr"],
-                    "source_scopes":event["source_scopes"],
-                    "matches_current_source_scopes": event.get("source_scopes").map(|scopes| scopes == &current_scopes),
-                });
+            let relative = relative
+                .to_str()
+                .ok_or_else(|| journal_error(&path, "review path is not UTF-8"))?;
+            identities.insert(relative.to_owned(), digest(&bytes));
+            if let Ok(text) = String::from_utf8(bytes) {
+                files.insert(relative.to_owned(), text);
             }
         }
     }
-    Ok(evidence.into_values().map(|(count, verification)| serde_json::json!({
-        "selection":"last recorded verification per command in declared task order",
-        "recorded_verifications":count,
-        "verification":verification,
-        "older_output":"retained in canonical attempt journals, not repeated in model context"
-    })).collect())
+    Ok(SourceSnapshot {
+        digest: digest(serde_json::json!(identities).to_string().as_bytes()),
+        files,
+    })
 }
 
 #[cfg(test)]

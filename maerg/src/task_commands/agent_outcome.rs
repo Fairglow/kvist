@@ -80,37 +80,49 @@ impl AgentAttempt<'_> {
             stderr
         };
         let reason = self.cause(prior_cause, &stderr);
-        let cancelled = sequence.is_some_and(|sequence| {
-            sequence.cancellation().is_cancelled()
-                || sequence.last_stop == sav::runtime::StopReason::Cancelled
-        }) || execution.as_ref().err().is_some_and(|error| {
-            crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
-        });
-        let deferred = can_defer
-            && !cancelled
-            && (execution
-                .as_ref()
-                .err()
-                .is_some_and(crate::agent::transient_model_failure)
-                || (matches!(
-                    sequence.map(|sequence| sequence.last_stop),
-                    Some(sav::runtime::StopReason::Limit(
-                        sav::runtime::BudgetResource::Context
-                    ))
-                ) && execution
+        let cancelled_review = matches!(&execution, Err(KvistError::ReviewCancelled { .. }));
+        let cancelled = cancelled_review
+            || sequence.is_some_and(|sequence| {
+                sequence.cancellation().is_cancelled()
+                    || sequence.last_stop == sav::runtime::StopReason::Cancelled
+            })
+            || execution.as_ref().err().is_some_and(|error| {
+                crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
+            });
+        let deferred = cancelled_review
+            || can_defer
+                && !cancelled
+                && (execution
                     .as_ref()
-                    .is_ok_and(|run| !run.success && !run.halt_scheduling)));
+                    .err()
+                    .is_some_and(crate::agent::transient_model_failure)
+                    || (matches!(
+                        sequence.map(|sequence| sequence.last_stop),
+                        Some(sav::runtime::StopReason::Limit(
+                            sav::runtime::BudgetResource::Context
+                        ))
+                    ) && execution
+                        .as_ref()
+                        .is_ok_and(|run| !run.success && !run.halt_scheduling)));
         let log_path = execution
             .as_ref()
             .ok()
             .map(|run| run.log_path.as_path())
+            .or(match &execution {
+                Err(KvistError::ReviewCancelled { log }) => Some(log.as_path()),
+                _ => None,
+            })
             .or_else(|| sequence.and_then(|sequence| sequence.current_log_path.as_deref()));
         append_agent_execution(
             self.journal,
             AgentExecutionRecord {
                 schema_version: ATTEMPT_SCHEMA_VERSION,
                 attempt_id: self.attempt_id,
-                phase,
+                phase: if cancelled_review {
+                    "review-cancelled"
+                } else {
+                    phase
+                },
                 task_id: self.task_id,
                 timestamp: &at,
                 success,
@@ -140,6 +152,16 @@ impl AgentAttempt<'_> {
             )
         })?;
         match execution {
+            _ if cancelled_review => {
+                self.disposition(TaskStatus::Pending, &reason)?;
+                Err(KvistError::TaskRunFailed {
+                    task_id: self.task_id.to_owned(),
+                    reason: format!(
+                        "{reason}\nAttempt `{}` is reconciled to pending; scheduling stopped. Run the task again explicitly to retry.",
+                        self.attempt_id
+                    ),
+                })
+            }
             _ if deferred => {
                 self.disposition(TaskStatus::Pending, &reason)?;
                 Err(KvistError::TaskDeferred {

@@ -7,9 +7,11 @@ use std::sync::Arc;
 use super::live::LiveRun;
 
 mod decision;
+mod evidence;
+pub(crate) use evidence::ReviewEvidence;
 
 const MAX_REPORT_BYTES: usize = 65_536;
-const MAX_FRAGMENT_REPORT_CHARS: usize = 1024;
+use evidence::{EvidenceRequest, REQUESTS_PER_ROUND, ROUNDS};
 
 struct ReviewBrief {
     frame: String,
@@ -31,7 +33,7 @@ impl ReviewBrief {
             .collect();
         let field = |text, limit| redact_bounded(text, redactions, limit);
         let frame = format!(
-            "\n\nSelected review task (scope only; not evidence of a result):\n{}",
+            "Selected review task (scope only; not evidence of a result):\n{}\n\n",
             serde_json::json!({
                 "id": redact(&task.id, redactions),
                 "title": field(&task.title, 256),
@@ -54,6 +56,8 @@ struct ReviewResponse {
     report: String,
     decision_required: bool,
     decision: Option<serde_json::Value>,
+    #[serde(default)]
+    evidence_requests: Vec<EvidenceRequest>,
 }
 
 /// Observations are never a human acceptance or an authorization to change files.
@@ -62,6 +66,8 @@ pub(crate) struct ReviewReport {
     pub report: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     decisions: Vec<decision::ReviewDecision>,
+    #[serde(skip)]
+    evidence_requests: Vec<EvidenceRequest>,
 }
 
 impl ReviewReport {
@@ -71,7 +77,7 @@ impl ReviewReport {
         redactions: &[String],
     ) -> Result<()> {
         self.report = redact(&self.report, redactions);
-        validate_report_text(phase, &self.report, false, " after redaction")
+        validate_report_text(phase, &self.report, " after redaction")
     }
 
     pub(crate) fn has_decision(&self) -> bool {
@@ -342,26 +348,7 @@ impl<'a> ReviewSession<'a> {
         phase: &'static str,
         evidence: String,
     ) -> Result<ReviewReport> {
-        self.request_with_brief(phase, evidence, None)
-    }
-
-    pub(crate) fn request_for_task(
-        &mut self,
-        phase: &'static str,
-        evidence: String,
-        task: &crate::task_queue::Task,
-    ) -> Result<ReviewReport> {
-        let brief = ReviewBrief::new(task, &self.redactions);
-        self.request_with_brief(phase, evidence, Some(&brief))
-    }
-
-    fn request_with_brief(
-        &mut self,
-        phase: &'static str,
-        evidence: String,
-        brief: Option<&ReviewBrief>,
-    ) -> Result<ReviewReport> {
-        if self.decision_support != phase.starts_with("decision-") {
+        if !self.decision_support || !phase.starts_with("decision-") {
             return Err(KvistError::AgentEvidenceFailed {
                 reason:
                     "advisory decisions and independent compliance must use separate model sessions"
@@ -385,7 +372,7 @@ impl<'a> ReviewSession<'a> {
             eprintln!(
                 "Advisory decision support: serving context capacity is unconfigured; using bounded complete input, not asserting a 32K server limit. Configure context_limit to pin capacity; the provider may refuse an oversized request."
             );
-            return self.request_single(phase, evidence, false, brief);
+            return self.request_single(phase, evidence, None, None);
         }
         let context = self
             .choice
@@ -398,7 +385,6 @@ impl<'a> ReviewSession<'a> {
             .checked_sub(reserve as usize + 2048)
             .filter(|remaining| *remaining >= 1024)
             .map(|remaining| remaining.saturating_mul(3).min(8 * 1024 * 1024))
-            .and_then(|bytes| bytes.checked_sub(brief.map_or(0, |brief| brief.frame.len())))
             .filter(|bytes| *bytes >= 1024)
             .ok_or_else(|| KvistError::AgentEvidenceFailed {
                 reason:
@@ -406,137 +392,81 @@ impl<'a> ReviewSession<'a> {
                         .into(),
             })?;
         if evidence.len() <= budget {
-            return self.request_single(phase, evidence, false, brief);
+            return self.request_single(phase, evidence, None, None);
         }
-        if phase.starts_with("decision-") {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason: "decision context/history exceeds the selected model capacity; select a larger configured context or use a manual plan. No input was truncated.".into(),
-            });
-        }
-        let (shared, fragmented) = if phase == "independent-comparison" {
-            let mut value: serde_json::Value =
-                serde_json::from_str(&evidence).map_err(|error| {
-                    KvistError::AgentEvidenceFailed {
-                        reason: format!("invalid comparison frame: {error}"),
-                    }
-                })?;
-            let object = value
-                .as_object_mut()
-                .ok_or_else(|| KvistError::AgentEvidenceFailed {
-                    reason: "comparison evidence must be an object".into(),
-                })?;
-            let intent =
-                object
-                    .remove("intent")
-                    .ok_or_else(|| KvistError::AgentEvidenceFailed {
-                        reason: "comparison evidence has no intent".into(),
-                    })?;
-            (
-                serde_json::to_string(&value),
-                serde_json::to_string(&intent),
-            )
-        } else {
-            (Ok(String::new()), Ok(evidence))
-        };
-        let shared = shared.map_err(|error| KvistError::AgentEvidenceFailed {
-            reason: error.to_string(),
-        })?;
-        let fragmented = fragmented.map_err(|error| KvistError::AgentEvidenceFailed {
-            reason: error.to_string(),
-        })?;
-        let part_budget = budget.checked_sub(shared.len() + 1024).filter(|bytes| *bytes >= 1024)
-            .ok_or_else(|| KvistError::AgentEvidenceFailed {
-                reason: "shared observed/test evidence leaves no bounded comparison frame; select a larger context profile; nothing was truncated".into(),
-            })?;
-        let fragments = split_utf8(&fragmented, part_budget)?;
-        let coverage = fragments.len();
-        eprintln!(
-            "Independent review: {phase}; processing all {coverage} evidence fragments within the same task budget."
-        );
-        let mut reports = Vec::new();
-        for (index, fragment) in fragments.iter().enumerate() {
-            let report = self.request_single(
-                phase,
-                format!(
-                    "Evidence fragment {}/{coverage}. Shared observed/test evidence:\n{shared}\n\
-                 Fragment data:\n{fragment}",
-                    index + 1,
-                ),
-                true,
-                brief,
-            )?;
-            reports.push(report);
-        }
-        loop {
-            let encoded = serde_json::to_string(&reports).map_err(|error| {
-                KvistError::AgentEvidenceFailed {
-                    reason: error.to_string(),
-                }
-            })?;
-            if encoded.len() + 512 <= budget {
-                let mut report = self.request_single(phase, format!(
-                    "Synthesize these fresh fragment observations covering all {coverage} input fragments. \
-                     Combine repeated findings about the same underlying issue, preserving evidence limits \
-                     and differing facts. Reassess any suggested choice; do not promote fragment suggestions \
-                     into pauses. These are observations derived in this phase, not prior reviews or acceptance.\n{encoded}"
-                ), false, brief)?;
-                report.report = format!(
-                    "Aggregate of {coverage} evidence fragments; not acceptance.\n\n{}",
-                    report.report
-                );
-                return Ok(report);
-            }
-            let original_count = reports.len();
-            let mut reduced = Vec::new();
-            let mut group = Vec::new();
-            let mut bytes = 0;
-            for report in reports {
-                let size = serde_json::to_vec(&report)
-                    .map_err(|error| KvistError::AgentEvidenceFailed {
-                        reason: error.to_string(),
-                    })?
-                    .len()
-                    + 1;
-                if bytes + size > budget / 2 && !group.is_empty() {
-                    reduced.push(self.reduce(phase, &group, brief)?);
-                    group.clear();
-                    bytes = 0;
-                }
-                bytes += size;
-                group.push(report);
-            }
-            if !group.is_empty() {
-                reduced.push(self.reduce(phase, &group, brief)?);
-            }
-            if reduced.len() >= original_count {
-                return Err(KvistError::AgentEvidenceFailed {
-                    reason: "review fragment synthesis made no bounded progress; no findings were silently discarded".into(),
-                });
-            }
-            reports = reduced;
-        }
+        Err(KvistError::AgentEvidenceFailed {
+            reason: "decision context/history exceeds the selected model capacity; select a larger configured context or use a manual plan. No input was truncated.".into(),
+        })
     }
 
-    fn reduce(
+    pub(crate) fn request_review(
         &mut self,
         phase: &'static str,
-        group: &[ReviewReport],
-        brief: Option<&ReviewBrief>,
+        evidence: &ReviewEvidence,
+        task: Option<&crate::task_queue::Task>,
     ) -> Result<ReviewReport> {
-        let encoded =
-            serde_json::to_string(group).map_err(|error| KvistError::AgentEvidenceFailed {
-                reason: error.to_string(),
-            })?;
-        self.request_single(phase, format!(
-            "Condense these fresh fragment observations: merge repeated findings without dropping discrepancies, limitations or tradeoffs:\n{encoded}"
-        ), true, brief)
+        let allowed_scope = match phase {
+            "source-only-observation" => task.is_none(),
+            "source-only-security" | "independent-comparison" => task.is_some(),
+            _ => false,
+        };
+        if self.decision_support || !allowed_scope {
+            return Err(KvistError::AgentEvidenceFailed {
+                reason: "review phase and selected task brief do not match the independent context boundary".into(),
+            });
+        }
+        let brief = task.map(|task| ReviewBrief::new(task, &self.redactions));
+        let initial = evidence.initial_text();
+        let mut pages = Vec::new();
+        for remaining in (0..=ROUNDS).rev() {
+            let frame = if pages.is_empty() {
+                initial.clone()
+            } else {
+                format!(
+                    "{initial}\n{}",
+                    serde_json::json!({"requested_excerpts":pages})
+                )
+            };
+            let mut report = self.request_single(phase, frame, Some(remaining), brief.as_ref())?;
+            if report.evidence_requests.is_empty() {
+                return Ok(report);
+            }
+            if remaining == 0 {
+                self.log(&serde_json::json!({
+                    "type":"review_evidence_lookup","phase":phase,"available_rounds":0,
+                    "requested":report.evidence_requests.len(), "new_entries":0,
+                }))?;
+                let notice = "\n\nEvidence limit: additional requested excerpts were not supplied.";
+                if report.report.len() + notice.len() <= MAX_REPORT_BYTES {
+                    report.report.push_str(notice);
+                }
+                return Ok(report);
+            }
+            let requests = std::mem::take(&mut report.evidence_requests);
+            let before = pages.len();
+            for request in requests.iter().take(REQUESTS_PER_ROUND) {
+                let page = evidence.excerpt(request, &self.redactions);
+                if !pages.contains(&page) {
+                    pages.push(page);
+                }
+            }
+            if requests.len() > REQUESTS_PER_ROUND || before == pages.len() {
+                pages.push(serde_json::json!({
+                    "notice":"Extra or repeated evidence requests were not fulfilled."
+                }));
+            }
+            self.log(&serde_json::json!({
+                "type":"review_evidence_lookup","phase":phase,"requested":requests.len(),
+                "new_entries":pages.len() - before,
+                "available_rounds":remaining - 1,
+            }))?;
+        }
+        Err(KvistError::AgentEvidenceFailed {
+            reason: "review evidence lookup ended without a final report".into(),
+        })
     }
 
-    /// Minimum output headroom reserved when partitioning input into fragments.
-    ///
-    /// Keeping this at 25% of the input-splitting window (or 8,192 tokens for
-    /// the provisional 32K fragment frame) ensures 75% of each fragment frame
-    /// remains available for input evidence.
+    /// Minimum output headroom reserved when sizing a request.
     fn input_reserve(&self) -> u32 {
         let native = self.choice.native.as_ref();
         native
@@ -577,7 +507,7 @@ impl<'a> ReviewSession<'a> {
         &mut self,
         phase: &'static str,
         mut evidence: String,
-        fragment: bool,
+        evidence_rounds: Option<usize>,
         brief: Option<&ReviewBrief>,
     ) -> Result<ReviewReport> {
         let native = self.choice.native.clone();
@@ -597,11 +527,10 @@ impl<'a> ReviewSession<'a> {
         };
         let min_input_reserve = self.input_reserve();
         let decision_support = phase.starts_with("decision-");
-        let may_pause = !fragment
-            && matches!(phase, "source-only-security" | "independent-comparison")
+        let may_pause = matches!(phase, "source-only-security" | "independent-comparison")
             && brief.is_some_and(|brief| !brief.requirements.is_empty());
         if let Some(brief) = brief {
-            evidence.push_str(&brief.frame);
+            evidence.insert_str(0, &brief.frame);
         }
         let task_scope = if brief.is_some() {
             "Use the selected task to prioritize one observable question and start with its named \
@@ -611,10 +540,7 @@ impl<'a> ReviewSession<'a> {
         } else {
             ""
         };
-        let scope = if fragment {
-            "You see a fragment or intermediate synthesis, not the whole input. Report concrete local observations. \
-             Missing cross-fragment context alone is not a discrepancy or decision. Keep the report within 1024 characters."
-        } else if decision_support {
+        let scope = if decision_support {
             "Keep the complete report within 65536 UTF-8 bytes. Never drop context or manufacture executed work."
         } else {
             "Aim for 8192 characters or fewer for readability. Include longer detail when it is needed \
@@ -622,7 +548,8 @@ impl<'a> ReviewSession<'a> {
         };
         let instructions = match phase {
             "source-only-observation" => {
-                "Describe actual source and test behavior without inferring intent."
+                "Describe observed source and test behavior in your own words, with paths \
+                 and symbols. Do not copy source or test bodies or infer intent."
             }
             "source-only-security" => {
                 "Report concrete security observations from source and test evidence."
@@ -693,14 +620,14 @@ impl<'a> ReviewSession<'a> {
                  authority, where the available evidence shows a real tradeoff and the supplied \
                  intent does not already settle it. Not seeing controlling intent or knowing how \
                  to proceed is not evidence that a choice is open. \
-                 Return JSON with report (nonempty string), decision_required (boolean), and, if true, \
+                 For the final report return JSON with report (nonempty string), decision_required (boolean), and, if true, \
                  decision with summary, why human authority is required, requirement (copy an exact \
                  locator from the selected task), two to four alternatives \
                  each with action and consequence, and recommendation with rationale. Omit decision \
                  when false. Keep the decision under 2 KiB. No extra keys."
             } else {
                 "This request is advisory only. Identify concrete evidence and any missing check; \
-                 do not escalate uncertainties or recommend changing intent. Return only JSON with \
+                 do not escalate uncertainties or recommend changing intent. For the final report return only JSON with \
                  report (nonempty string) and decision_required (false)."
             };
             format!(
@@ -713,6 +640,23 @@ impl<'a> ReviewSession<'a> {
                  Do not claim prior reviews happened."
             )
         };
+        let system_prompt = match evidence_rounds {
+            Some(remaining @ 1..) => format!(
+                "{system_prompt}\nThis is a focused review, not an inventory. If exact evidence is \
+                 missing, use `evidence_requests` for up to three excerpts: each with `path` and \
+                 either `query` (one literal symbol or phrase) or `start_line` and `end_line` \
+                 (1-based, at most 40 lines). Use \
+                 paths in the map and report why the excerpts are needed; set decision_required \
+                 to false. The host can answer {remaining} more batch(es). Do not ask for entire \
+                 files or material outside this phase. Missing material alone is not a finding or \
+                 a decision. If no excerpt is needed, return the final report with coverage limits."
+            ),
+            Some(0) => format!(
+                "{system_prompt}\nNo evidence lookups remain. Return the final report using only \
+                 the material supplied; state exact missing checks and do not infer a result."
+            ),
+            None => system_prompt,
+        };
         let mut output_schema = serde_json::json!({
             "type":"object", "additionalProperties":false,
             "properties":{
@@ -721,10 +665,22 @@ impl<'a> ReviewSession<'a> {
             },
             "required":["report","decision_required"]
         });
-        if fragment {
-            output_schema["properties"]["report"]["maxLength"] = MAX_FRAGMENT_REPORT_CHARS.into();
-        } else if decision_support {
+        if decision_support {
             output_schema["properties"]["report"]["maxLength"] = MAX_REPORT_BYTES.into();
+        }
+        if evidence_rounds.is_some_and(|remaining| remaining > 0) {
+            output_schema["properties"]["evidence_requests"] = serde_json::json!({
+                "type":"array","maxItems":REQUESTS_PER_ROUND,
+                "items":{"type":"object","additionalProperties":false,
+                    "required":["path"],
+                    "properties":{
+                        "path":{"type":"string","maxLength":256},
+                        "query":{"type":"string","minLength":1,"maxLength":128},
+                        "start_line":{"type":"integer","minimum":1},
+                        "end_line":{"type":"integer","minimum":1}
+                    }
+                }
+            });
         }
         if may_pause {
             output_schema["properties"]["decision"] = decision::schema();
@@ -996,9 +952,10 @@ impl<'a> ReviewSession<'a> {
             break parsed?;
         };
         self.min_reserve = self.min_reserve.max(current_reserve);
-        let response = redact_bounded_report(report, &self.redactions, phase, fragment)?;
+        let response = redact_bounded_report(report, &self.redactions, phase)?;
         let mut decisions = Vec::new();
-        if !decision_support && response.decision_required {
+        if !decision_support && response.decision_required && response.evidence_requests.is_empty()
+        {
             let proposal = response
                 .decision
                 .ok_or_else(|| "`decision` is missing".to_owned())
@@ -1006,7 +963,7 @@ impl<'a> ReviewSession<'a> {
             match proposal {
                 Ok(proposal) if !may_pause => {
                     self.log(&serde_json::json!({
-                        "type":"review_decision_advisory", "phase":phase, "fragment":fragment,
+                        "type":"review_decision_advisory", "phase":phase,
                         "decision":proposal,
                     }))?;
                 }
@@ -1034,6 +991,7 @@ impl<'a> ReviewSession<'a> {
         Ok(ReviewReport {
             report: response.report,
             decisions,
+            evidence_requests: response.evidence_requests,
         })
     }
 }
@@ -1080,9 +1038,12 @@ fn parse_review_report(
             }
         }
     };
-    if phase.starts_with("decision-") && report.decision.is_some() {
+    if phase.starts_with("decision-")
+        && (report.decision.is_some() || !report.evidence_requests.is_empty())
+    {
         return Err(KvistError::AgentEvidenceFailed {
-            reason: "advisory decision support returned an unexpected `decision` field".into(),
+            reason: "advisory decision support returned an unexpected decision or evidence request"
+                .into(),
         });
     }
     if matches!(phase, "decision-options" | "decision-plan") {
@@ -1266,20 +1227,14 @@ fn redact_bounded_report(
     mut report: ReviewResponse,
     redactions: &[String],
     phase: &'static str,
-    fragment: bool,
 ) -> Result<ReviewResponse> {
-    validate_report_text(phase, &report.report, fragment, "")?;
+    validate_report_text(phase, &report.report, "")?;
     report.report = redact(&report.report, redactions);
-    validate_report_text(phase, &report.report, fragment, " after redaction")?;
+    validate_report_text(phase, &report.report, " after redaction")?;
     Ok(report)
 }
 
-fn validate_report_text(
-    phase: &'static str,
-    text: &str,
-    fragment: bool,
-    stage: &str,
-) -> Result<()> {
+fn validate_report_text(phase: &'static str, text: &str, stage: &str) -> Result<()> {
     let bytes = text.len();
     let reason = if bytes > MAX_REPORT_BYTES {
         format!(
@@ -1287,14 +1242,6 @@ fn validate_report_text(
         )
     } else if text.trim().is_empty() {
         format!("the report is blank{stage}")
-    } else if fragment {
-        let chars = text.chars().count();
-        if chars <= MAX_FRAGMENT_REPORT_CHARS {
-            return Ok(());
-        }
-        format!(
-            "the report contains {chars} characters{stage}, exceeding the {MAX_FRAGMENT_REPORT_CHARS}-character fragment synthesis limit"
-        )
     } else {
         return Ok(());
     };
@@ -1326,25 +1273,6 @@ fn diagnostic_redactions(values: Vec<String>) -> Vec<String> {
     redactions
 }
 
-fn split_utf8(text: &str, max_bytes: usize) -> Result<Vec<&str>> {
-    if max_bytes < 4 {
-        return Err(KvistError::AgentEvidenceFailed {
-            reason: "review fragment budget is too small for UTF-8".into(),
-        });
-    }
-    let mut fragments = Vec::new();
-    let mut start = 0;
-    while start < text.len() {
-        let mut end = start.saturating_add(max_bytes).min(text.len());
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        fragments.push(&text[start..end]);
-        start = end;
-    }
-    Ok(fragments)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1370,13 +1298,13 @@ mod tests {
             report,
             decision_required: true,
             decision: None,
+            evidence_requests: Vec::new(),
         };
         let boundary = "\u{03bb}".repeat(32768);
-        let actual = redact_bounded_report(report(boundary.clone()), &[], phase, false).unwrap();
+        let actual = redact_bounded_report(report(boundary.clone()), &[], phase).unwrap();
         assert_eq!(actual.report, boundary);
         assert!(actual.decision_required);
-        let error =
-            redact_bounded_report(report(format!("{boundary}x")), &[], phase, false).unwrap_err();
+        let error = redact_bounded_report(report(format!("{boundary}x")), &[], phase).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -1384,32 +1312,15 @@ mod tests {
             "{error}"
         );
         let near_boundary = format!("{}x", "\u{03bb}".repeat(32767));
-        let error =
-            redact_bounded_report(report(near_boundary), &["x".into()], phase, false).unwrap_err();
+        let error = redact_bounded_report(report(near_boundary), &["x".into()], phase).unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("65544 UTF-8 bytes after redaction"),
             "{error}"
         );
-        let error = redact_bounded_report(report("x".repeat(1025)), &[], phase, true).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("1025 characters, exceeding the 1024-character fragment synthesis limit"),
-            "{error}"
-        );
-        let error = redact_bounded_report(report(" \n".into()), &[], phase, false).unwrap_err();
+        let error = redact_bounded_report(report(" \n".into()), &[], phase).unwrap_err();
         assert!(error.to_string().contains("the report is blank"), "{error}");
-    }
-
-    #[test]
-    fn fragments_preserve_every_utf8_byte_in_order() {
-        let text = "a\u{03bb}\u{1f332}".repeat(100);
-        let fragments = split_utf8(&text, 13).unwrap();
-        assert!(fragments.iter().all(|fragment| fragment.len() <= 13));
-        assert_eq!(fragments.concat(), text);
-        assert!(split_utf8(&text, 3).is_err());
     }
 
     #[test]
@@ -1640,7 +1551,11 @@ mod tests {
         )
         .expect("create review session");
         let report = session
-            .request("source-only-security", "fn example() {}".into())
+            .request_review(
+                "source-only-observation",
+                &ReviewEvidence::new(Default::default()),
+                None,
+            )
             .expect("regenerate after length truncation and succeed");
         session.finish("completed", None).expect("finish session");
 

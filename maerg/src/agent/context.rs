@@ -267,8 +267,12 @@ pub(super) fn system_context(
             else {
                 continue;
             };
-            let preview = clause_preview(contents, link.line);
-            if !preview.is_empty() {
+            if let Some((_, preview)) = crate::task_commands::task_brief::clause_excerpt(
+                contents,
+                link.line,
+                7,
+                MAX_PREVIEW_BYTES,
+            ) {
                 add_optional(&format!(
                     "\nQuoted clause preview: {}",
                     serde_json::json!({"path":alias,"line":link.line,"text":preview})
@@ -290,20 +294,6 @@ fn document_name(alias: &str) -> &str {
 
 fn escaped_bytes(text: &str) -> usize {
     serde_json::Value::String(text.to_owned()).to_string().len()
-}
-
-fn clause_preview(contents: &str, line: usize) -> String {
-    let mut preview = String::new();
-    for (offset, text) in contents.lines().skip(line - 1).take(7).enumerate() {
-        if offset != 0 && text.trim_start().starts_with('#')
-            || preview.len() + text.len() + 1 > MAX_PREVIEW_BYTES
-        {
-            break;
-        }
-        preview.push_str(text);
-        preview.push('\n');
-    }
-    preview.trim_end_matches('\n').to_owned()
 }
 
 fn selected_task(

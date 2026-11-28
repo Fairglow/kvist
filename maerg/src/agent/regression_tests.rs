@@ -576,6 +576,14 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     assert!(!system.contains("requirements_revision"));
     assert!(!system.contains("timestamps"));
     assert!(system.len() < 2048, "{} bytes", system.len());
+    fs::write(
+        dir.path().join("REQUIREMENTS.md"),
+        "## REQ-FIXTURE\n\nThis clause is the entire file.\n",
+    )
+    .unwrap();
+    let system = context::system_context(&request, "").unwrap().system;
+    assert!(system.contains("REQUIREMENTS.md#REQ-FIXTURE"));
+    assert!(!system.contains("This clause is the entire file"));
     request.task_id = "absent";
     assert!(context::system_context(&request, "").is_err());
     request.task_id = "selected";

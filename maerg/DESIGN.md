@@ -883,8 +883,8 @@ host-timestamped report; the reviewer remains tool-free. Pass a bounded task
 brief as data in audit and comparison requests, including during synthesis.
 Budget it separately from the evidence frame. Source-only compliance
 observation remains unchanged in scope. Log provisional structured
-proposals separately from escalation; synthesize findings rather than
-unioning fragment proposals. Accept at most the final review's single
+proposals separately from escalation; a request for more evidence has no
+decision authority. Accept at most the final review's single
 proposal, with a matching requirement locator, and distinguish missing
 evidence from choices the contract has not settled. For initial
 authoring of a task with named regressions, use the same baseline-relative confirmed file revisions to
@@ -1769,7 +1769,7 @@ propagate, except that a typed repetition failure from a tool-free review can
 also continue after the same durable blocked/recovery checks. Review sessions
 discard a repeating answer or reasoning stream and can spend one correction
 on fresh generation of the same frame. That allowance is shared across all
-fragments and phases of the review. Neither evidence nor accounting is reset.
+requests and phases of the review. Neither evidence nor accounting is reset.
 If the remaining model attempts, context or tokens cannot fit a correction,
 retain the repetition failure; cancellation or a wall-time failure is not
 classified as repetition.
@@ -1883,16 +1883,23 @@ IMPL. A fresh comparator receives local intent and observed/test evidence but
 no source. Bounded structured responses explicitly identify decision points;
 errors are recorded as blockers, not interpreted as successful reviews.
 The final ledger state is awaiting-approval, never accepted.
-Oversized review inputs are split at UTF-8 boundaries. Each request is fresh;
-frame sizes follow configured model context or a provisional 32,768-token
-capacity, with reserve/headroom and the existing 8 MiB evidence ceiling.
-source-only fragments never receive intent. Source-blind intent fragments keep
-the common observation/test frame. Bounded fragment reports are synthesized
-hierarchically with monotonic size reduction. The host validates each
-proposed decision after redaction, separately from its report, and retains
-valid proposals outside reduction so a synthesis cannot erase them. Deduplicate
-exact proposals and bound total retained decision evidence explicitly. Report
-rejected proposals in the review log without treating a valid report as failed.
+Keep the source/test inventory local for revision checks. Prioritize paths
+named in the task or its prerequisites, then paths matching its subject and
+confirmed prerequisite changes. Source-only observation receives only paths
+and prerequisite verification metadata, not authored task text. Resolve exact
+local or inherited intent locators to bounded clause excerpts for comparison;
+offer the other allowed intent paths by name. Verification metadata comes
+from the selected dependency chain and excludes raw output. Cap serialized
+initial evidence at 8 KiB regardless of model capacity. Each model request
+is fresh and carries the initial map plus only the bounded excerpts fetched
+explicitly in this phase. At most two batches of three exact-path line
+ranges or literal lookups are permitted. Limit each page to 40 lines and 2 KiB
+of serialized text,
+report invalid or omitted ranges and require a final report with explicit
+coverage limits. No model request authorizes an effect. Validate final
+decision proposals after redaction; intermediate responses requesting more
+evidence do not confer pause authority. Report rejected proposals in the
+review log without treating a valid report as failed.
 Advisory decision-support responses keep their own schema and confer no pause
 authority. Render validated options and consequences in the Markdown companion
 and in the human-attention brief.
@@ -1903,8 +1910,7 @@ normal redactor. An explicitly enabled private socket permits cancellation but
 rejects guidance without retaining its text or changing model context.
 Keep concision guidance for final reports in the prompt rather than enforcing
 it as a schema ceiling. Keep the 65,536-byte evidence cap before and after
-redaction; the host checks bytes, not schema character counts. Intermediate
-fragment summaries retain a smaller bound because they feed into synthesis.
+redaction; the host checks bytes, not schema character counts.
 Identify rejected report content separately from provider, journal, and
 queue failures. Retain the source-only observation on comparison failure and
 publish no comparison or decision from a rejected response. Only cleanly
@@ -1923,6 +1929,10 @@ corrupts JSON, and use the same patterns for stream/journal redactors.
 A scoped 25 ms interrupt watcher bridges Ctrl-C into each attempt's token,
 including silent providers; it is stopped and joined on every return.
 The component loop checks interrupts before recovery and between tasks.
+Only a cancelled read-only review whose diagnostics were closed successfully
+records a cancellation-specific disposition back to pending. Do not schedule
+another task or retry automatically. A cancellation after a final result does
+not invalidate that result; recording errors still fence execution.
 Task run and the `run` builtin require the visible component argument, so
 deleting a prefill never silently restores focus/cwd execution.
 Shell task dispatch resolves explicit component arguments against the shell's

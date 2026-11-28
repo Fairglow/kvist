@@ -2057,11 +2057,13 @@ fn assess_attempt_journal(
             | "verification-repair"
             | "verification-resource-recovery"
             | "verification-environment-recovery"
+            | "review-cancelled"
             | "continuation" => {
                 attempt.execution_observed = true;
                 attempt.deferred = event.get("deferred").and_then(Value::as_bool) == Some(true)
                     && event.get("success").and_then(Value::as_bool) == Some(false)
-                    && event.get("cancelled").and_then(Value::as_bool) == Some(false);
+                    && event.get("cancelled").and_then(Value::as_bool)
+                        == Some(phase == "review-cancelled");
             }
             "pre-spawn-failure" => {
                 if attempt.prepared.is_none()
@@ -5378,11 +5380,6 @@ fn execute_task_under_lock(
             ));
         }
 
-        // 5. Build prompt
-        let lang = detect_language(&context.component_dir);
-        let prompt =
-            load_and_interpolate_template(&context.component_dir, lang, task, &write_scope)?;
-
         tracing::info!(
             task_id = %task_id,
             component = %component_path.display(),
@@ -5394,7 +5391,7 @@ fn execute_task_under_lock(
             role.as_str()
         );
 
-        // 6. Execute agent model turn on the host, outside the effect sandbox.
+        // 5. Execute agent model turn on the host, outside the effect sandbox.
         // The approved runner identity and capability-confirmed probe are passed
         // so a successful non-loopback turn can be authorized and applied as a
         // bounded authoring sandbox request.
@@ -5402,6 +5399,12 @@ fn execute_task_under_lock(
             task.kind,
             TaskKind::SecurityAudit | TaskKind::ComplianceReview
         );
+        let prompt = if review {
+            String::new()
+        } else {
+            let lang = detect_language(&context.component_dir);
+            load_and_interpolate_template(&context.component_dir, lang, task, &write_scope)?
+        };
         let mut sequence = if review {
             None
         } else {
@@ -5456,7 +5459,7 @@ fn execute_task_under_lock(
             attempt.record("agent-execution", execution, None, sequence.as_ref(), true)?;
         *explanation = Some(run_result.stdout.clone());
 
-        // 7. Transition task status depending on outcome
+        // 6. Transition task status depending on outcome
         if run_result.surfaced_decision {
             attempt.decision(&run_result, task.kind)
         } else if run_result.success {

@@ -8322,3 +8322,73 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "lean-review-context-write-tests"
+    title: "Test initial review scope and cancellation"
+    description: "Start at tests/task_commands.rs. Capture model requests against large evidence and assert bounded initial input, exact-range follow-up, phase isolation and cancellation without a blocker."
+    context: "Use a synthetic gateway; no operator queue or model service."
+    purpose: "Prevent review prefill and cancellation from drowning out or blocking task work."
+    expected_outcome: "Regressions exercise a large source snapshot, an out-of-scope read, and a cancelled read-only review."
+    kind: test
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    regression_tests:
+      - "cancelled_review_returns_to_pending_and_stops_scheduling"
+      - "continuous_review_only_pauses_for_a_scoped_final_choice"
+    timestamps:
+      created_at: "2026-11-28T12:32:23Z"
+      updated_at: "2026-11-28T12:32:23Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "lean-review-context-implement-code"
+    title: "Use lean evidence maps for independent reviews"
+    description: "Start at src/task_commands/continuous.rs and src/agent/review.rs. Bound initial evidence and requested pages without changing review authority. Reconcile a cancelled read-only review to pending and stop the scheduler."
+    context: "General authoring and advisory intent review are separate paths."
+    purpose: "Keep review prompts proportional to the selected task."
+    expected_outcome: "Relevant evidence is discoverable without automatically exposing files, and cancelled reviews can be retried explicitly."
+    kind: implementation
+    status: pending
+    depends_on: ["lean-review-context-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    regression_tests:
+      - "cancelled_review_returns_to_pending_and_stops_scheduling"
+      - "continuous_review_only_pauses_for_a_scoped_final_choice"
+    timestamps:
+      created_at: "2026-11-28T12:32:23Z"
+      updated_at: "2026-11-28T12:32:23Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "lean-review-context-security-audit"
+    title: "Inspect review evidence and cancellation boundaries"
+    description: "Independently inspect read selection, phase separation, bounds and whether a partial outcome can bypass recovery."
+    context: "Use only source and test observations."
+    purpose: "Ensure evidence requests and cancellation grant no new authority."
+    expected_outcome: "Record concrete findings and unverified cases."
+    kind: security-audit
+    status: pending
+    depends_on: ["lean-review-context-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    timestamps:
+      created_at: "2026-11-28T12:32:23Z"
+      updated_at: "2026-11-28T12:32:23Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "lean-review-context-compliance-review"
+    title: "Compare lean review evidence with intent"
+    description: "Compare source-only observations with the stated review-input and cancellation behavior separately and without source access."
+    context: "Review evidence is not acceptance."
+    purpose: "Identify any differences in prompt scope and interruption handling."
+    expected_outcome: "Retain findings and their evidence limits for human disposition."
+    kind: compliance-review
+    status: pending
+    depends_on: ["lean-review-context-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"]
+    timestamps:
+      created_at: "2026-11-28T12:32:23Z"
+      updated_at: "2026-11-28T12:32:23Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

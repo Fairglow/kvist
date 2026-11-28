@@ -1003,11 +1003,19 @@ MUST derive source-only observations in one fresh request and compare them
 against intent in a separate source-blind request, without authoring tools.
 Host-written observations/reports MUST be durable; decisions MUST pause dependent work,
 and report existence MUST NOT itself be treated as acceptance.
-Large review evidence MUST be processed in bounded fresh-context fragments,
-with complete fragment coverage, phase-preserving synthesis and shared task
-wall/token accounting, rather than overflowing a single model context.
-Fragment sizing MUST use configured model capacity when available, retaining
-a conservative provisional capacity otherwise.
+Each independent review MUST start with a bounded, selected-task evidence
+map, not whole files, bulk source or raw verification logs. The source-only
+observer MUST NOT receive the task definition or intent; its evidence map
+may be selected for the task by the host. A source-blind comparison starts
+with excerpts of the selected task's uniquely resolved intent locators.
+Reviewers MAY request bounded excerpts from the same phase's approved inputs;
+limits MUST be independent of serving context size and share the task wall
+and token budgets. Missing or omitted evidence MUST be reported as a limit,
+not inferred to be a pass, defect or human decision.
+Cancelling a tool-free review before its final report MUST stop scheduling
+and return the task to pending after durable reconciliation, retaining any
+already recorded observation. This MUST NOT relax recovery for interrupted
+authoring or failed evidence writes.
 Final review reports MUST NOT fail solely for exceeding a writing target.
 Keep an independent UTF-8 byte limit for retained evidence. Report true
 output violations with their phase, cause and applicable bound, and isolate
@@ -1569,14 +1577,14 @@ distinct actions with their distinct consequences, and a recommendation with
 rationale. Validate the structure and bounds after redaction. An invalid
 decision request in an otherwise usable report MUST remain advisory:
 retain the report and a rejection diagnostic without blocking progress.
-Source-only compliance observations, fragments, and intermediate syntheses
+Source-only compliance observations and intermediate evidence requests
 MUST remain advisory. Only the final scoped audit or comparison may pause,
 and only for one unresolved choice anchored to a requirement referenced by
 the selected task. Missing evidence, already-settled behavior, and routine
 defect remediation MUST be reported as findings, not proposed decisions.
 The host MUST give an audit or comparison a bounded selected-task brief
 without exposing intent to the source-only compliance observer or source to
-the comparison. Synthesis MUST consolidate repeated findings while retaining
+the comparison. Final reviews MUST consolidate repeated findings while retaining
 their evidence limits. Keep these review phases tool-free.
 
 When inference or verification fails, the host MUST retain a clearly labelled

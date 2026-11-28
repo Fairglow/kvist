@@ -649,18 +649,25 @@ certification. An independent review may request human arbitration with
 Only one bounded, valid, redacted proposal from the final audit or final
 comparison can pause the task. A missing or invalid proposal leaves the
 review report advisory and records the rejection. Provisional proposals from
-source-only compliance observations, fragments, and intermediate syntheses
+source-only compliance observations or evidence lookup responses
 never pause the task or automatically carry forward to the final result.
-Review frames use configured context capacity, or a conservative provisional
-32768-token working budget. Oversized source evidence is reviewed in complete
-UTF-8-safe fragments and synthesized without mixing phases. Audits and
-comparisons receive a focused task brief. Comparison fragments retain the
-shared observed/test evidence; the source-only compliance observer receives
-no task intent or contract text.
+Audits and comparisons receive a focused task brief. Initial review evidence
+is capped at 8 KiB, independent of model capacity: source phases get a
+task-prioritized path map and bounded prerequisite verification metadata;
+comparisons get excerpts of linked clauses and a bounded observed/test
+summary. No initial request includes whole files or raw test output.
+The host can fulfill up to two rounds of exact-path literal or line-range requests from
+the current review snapshot, without giving the model tools or write
+authority. The source-only compliance observer gets no task definition or
+intent; the comparison never gets source or tests as files. The report
+states gaps rather than certifying uninspected evidence.
+An interrupted tool-free review with durably recorded cancellation returns
+to pending and stops the run, retaining any completed source-only observation.
+An explicit subsequent run can retry it; no review result is accepted.
 Aim for 8,192 characters in a final independent review report; this is
 guidance, not a completion condition. The hard limit is 65,536 UTF-8 bytes
-per report, including after redaction. Intermediate fragment and advisory
-decision-support bounds are unchanged. Blank or over-bound reports are
+per report, including after redaction. Advisory decision-support bounds
+are unchanged. Blank or over-bound reports are
 rejected, not clipped. A report rejected at this boundary is task-local
 after durable reconciliation, provided evidence writes succeed and the
 attempt was not interrupted.

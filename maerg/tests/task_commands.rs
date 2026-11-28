@@ -3251,10 +3251,6 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
                             .clone(),
                     );
                     comparison.clone()
-                } else if body.contains("source-only-observation")
-                    && body.contains("fixture-review-length")
-                {
-                    gateway_review_body("Fixture evidence: fixture-review-length.", false)
                 } else {
                     gateway_review_body("Fixture evidence.", false)
                 }
@@ -3269,6 +3265,7 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
         let mut queue = read();
         queue.tasks.truncate(7);
         queue.tasks[4].depends_on.clear();
+        queue.tasks[3].description = "fixture-review-length: compare retained evidence".into();
         let review_id = queue.tasks[3].id.clone();
         queue.tasks[6].depends_on.insert(0, review_id);
         fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
@@ -3366,7 +3363,7 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     let gateway = MockGateway::serve(
         move |request| {
             let body = String::from_utf8_lossy(request);
-            if body.contains("source-only-security") && body.contains("observed_marker") {
+            if body.contains("source-only-security") && body.contains("stall-fixture-marker") {
                 let count = seen.fetch_add(1, Ordering::SeqCst);
                 requests
                     .lock()
@@ -3396,6 +3393,7 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     let path = project.path().join("src/TODOS.yaml");
     let mut tasks = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     tasks.tasks.truncate(5);
+    tasks.tasks[2].description = "stall-fixture-marker: inspect fixture evidence".into();
     tasks.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
 
@@ -3994,21 +3992,27 @@ fn continuous_run_keeps_unactionable_review_requests_advisory() {
 #[test]
 #[cfg(target_os = "linux")]
 fn continuous_review_only_pauses_for_a_scoped_final_choice() {
+    let frames = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = frames.clone();
     let gateway = MockGateway::serve(
         move |body| {
             let request = String::from_utf8_lossy(body);
             let Some(user) = extract_user_content(body) else {
                 return gateway_text_body("Authoring finished.");
             };
-            if user.starts_with("Evidence fragment 1/")
-                || request.contains("source-only-observation")
-            {
-                let report = if request.contains("source-only-observation") {
-                    "The observer found missing execution evidence."
-                } else {
-                    "A fragment found missing execution evidence."
-                };
-                return gateway_review_body(report, true);
+            if request.contains("source-only-") || request.contains("independent-comparison") {
+                captured
+                    .lock()
+                    .unwrap()
+                    .push((request.to_string(), user.clone()));
+            }
+            if request.contains("source-only-observation") {
+                if !user.contains("requested_excerpts") {
+                    return gateway_text_body(
+                        r#"{"report":"Need a focused excerpt.","decision_required":false,"evidence_requests":[{"path":"src/lib.rs","start_line":2,"end_line":2},{"path":"REQUIREMENTS.md","start_line":1,"end_line":1}]}"#,
+                    );
+                }
+                return gateway_review_body("The observer found missing execution evidence.", true);
             }
             if request.contains("source-only-security") && user.contains("Selected review task") {
                 return gateway_review_body("Audit synthesis retained the missing evidence.", true)
@@ -4026,7 +4030,10 @@ fn continuous_review_only_pauses_for_a_scoped_final_choice() {
     let project = continuous_project(&gateway.endpoint, "manual");
     fs::write(
         project.path().join("src/src/lib.rs"),
-        "pub fn observed_marker() {}\n".repeat(9000),
+        format!(
+            "pub fn unrelated_first_line() {{}}\npub fn exact_requested_line() {{}}\n{}",
+            "pub fn unrelated_bulk_marker() {}\n".repeat(9000)
+        ),
     )
     .unwrap();
     let path = project.path().join("src/TODOS.yaml");
@@ -4059,6 +4066,28 @@ fn continuous_review_only_pauses_for_a_scoped_final_choice() {
     }
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(log.contains("outside the selected review task"), "{log}");
+    let frames = frames.lock().unwrap();
+    assert!(frames.iter().all(|(_, user)| user.len() < 12 * 1024));
+    assert!(
+        frames
+            .iter()
+            .all(|(_, user)| !user.contains("unrelated_bulk_marker"))
+    );
+    let observed: Vec<_> = frames
+        .iter()
+        .filter(|(request, _)| request.contains("source-only-observation"))
+        .map(|(_, user)| user)
+        .collect();
+    assert_eq!(observed.len(), 4);
+    for [initial, lookup] in observed.as_chunks::<2>().0 {
+        assert!(initial.contains("src/lib.rs"));
+        assert!(!initial.contains("exact_requested_line"));
+        assert!(!lookup.contains("unrelated_first_line"));
+        assert!(lookup.contains("exact_requested_line"));
+        assert!(lookup.contains("not available in this review phase"));
+        assert!(!lookup.contains("Define the task-command contract"));
+        assert!(!lookup.contains("Selected review task"));
+    }
     assert_eq!(
         queue.tasks[7].status,
         maerg::task_queue::TaskStatus::AwaitingDecision
@@ -4986,7 +5015,8 @@ fn continuous_run_completes_two_items_with_separate_unaccepted_checkpoints() {
         .collect::<Vec<_>>();
     assert_eq!(source_only.len(), 2);
     for request in source_only {
-        assert!(request.contains("observed_marker"));
+        assert!(request.contains("src/lib.rs"));
+        assert!(!request.contains("pub fn observed_marker"));
         assert!(!request.contains("Define the task-command contract"));
         assert!(!request.contains("requirements_revision"));
         assert!(!request.contains("ROOT_CONTRACT.md"));
@@ -5906,7 +5936,7 @@ fn continuous_run_explicit_selection_is_single_and_prerequisite_checked() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn continuous_run_batches_large_independent_review_inputs_without_dropping_evidence() {
+fn continuous_run_keeps_large_review_inputs_compact_at_both_context_sizes() {
     let review_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = review_sizes.clone();
     let gateway = MockGateway::serve(
@@ -5928,7 +5958,7 @@ fn continuous_run_batches_large_independent_review_inputs_without_dropping_evide
                 );
             }
             gateway_text_body(
-                r#"{"report":"Fragment evidence observed.","decision_required":false}"#,
+                r#"{"report":"Evidence map observed; source lines were not inspected.","decision_required":false}"#,
             )
         },
         std::time::Duration::ZERO,
@@ -5954,21 +5984,8 @@ fn continuous_run_batches_large_independent_review_inputs_without_dropping_evide
             String::from_utf8_lossy(&output.stderr)
         );
         let sizes = review_sizes.lock().unwrap();
-        if context == 32768 {
-            assert!(
-                sizes.len() > 6,
-                "small contexts must receive all bounded fragments"
-            );
-            assert!(sizes.iter().all(|size| *size < 70_000), "{sizes:?}");
-        } else {
-            assert_eq!(
-                sizes.len(),
-                6,
-                "larger contexts avoid unnecessary review fragments"
-            );
-            assert!(sizes.iter().any(|size| *size > 240_000), "{sizes:?}");
-            assert!(sizes.iter().all(|size| *size < 400_000), "{sizes:?}");
-        }
+        assert_eq!(sizes.len(), 6, "only the requested review phases run");
+        assert!(sizes.iter().all(|size| *size < 12 * 1024), "{sizes:?}");
     }
 }
 
@@ -6537,14 +6554,13 @@ fn workspace_feed_tracks_a_steered_task_without_printing_the_capability() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
+fn cancelled_review_returns_to_pending_and_stops_scheduling() {
     use sav::observation::{ControlRequest, send_control};
     use std::io::{BufRead, BufReader, Read};
     let (started, receiving) = std::sync::mpsc::channel();
     let gateway = MockGateway::serve(
         move |body| {
-            if !body.is_empty() {
-                started.send(()).unwrap();
+            if !body.is_empty() && started.send(()).is_ok() {
                 std::thread::sleep(std::time::Duration::from_secs(3));
             }
             gateway_text_body(r#"{"report":"Unused cancelled result.","decision_required":false}"#)
@@ -6560,7 +6576,7 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     }
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
-        .args(["task", "run", ".", "one-security-audit", "--allow-control"])
+        .args(["task", "run", ".", "--allow-control"])
         .current_dir(project.path())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -6579,6 +6595,7 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     receiving
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap();
+    drop(receiving);
     let rejected = send_control(
         &socket,
         &ControlRequest::guide(1, "DO_NOT_INJECT_REVIEW_GUIDANCE"),
@@ -6599,7 +6616,7 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     let log = run_kvist(&project, &["task", "log", ".", "one-security-audit"]);
     assert!(log.status.success());
     let diagnostic = String::from_utf8_lossy(&log.stdout);
-    assert!(diagnostic.contains("failed"), "{diagnostic}");
+    assert!(diagnostic.contains("cancelled"), "{diagnostic}");
     let journals = fs::read_dir(project.path().join("src/.kvist/runs"))
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
@@ -6609,12 +6626,32 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     let queue = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
         queue.tasks[2].status,
-        maerg::task_queue::TaskStatus::Blocked
+        maerg::task_queue::TaskStatus::Pending
     );
+    assert!(queue.tasks[2].blocked_reason.is_none());
+    assert!(
+        !project
+            .path()
+            .join("src/.kvist-attempts/one-compliance-review.jsonl")
+            .exists()
+    );
+    let status = run_kvist(&project, &["status", "."]);
+    assert!(status.status.success(), "{status:?}");
+    assert!(!String::from_utf8_lossy(&status.stdout).contains("requires recovery"));
     assert!(
         queue.tasks[3..]
             .iter()
             .all(|task| task.status == maerg::task_queue::TaskStatus::Pending)
+    );
+    let retried = run_kvist(&project, &["task", "run", ".", "one-security-audit"]);
+    assert!(retried.status.success(), "{retried:?}");
+    let queue = maerg::task_queue::parse(
+        &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        queue.tasks[2].status,
+        maerg::task_queue::TaskStatus::Completed
     );
 }
 

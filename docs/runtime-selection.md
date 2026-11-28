@@ -119,8 +119,16 @@ but emits only the selected definition, bounded prerequisite observations,
 small previews of linked clauses and a read-only document map. The model can
 look up full clauses by line range or literal search. Large documents alone
 no longer enlarge the initial prompt. Oversized authored text fails before
-inference rather than being silently shortened. Independent review inputs
-remain separate.
+inference rather than being silently shortened.
+
+Independent reviews also start small: a source or test path map, or excerpts
+of linked intent for a source-blind comparison, with concise verification
+metadata. They can ask for literal matches or exact line ranges in up to two
+bounded follow-ups.
+Larger model windows do not increase the initial evidence budget. Name the
+first file or fixture in the task and cite exact requirement locators to make
+the evidence easier to find. Cancelling a review stops scheduling and leaves
+the reconciled task pending for an explicit rerun.
 
 For completed llama-server requests, the CLI and embedded detail show
 available prefill time/rate, cache reuse and generation time/rate. The

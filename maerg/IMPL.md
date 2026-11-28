@@ -1,6 +1,39 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
+## Scoped independent review inputs and cancellation
+
+A clean-slate source observer found that `source_snapshot` captures bounded
+component source and test files locally and rechecks their digest before
+publishing the final review. Non-UTF-8 files contribute to the digest but
+not to model text. `Scope::source` sends a prioritized path map and recent
+prerequisite verification metadata, without raw test output. Security audits
+receive the selected task brief; the source-only compliance observer does not.
+The separate comparator receives linked intent excerpts and a bounded observed
+summary, but no source or test files. The initial evidence map is capped at
+8 KiB after serialization and indicates budget omissions.
+
+`ReviewEvidence` resolves exact paths within the current phase's snapshot.
+The model may request up to two batches of three literal lookups or line
+ranges, with up to 40 lines and 2 KiB of serialized text per excerpt. Requests
+for more evidence have no decision authority. This replaces the earlier
+automatic fragment and synthesis path described in historical observations
+below; not all source or intent is inspected.
+
+`execute_review` distinguishes confirmed cancellation from failure when it can
+close the review diagnostics. `AgentAttempt::record` retains that cancellation
+and commits a return to pending bound to the attempt. Scheduling stops without
+starting another task. A later explicit invocation can retry. Fixtures cover
+bounded requests with large source files, exact-range lookup, denial across the
+phase boundary, final-only decision authority, cancellation and explicit retry.
+They do not measure live provider processing or prove review completeness,
+model judgment, or every cancellation and recording-failure timing.
+
+A separate source-blind comparison found no concrete discrepancy in the
+scoped record for initial evidence, phase separation or cancellation. The
+fixtures do not cover every interruption timing or show how a live model
+chooses and uses evidence. This comparison is not human acceptance.
+
 ## Scoped task brief and timing observations
 
 A clean-slate source observer found that `system_context`, `read_file` and

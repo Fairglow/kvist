@@ -359,6 +359,12 @@ pub enum KvistError {
         /// Execution failure, if any, plus the failed evidence operations.
         reason: String,
     },
+    /// A read-only review was cancelled and its diagnostics closed successfully.
+    #[error("independent review cancelled; diagnostics: {log}", log = .log.display())]
+    ReviewCancelled {
+        /// Retained attempt log.
+        log: PathBuf,
+    },
     /// A review returned unusable report content, independently of evidence persistence.
     #[error("review phase `{phase}` rejected the report: {reason}")]
     ReviewReportInvalid {
