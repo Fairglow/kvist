@@ -154,6 +154,7 @@ mod tests {
             purpose: String::new(),
             expected_outcome: String::new(),
             regression_tests: vec!["exposes_promised_behavior".into()],
+            required_read_paths: Vec::new(),
             kind,
             status,
             depends_on: Vec::new(),

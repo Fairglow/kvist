@@ -25,6 +25,7 @@ pub(crate) struct AuthoringSequence {
     pub(super) tool_interventions: u64,
     pub(crate) repairs_started: usize,
     pub(super) awaiting_decision: bool,
+    pub(super) information_blocked: bool,
     _signals: SignalCancellation,
 }
 
@@ -73,6 +74,7 @@ impl AuthoringSequence {
             tool_interventions: 0,
             repairs_started: 0,
             awaiting_decision: false,
+            information_blocked: false,
             _signals: signals,
         })
     }
@@ -82,6 +84,15 @@ impl AuthoringSequence {
             return Err(crate::KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
                 reason: "retained decision requires human resolution; this sequence cannot schedule more work".into(),
             }));
+        }
+        if self.information_blocked {
+            return Err(crate::KvistError::Runtime(
+                sav::runtime::Error::InvalidModelTurn {
+                    reason:
+                        "a required input is unavailable; this sequence cannot schedule more work"
+                            .into(),
+                },
+            ));
         }
         self.wall.model_deadline(&self.cancellation)?;
         self.tokens.check()
@@ -102,13 +113,15 @@ impl AuthoringSequence {
             model_charge: self.tokens.charge(),
             remaining_model_tokens: self.tokens.remaining(),
             accounting: self.tokens.accounting(),
-            stop_reason: if self.awaiting_decision {
+            stop_reason: if self.awaiting_decision || self.information_blocked {
                 None
             } else {
                 Some(stop_reason)
             },
             disposition: if self.awaiting_decision {
                 "awaiting_decision"
+            } else if self.information_blocked {
+                "blocked_information"
             } else if stop_reason == StopReason::Completed {
                 "authoring_completed"
             } else {
@@ -120,6 +133,8 @@ impl AuthoringSequence {
             remaining_repair_rounds: 4usize.saturating_sub(self.repairs_started),
             next_step: if self.awaiting_decision {
                 "Resolve the retained decision through the human decision workflow; do not continue authoring or verification automatically."
+            } else if self.information_blocked {
+                "Provide the recorded input within the existing broker scope and retry explicitly."
             } else if stop_reason == StopReason::Completed {
                 "Inspect retained changes and verification evidence; execution success is not human acceptance."
             } else {

@@ -274,10 +274,9 @@ printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"sessionId":"s","models":{{"a
     assert_eq!(session["id"], 1);
     assert_eq!(session["method"], "session/new");
     assert_eq!(
-        session["params"]["cwd"],
-        workspace.path().to_string_lossy().as_ref()
+        session["params"],
+        serde_json::json!({"cwd":workspace.path().to_string_lossy(),"mcpServers":[]})
     );
-    assert_eq!(session["params"]["mcpServers"], serde_json::json!([]));
 }
 
 #[test]

@@ -48,6 +48,7 @@ impl Fixture {
                 purpose: "Preserve human-directed scope".to_owned(),
                 expected_outcome: "The planned local behavior is verified".to_owned(),
                 regression_tests: Vec::new(),
+                required_read_paths: Vec::new(),
                 kind,
                 status: TaskStatus::Pending,
                 depends_on: if index == 0 {
@@ -287,6 +288,7 @@ fn draft_fields_paths_and_invalid_graphs_are_rejected() {
         purpose: task.purpose.clone(),
         expected_outcome: task.expected_outcome.clone(),
         regression_tests: Some(task.regression_tests.clone()),
+        required_read_paths: Some(task.required_read_paths.clone()),
         kind: TaskKind::Test,
         depends_on: vec![task.id],
         requirements: task.requirements,
@@ -319,6 +321,7 @@ fn definition(task: &Task, id: &str, kind: TaskKind, depends_on: Vec<String>) ->
         purpose: task.purpose.clone(),
         expected_outcome: task.expected_outcome.clone(),
         regression_tests: Some(task.regression_tests.clone()),
+        required_read_paths: Some(task.required_read_paths.clone()),
         kind,
         depends_on,
         requirements: task.requirements.clone(),

@@ -268,6 +268,7 @@ mod tests {
             purpose: "Purpose info".to_owned(),
             expected_outcome: "Outcome info".to_owned(),
             regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: TaskKind::Test,
             status: TaskStatus::Pending,
             depends_on: Vec::new(),

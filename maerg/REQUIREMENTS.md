@@ -904,7 +904,16 @@ net file change; give focused feedback before blocking. Reading a file, writing 
 every edit is not evidence of work. Refocus in a fresh conversation MUST retain
 bounded file locators without copying prior tool results or replaying effects.
 Repeated no-progress refocus MUST terminate with a task-local blocker instead
-of restarting indefinitely. Independent
+of restarting indefinitely. The blocker MUST report observed progress, not
+infer a missing prerequisite. Protected authoring MUST offer a structured
+`request_information` escape hatch for a specific missing prerequisite.
+It MUST preserve prior effects, execute no sibling calls, retain a redacted
+request, and block only the affected task when effects are reconciled. It
+MUST NOT authorize new reads, dependency acquisition, or a decision. A task's
+declared required read paths MUST be checked through the broker before model
+inference; unavailable inputs MUST produce actionable task-local blockers.
+An unrecognized absolute read path MUST get bounded path correction without
+consuming the allowance for unauthorized tool proposals. Independent
 audits and reviews MUST leave a timestamped, attempt-bound
 report persisted by the host, without acquiring authoring authority. Invalid
 submissions receive correction feedback. A report asks the host to verify;

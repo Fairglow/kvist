@@ -669,10 +669,15 @@ fn selected_contract_snapshot_only_resolves_exact_read_aliases() {
         &BrokerPolicy::default(),
         &prepared.documents,
     );
-    assert_eq!(plan.dropped.len(), 3);
-    assert_eq!(plan.reads.len(), 1);
+    assert_eq!(plan.dropped.len(), 1);
+    assert_eq!(plan.dropped[0].call_id, "context-2");
+    assert_eq!(plan.reads.len(), 3);
     assert!(plan.reads[0].content.contains("Governing detail"));
     assert!(!plan.reads[0].content.contains("changed after selection"));
+    for read in &plan.reads[1..] {
+        assert_eq!(read.outcome, ReadOutcome::ArgumentRevision);
+        assert!(!read.content.contains("Governing detail"));
+    }
 }
 
 fn effect_turn() -> ModelTurn {

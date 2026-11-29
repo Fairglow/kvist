@@ -69,6 +69,8 @@ pub struct TaskDefinition {
     pub expected_outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regression_tests: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_read_paths: Option<Vec<String>>,
     pub kind: TaskKind,
     pub depends_on: Vec<String>,
     pub requirements: Vec<String>,

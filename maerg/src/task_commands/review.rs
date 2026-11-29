@@ -22,6 +22,8 @@ struct TaskProjection<'a> {
     requirements: &'a [String],
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     regression_tests: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    required_read_paths: &'a [String],
 }
 
 fn task_projection(queue: &TaskQueue) -> Result<String> {
@@ -43,6 +45,7 @@ fn projected_tasks(queue: &TaskQueue) -> Vec<TaskProjection<'_>> {
             depends_on: &task.depends_on,
             requirements: &task.requirements,
             regression_tests: &task.regression_tests,
+            required_read_paths: &task.required_read_paths,
         })
         .collect()
 }

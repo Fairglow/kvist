@@ -229,6 +229,31 @@ CLI/protocol pair and surfaces unsupported capabilities rather than assuming
 them. It does not claim per-action authority: ACP reports what the agent says
 it did, and the host broker plus Galla remain the authority boundary.
 
+Use `agent-client-protocol-schema` 1.22.0 (default features disabled) for
+stable v1 payloads. Validate JSON-RPC version, message kind, method, numeric
+ID and session identity before using method-specific payload types. Keep
+framing, strict correlation, deadlines and cleanup in Sav/the host; do not
+use the full SDK transport. See `tests/fixtures/acp-v1-turn.jsonl` for the
+ordered happy-path exchange. For deeper questions the optional local offline
+bundle is indexed by `acp/README.md`. Read the small protocol pages directly:
+`acp/spec/docs/protocol/v1/initialization.mdx`,
+`acp/spec/docs/protocol/v1/session-setup.mdx`,
+`acp/spec/docs/protocol/v1/prompt-turn.mdx`, or
+`acp/spec/docs/protocol/v1/tool-calls.mdx`, not the full generated schema.
+
+Start the private driver with a host-supplied `BufRead` protocol input and
+`Write` protocol output. The host owns stdio preparation, stderr, interruption
+of blocking I/O and process-group reaping. The driver accepts the sandbox cwd,
+prompt and a fallible sink (`FnMut(AcpEvent) -> sav::Result<()>`), with no effect
+callback. An in-memory test passes a `Cursor` and `Vec<u8>` for the streams and
+collects events; it must not launch a child. Keep the driver off CLI dispatch
+until the limits and cleanup phase is verified. For the common observation
+journal use ordered `acp_output`, `acp_plan`, `acp_tool_call`,
+`acp_tool_call_update` and `acp_stop` records, keeping ACP tool IDs only as
+observation correlation keys. Do not emit native tool dispatch or effect
+records from these updates. The embedding wrapper routes terminal errors,
+including sink failure, to its supplied lifecycle owner.
+
 ## Loaded-model metadata
 
 Detect llama-server router mode explicitly from `/props.role` and query
@@ -420,7 +445,8 @@ Provider-model selection normalizes all discoverable providers into an ordered
 llama-server parse their bounded JSON list endpoints. Copilot and Gemini use a
 minimal ACP v1 client: spawn one process group, exchange only `initialize` and
 `session/new`, advertise no client filesystem, terminal, or MCP capabilities,
-send an empty MCP-server list, correlate numeric response IDs, reject
+encode the session/new payload with the pinned v1 schema and an empty
+MCP-server list, correlate numeric response IDs, reject
 provider-to-client requests, parse newline-delimited JSON within one deadline
 and byte budget, then terminate and reap the complete process group on every
 outcome. The external CLI may still initialize its own configured processes,

@@ -1110,7 +1110,15 @@ fn definition_digest(queue: &TaskQueue) -> Result<String> {
         .filter(|task| !task.regression_tests.is_empty())
         .map(|task| (&task.id, &task.regression_tests))
         .collect::<Vec<_>>();
-    if regressions.is_empty() {
+    let required_reads = queue
+        .tasks
+        .iter()
+        .filter(|task| !task.required_read_paths.is_empty())
+        .map(|task| (&task.id, &task.required_read_paths))
+        .collect::<Vec<_>>();
+    if !required_reads.is_empty() {
+        serde_json::to_vec(&(binding, regressions, required_reads))
+    } else if regressions.is_empty() {
         serde_json::to_vec(&binding)
     } else {
         serde_json::to_vec(&(binding, regressions))
@@ -1512,6 +1520,7 @@ pub(super) fn execute_review(
         Ok(crate::agent::AgentRunResult {
             success: !decision_required,
             surfaced_decision: decision_required,
+            information_blocked: false,
             tokens_input: None,
             tokens_output: None,
             log_path: session.log_path(),
@@ -1561,6 +1570,7 @@ pub(super) fn execute_review(
             Ok(crate::agent::AgentRunResult {
                 success: false,
                 surfaced_decision: false,
+                information_blocked: false,
                 tokens_input: None,
                 tokens_output: None,
                 log_path: session.log_path(),

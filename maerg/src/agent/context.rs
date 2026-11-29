@@ -36,6 +36,7 @@ pub(super) struct TaskContext {
     pub(super) documents: BTreeMap<&'static str, String>,
     pub(super) message_bytes: usize,
     pub(super) requires_net_edit: bool,
+    pub(super) required_read_paths: Vec<String>,
 }
 
 impl TaskContext {
@@ -63,6 +64,7 @@ struct ClauseLink {
 struct TaskBrief {
     definition: serde_json::Value,
     requires_net_edit: bool,
+    required_read_paths: Vec<String>,
 }
 
 fn invalid(reason: impl Into<String>) -> KvistError {
@@ -283,13 +285,14 @@ pub(super) fn system_context(
         "needs human arbitration, begin your tool-free final answer with `",
     ));
     prompt.push_str(super::BLOCKED_REPORT_PREFIX);
-    prompt.push_str(
-        "` followed by the concrete blocker. Do not use the marker for notes about future work.",
-    );
+    prompt.push_str("` followed by the concrete blocker only if no structured tool fits.");
     prompt.push_str(
         "\nWhen the work is ready, prefer `report_result` alone and cite a file you changed \
          in this run. Reads and unchanged writes are not evidence. Kvist decides whether verification passed. For a material choice \
          needing human authority, use `propose_decision` with the relevant intent and alternatives. \
+         If focused inspection cannot resolve a missing prerequisite, call `request_information` alone \
+         with the need, what you checked, and what it unblocks. For a pinned package, use \
+         `request_dependency` when available. Do not keep rereading the same material. \
          Start with the file or fixture named in the task brief. If a location is missing, use `search_files` \
          with a narrow component-relative path and a literal query; do not invoke shell `grep` or `rg`.",
     );
@@ -321,11 +324,13 @@ pub(super) fn system_context(
             &serde_json::json!(documents.keys().copied().collect::<Vec<_>>()).to_string(),
         );
     }
+    let requires_net_edit = brief.as_ref().is_some_and(|brief| brief.requires_net_edit);
     Ok(TaskContext {
         message_bytes: check_message_size(&prompt, request.prompt)?,
         system: prompt,
         documents,
-        requires_net_edit: brief.is_some_and(|brief| brief.requires_net_edit),
+        requires_net_edit,
+        required_read_paths: brief.map_or_else(Vec::new, |brief| brief.required_read_paths),
     })
 }
 
@@ -442,6 +447,7 @@ fn selected_task(
             "expected_outcome":task.expected_outcome,"kind":task.kind,
             "depends_on":task.depends_on,"requirements":task.requirements,
             "regression_tests":task.regression_tests,
+            "required_read_paths":task.required_read_paths,
             "expected_test_result":"green",
         },
         "reference_lines":links,
@@ -451,5 +457,6 @@ fn selected_task(
         definition,
         requires_net_edit: !task.regression_tests.is_empty()
             || task.kind == crate::task_queue::TaskKind::ContractTest,
+        required_read_paths: task.required_read_paths.clone(),
     })
 }

@@ -25,6 +25,7 @@ pub(super) struct RunHistory<'a> {
     pub(super) turns: usize,
     reported: usize,
     pub(super) reads: usize,
+    pub(super) inspections: usize,
     pub(super) edits: usize,
     pub(super) timed_out: bool,
     output_limit_exceeded: bool,
@@ -67,6 +68,7 @@ impl<'a> RunHistory<'a> {
             turns: 0,
             reported: 0,
             reads: 0,
+            inspections: 0,
             edits: 0,
             timed_out: false,
             output_limit_exceeded: false,
@@ -127,6 +129,7 @@ impl<'a> RunHistory<'a> {
         }
         for read in &current.reads {
             self.reads += 1;
+            self.inspections += usize::from(read.outcome == super::ReadOutcome::Inspection);
             push(
                 &mut self.broker,
                 self.max_bytes,
@@ -371,6 +374,7 @@ impl<'a> RunHistory<'a> {
             output_limit_exceeded: self.output_limit_exceeded
                 || failure.is_some_and(|failure| failure.output_limit_exceeded),
             surfaced_decision: self.surfaced_decision,
+            information_blocked: false,
             halt_scheduling: failure.is_some_and(|failure| failure.halt_scheduling)
                 || self.unapplied
                 || self.cancelled,

@@ -84,6 +84,8 @@ pub struct AgentRunResult {
     /// True when the run paused for an impactful, uncovered decision the human
     /// must resolve; it is neither a success nor a failure.
     pub surfaced_decision: bool,
+    /// The run stopped for a requested or missing read prerequisite.
+    pub(crate) information_blocked: bool,
     /// An explicit safety fence prevents the scheduler from continuing.
     pub(crate) halt_scheduling: bool,
 }
@@ -1353,6 +1355,17 @@ struct TurnFailure {
 }
 
 impl TurnFailure {
+    fn blocked_information(reason: String) -> Self {
+        Self {
+            reason,
+            stop_reason: sav::runtime::StopReason::Failed,
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+            halt_scheduling: false,
+        }
+    }
+
     fn from_kvist_error(error: &KvistError) -> Self {
         let (timed_out, output_limit_exceeded, cancelled) = match error {
             KvistError::Runtime(sav::runtime::Error::Cancelled) => (false, false, true),
@@ -1677,6 +1690,7 @@ fn execute_agent_inner(
         redactions: &redactions,
     };
     let mut current_turn: Option<RunTurn> = None;
+    let mut information_blocked = false;
     let AuthoringSequence {
         wall: budget,
         tokens,
@@ -1705,6 +1719,32 @@ fn execute_agent_inner(
         )?;
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
+        }
+        for path in &task_context.required_read_paths {
+            if let Err(reason) = authoring::check_required_read(
+                authoring_root,
+                path,
+                &broker_policy,
+                &task_context.documents,
+            ) {
+                let reason = redact_bounded(
+                    &format!(
+                        "Required authoring input `{}` is unavailable through `read_file`: {reason}. Supply a readable artifact at the declared path or correct the task definition before retrying. No model was invoked.",
+                        crate::presentation::literal(&redact(path, &redactions)),
+                        reason = crate::presentation::literal(&redact(&reason, &redactions)),
+                    ),
+                    &redactions,
+                    2048,
+                );
+                live.record(
+                    &serde_json::json!({"type":"required_input_unavailable","data":{
+                        "notice":reason,
+                    }}),
+                    true,
+                )?;
+                information_blocked = true;
+                return Ok(Some(TurnFailure::blocked_information(reason)));
+            }
         }
         live.record(
             &serde_json::json!({"type":"task_context_prepared","data":{
@@ -1863,7 +1903,10 @@ fn execute_agent_inner(
                 if action == progress::Refocus::Exhausted {
                     return Ok(Some(TurnFailure {
                         reason: format!(
-                            "no confirmed file change after two refocus restarts; last action: {last_action_label}"
+                            "no confirmed file change after two refocus restarts; observed this run: {} successful inspections, {} other read or revision results, {} applied effects; last action: {last_action_label}. No specific missing information was established.",
+                            history.inspections,
+                            history.reads - history.inspections,
+                            history.edits
                         ),
                         stop_reason: sav::runtime::StopReason::Stalled,
                         timed_out: false,
@@ -2303,8 +2346,34 @@ fn execute_agent_inner(
             live.record(&serde_json::json!({"type":"broker_decision","data":{
             "reads":plan.reads.len(),
             "authorized_effects":plan.effects.len(),"denied_intents":plan.dropped.len(),
-            "decisions":plan.decisions.len(),"dependency_requests":plan.dependency_requests.len()
+            "decisions":plan.decisions.len(),"dependency_requests":plan.dependency_requests.len(),
+            "information_request":plan.information_request.is_some()
         }}), true)?;
+
+            if let Some(request) = plan.information_request {
+                if !controls.finish_if_idle()? {
+                    progress::interrupt_batch(current, &steering, &mut conversation)?;
+                    continue;
+                }
+                let request = authoring::InformationRequest {
+                    need: redact_bounded(&request.need, &redactions, 512),
+                    checked: redact_bounded(&request.checked, &redactions, 1024),
+                    unblocks: redact_bounded(&request.unblocks, &redactions, 512),
+                };
+                live.record(
+                    &serde_json::json!({"type":"information_requested","data":{
+                        "request":request,"proposals_executed":false,"advisory":true,
+                    }}),
+                    true,
+                )?;
+                information_blocked = true;
+                return Ok(Some(TurnFailure::blocked_information(format!(
+                    "Information requested by the agent (advisory):\n\nNeed: {}\n\nChecked: {}\n\nUnblocks: {}\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.",
+                    crate::presentation::literal(&request.need),
+                    crate::presentation::literal(&request.checked),
+                    crate::presentation::literal(&request.unblocks),
+                ))));
+            }
 
             let malformed_read = plan
                 .reads
@@ -2355,6 +2424,9 @@ fn execute_agent_inner(
                 if !live.presenting() {
                     eprintln!("{notice}");
                 }
+                conversation.push_user(
+                    "Use a listed broker path or one focused component-relative lookup. If the required artifact is not accessible, call `request_information` alone.",
+                );
                 last_action_label = "read argument correction".into();
                 continue;
             }
@@ -2506,6 +2578,9 @@ fn execute_agent_inner(
                         &feedback,
                     )?;
                 }
+                conversation.push_user(
+                    "Take one necessary step using the broker tools. There is no shell. If a necessary fact or artifact is unavailable after focused inspection, call `request_information` alone.",
+                );
                 continue;
             }
 
@@ -2784,7 +2859,7 @@ fn execute_agent_inner(
                             true,
                         )?;
                         conversation.push_user(
-                            "A blocker must identify a concrete prerequisite that cannot be met through approved tools. Check whether a focused inspection or another authorized approach can advance the task. Continue if possible, propose a decision if human authority is needed, or restate the blocker with its evidence and why alternatives do not work.",
+                            "A blocker must identify a concrete prerequisite that cannot be met through approved tools. Take a focused authorized step if possible. Use `request_information` alone for a missing fact or artifact, `propose_decision` for a choice requiring human authority, or restate the blocker only if no structured tool fits.",
                         );
                         continue;
                     }
@@ -2811,7 +2886,7 @@ fn execute_agent_inner(
                             true,
                         )?;
                         conversation.push_user(
-                            "Kvist cannot verify a prose-only completion: there is no confirmed net file change. Make the smallest authorized test or implementation edit for the next unmet requirement and cite it with `report_result`. Do not invent an edit if a concrete prerequisite is missing; report that blocker instead.",
+                            "Kvist cannot verify a prose-only completion: there is no confirmed net file change. Make the smallest authorized test or implementation edit for the next unmet requirement and cite it with `report_result`. Do not invent an edit. If a concrete fact or artifact is missing, call `request_information` alone.",
                         );
                         continue;
                     }
@@ -2987,7 +3062,11 @@ fn execute_agent_inner(
     let effect_cancelled = history.cancelled;
     let effect_timed_out = history.timed_out;
     let recorded = final_turn
-        .and_then(|()| history.finish(&log_path, &mut log_file, failure.as_ref(), tokens));
+        .and_then(|()| history.finish(&log_path, &mut log_file, failure.as_ref(), tokens))
+        .map(|mut run| {
+            run.information_blocked = information_blocked;
+            run
+        });
     let outcome = match outcome {
         Err(error) => match recorded {
             Err(recording) => Err(KvistError::AgentEvidenceFailed {
@@ -3001,6 +3080,9 @@ fn execute_agent_inner(
     };
     let closed = steering.close();
     sequence.awaiting_decision = outcome.as_ref().is_ok_and(|run| run.surfaced_decision);
+    sequence.information_blocked = outcome
+        .as_ref()
+        .is_ok_and(|run| run.information_blocked && !run.halt_scheduling);
     sequence.last_stop = if effect_cancelled {
         sav::runtime::StopReason::Cancelled
     } else if effect_timed_out {
@@ -3022,6 +3104,9 @@ fn execute_agent_inner(
     );
     let disposition = match &outcome {
         Ok(result) if result.surfaced_decision => "awaiting_decision",
+        Ok(result) if result.information_blocked && !result.halt_scheduling => {
+            "blocked_information"
+        }
         Ok(result) if result.success => "completed",
         Ok(_) => "failed",
         Err(KvistError::Sav(ModelError::Cancelled | ModelError::ModelTransportCancelled)) => {

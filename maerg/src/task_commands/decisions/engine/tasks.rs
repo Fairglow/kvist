@@ -262,6 +262,10 @@ fn authored(existing: &mut Task, definition: TaskDefinition) {
         tests.sort();
         existing.regression_tests = tests;
     }
+    if let Some(mut paths) = definition.required_read_paths {
+        paths.sort();
+        existing.required_read_paths = paths;
+    }
     existing.kind = definition.kind;
     existing.depends_on = definition.depends_on;
     existing.depends_on.sort();
@@ -281,6 +285,7 @@ fn new_task(definition: TaskDefinition, at: &Timestamp) -> Task {
         purpose: String::new(),
         expected_outcome: String::new(),
         regression_tests: Vec::new(),
+        required_read_paths: Vec::new(),
         kind: definition.kind,
         status: TaskStatus::Pending,
         depends_on: Vec::new(),

@@ -1205,6 +1205,7 @@ mod tests {
             purpose: String::new(),
             expected_outcome: String::new(),
             regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: TaskKind::Test,
             status: TaskStatus::Pending,
             depends_on: Vec::new(),

@@ -54,6 +54,9 @@ use sav::{ModelTurn, ToolDefinition, ToolIntent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod information;
+pub use information::InformationRequest;
+
 /// The fixed, closed vocabulary of authoring tools the broker will ever authorize.
 ///
 /// This is the authoritative enumeration of allowed agent authoring actions. It is
@@ -67,6 +70,7 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "edit_file",
     "propose_decision",
     "request_dependency",
+    information::NAME,
     report::NAME,
 ];
 
@@ -298,6 +302,9 @@ pub struct AuthoringPlan {
     pub decisions: Vec<ProposedDecision>,
     /// Accepted dependency requests, in proposal order, for acquisition.
     pub dependency_requests: Vec<DependencyRequest>,
+    /// Exclusive advisory stop; no sibling calls were brokered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub information_request: Option<InformationRequest>,
     /// Attempt-bound result candidate. No sibling calls were brokered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_call: Option<String>,
@@ -487,12 +494,56 @@ pub fn authorize_intents(
     authorize_with_context(component_root, intents, policy, &Default::default())
 }
 
+pub(crate) fn check_required_read(
+    component_root: &Path,
+    path: &str,
+    policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+) -> Result<(), String> {
+    let intent = ToolIntent {
+        id: "required-input".into(),
+        provider_id: None,
+        name: "read_file".into(),
+        arguments: serde_json::json!({"path": path, "start_line": 1, "end_line": 1}),
+    };
+    match classify_intent(
+        component_root,
+        &intent,
+        policy,
+        documents,
+        &mut search::Budget::default(),
+    ) {
+        BrokerOutcome::Read(read) if read.outcome == ReadOutcome::Inspection => Ok(()),
+        BrokerOutcome::Read(read) => Err(read.content),
+        BrokerOutcome::Drop(reason) => Err(reason),
+        _ => Err("unexpected outcome from the read broker".into()),
+    }
+}
+
 fn authorize_with_context(
     component_root: &Path,
     intents: &[ToolIntent],
     policy: &BrokerPolicy,
     documents: &BTreeMap<&str, String>,
 ) -> AuthoringPlan {
+    if let Some(intent) = intents
+        .iter()
+        .find(|intent| intent.name == information::NAME)
+    {
+        return match intents {
+            [_] => match InformationRequest::parse(intent) {
+                Ok(request) => AuthoringPlan {
+                    information_request: Some(request),
+                    ..AuthoringPlan::default()
+                },
+                Err(reason) => information_drops(intents, &reason),
+            },
+            _ => information_drops(
+                intents,
+                "Call `request_information` alone; no calls in this batch were executed.",
+            ),
+        };
+    }
     if let Some(intent) = intents.iter().find(|intent| intent.name == report::NAME) {
         return AuthoringPlan {
             result_call: Some(intent.id.clone()),
@@ -568,6 +619,20 @@ fn authorize_with_context(
     plan
 }
 
+fn information_drops(intents: &[ToolIntent], reason: &str) -> AuthoringPlan {
+    AuthoringPlan {
+        dropped: intents
+            .iter()
+            .map(|intent| DroppedIntent {
+                tool: intent.name.clone(),
+                call_id: intent.id.clone(),
+                reason: reason.into(),
+            })
+            .collect(),
+        ..AuthoringPlan::default()
+    }
+}
+
 /// Reduce a single untrusted intent to a brokered outcome or a drop reason.
 ///
 /// Deny-by-default: the tool name must be in [`ALLOWED_TOOLS`]; arguments must be a
@@ -600,7 +665,7 @@ fn classify_intent(
     if matches!(
         intent.name.as_str(),
         "read_file" | "list_files" | "search_files"
-    ) && let Some(reason) = read_argument_error(intent)
+    ) && let Some(reason) = read_argument_error(intent, documents)
     {
         let guidance = if intent.name == "read_file" {
             "Supply a component-relative file `path` or an exact context path from the task brief."
@@ -715,7 +780,7 @@ fn classify_intent(
     }
 }
 
-fn read_argument_error(intent: &ToolIntent) -> Option<String> {
+fn read_argument_error(intent: &ToolIntent, documents: &BTreeMap<&str, String>) -> Option<String> {
     let Some(obj) = intent.arguments.as_object() else {
         return Some("arguments must be a JSON object".into());
     };
@@ -724,7 +789,19 @@ fn read_argument_error(intent: &ToolIntent) -> Option<String> {
     }
     if matches!(intent.name.as_str(), "read_file" | "search_files") || obj.contains_key("path") {
         match obj.get("path") {
-            Some(value) if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {}
+            Some(value) if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {
+                let path = value.as_str()?.trim();
+                if Path::new(path).is_absolute()
+                    && !Path::new(path)
+                        .components()
+                        .any(|part| part == Component::ParentDir)
+                    && !(intent.name == "read_file" && documents.contains_key(path))
+                {
+                    return Some(
+                        "absolute path is not a broker-readable location for this tool".into(),
+                    );
+                }
+            }
             Some(_) => return Some("argument `path` must be a non-empty string".into()),
             None => return Some("missing required argument `path`".into()),
         }
@@ -1055,11 +1132,9 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         decision::definition(),
         ToolDefinition {
             name: "request_dependency".to_owned(),
-            description: "Request a new or changed dependency mid-task. An exact, pinned \
-             revision from a public source is accepted automatically and you continue; \
-             a private, link-local, loopback, unverified, or unpinned origin is \
-             surfaced as a decision and pauses the run. Provide an exact version such \
-             as 1.2.3, or a public URL with an explicit ?rev= or ?tag=."
+            description: "Request a new or changed dependency by exact public version or \
+             pinned origin. This records a proposal; it does not fetch or authorize a \
+             change. Use `request_information` for a missing fact or artifact instead."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -1077,6 +1152,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        information::definition(),
         report::definition(),
     ]
 }
@@ -2170,6 +2246,11 @@ mod tests {
                 serde_json::json!({"path":42}),
                 "`path` must be a non-empty string",
             ),
+            (
+                "read_file",
+                serde_json::json!({"path":"/workspace/acp/spec.md"}),
+                "absolute path is not a broker-readable location",
+            ),
         ] {
             let plan = authorize_intents(dir.path(), &[intent(name, args)], &policy());
             assert!(plan.dropped.is_empty(), "{plan:?}");
@@ -2186,6 +2267,60 @@ mod tests {
         );
         assert!(denied.reads.is_empty(), "{denied:?}");
         assert_eq!(denied.dropped.len(), 1);
+    }
+
+    #[test]
+    fn information_request_rejects_malformed_and_mixed_submissions() {
+        let dir = tempdir().unwrap();
+        let valid = serde_json::json!({
+            "need":"Where is the fixture?","checked":"Read the task brief.","unblocks":"Write the regression."
+        });
+        for args in [
+            serde_json::json!({"need":"Where?"}),
+            serde_json::json!({"need":" ", "checked":"brief","unblocks":"test"}),
+            serde_json::json!({"need":"Where?\nWhy?", "checked":"brief","unblocks":"test"}),
+            serde_json::json!({"need":"é".repeat(257), "checked":"brief","unblocks":"test"}),
+            serde_json::json!({"need":"Where?", "checked":"brief","unblocks":"test","path":"src"}),
+        ] {
+            let plan = authorize_intents(dir.path(), &[intent(information::NAME, args)], &policy());
+            assert!(plan.information_request.is_none(), "{plan:?}");
+            assert_eq!(plan.dropped.len(), 1, "{plan:?}");
+        }
+        let mut calls = vec![
+            intent("read_file", serde_json::json!({"path":"missing.md"})),
+            write_intent("src/lib.rs", "// unchecked"),
+            intent("propose_decision", serde_json::json!({})),
+            intent(
+                "request_dependency",
+                serde_json::json!({"name":"example","origin":"1.0.0"}),
+            ),
+            intent(report::NAME, serde_json::json!({})),
+            intent(information::NAME, valid),
+        ];
+        for (index, call) in calls.iter_mut().enumerate() {
+            call.id = format!("call_{index}");
+        }
+        let plan = authorize_intents(dir.path(), &calls, &policy());
+        assert_eq!(plan.dropped.len(), calls.len(), "{plan:?}");
+        assert!(plan.reads.is_empty() && plan.effects.is_empty() && plan.decisions.is_empty());
+        assert!(plan.dependency_requests.is_empty() && plan.result_call.is_none());
+        assert!(plan.information_request.is_none());
+    }
+
+    #[test]
+    fn required_input_uses_broker_read_scope() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("reference.md"), "example").unwrap();
+        fs::create_dir(dir.path().join("nested")).unwrap();
+        std::os::unix::fs::symlink("reference.md", dir.path().join("link.md")).unwrap();
+        let documents = BTreeMap::new();
+        assert!(check_required_read(dir.path(), "reference.md", &policy(), &documents).is_ok());
+        for path in ["absent.md", "nested", "link.md", "../reference.md"] {
+            assert!(check_required_read(dir.path(), path, &policy(), &documents).is_err());
+        }
+        let flat = BrokerPolicy::contract_suite();
+        assert!(check_required_read(dir.path(), "reference.md", &flat, &documents).is_err());
+        assert!(check_required_read(dir.path(), "tests/reference.md", &flat, &documents).is_ok());
     }
 
     fn write_intent(destination: &str, content: &str) -> ToolIntent {

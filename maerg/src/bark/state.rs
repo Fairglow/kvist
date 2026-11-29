@@ -528,6 +528,7 @@ tasks:
             purpose: String::new(),
             expected_outcome: String::new(),
             regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: task_queue::TaskKind::Test,
             status,
             depends_on: deps.iter().map(|dep| (*dep).to_owned()).collect(),

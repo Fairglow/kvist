@@ -13,16 +13,19 @@ tasks:
   - id: "acp-session-implement-code"
     item: "acp-session"
     title: "implement_code: bounded ACP v1 session backend"
-    description: "Start at src/catalog.rs for existing ACP protocol helpers. Implement the separate ACP v1 session and bounded turn-to-journal mapping exercised by acp_session_records_scripted_turn. Keep stdout protocol separate from stderr; reject unsupported capabilities. Do not select or launch a real provider, alter discovery/native behavior, or own workspace, inference or credentials. White-box verification: Start at tests/catalog.rs for fake ACP framing patterns. Add acp_session_records_scripted_turn to tests/acp_session.rs: script initialize, session/new and one prompt over fake stdio. Check sandbox cwd, empty MCP/client grants, correlated replies and ordered journal output, plan, tool update and stop events. No subprocess, network, real provider or failure-path work."
-    context: "The embedding host owns the sandbox and passes the streams and lifecycle capability. Do not enable a user-facing path before the follow-on failure and cleanup task."
+    description: "Read DESIGN.md#Sandboxed-external-agent-session-backend and tests/fixtures/acp-v1-turn.jsonl first. Drive initialize, session/new and session/prompt with method-specific types from agent-client-protocol-schema. Use the private stream and recorder shape specified in the design. Add acp_session_records_scripted_turn to tests/acp_session.rs using Cursor input, Vec output and a fallible event collector. Check sandbox cwd, empty MCP/client grants, numeric correlation and ordered output, plan, tool call, tool update and stop records. Reuse framing/correlation patterns in src/catalog.rs, not its subprocess fixtures. No subprocess, network, real provider or failure-path work."
+    context: "The host owns the sandbox and lifecycle. Do not enable a user-facing path before the follow-on failure and cleanup task. Optional in-component ACP spec bundle starts at acp/README.md, not the generated schema."
     purpose: "Drive and observe one ACP turn without treating agent-reported tools as authority."
     expected_outcome: "acp_session_records_scripted_turn passes, with existing catalog behavior unchanged. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
+      - "DESIGN.md#Sandboxed-external-agent-session-backend"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    required_read_paths:
+      - "tests/fixtures/acp-v1-turn.jsonl"
     regression_tests:
       - "acp_session_records_scripted_turn"
     timestamps:

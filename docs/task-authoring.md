@@ -48,6 +48,11 @@ Protected authoring starts from this task definition, not the full intent
 documents or queue. Keep the task-specific `context` to a few sentences and
 put clause locators in `requirements`; the agent can look up the full clauses
 as needed. The task brief and initial instructions share an 8 KiB budget.
+For a fixture or reference that must exist before authoring, put its
+component-relative `read_file` path in `required_read_paths` (up to eight,
+sorted, unique). Kvist checks those files through the normal broker before
+inference; a path listed in prose or operator guidance is not a mount.
+Flat public-contract suites accept only their own `tests/<file>` inputs.
 
 Use the five phases for distinct outcomes: **implementation** delivers the
 behavior with passing white-box tests; **public-contract tests** independently

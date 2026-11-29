@@ -15,6 +15,8 @@ const SCRIPTED_TIMEOUT_SECONDS: u64 = 120;
 
 #[path = "live_runtime/generation.rs"]
 mod generation;
+#[path = "live_runtime/information.rs"]
+mod information;
 #[path = "live_runtime/progress.rs"]
 mod progress;
 

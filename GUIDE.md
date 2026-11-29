@@ -607,6 +607,15 @@ compares alternatives and their consequences.
 
 ### Decisions and blockers
 
+For a missing fact or artifact, `request_information` pauses only that task.
+The attention brief records what the agent needs, what it checked, and what the
+answer would unblock. Supply the answer in approved authoring guidance
+(`.kvist/templates/developer_<language>.txt` under the component) or put the
+file at a broker-readable path, then transition the task to `pending` and
+rerun it. Use `propose_decision` for a choice requiring human authority and
+`request_dependency` for a specific pinned package. Neither information nor
+dependency requests can install packages or widen the sandbox.
+
 When work needs your attention, Kvist prints a specific `.md` brief under the
 component's `.kvist/attention/`. Open it manually until transcript rendering is
 fully integrated. Agent explanations describe the situation, design impact,

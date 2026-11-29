@@ -153,8 +153,9 @@ impl Refocus {
         }
         session.push_user(
             "Kvist refocus: Identify the next unmet requirement \
-             and take one concrete, authorized step toward it. If one fact is still missing, ask \
-             one focused tool query for that fact instead of repeating prior exploration. \
+             and take one concrete, authorized step toward it. If one fact is still missing, make \
+             one focused inspection instead of repeating prior exploration. If the fact or artifact \
+             is unavailable, call `request_information` alone with what you checked and why it matters. \
              For test or implementation work make the smallest useful authorized edit, then \
              cite its changed file in `report_result`. For read-only work report your findings \
              without inventing edits. Keep completed changes and do not replay prior effects; \
@@ -297,6 +298,7 @@ pub(super) fn steer(
          Do not replay completed or uncertain effects. \
          If test or implementation work is complete, call `report_result` with a confirmed \
          changed file. Only read-only work should finish with findings in plain text. \
+         Use `request_information` alone if a specific fact or artifact is unavailable after focused inspection. \
          Use `propose_decision` only for a specific choice requiring human authority; explain why and give concrete alternatives."
     );
     let notice = attempt.is_power_of_two().then(|| {

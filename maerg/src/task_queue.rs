@@ -128,6 +128,9 @@ pub struct Task {
     /// Exact Rust libtest cases which must run and pass.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regression_tests: Vec<String>,
+    /// Broker-readable local inputs required before protected authoring starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_read_paths: Vec<String>,
     /// Lifecycle role controlling execution and review ordering.
     pub kind: TaskKind,
     /// Durable workflow state.
@@ -439,16 +442,16 @@ fn validate_with(
     validate_tasks(&queue.tasks, validate_set_order)
 }
 
-/// Sorts and deduplicates every task's dependency and requirement lists in
-/// place. This is a meaning-preserving repair rewrite: the schema
-/// already forces both lists to be lexically sorted and duplicate-free, so
-/// the rewrite is meaning-preserving.
+/// Sorts and deduplicates task dependencies, requirement locators and required
+/// read paths for a meaning-preserving repair rewrite.
 pub fn normalize_set_lists(queue: &mut TaskQueue) {
     for task in &mut queue.tasks {
         task.depends_on.sort();
         task.depends_on.dedup();
         task.requirements.sort();
         task.requirements.dedup();
+        task.required_read_paths.sort();
+        task.required_read_paths.dedup();
     }
 }
 
@@ -742,6 +745,9 @@ fn append_task(output: &mut String, task: &Task) {
     append_string_list(output, 4, "requirements", &task.requirements);
     if !task.regression_tests.is_empty() {
         append_string_list(output, 4, "regression_tests", &task.regression_tests);
+    }
+    if !task.required_read_paths.is_empty() {
+        append_string_list(output, 4, "required_read_paths", &task.required_read_paths);
     }
     line(output, 4, "timestamps:");
     line(
@@ -1074,6 +1080,23 @@ pub(crate) fn validate_task(
         validate_sorted_unique(&task.depends_on, "depends_on")?;
         validate_sorted_unique(&task.requirements, "requirements")?;
         validate_sorted_unique(&task.regression_tests, "regression_tests")?;
+        validate_sorted_unique(&task.required_read_paths, "required_read_paths")?;
+    }
+    if task.required_read_paths.len() > 8
+        || !task.required_read_paths.is_empty() && task.kind.is_review()
+        || task.required_read_paths.iter().any(|path| {
+            path.len() > 256
+                || path.contains(['\\', ':'])
+                || path.chars().any(char::is_control)
+                || path
+                    .split('/')
+                    .any(|part| part.trim() != part || matches!(part, "" | "." | ".."))
+        })
+    {
+        return Err(TaskQueueError::invalid(format!(
+            "task `{}` may declare at most eight canonical component-relative required_read_paths on authoring phases only",
+            task.id
+        )));
     }
     if task.regression_tests.len() > 16
         || !task.regression_tests.is_empty()
@@ -1462,6 +1485,7 @@ mod tests {
             purpose: String::new(),
             expected_outcome: String::new(),
             regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: TaskKind::Implementation,
             status,
             depends_on: deps.iter().map(|dep| (*dep).to_owned()).collect(),

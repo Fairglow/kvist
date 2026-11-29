@@ -8995,3 +8995,94 @@ tasks:
       updated_at: "2026-11-29T17:24:41Z"
       completed_at: null
     blocked_reason: null
+  - id: "authoring-information-implement-code"
+    item: "authoring-information"
+    title: "Implement structured information blockers and read preflight"
+    description: "Broker an exclusive request_information call, preflight declared task files, and separate absolute read path corrections from unauthorized proposals. Retain the task-local cause and prompt for concrete progress before refocus exhaustion."
+    context: "An earlier session spent its corrections on read path mistakes and did not ask for a missing prerequisite."
+    purpose: "Make task stalls actionable without widening execution authority."
+    expected_outcome: "White-box regressions cover request validation, mixed-turn withholding, preflight and blocked execution."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+    timestamps:
+      created_at: "2026-11-29T22:49:15Z"
+      updated_at: "2026-11-29T22:49:15Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "authoring-information-write-tests"
+    item: "authoring-information"
+    title: "Independently verify information blockers"
+    description: "Use a scripted model and public task execution to verify missing inputs prevent inference and an exclusive information request pauses only its task without granting work or verification."
+    context: "Use public contracts only; do not inspect implementation."
+    purpose: "Verify externally visible failure and retry semantics."
+    expected_outcome: "The named public regression passes with the approved suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "authoring-information-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+    regression_tests:
+      - "contract_authoring_information"
+    timestamps:
+      created_at: "2026-11-29T22:49:15Z"
+      updated_at: "2026-11-29T22:49:15Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "authoring-information-source-review"
+    item: "authoring-information"
+    title: "Independently observe information blocker implementation"
+    description: "Derive source and test observations without reading intent."
+    context: "Independent, source-only observation."
+    purpose: "Retain observed evidence."
+    expected_outcome: "A bounded record of the implementation and its limitations."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "authoring-information-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+    timestamps:
+      created_at: "2026-11-29T22:49:15Z"
+      updated_at: "2026-11-29T22:49:15Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "authoring-information-security-audit"
+    item: "authoring-information"
+    title: "Independently audit information blocker authority"
+    description: "Check redaction, read boundaries, sibling suppression and preservation of effect fences."
+    context: "Read-only; do not contact providers or widen authority."
+    purpose: "Verify that diagnostics grant no filesystem or dependency authority."
+    expected_outcome: "Record scoped observations and limitations."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "authoring-information-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+    timestamps:
+      created_at: "2026-11-29T22:49:15Z"
+      updated_at: "2026-11-29T22:49:15Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "authoring-information-compliance-review"
+    item: "authoring-information"
+    title: "Compare information blocker behavior to intent"
+    description: "Compare intent with independent observations and test evidence without component source."
+    context: "No implementer certification or automatic acceptance."
+    purpose: "Surface discrepancies for human arbitration."
+    expected_outcome: "Record an independent source-blind comparison."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "authoring-information-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+    timestamps:
+      created_at: "2026-11-29T22:49:15Z"
+      updated_at: "2026-11-29T22:49:15Z"
+      completed_at: null
+    blocked_reason: null

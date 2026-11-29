@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use agent_client_protocol_schema::{ProtocolVersion, v1::NewSessionRequest};
 use nix::{
     errno::Errno,
     fcntl::{FcntlArg, OFlag, fcntl},
@@ -425,7 +426,7 @@ fn discover_acp(
             "id": 0,
             "method": "initialize",
             "params": {
-                "protocolVersion": 1,
+                "protocolVersion": ProtocolVersion::V1.as_u16(),
                 "clientCapabilities": {}
             }
         }))?;
@@ -434,7 +435,7 @@ fn discover_acp(
             .get("result")
             .and_then(|result| result.get("protocolVersion"))
             .and_then(Value::as_u64)
-            != Some(1)
+            != Some(u64::from(ProtocolVersion::V1.as_u16()))
         {
             return Err(catalog_malformed(
                 provider,
@@ -442,14 +443,19 @@ fn discover_acp(
             ));
         }
 
+        let params =
+            serde_json::to_value(NewSessionRequest::new(cwd.to_string_lossy().into_owned()))
+                .map_err(|error| {
+                    catalog_malformed(
+                        provider,
+                        &format!("cannot encode session/new request: {error}"),
+                    )
+                })?;
         process.send(&json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "session/new",
-            "params": {
-                "cwd": cwd.to_string_lossy(),
-                "mcpServers": []
-            }
+            "params": params
         }))?;
         let session = process.read_response(1, deadline, cancellation)?;
         parse_acp_catalog(provider, &session)

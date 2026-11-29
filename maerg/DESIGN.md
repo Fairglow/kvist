@@ -894,8 +894,12 @@ a fatal
 transport or gateway failure terminates it in fatal.
 
 Validate read argument shape separately from path authorization. The broker
-returns a revision observation for malformed syntax or fields, never for a
-scope denial. The supervised loop pairs that observation and withheld siblings
+returns a revision observation for malformed syntax or fields and for
+unrecognized absolute path spelling without traversal, without reading or
+rewriting that path.
+Other scope denials still use the proposal correction budget. An exact
+`read_file` snapshot alias remains valid. The supervised loop pairs that
+observation and withheld siblings
 with failed tool results before dispatching effects or publishing decisions.
 The authoring sequence owns the correction counter across context changes and
 verification repair; exhaustion uses the reconciled task-local stop path.
@@ -935,6 +939,16 @@ transient model error after retry exhaustion to defer the task through the
 same durable pending disposition as context exhaustion. Record focused
 correction and withhold the entire rejected proposal group before deciding
 that a repeated proposal or unsupported blocker has stalled the task.
+
+Dispatch `request_information` as an exclusive broker outcome before
+classifying siblings. Validate its bounded data shape without trusting its
+claims. Malformed or mixed submissions use existing proposal correction.
+A valid submission uses the mailbox finish boundary, records a redacted
+structured event and routes to the reconciled task-local block path and
+attention brief. It is not a result report or a decision. Validate required
+task files by requesting one line with the normal read broker before model
+startup; discard the preflight contents and keep the path and diagnostic
+only. This never introduces a new mount or alias.
 
 Reads execute within a bounded read scope: the whole current project plus
 approved dependency source, constrained by per-file, per-turn, and directory-depth

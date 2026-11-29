@@ -898,9 +898,30 @@ path, not an automatic completion or acceptance path. When an initial
 authoring task declares named regressions, a tool-free summary can reach
 verification only after a confirmed net file change. Tasks without named
 regressions retain their existing tool-free verification path.
+Call `request_information` alone with three nonblank single-line UTF-8
+strings: `need` (a specific fact, artifact or broker-readable location;
+512 bytes), `checked` (what was already checked; 1024 bytes), and `unblocks`
+(the next action it enables; 512 bytes). No other fields are accepted.
+Kvist records the redacted request and reconciles the task to `blocked`
+without running verification, changing intent, or rolling back earlier work.
+No sibling calls execute, including on invalid submissions. In continuous
+execution independent work remains eligible. Supply the answer in approved
+guidance or make the artifact available within the existing broker scope,
+then transition the task to `pending` and retry. A choice requiring new
+authority uses `propose_decision`; a specific package uses `request_dependency`.
+
+Authoring task definitions can declare up to eight
+sorted, unique `required_read_paths` (component-relative `read_file` paths,
+each at most 256 bytes; use `tests/<file>` for a flat contract suite). The
+task brief lists these inputs. Kvist checks them through the same broker
+before inference. This is a readability check, not a content attestation or
+authority grant. A missing input blocks that task rather than starting a model.
+
 After two refocus-driven fresh contexts without a confirmed edit or new
 operator guidance, the next refocus trigger blocks only that task. Refocus
-handoffs name recent file reads without restoring old tool calls or results.
+handoffs name recent file reads without restoring old tool calls or results
+and prompt for a concrete step, focused inspection or information request.
+The stop records observed inspections and changes; it does not guess the cause.
 An exhausted transient model outage defers only the affected task when its
 effect state is reconciled. A rejected proposal or unsubstantiated blocker
 first receives bounded same-attempt correction, not an immediate run stop.
@@ -1813,8 +1834,10 @@ that does not accept a connection fails fast with `LocalModelGatewayUnreachable`
 and an actionable "ensure the model server is running and listening on
 `{endpoint}" hint.
 
-The loop advertises the closed authoring tool set (`read_file`, `write_file`,
-`edit_file`, `request_dependency`, and `propose_decision`). The broker reduces
+The loop advertises the closed authoring tool set (`read_file`, `list_files`,
+`search_files`, `write_file`, `edit_file`, `request_dependency`,
+`propose_decision`, `request_information`, and `report_result`), narrowed for
+tests-only scopes. The broker reduces
 each turn's untrusted tool intents to capability-bound effects under a
 deny-by-default policy. Rejected file proposals receive tool feedback; other
 denied intents may withhold the turn's effects.
@@ -1841,9 +1864,10 @@ verification and repair.
 than executed inline: a request whose origin is an exact, pinned registry
 revision or a public VCS origin with an exact pinned revision (never a private,
 link-local, loopback, or unverified production address, and never a wildcard or
-unpinned range) is recorded and accepted so the agent continues without
-interruption and acquires the revision through the build/verification step; a
-request outside that policy is surfaced as a decision. `propose_decision` takes
+unpinned range) is recorded for review. Model-requested acquisition is refused
+until an exact request-to-lock binding exists; approved host provisioning is
+separate. A request outside the origin policy is surfaced as a decision.
+`propose_decision` takes
 `summary` (the choice), `intent_reference` (a local `REQUIREMENTS.md`,
 `CONTRACT.md`, `DESIGN.md`, or `TODOS.yaml` path with `#section-or-task`),
 `why` (what intent leaves open, material impact, and why work cannot safely

@@ -4717,7 +4717,7 @@ fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
          - Do not write at the component root or anywhere outside those directories; \
          the sandbox rejects any other destination. Use `read_file` to read `Cargo.toml` and `request_dependency` to request dependencies.\n\
          - This task is ALREADY approved by the user. If local intent settles an issue, keep working within it. Use `propose_decision` only for a material uncovered choice that blocks safe progress; cite local intent and explain the consequences of each alternative. Do not use it for progress, completion, or normal implementation/test details.\n\
-         - There is no shell or `cargo` tool during authoring. Report the changed files with `report_result`; Kvist runs offline verification separately. Every test must pass, including named cases. Never intentionally leave a failing test or skip, ignore, or weaken a test to pass verification.\n\
+         - There is no shell or `cargo` tool during authoring. Report changed files with `report_result`; Kvist runs offline verification separately. If a necessary fact or artifact is unavailable after focused checks, call `request_information` alone. Never skip, ignore, or weaken a test to pass verification.\n\
          - Do not launch Galla from protected tests: the verifier is already inside Galla and nesting is refused. Run portable assertions directly; put assertions that genuinely need a fresh sandbox in the project's explicit outer-host test lane. Do not hide a failed prerequisite behind an early return. No tool runs tests on the host.\n",
         list.join(", ")
     )
@@ -5729,6 +5729,14 @@ fn execute_task_under_lock(
         // 6. Transition task status depending on outcome
         if run_result.surfaced_decision {
             attempt.decision(&run_result, task.kind)
+        } else if run_result.information_blocked {
+            *explanation = None; // The retained diagnostic holds the bounded advisory request.
+            Err(attempt.block_authoring(
+                &run_result.stderr,
+                &run_result,
+                sequence.as_ref(),
+                true,
+            )?)
         } else if run_result.success {
             let rust_verification = is_rust_verification(project_dir);
             if !review {
@@ -5981,6 +5989,16 @@ fn execute_task_under_lock(
                         (!repair_run.stdout.trim().is_empty()).then(|| repair_run.stdout.clone());
                     if repair_run.surfaced_decision {
                         return attempt.decision(&repair_run, task.kind);
+                    }
+                    if repair_run.information_blocked {
+                        *explanation = None;
+                        let reason = attempt.cause(Some(&history.cause()), &repair_run.stderr);
+                        return Err(attempt.block_authoring(
+                            &reason,
+                            &repair_run,
+                            Some(sequence),
+                            agent_outcome::reconciled_verification_failure(&verify_res),
+                        )?);
                     }
                     if !repair_run.success {
                         let reason = attempt.cause(
@@ -8237,6 +8255,7 @@ mod tests {
             purpose: String::new(),
             expected_outcome: String::new(),
             regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: TaskKind::Implementation,
             status,
             depends_on: deps.iter().map(|dep| (*dep).to_owned()).collect(),

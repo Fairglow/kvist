@@ -490,6 +490,11 @@ fn definition_binding_excludes_lifecycle_but_not_task_intent() {
     queue.tasks[0].status = TaskStatus::Blocked;
     queue.tasks[0].blocked_reason = Some("operator stop".into());
     assert_eq!(definition_digest(&queue).unwrap(), original);
+    queue.tasks[0]
+        .required_read_paths
+        .push("fixtures/spec.md".into());
+    assert_ne!(definition_digest(&queue).unwrap(), original);
+    queue.tasks[0].required_read_paths.clear();
     queue.tasks[0].expected_outcome.push_str(" changed");
     assert_ne!(definition_digest(&queue).unwrap(), original);
 }

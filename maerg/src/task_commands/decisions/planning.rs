@@ -37,6 +37,8 @@ pub(super) struct WorkItem {
 struct Phase {
     description: String,
     expected_outcome: String,
+    #[serde(default)]
+    required_read_paths: Option<Vec<String>>,
 }
 
 /// Stage an idea or import without changing any controlled files.
@@ -93,7 +95,7 @@ pub(super) fn stage_with(
         });
         let brief = serde_json::json!({
             "human_request":guidance,
-            "drafting_guidance":"Use public delivery IDs in depends_on. Implement with white-box tests first. Independently test the public contract in the external suite without reading component source. Name exact public Rust libtest cases and expect them to pass. Follow with source review, specialist security audit and compliance. Do not rewrite or retire existing tasks.",
+            "drafting_guidance":"Use public delivery IDs in depends_on. On an authoring phase, optionally declare already-existing required_read_paths for required fixtures or references (at most eight exact component-relative read_file paths; only tests/<file> in a flat contract suite). Implement with white-box tests first. Independently test the public contract in the external suite without reading component source. Name exact public Rust libtest cases and expect them to pass. Follow with source review, specialist security audit and compliance. Do not rewrite or retire existing tasks.",
             "draft_schema":{
                 "schema_version":1,
                 "rationale":"Why this work is needed and what is deliberately excluded",
@@ -394,6 +396,7 @@ pub(super) fn definitions(
                 regression_tests: (kind == TaskKind::ContractTest
                     && !item.regression_tests.is_empty())
                 .then(|| item.regression_tests.clone()),
+                required_read_paths: phase.required_read_paths,
                 kind,
                 depends_on: dependencies,
                 requirements: item.requirements.clone(),
