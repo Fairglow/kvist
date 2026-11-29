@@ -17,7 +17,7 @@ tasks:
     purpose: "Pin the read-only, project-wide inbox before implementing detail or actions."
     expected_outcome: "gren_inbox_projects_only_awaiting_decisions compiles and fails at the inbox row assertion on the current workspace; the fixture queues remain byte-identical."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
@@ -25,9 +25,9 @@ tasks:
       - "gren_inbox_projects_only_awaiting_decisions"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-28T23:25:01Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/gren-write-tests_2026-11-28T23-15-55Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
     recovery_state: null
     disposition: reset
   - id: "gren-projection-implement-code"
@@ -351,15 +351,15 @@ tasks:
     purpose: "Specify a local, inspectable way to add work without granting models queue authority."
     expected_outcome: "Fixtures reject invalid input without scheduling, and accept one exact plan with ordered lifecycle tasks."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-PLANNING"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T00:25:08Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-planning-write-tests_2026-11-28T23-25-03Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files ."
     recovery_state: null
     disposition: reset
   - id: "task-planning-implement-code"
@@ -458,15 +458,15 @@ tasks:
     purpose: "Check that deadline handling does not authorize or replay effects."
     expected_outcome: "Independent findings or explicit evidence gaps."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "task-stall-watchdog-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
       created_at: "2026-11-23T11:39:15Z"
-      updated_at: "2026-11-28T11:23:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:26:07Z"
+      completed_at: "2026-11-29T00:26:07Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -477,15 +477,15 @@ tasks:
     purpose: "Keep implementation observation distinct from compliance and human acceptance."
     expected_outcome: "A separate comparison with discrepancies available for human arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "task-stall-watchdog-security-audit"
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
       created_at: "2026-11-23T11:39:15Z"
-      updated_at: "2026-11-23T11:39:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:33:32Z"
+      completed_at: "2026-11-29T00:33:32Z"
     blocked_reason: null
     recovery_state: null
   - id: "tool-loop-steering-write-tests"
@@ -530,15 +530,15 @@ tasks:
     purpose: "Retain independent assessment of the protected recovery path."
     expected_outcome: "Scoped findings or an explicit evidence gap."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "tool-loop-steering-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
       created_at: "2026-11-23T08:20:57Z"
-      updated_at: "2026-11-28T11:23:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:36:28Z"
+      completed_at: "2026-11-29T00:36:28Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -549,15 +549,15 @@ tasks:
     purpose: "Preserve discrepancies for human arbitration."
     expected_outcome: "A separate source-blind comparison."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "tool-loop-steering-security-audit"
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
       created_at: "2026-11-23T08:20:57Z"
-      updated_at: "2026-11-23T08:20:57Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:40:16Z"
+      completed_at: "2026-11-29T00:40:16Z"
     blocked_reason: null
     recovery_state: null
   - id: "provider-runtime-progress-write-tests"
@@ -602,15 +602,15 @@ tasks:
     purpose: "Check that fresh conversation state cannot renew authority or replay effects."
     expected_outcome: "Independent findings with explicit scope."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "provider-runtime-progress-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
-      updated_at: "2026-11-28T11:23:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:43:28Z"
+      completed_at: "2026-11-29T00:43:28Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -621,15 +621,15 @@ tasks:
     purpose: "Retain discrepancies for human arbitration."
     expected_outcome: "A separate source-blind comparison; no automatic acceptance."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "provider-runtime-progress-security-audit"
     requirements:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
-      updated_at: "2026-11-22T18:06:39Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:50:49Z"
+      completed_at: "2026-11-29T00:50:49Z"
     blocked_reason: null
     recovery_state: null
   - id: "task-run-reliability-write-tests"
@@ -6891,7 +6891,7 @@ tasks:
     purpose: "Independently verify that the implemented behavior satisfies the updated requirements and contract before acceptance."
     expected_outcome: "A compliance review record with the compared artifacts, observed evidence, and any discrepancies for arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "pager-status-security-audit"
     requirements:
@@ -6902,8 +6902,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-10-05T08:30:00Z"
-      updated_at: "2026-11-28T11:23:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T00:58:48Z"
+      completed_at: "2026-11-29T00:58:48Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -7311,15 +7311,15 @@ tasks:
     purpose: "Prevent regressions in task completion and operator visibility."
     expected_outcome: "Focused tests distinguish successful execution from failed verification and show the active queue position."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T01:09:07Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-run-quality-write-tests_2026-11-29T00-58-50Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
     recovery_state: null
     disposition: reset
   - id: "task-run-quality-implement-code"
@@ -7420,15 +7420,15 @@ tasks:
     purpose: "Check that scheduler continuation does not widen authority."
     expected_outcome: "Independent findings identify any broken authority boundaries."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "workspace-task-run-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-22T23:47:00Z"
-      updated_at: "2026-11-28T11:23:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T01:12:38Z"
+      completed_at: "2026-11-29T01:12:38Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -7439,15 +7439,15 @@ tasks:
     purpose: "Retain discrepancies for human arbitration."
     expected_outcome: "The comparison records verified behavior and its limits without accepting work."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "workspace-task-run-security-audit"
     requirements:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-22T23:47:00Z"
-      updated_at: "2026-11-22T23:47:00Z"
-      completed_at: null
+      updated_at: "2026-11-29T01:18:26Z"
+      completed_at: "2026-11-29T01:18:26Z"
     blocked_reason: null
     recovery_state: null
   - id: "workspace-skott-write-tests"
@@ -7492,15 +7492,15 @@ tasks:
     purpose: "Keep telemetry and prompt input outside the protected task authority."
     expected_outcome: "Retain concrete findings and limitations."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "workspace-skott-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
     timestamps:
       created_at: "2026-11-23T06:38:00Z"
-      updated_at: "2026-11-28T11:23:15Z"
-      completed_at: null
+      updated_at: "2026-11-29T01:22:54Z"
+      completed_at: "2026-11-29T01:22:54Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -7511,15 +7511,15 @@ tasks:
     purpose: "Retain discrepancies for human arbitration."
     expected_outcome: "Document verified behavior and limits without accepting work."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "workspace-skott-security-audit"
     requirements:
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
     timestamps:
       created_at: "2026-11-23T06:38:00Z"
-      updated_at: "2026-11-23T06:38:00Z"
-      completed_at: null
+      updated_at: "2026-11-29T01:34:26Z"
+      completed_at: "2026-11-29T01:34:26Z"
     blocked_reason: null
     recovery_state: null
   - id: "verification-process-recovery-write-tests"
@@ -7529,15 +7529,15 @@ tasks:
     purpose: "Catch misclassification, repeated stages and accidental verification skips."
     expected_outcome: "The journal retains both outcomes, later stages run, and a persistent breach receives focused model recovery instead of an ordinary source repair."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T01:57:44Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/verification-process-recovery-write-tests_2026-11-29T01-34-27Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
     recovery_state: null
     disposition: reset
   - id: "verification-process-recovery-implement-code"
@@ -7601,15 +7601,15 @@ tasks:
     purpose: "Prevent nested verification failures from consuming ordinary repair rounds."
     expected_outcome: "One focused recovery re-runs verification; recurrence records an actionable blocker instead of accepting a red result."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T02:52:34Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/verification-nesting-write-tests_2026-11-29T01-57-45Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
     recovery_state: null
     disposition: reset
   - id: "verification-nesting-implement-code"
@@ -7673,15 +7673,15 @@ tasks:
     purpose: "Catch partial writes and ensure rejection leads to a corrected turn in the same attempt."
     expected_outcome: "One dispatch commits valid same-file edits; rejection writes nothing and permits a corrected next turn."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T03:56:40Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/atomic-edit-batches-write-tests_2026-11-29T02-52-36Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files src"
     recovery_state: null
     disposition: reset
   - id: "atomic-edit-batches-implement-code"
@@ -7745,16 +7745,16 @@ tasks:
     purpose: "Catch incorrect file rejections and retries that reuse the looping context."
     expected_outcome: "Both write tools admit valid Rust; correction two retains task and observations in a fresh context."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T04:50:15Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/verification-syntax-recovery-write-tests_2026-11-29T03-56-41Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files tests/live_runtime/generation.rs"
     recovery_state: null
     disposition: reset
   - id: "verification-syntax-recovery-implement-code"
@@ -7820,15 +7820,15 @@ tasks:
     purpose: "Prove a status report does not pause or certify the attempt and an actionable choice still stops before effects."
     expected_outcome: "The same attempt receives steering, then a real completion or a pre-effect pause with actionable evidence."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T05:45:22Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/actionable-decision-gate-write-tests_2026-11-29T04-50-17Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files tests/live_runtime.rs"
     recovery_state: null
     disposition: reset
   - id: "actionable-decision-gate-implement-code"
@@ -7892,15 +7892,15 @@ tasks:
     purpose: "Pin preservation and no-replay behavior before implementing recovery."
     expected_outcome: "Fixtures show the safe action or refusal and preserve unrelated state."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T07:11:15Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "no confirmed file change after two refocus restarts; last action: search_files src/task_commands/continuous/recovery/retry_all/tests.rs\nAuthoring sequence: elapsed 5152.24s; remaining not configured; model charge 73124789 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 10 interventions; repair rounds 3 remaining; stop Some(Stalled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo test --offline --locked', Exit code: Some(101).\n---\nStdout:\n\nrunning 824 tests\ntest acquisition::tests::source_identity_golden_vectors_and_field_substitutions ... ok\ntest agent::accounting::tests::phase4_unlimited_policy_still_records_conservative_unknown_debit ... ok\ntest acquisition::tests::plans_reject_lexically_overlapping_host_roots ... ok\ntest agent::accounting::tests::failed_attempt_reservations_survive_retries_and_steering ... ok\ntest agent::accounting::tests::unavailable_and_zero_usage_do_not_replenish_the_budget ... ok\ntest agent::accounting::tests::remaining_budget_caps_output_and_known_usage_is_cumulative ... ok\ntest acquisition::tests::validates_manual_config_count_overlap_and_production_origins ... ok\ntest acquisition::tests::verification_is_offline_locked_with_independent_scratch ... ok\ntest agent::progress::tests::focus_nudges_then_refreshes_on_elapsed_stagnation_and_resets_after_progress ... ok\ntest agent::decisions_reusing_call_ids_retain_separate_evidence ... ok\ntest acquisition::tests::production_origins_reject_numeric_ipv4_aliases_and_mapped_ipv6 ... ok\ntest agent::accounting::tests::phase4_known_usage_below_reservation_never_refunds_model_charge ... ok\ntest acquisition::tests::typed_paths_reject_relative_noncanonical_and_non_utf8_inputs ... ok\ntest agent::progress::tests::repeated_inspection_cannot_keep_restarting_a_task ... ok\ntest agent::regression_tests::gateway_probe_observes_precancelled_tokens_wi\n[... middle omitted ...]\nat_apply_is_idempotent\n    task_commands::decisions::engine::tests::unknown_attempt_history_and_live_owners_are_not_silently_ignored\n    task_commands::decisions::engine::tests::withdrawal_never_archives_completed_dependants_or_live_work\n    vendor_command::protected_tests::native_acquisition_fetches_a_locked_workspace_without_building_or_downloading\n    vendor_command::protected_tests::native_configured_metadata_admits_cached_git_without_building_or_host_fallback\n    vendor_command::protected_tests::protected_native_readiness_leaves_legacy_export_fences_untouched\n    vendor_command::protected_tests::protected_readiness_reuses_ready_rust_without_rewriting_state\n    vendor_command::protected_tests::protected_vendor_does_not_fulfill_unbound_requests_from_unrelated_ready_rust\n    vendor_command::protected_tests::protected_vendor_does_not_replace_the_approved_runner_identity\n    vendor_command::protected_tests::protected_vendor_never_launches_host_package_managers\n    vendor_command::protected_tests::protected_vendor_refuses_precancelled_and_exhausted_work_before_inspection\n    vendor_command::protected_tests::protected_vendor_refuses_unbound_requests_without_filesystem_inspection\n    vendor_command::protected_tests::protected_vendor_rejects_malformed_policy_identity\n\ntest result: FAILED. 728 passed; 94 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1.11s\n\n\n---\nStderr:\n   Compiling uuid v1.29.3\n   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n    Finished `test` profile [optimized + debuginfo] target(s) in 21.32s\n     Running unittests src/lib.rs (/workspace/scratch/target/debug/build/kvist-maerg/edf012367436b2ab/out/maerg-edf012367436b2ab)\nerror: unrecognized subcommand 'unknown-command'\n\nUsage: kvist [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\nSelect or transition component tasks\n\nUsage: kvist task [OPTIONS] <COMMAND>\n\nCommands:\n  plan            Draft and review new component work; scheduling requires separate approval\n  apply           Schedule one reviewed plan using its exact approval; do not run it\n  next            Print the first ready task without changing durable state\n  transition      Persist one legal task status transition and audit attempt\n  run             Run an external AI agent to execute a task, tracking progress and token usage\n  log             View the raw execution log of an agent task attempt\n  replay          Replay an agent execution session from a structured JSONL journal file\n  approve-policy  Approve the current test-command policy\n  unlock          Unlock a locked component directory\n  recover         Reconcile one fenced attempt only when durable host evidence proves no execution began\n  finalize        Finalize a completed task attempt with explicit human disposition\n\nOptions:\n \n[... middle omitted ...]\n2026-11-29T06:14:11.497387Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpdHXXrK/src components_found=1 directories_scanned=3\n2026-11-29T06:14:11.497391Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpdHXXrK selection=Auto required_paths_count=8\n2026-11-29T06:14:11.497937Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpdHXXrK/src\n2026-11-29T06:14:11.497948Z DEBUG maerg::discovery: found component component= status=Complete\n2026-11-29T06:14:11.497968Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpdHXXrK/src components_found=1 directories_scanned=3\n2026-11-29T06:14:11.498047Z DEBUG maerg::project_state: inspected project state project_dir=/tmp/.tmpdHXXrK state=\"current\" components_count=1 has_toolchain=false\n2026-11-29T06:14:11.498084Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpdHXXrK/src\n2026-11-29T06:14:11.498092Z DEBUG maerg::discovery: found component component= status=Complete\n2026-11-29T06:14:11.498109Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpdHXXrK/src components_found=1 directories_scanned=3\n2026-11-29T06:14:11.498113Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpdHXXrK selection=Auto required_paths_count=8\nerror: test failed, to rerun pass `--lib`\n"
     recovery_state: null
     disposition: reset
   - id: "run-recovery-implement-code"
@@ -7964,15 +7964,15 @@ tasks:
     purpose: "Pin the evidence and preservation boundaries before changing staging."
     expected_outcome: "Fixtures prove that only a verified queue entry can be repaired."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T08:14:45Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/baseline-recovery-write-tests_2026-11-29T07-11-17Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files src/task_commands/decisions.rs"
     recovery_state: null
     disposition: reset
   - id: "baseline-recovery-implement-code"
@@ -8036,16 +8036,16 @@ tasks:
     purpose: "Pin the task-local recovery and presentation boundaries."
     expected_outcome: "Fixtures reproduce the stop and distinguish proposed calls from executed effects."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T08:55:32Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/read-argument-recovery-write-tests_2026-11-29T08-14-47Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files src/agent/live.rs"
     recovery_state: null
     disposition: reset
   - id: "read-argument-recovery-implement-code"
@@ -8112,16 +8112,16 @@ tasks:
     purpose: "Pin recovery without weakening execution fences."
     expected_outcome: "Fixtures continue safe work and retain evidence of reported results."
     kind: test
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T09:50:38Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/authoring-outcomes-write-tests_2026-11-29T08-55-33Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
     recovery_state: null
     disposition: reset
   - id: "authoring-outcomes-implement-code"
@@ -8192,7 +8192,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-11-28T11:23:15Z"
+      updated_at: "2026-11-29T11:36:04Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
