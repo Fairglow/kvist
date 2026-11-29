@@ -11,6 +11,7 @@ component:
     causes: []
 tasks:
   - id: "external-session-implement-code"
+    item: "external-session"
     title: "implement_code: sandboxed external-agent session"
     description: "Start at src/sandbox.rs and the named regression. Resolve a versioned installed Linux runtime without installing or updating it, build the explicit shell-free launch plan, minimize the workspace grant and give the payload a private home and secret-free configuration. Keep bounded Galla launch metadata separate from ACP stdio; never put the prompt in argv. Do not start a relay or enable a user-facing run yet. White-box verification: Start at tests/external_agent.rs. Add external_session_builds_confined_launch in tests/external_session.rs. Use a disposable workspace and fake installed runtime/launcher to assert an explicit pinned profile produces bounded, shell-free session metadata and only the permitted mounts, environment and stdio/IPC grants. Reject missing runtime or sandbox. No real Copilot, nested Galla, model or network."
     context: "The Sandboxed external-agent session contract governs runtime identity, mount exclusions, Git state, hooks, remote tools and environment grants. Fixtures do not claim OS confinement."
@@ -31,6 +32,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "external-session-relay-implement-code"
+    item: "external-session"
     title: "Implement the bounded local inference relay"
     description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure. White-box verification: Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
     context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence."
@@ -51,6 +53,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "external-session-owner-implement-code"
+    item: "external-session"
     title: "Wire the sandboxed session into Skott"
     description: "Start with external_session_owner_reports_and_cleans_up. Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No new resume, stronger authority, raw host fallback or native/opaque behavior changes. White-box verification: Start at tests/external_session.rs. Add external_session_owner_reports_and_cleans_up with fake ACP streams, launcher and relay; assert the same scoped redacted outcome is available to TUI and headless callers, cancellation and recording failure tear down once, and observer detach does not cancel. No provider, nested Galla or host fallback."
     context: "Before wiring, verify Sav's ACP session and limits implementation and Galla's session runner are available through the approved build inputs. If not, report the exact missing provider/version as a dependency blocker; do not build a parallel ACP client or ship a production mock."
@@ -71,6 +74,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "external-session-write-tests"
+    item: "external-session"
     title: "Public contract: external session"
     description: "Add a case named contract_external_session to the external test suite. Using only the public interface and deterministic fixtures, verify that the declared public external session reports a pinned execution tier and refuses to launch without the required runtime or sandbox. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -93,6 +97,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "external-session-relay-write-tests"
+    item: "external-session"
     title: "Public contract: external session relay"
     description: "Add a case named contract_external_session_relay to the external test suite. Using only the public interface and deterministic fixtures, verify that a public external session refuses inference outside the pinned model and approved route, using deterministic test doubles. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -113,6 +118,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "external-session-owner-write-tests"
+    item: "external-session"
     title: "Public contract: external session owner"
     description: "Add a case named contract_external_session_owner to the external test suite. Using only the public interface and deterministic fixtures, verify that the public session reports the same bounded outcome to headless and interactive consumers and hands off teardown once. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -132,7 +138,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "external-session-source-review"
+    item: "external-session"
+    title: "Independent source review: external-session"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "external-session-owner-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "external-session-security-audit"
+    item: "external-session"
     title: "security_audit: independently observe sandboxed external-agent session confinement"
     description: "Parent-arranged independent source/security observation of the sandboxed external-agent session: workspace-grant minimization, launch-metadata bounds, reserved stdio, IPC capability grant/denial, process-group reap, cancellation, and the absence of any host loopback or general egress path."
     context: "No implementer self-certification or IMPL updates."
@@ -142,6 +168,7 @@ tasks:
     status: pending
     depends_on:
       - "external-session-owner-write-tests"
+      - "external-session-source-review"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -152,6 +179,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "external-session-compliance-review"
+    item: "external-session"
     title: "compliance_review: compare sandboxed external-agent session evidence"
     description: "Parent-arranged separate source-blind comparison of the sandboxed external-agent session requirement, contract and design against independent observations and attributed tests."
     context: "Independent records are linked from IMPL.md; evidence limits and historical arbitration remain, with no acceptance or fabricated receipt."
@@ -205,7 +233,50 @@ tasks:
       completed_at: "2026-11-22T18:24:12Z"
     blocked_reason: null
     recovery_state: null
+  - id: "context-rollover-contract-tests"
+    item: "context-rollover"
+    title: "Verify continuation through a public Skott session rollover"
+    description: "Add contract_context_rollover to the external suite. Drive the documented Skott CLI against a deterministic local model fixture that rejects the first conversation for context exhaustion and answers the replacement. Assert that there is one terminal result for the submitted task and that the replacement identifies the exact predecessor in its public session output when recording is enabled. Do not call internal rollover helpers or use a real model."
+    context: "Observe the CLI, model request boundary and documented public recording format."
+    purpose: "Verify that a caller sees one continued task, not two disconnected runs."
+    expected_outcome: "contract_context_rollover and the approved component suite pass."
+    regression_tests:
+      - "contract_context_rollover"
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "context-rollover-implement-code"
+    requirements:
+      - "CONTRACT.md#Interactive-startup-and-shutdown"
+      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    timestamps:
+      created_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "context-rollover-source-review"
+    item: "context-rollover"
+    title: "Independent source review: context-rollover"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "context-rollover-contract-tests"
+    requirements:
+      - "CONTRACT.md#Interactive-startup-and-shutdown"
+      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "context-rollover-security-audit"
+    item: "context-rollover"
     title: "security_audit: linked session isolation"
     description: "Independently inspect predecessor selection, private link handling, and tool authority across rollover."
     context: "Rollover sends a predecessor reference to the model without adding any workspace grant."
@@ -214,7 +285,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "context-rollover-implement-code"
+      - "context-rollover-contract-tests"
+      - "context-rollover-source-review"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
     timestamps:
@@ -225,6 +297,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "context-rollover-compliance-review"
+    item: "context-rollover"
     title: "compliance_review: context recovery and observability"
     description: "Compare independent implementation observations and tests with the controlled intent."
     context: "Preliminary comparison leaves evidence gaps for no-recorder recovery and an interactive terminal session. Formal review follows the security audit."
@@ -1648,7 +1721,67 @@ tasks:
       completed_at: "2026-10-23T23:39:56Z"
     blocked_reason: null
     recovery_state: null
+  - id: "shared-runtime-contract-tests"
+    item: "shared-runtime"
+    title: "Verify provider-free journal attachment"
+    description: "Add contract_shared_runtime_attachment to the external suite. Invoke skott --attach in plain mode against a bounded public journal fixture with isolated HOME and XDG_CONFIG_HOME and no configured provider. Assert that an incomplete snapshot is labeled incomplete and that requesting a mutating control without supplying the explicit control capability is refused. Verify the journal is unchanged."
+    context: "Use the public journal schema and CLI; do not reuse component-private fixtures or launch a provider."
+    purpose: "Verify that independent inspection remains read-only and needs no execution authority."
+    expected_outcome: "contract_shared_runtime_attachment and the approved component suite pass."
+    regression_tests:
+      - "contract_shared_runtime_attachment"
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "shared-runtime-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "shared-runtime-source-review"
+    item: "shared-runtime"
+    title: "Independent source review: shared-runtime"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "shared-runtime-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "shared-runtime-delivery-security-audit"
+    item: "shared-runtime"
+    title: "Independent security audit: shared-runtime"
+    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "shared-runtime-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "shared-runtime-compliance-review"
+    item: "shared-runtime"
     title: "Compare independent client observations"
     description: "Source-only IMPL derivation followed by separate source-blind intent comparison."
     context: "A separate source-blind diagnostic comparison is persisted at docs/reviews/0015-skott-comparison.md, including the active-task/bootstrap clarification. It retains broader authority, reliability and review-mode discrepancies. Formal sign-off remains blocked, not automatically accepted."
@@ -1657,6 +1790,8 @@ tasks:
     kind: compliance-review
     status: pending
     depends_on:
+      - "shared-runtime-contract-tests"
+      - "shared-runtime-delivery-security-audit"
       - "shared-runtime-security-audit"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
@@ -3463,6 +3598,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-exit-codes-and-list-models"
+    item: "skott-exit-codes-and-list-models"
     title: "Honor error exit codes in the binary and fix --list-models labels"
     description: "Route Error::exit_code() through main() so distinct failure classes keep their documented exit codes (today every binary failure exits 2), and fix the --list-models output that prints providers in Debug form (LlamaServer/Ollama) instead of the kebab-case names used in configuration."
     context: "Independent implementation review found main() discards the exit code at each error site (ExitCode::from(2) for all errors) and list_models formats the provider with a Debug flag."
@@ -3483,6 +3619,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "skott-exit-codes-and-list-models-contract-tests"
+    item: "skott-exit-codes-and-list-models"
     title: "Public contract: skott exit codes and list models"
     description: "Add contract_skott_exit_codes_and_list_models to the external suite. Verify that the CLI exposes the documented distinct failure exit codes and kebab-case model provider names using only the public interface."
     context: "Independent verification after the implementation and its white-box coverage."
@@ -3503,7 +3640,68 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "skott-exit-codes-and-list-models-source-review"
+    item: "skott-exit-codes-and-list-models"
+    title: "Independent source review: skott-exit-codes-and-list-models"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "skott-exit-codes-and-list-models-contract-tests"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "CONTRACT.md#Error-Result"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-exit-codes-and-list-models-security-audit"
+    item: "skott-exit-codes-and-list-models"
+    title: "Independent security audit: skott-exit-codes-and-list-models"
+    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "skott-exit-codes-and-list-models-source-review"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "CONTRACT.md#Error-Result"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-exit-codes-and-list-models-compliance-review"
+    item: "skott-exit-codes-and-list-models"
+    title: "Independent compliance review: skott-exit-codes-and-list-models"
+    description: "Derive an independent source and test observation, then compare it against approved intent without source access. Record material discrepancies for human disposition."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "skott-exit-codes-and-list-models-security-audit"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "CONTRACT.md#Error-Result"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "skott-docs-drift-reconcile"
+    item: "skott-docs-drift-reconcile"
     title: "Reconcile remaining documentation drift from the implementation review"
     description: "Reconcile the residual doc/impl drift recorded by the independent implementation review: (1) REQUIREMENTS claims additional read roots may be declared in configuration, but no config field exists, and BuildRequest.read_roots is documented as directories while build_context_grant silently skips anything that is not a file; (2) check_writable_scope checks only the top level while docs say the writable scope; (3) DESIGN says Ctrl+Up/Down scrolls while the UI binds plain Up/Down to both scrolling and prompt history; (4) emit_progress's doc comment calls a dropped sink non-fatal while the call propagates the error; (5) session_log's header claims only argument shapes are recorded while full argument values are written, and state_mutated is derived from output presence; (6) record_tool_result is documented redacted and bounded while only bounded is implemented; (7) cosmetic: leading-ellipsis truncation in summarize_path and context truncate/bounded_summary, MAX_SUMMARY_BYTES counting chars, the Debug effort label (Medium vs medium), the config search name skott.toml versus the contract's kvist.toml-style wording, and leading spaces on wrapped lines. Update the affected intent documents and code together for each deliberate decision, with tests where behavior changes."
     context: "Findings recorded during the independent implementation review of the branch; none affect the sandbox authority boundary, all are local to skott."
@@ -3528,6 +3726,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "skott-docs-drift-reconcile-contract-tests"
+    item: "skott-docs-drift-reconcile"
     title: "Public contract: skott docs drift reconcile"
     description: "Add contract_skott_docs_drift_reconcile to the external suite. Verify that a representative public CLI behavior affected by the reconciled contract matches its reviewed description using only the public interface."
     context: "Independent verification after the implementation and its white-box coverage."
@@ -3547,6 +3746,52 @@ tasks:
     timestamps:
       created_at: "2026-11-29T14:53:22Z"
       updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-docs-drift-reconcile-source-review"
+    item: "skott-docs-drift-reconcile"
+    title: "Independent source review: skott-docs-drift-reconcile"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "skott-docs-drift-reconcile-contract-tests"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "CONTRACT.md#SandboxRequestBuilder"
+      - "CONTRACT.md#Skott"
+      - "REQUIREMENTS.md#Acceptance-criteria"
+      - "REQUIREMENTS.md#Constraints"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-docs-drift-reconcile-security-audit"
+    item: "skott-docs-drift-reconcile"
+    title: "Independent security audit: skott-docs-drift-reconcile"
+    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "skott-docs-drift-reconcile-source-review"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "CONTRACT.md#SandboxRequestBuilder"
+      - "CONTRACT.md#Skott"
+      - "REQUIREMENTS.md#Acceptance-criteria"
+      - "REQUIREMENTS.md#Constraints"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3572,6 +3817,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-compliance-review"
+    item: "skott-docs-drift-reconcile"
     title: "Review skott compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with approved requirements, contract, and design in a source-blind context."
     context: "Security audit passed. Per the project's current enforcement note, `component accept` only structurally validates and records revisions; the advisory-review receipt, acknowledgement/exception enforcement, and project-level acceptance surfaces are not implemented, and receipts/reports must not be fabricated. This gate therefore awaits a separate, source-blind reviewer (not the implementer) via the not-yet-implemented mechanism."
@@ -3581,6 +3827,7 @@ tasks:
     status: pending
     depends_on:
       - "skott-docs-drift-reconcile-contract-tests"
+      - "skott-docs-drift-reconcile-security-audit"
       - "skott-exit-codes-and-list-models-contract-tests"
       - "skott-security-audit"
     requirements:
@@ -3908,6 +4155,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-implement-code"
+    item: "skott-review"
     title: "Resolve reviewer model policy before provider I/O"
     description: "Start at src/config.rs from review_model_selection_prefers_cli_then_config. Parse [review], validate max_turns 1..=500, unknown keys and budgets, and wire the review CLI overrides to policy/model resolution. No provider requests, phase execution, report rendering, or new grants. White-box verification: Start at tests/model_selection.rs. Use a fixture with distinct implementation, configured reviewer and override models. Verify that headless settings select the override, then the config value, then inherit the implementation model. No real provider, review session, report parsing, or writes."
     context: "Use the existing profile resolution and execution settings."
@@ -3930,6 +4178,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-lifecycle-implement-code"
+    item: "skott-review"
     title: "Start a fresh reviewer only after completed headless work"
     description: "Start from headless_review_starts_once_with_a_fresh_session. In the headless path start a fresh session, context, transport and executor with reviewer budgets, a separate -review- journal, model metadata and review_start. Build the bounded rubric prompt from original task and implementation answer as untrusted data; omit the transcript and report skip reasons. Do not add fix authority or verdict handling. White-box verification: Start at tests/headless_cli.rs with an injected transport. Drive a completed headless run and inspect the next request and journal. Use disabled and failed, cancelled, exhausted or budget-limited runs as negative cases. No fixes or report policy."
     context: "The review is advisory and must not reuse implementation-session state."
@@ -3950,6 +4199,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-tools-implement-code"
+    item: "skott-review"
     title: "Withhold write tools from assess-only reviewers"
     description: "Start from headless_review_withholds_write_tools_without_opt_in. Filter write_file and edit_file for assess-only mode in both advertised tools and execution; opted-in fixes retain the standard set and existing authorization. No new grants or reporting work. White-box verification: Start at tests/headless_cli.rs. Capture the advertised reviewer tools for the default and explicitly enabled apply_fixes modes. Do not make writes, change sandbox policy, or inspect report output."
     context: "Review policy may narrow capabilities but never widen the sandbox."
@@ -3970,6 +4220,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-outcome-implement-code"
+    item: "skott-review"
     title: "Publish the bounded advisory result using the selected failure policy"
     description: "Start from headless_review_reports_advisory_outcome. Parse the bounded fenced JSON verdict, findings, fixes_applied and tests_passing; publish review_summary and plain output. Preserve the implementation disposition under warn; fail only after reporting under fail. No authorization, compliance evidence, or persistent state. White-box verification: Start at tests/headless_cli.rs. Use an injected valid, malformed and failed reviewer response. Assert bounded report fields in NDJSON, implementation answer before assessment in plain output, malformed report_parsed false, and exit behavior for on_failure warn versus fail. No session routing, new tools, or persistent state."
     context: "An invalid advisory payload may be reported as unparsed; distinguish it from a failed review execution."
@@ -3990,6 +4241,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-write-tests"
+    item: "skott-review"
     title: "Public contract: skott review"
     description: "Add a case named contract_skott_review to the external test suite. Using only the public interface and deterministic fixtures, verify that public headless inputs select the explicit reviewer, configured reviewer, then the implementation model in that order. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -4013,6 +4265,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "skott-review-lifecycle-write-tests"
+    item: "skott-review"
     title: "Public contract: skott review lifecycle"
     description: "Add a case named contract_skott_review_lifecycle to the external test suite. Using only the public interface and deterministic fixtures, verify that public output reports one independent review after success, with no review on unsuccessful implementation. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -4033,6 +4286,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-tools-write-tests"
+    item: "skott-review"
     title: "Public contract: skott review tools"
     description: "Add a case named contract_skott_review_tools to the external test suite. Using only the public interface and deterministic fixtures, verify that assess-only review cannot write the workspace, while explicitly approved fixes retain normal authorization. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -4053,6 +4307,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-outcome-write-tests"
+    item: "skott-review"
     title: "Public contract: skott review outcome"
     description: "Add a case named contract_skott_review_outcome to the external test suite. Using only the public interface and deterministic fixtures, verify that public plain and NDJSON output distinguish a successful assessment from malformed output and obey the documented failure policy. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -4072,7 +4327,29 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "skott-review-source-review"
+    item: "skott-review"
+    title: "Independent source review: skott-review"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "skott-review-outcome-write-tests"
+    requirements:
+      - "CONTRACT.md#Independent-review-extension"
+      - "CONTRACT.md#Security-and-authority"
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "skott-review-security-audit"
+    item: "skott-review"
     title: "Audit the review phase boundaries"
     description: "Independently inspect the review phase for authority widening (new grants, network, host paths, configuration writes), implementation-transcript leakage into the reviewer context, untrusted-data handling of the embedded implementation answer, report-parsing bounds (finding and string caps, unknown enum values), assess-only write-tool withholding, journal privacy/no-clobber/outside-workspace rules, budget and max_turns enforcement, on_failure exit semantics, and any path that could turn an advisory report into compliance evidence, maerg authorization, or acceptance."
     context: "Internal/implementer review of the changed headless, config, CLI, and review paths; this is not the source-blind certification."
@@ -4082,6 +4359,7 @@ tasks:
     status: pending
     depends_on:
       - "skott-review-outcome-write-tests"
+      - "skott-review-source-review"
     requirements:
       - "CONTRACT.md#Security-and-authority"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
@@ -4093,6 +4371,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-compliance-review"
+    item: "skott-review"
     title: "Review review-phase compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with the requirements, contract, and design in a source-blind context, retaining discrepancies for human arbitration."
     context: "Per the project's current enforcement note, component accept only structurally validates and records revisions; this gate awaits the separate source-blind reviewer and must never be self-certified. A clean-slate IMPL.md update for the independent review phase is outstanding for that reviewer."
@@ -4152,7 +4431,51 @@ tasks:
       completed_at: "2026-10-20T08:21:13Z"
     blocked_reason: null
     recovery_state: null
+  - id: "skott-reasoning-md-contract-tests"
+    item: "skott-reasoning-md"
+    title: "Verify visible reasoning Markdown in the public terminal UI"
+    description: "Add contract_reasoning_markdown_display to the external suite. Use an isolated PTY and a deterministic local stream fixture to submit streamed reasoning with a list and a fenced block containing a blank line. Observe the reconstructed public screen: distinct list and code lines survive collapse and reveal, and the answer stays visible. Do not inspect internal UI state or reuse component-private helpers."
+    context: "Drive the public Skott terminal UI and its documented key bindings; use no real model."
+    purpose: "Verify the presentation a terminal user actually receives."
+    expected_outcome: "contract_reasoning_markdown_display and the approved component suite pass."
+    regression_tests:
+      - "contract_reasoning_markdown_display"
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "skott-reasoning-md-implement-code"
+    requirements:
+      - "CONTRACT.md#Behavioral-guarantees"
+      - "REQUIREMENTS.md#Functional-requirements"
+    timestamps:
+      created_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-reasoning-md-source-review"
+    item: "skott-reasoning-md"
+    title: "Independent source review: skott-reasoning-md"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "skott-reasoning-md-contract-tests"
+    requirements:
+      - "CONTRACT.md#Behavioral-guarantees"
+      - "CONTRACT.md#Security-and-authority"
+      - "REQUIREMENTS.md#Functional-requirements"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "skott-reasoning-md-security-audit"
+    item: "skott-reasoning-md"
     title: "Audit the reasoning rendering boundaries"
     description: "Independently inspect the changed reasoning path for untrusted-input hazards (model reasoning text treated as data, never as control: fence parsing bounds, no shell or filesystem interpretation, no secret leakage beyond the existing transcript surface), transcript retention and eviction invariants (bounded rows, placeholder/hidden-run pairing), and any change to authority, sandbox grants, or recording behavior."
     context: "Internal/implementer review of the changed TUI reasoning path; this is not the source-blind certification and awaits an independent context."
@@ -4161,7 +4484,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "skott-reasoning-md-implement-code"
+      - "skott-reasoning-md-contract-tests"
+      - "skott-reasoning-md-source-review"
     requirements:
       - "CONTRACT.md#Security-and-authority"
       - "REQUIREMENTS.md#Functional-requirements"
@@ -4174,6 +4498,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "skott-reasoning-md-compliance-review"
+    item: "skott-reasoning-md"
     title: "Review reasoning-rendering compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with the requirements, contract, and design in a source-blind context, retaining discrepancies for human arbitration."
     context: "Per the project's current enforcement note, component accept only structurally validates and records revisions; this gate awaits the separate source-blind reviewer and must never be self-certified. A clean-slate IMPL.md update for the Markdown reasoning rendering is outstanding for that reviewer."

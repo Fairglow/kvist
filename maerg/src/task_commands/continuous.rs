@@ -184,12 +184,14 @@ pub(super) fn inspect_checkpoint(
 pub(super) fn run(
     project_dir: &Path,
     component_path: &Path,
+    item: Option<&str>,
     stream: bool,
     allow_control: bool,
 ) -> Result<String> {
     run_inner(
         project_dir,
         component_path,
+        item,
         stream,
         allow_control,
         &mut BTreeSet::new(),
@@ -200,6 +202,7 @@ pub(super) fn run(
 fn run_inner(
     project_dir: &Path,
     component_path: &Path,
+    item: Option<&str>,
     stream: bool,
     allow_control: bool,
     deferred: &mut BTreeSet<String>,
@@ -218,6 +221,7 @@ fn run_inner(
         &secret,
         &lock,
         Pass {
+            item,
             stream,
             allow_control,
             deferred,
@@ -239,6 +243,7 @@ pub(super) fn run_workspace_component(
     run_inner(
         &context.project_dir,
         &context.component_path,
+        None,
         stream,
         allow_control,
         deferred,
@@ -275,6 +280,7 @@ fn component_fence(source: KvistError) -> KvistError {
 }
 
 struct Pass<'a> {
+    item: Option<&'a str>,
     stream: bool,
     allow_control: bool,
     deferred: &'a mut BTreeSet<String>,
@@ -287,12 +293,22 @@ fn run_locked(
     secret: &[u8],
     lock: &TaskLock,
     Pass {
+        item,
         stream,
         allow_control,
         deferred,
     }: Pass<'_>,
 ) -> Result<String> {
     let queue = read_queue(&context.component_dir).map_err(component_fence)?;
+    let admits = |task: &Task| item.is_none_or(|id| task.public_id() == id);
+    if let Some(id) = item
+        && crate::task_queue::current_phase(&queue.tasks, id).is_none()
+    {
+        return Err(KvistError::TaskNotFound {
+            component: context.component_path.clone(),
+            task_id: id.to_owned(),
+        });
+    }
     guard_known_attempt_journals(&context.component_dir, &queue).map_err(component_fence)?;
     ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
         .map_err(component_fence)?;
@@ -527,6 +543,12 @@ fn run_locked(
                 ledger.expected_effects = effect_digest(context)?;
                 save(context, &mut ledger, secret)?;
             }
+            if let Some(id) = item {
+                return Ok(format!(
+                    "Task `{id}` completed. Component `{}` is awaiting human approval; no work was accepted automatically.",
+                    context.component_path.display(),
+                ));
+            }
             return Ok(format!(
                 "Component `{}` execution is complete and awaiting human approval; no work was accepted automatically.\nTasks awaiting decisions: 0.\nReview IMPL.md, the Markdown review index at {}, and the resulting changes. `component accept` accepts intent only, not implementation.\nRun ledger: {}",
                 context.component_path.display(),
@@ -538,22 +560,30 @@ fn run_locked(
                 context.component_dir.join(LEDGER_PATH).display(),
             ));
         }
-        let selected = queue.tasks.iter().find(|task| {
-            task_is_ready(task, &queue.tasks)
-                && !deferred.contains(&task.id)
-                && ledger.active_item.as_ref().is_none_or(|item| {
-                    groups.as_ref().is_some_and(|groups| {
-                        groups.get(item).is_some_and(|ids| ids.contains(&task.id))
-                    })
+        let current = crate::task_queue::current_phases(&queue.tasks);
+        if let Some(id) = item
+            && current
+                .iter()
+                .any(|task| task.public_id() == id && task.status == TaskStatus::Completed)
+        {
+            ledger.phase = Phase::Paused;
+            save(context, &mut ledger, secret)?;
+            return Ok(format!(
+                "Task `{id}` completed; no work was accepted automatically."
+            ));
+        }
+        let ready = |task: &&Task| {
+            admits(task) && task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id)
+        };
+        let selected = current.iter().copied().filter(ready).find(|task| {
+            ledger.active_item.as_ref().is_none_or(|item| {
+                groups.as_ref().is_some_and(|groups| {
+                    groups.get(item).is_some_and(|ids| ids.contains(&task.id))
                 })
+            })
         });
         let Some(task) = selected else {
-            if ledger.active_item.is_some()
-                && queue
-                    .tasks
-                    .iter()
-                    .any(|task| task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id))
-            {
+            if ledger.active_item.is_some() && current.iter().any(ready) {
                 // The original baseline must not be published under a different item's name.
                 ledger.defer_checkpoints = true;
                 ledger.active_item = None;
@@ -566,15 +596,15 @@ fn run_locked(
             }
             ledger.phase = Phase::Paused;
             save(context, &mut ledger, secret)?;
-            let waiting = queue
-                .tasks
-                .iter()
-                .filter(|task| task.status != TaskStatus::Completed)
+            let waiting = current
+                .into_iter()
+                .filter(|task| admits(task) && task.status != TaskStatus::Completed)
                 .map(|task| {
+                    let separator = if task.item.is_some() { " — " } else { ": " };
                     format!(
-                        "{}: {}{}",
-                        task.id,
-                        status_name(task.status),
+                        "{}{separator}{}{}",
+                        task.public_id(),
+                        crate::task_queue::visible_status(task, status_name(task.status)),
                         task.blocked_reason
                             .as_ref()
                             .map(|reason| format!(" ({reason})"))
@@ -583,6 +613,36 @@ fn run_locked(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+            if let Some(id) = item {
+                let phase = crate::task_queue::current_phase(&queue.tasks, id);
+                let component = decisions::component_argument(&context.component_path);
+                if phase.is_some_and(|task| task.status == TaskStatus::AwaitingDecision) {
+                    return Ok(format!(
+                        "{waiting}\nInspect with `kvist decision {component} show {id}`."
+                    ));
+                }
+                let prerequisites = phase
+                    .into_iter()
+                    .flat_map(|task| &task.depends_on)
+                    .filter_map(|dependency| task_by_id(&queue.tasks, dependency))
+                    .filter(|task| task.status != TaskStatus::Completed && task.public_id() != id)
+                    .map(Task::public_id)
+                    .collect::<BTreeSet<_>>();
+                let prerequisites = if prerequisites.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\nWaiting for: {}.",
+                        prerequisites.into_iter().collect::<Vec<_>>().join(", ")
+                    )
+                };
+                return Err(error(
+                    context,
+                    &format!(
+                        "{waiting}{prerequisites}\nNo later phase ran. Inspect `kvist status {component}` for blockers or prerequisites."
+                    ),
+                ));
+            }
             let awaiting = crate::task_queue::awaiting_decision_count(&queue.tasks);
             if !deferred.is_empty()
                 || awaiting > 0
@@ -606,9 +666,15 @@ fn run_locked(
                 let deferred_summary = if deferred.is_empty() {
                     String::new()
                 } else {
+                    let ids = queue
+                        .tasks
+                        .iter()
+                        .filter(|task| deferred.contains(&task.id))
+                        .map(Task::public_id)
+                        .collect::<BTreeSet<_>>();
                     format!(
                         "\nDeferred until a later run (see task logs): {}.",
-                        deferred.iter().cloned().collect::<Vec<_>>().join(", ")
+                        ids.into_iter().collect::<Vec<_>>().join(", ")
                     )
                 };
                 return Ok(format!(
@@ -638,14 +704,15 @@ fn run_locked(
         ledger.expected_effects = effect_digest(context)?;
         save(context, &mut ledger, secret)?;
         eprintln!(
-            "Running `{}` in `{}`...",
-            task.id,
+            "Running `{}` ({}) in `{}`...",
+            task.public_id(),
+            task.phase_label(),
             context.component_path.display()
         );
         let outcome = run_task_under_lock(
             &context.project_dir,
             &context.component_path,
-            &task.id,
+            (&task.id, task.public_id()),
             stream,
             allow_control,
             true,
@@ -677,11 +744,18 @@ fn run_locked(
             if status == TaskStatus::Pending {
                 deferred.insert(task.id.clone());
             }
-            eprintln!("{diagnostic}\nContinuing with independent ready work.");
+            eprintln!("{diagnostic}");
+            if item.is_none() {
+                eprintln!("Continuing with independent ready work.");
+            }
             continue;
         }
         let output = outcome?;
-        eprintln!("{output}");
+        if task.item.is_some() && status == TaskStatus::Completed {
+            eprintln!("{} — {} passed.", task.public_id(), task.phase_label());
+        } else {
+            eprintln!("{output}");
+        }
         match status {
             TaskStatus::Completed => {}
             TaskStatus::AwaitingDecision => eprintln!(
@@ -935,15 +1009,25 @@ pub(super) fn decision_preflight(context: &TaskContext, secret: &[u8]) -> Result
 pub(super) fn item_groups(tasks: &[Task]) -> Result<BTreeMap<String, Vec<String>>> {
     let stems = tasks
         .iter()
+        .filter(|task| task.item.is_none())
         .filter_map(|task| item_stem(&task.id))
         .collect::<BTreeSet<_>>();
     let test_stems = tasks
         .iter()
-        .filter(|task| matches!(task.kind, TaskKind::Test | TaskKind::ContractTest))
+        .filter(|task| {
+            task.item.is_none() && matches!(task.kind, TaskKind::Test | TaskKind::ContractTest)
+        })
         .filter_map(|task| item_stem(&task.id))
         .collect::<BTreeSet<_>>();
     let mut groups = BTreeMap::<String, Vec<String>>::new();
     for task in tasks {
+        if let Some(item) = &task.item {
+            groups
+                .entry(item.clone())
+                .or_default()
+                .push(task.id.clone());
+            continue;
+        }
         let enclosing_test =
             if matches!(task.kind, TaskKind::Implementation | TaskKind::ContractTest) {
                 test_stems
@@ -1000,6 +1084,7 @@ fn definition_digest(queue: &TaskQueue) -> Result<String> {
         .map(|task| {
             (
                 &task.id,
+                &task.item,
                 &task.title,
                 &task.description,
                 &task.context,
@@ -1008,6 +1093,7 @@ fn definition_digest(queue: &TaskQueue) -> Result<String> {
                 task.kind,
                 &task.depends_on,
                 &task.requirements,
+                &task.regression_tests,
             )
         })
         .collect::<Vec<_>>();
@@ -1191,12 +1277,7 @@ fn record_final_state(
     let reports = queue
         .tasks
         .iter()
-        .filter(|task| {
-            matches!(
-                task.kind,
-                TaskKind::SecurityAudit | TaskKind::ComplianceReview
-            )
-        })
+        .filter(|task| task.kind.is_review())
         .map(|task| format!("{}.json", task.id))
         .collect::<Vec<_>>();
     let text = serde_json::to_string_pretty(&serde_json::json!({
@@ -1260,11 +1341,16 @@ pub(super) fn execute_review(
             files,
         } = source_snapshot(context)?;
         let mut source = scope.source(files);
-        let (observed, mut report) = if task.kind == TaskKind::SecurityAudit {
+        let source_phase = match task.kind {
+            TaskKind::SourceReview => Some("source-only-quality"),
+            TaskKind::SecurityAudit => Some("source-only-security"),
+            _ => None,
+        };
+        let (observed, mut report) = if let Some(phase) = source_phase {
             source.add("component_path", serde_json::json!(context.component_path));
             (
                 None,
-                session.request_review("source-only-security", &mut source, Some(task))?,
+                session.request_review(phase, &mut source, Some(task))?,
             )
         } else {
             let mut observed =
@@ -1356,11 +1442,7 @@ pub(super) fn execute_review(
                 session.request_review("independent-comparison", &mut evidence, Some(task))?;
             (Some(observed), report)
         };
-        let phase = if observed.is_some() {
-            "independent-comparison"
-        } else {
-            "source-only-security"
-        };
+        let phase = source_phase.unwrap_or("independent-comparison");
         report.redact_for_evidence(phase, &redactions)?;
         if source_snapshot(context)?.digest != source_digest {
             return Err(review_evidence_error(
@@ -1376,7 +1458,7 @@ pub(super) fn execute_review(
         let recorded_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         let encoded = serde_json::to_string_pretty(&serde_json::json!({
         "schema_version":1, "task_id":task.id, "attempt_id":attempt_id, "source_digest":source_digest,
-        "recorded_at":recorded_at,
+        "recorded_at":recorded_at, "phase":phase, "item":task.public_id(),
         "observed":observed, "comparison_or_audit":report,
         "human_acceptance":false,
     })).map_err(|err| review_evidence_error(format!("encode independent review report: {err}")))?;

@@ -11,6 +11,7 @@ component:
     causes: []
 tasks:
   - id: "gren-projection-implement-code"
+    item: "gren"
     title: "implement_code: project a read-only decision inbox"
     description: "Start in src/bark/tui/workspace.rs from the fixture in tests/tui_workspace.rs. Expose a private inbox projection for current awaiting-decision rows; keep Split and existing notices. No details, model calls, writes, or application. White-box verification: Start at tests/tui_workspace.rs. Add one synthetic two-component fixture containing awaiting-decision and blocked tasks. Check that the ordinary workspace exposes a stable ordered list of only the awaiting decisions. No real model, retained .kvist journal reads, approval, or background viewer."
     context: "Use the existing project and queue readers rather than parsing presentation output."
@@ -30,6 +31,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-reader-implement-code"
+    item: "gren"
     title: "implement_code: build the decision browser and Blad background viewport"
     description: "Start with gren_reader_keeps_inbox_selection. Load validated revision-bound options, evidence and exact resolve-plan links on demand; retain structured alternatives at producers where currently flattened. Wire bounded refresh, stable selection, filter, contextual help, resize, keyboard routing and full-area embedded Blad rendering without replacing Split. No apply, dismiss or discussion. White-box verification: Start at tests/tui_workspace.rs. Extend the synthetic inbox fixture with bounded current, stale and missing detail evidence. Open a row, inspect background in the reader, and back out. Do not exercise approvals, discussion, or execution."
     context: "Reading background should not send the operator to a separate process or cost their place."
@@ -51,6 +53,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-apply-implement-code"
+    item: "gren"
     title: "implement_code: prepare, review and apply the exact choice without starting a run"
     description: "Start at tests/tui_workspace.rs with gren_apply_does_not_start_tasks. Exercise an exact apply-only confirmation, including Esc and stale or partial results. Reuse native guards, then refresh after the durable result. No dismissal, background run reconciliation or discussion. White-box verification: Start at tests/tui_workspace.rs. Confirm a synthetic frozen apply plan; include Esc and stale or interrupted input as negative cases. Do not cover dismissal, busy targets or discussion."
     context: "Option selection is advisory until the operator approves the exact frozen plan."
@@ -72,6 +75,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-dismiss-implement-code"
+    item: "gren"
     title: "implement_code: dismiss an exact decision and return only its task to pending"
     description: "Start at tests/tui_workspace.rs with gren_dismiss_returns_only_selected_task_to_pending. Exercise Esc and stale identity as negative cases. Bind the guarded dismissal to the affected pause and retain history. Do not withdraw tasks, start a run, or implement cross-component deferral. White-box verification: Start at tests/tui_workspace.rs. Confirm dismissal of one synthetic pause with retained evidence and an unrelated task; check that Esc has no effect. No task withdrawal, run or discussion."
     context: "Ignoring an unnecessary decision is neither deferring the question nor withdrawing the task."
@@ -92,6 +96,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-concurrency-implement-code"
+    item: "gren"
     title: "implement_code: retain exact decisions and apply them without pausing work"
     description: "Start at tests/tui_workspace.rs with gren_reconciles_exact_deferred_approval. Use a supervised fixture held open while an available peer resolves and a busy target defers. Cover restart, drift, recovery fences and interrupted acknowledgment. Do not implement discussion or cut over the workspace. White-box verification: Start at tests/tui_workspace.rs with a supervised fixture held open. Resolve an available peer while the busy target retains its exact approval; reconcile only that approval after release. Include restart, input drift, recovery fences and interrupted acknowledgment. No discussion or menu changes."
     context: "The continuous executor holds a component-scoped lock across tasks; the workspace's global running flag is not an admission rule."
@@ -115,6 +120,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-discuss-implement-code"
+    item: "gren"
     title: "implement_code: embed scoped, tool-free Skott discussion"
     description: "Start at tests/tui_workspace.rs with gren_discussion_drops_replies_for_old_decisions; use a delayed fake model. Route the scoped tool-free transcript, cancellation and retention by decision identity. Do not change running-task controls, approval, or workspace cutover. White-box verification: Start at tests/tui_workspace.rs. Hold a fake advice response open while switching decisions, then deliver it and assert it never crosses decision revisions or prevents another approval. No real model, steering, or menu changes."
     context: "The ordinary Skott workspace and protected task steering have different authority from decision advice."
@@ -137,6 +143,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-workspace-implement-code"
+    item: "gren"
     title: "implement_code: switch the workspace from Split to Sovra and simplify notices"
     description: "Start at tests/tui_workspace.rs with gren_is_reachable_during_a_run. Verify F3 and F6, then replace Split and shorten ordinary decision notices; update workspace help. Do not change explicit CLI inspection, durable evidence, old transcripts or recovery diagnostics. White-box verification: Start at tests/tui_workspace.rs. Exercise F3/F6 during a fake run and assert the workspace leads to Sovra with a concise Kvist notice. Do not alter explicit CLI inspection, transcripts or recovery diagnostics."
     context: "The current workspace views and detailed Kvist decision presentation stay available until cutover."
@@ -159,6 +166,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-write-tests"
+    item: "gren"
     title: "Public contract: gren"
     description: "Add a case named contract_gren to the external test suite. Using only the public interface and deterministic fixtures, verify that the workspace exposes only actionable awaiting decisions in stable order. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -180,6 +188,7 @@ tasks:
     recovery_state: null
     disposition: reset
   - id: "gren-reader-write-tests"
+    item: "gren"
     title: "Public contract: gren reader"
     description: "Add a case named contract_gren_reader to the external test suite. Using only the public interface and deterministic fixtures, verify that a decision remains selected when its detail view is reopened. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -200,6 +209,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-apply-write-tests"
+    item: "gren"
     title: "Public contract: gren apply"
     description: "Add a case named contract_gren_apply to the external test suite. Using only the public interface and deterministic fixtures, verify that applying an approved decision does not start execution without an explicit request. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -220,6 +230,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-dismiss-write-tests"
+    item: "gren"
     title: "Public contract: gren dismiss"
     description: "Add a case named contract_gren_dismiss to the external test suite. Using only the public interface and deterministic fixtures, verify that dismissing a decision returns only that task to the ready queue. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -240,6 +251,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-concurrency-write-tests"
+    item: "gren"
     title: "Public contract: gren concurrency"
     description: "Add a case named contract_gren_concurrency to the external test suite. Using only the public interface and deterministic fixtures, verify that decision approval checks the exact retained revision. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -260,6 +272,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-discuss-write-tests"
+    item: "gren"
     title: "Public contract: gren discuss"
     description: "Add a case named contract_gren_discuss to the external test suite. Using only the public interface and deterministic fixtures, verify that a late discussion response is not attributed to a different decision. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -280,6 +293,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-workspace-write-tests"
+    item: "gren"
     title: "Public contract: gren workspace"
     description: "Add a case named contract_gren_workspace to the external test suite. Using only the public interface and deterministic fixtures, verify that the decision inbox is available during a run. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -299,7 +313,32 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "gren-source-review"
+    item: "gren"
+    title: "Independent source review: gren"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "gren-workspace-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "gren-security-audit"
+    item: "gren"
     title: "security_audit: assess Sovra's terminal, advisory and durable write boundaries"
     description: "Independently examine artifact and terminal handling, exact approval binding, dismissal provenance, restart recovery, action routing and the tool-free discussion adapter."
     context: "Decision content is untrusted; keeping Sovra active during runs must not grant writes into a live component."
@@ -308,6 +347,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "gren-source-review"
       - "gren-workspace-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
@@ -322,6 +362,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-compliance-review"
+    item: "gren"
     title: "compliance_review: compare independently observed Sovra behavior with approved intent"
     description: "Have a clean-slate observer derive IMPL.md from source and test evidence. Separately compare the record, terminal walkthrough and tests with approved intent without access to source."
     context: "Implementation evidence and human acceptance are separate from implementation success."
@@ -345,6 +386,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "task-planning-implement-code"
+    item: "task-planning"
     title: "Stage and schedule new component work"
     description: "Connect typed work-item planning to existing transaction and numbered approval facilities. White-box verification: Exercise a manual idea draft, exact approval, reference validation, stale inputs, and preserved prior state using a temporary component."
     context: "Reuse native literal document edits, attempt fences and the exact approval boundary."
@@ -362,6 +404,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "task-planning-write-tests"
+    item: "task-planning"
     title: "Public contract: task planning"
     description: "Add a case named contract_task_planning to the external test suite. Using only the public interface and deterministic fixtures, verify that an exact approved plan schedules an implementation followed by public contract tests without running either. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -382,7 +425,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "task-planning-source-review"
+    item: "task-planning"
+    title: "Independent source review: task-planning"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "task-planning-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "task-planning-security-audit"
+    item: "task-planning"
     title: "Audit new-work scheduling boundaries"
     description: "Review the local plan, reference scope, approval, concurrent drift and interrupted application boundaries independently."
     context: "Planning output and imported drafts are untrusted; only the host owns durable scheduling."
@@ -391,6 +454,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "task-planning-source-review"
       - "task-planning-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-PLANNING"
@@ -401,6 +465,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "task-planning-compliance-review"
+    item: "task-planning"
     title: "Compare standalone planning with approved intent"
     description: "Compare independently observed scheduling behavior and tests with the approved planning clauses."
     context: "The implementer does not derive the record or certify the new workflow."
@@ -7307,6 +7372,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "task-run-quality-implement-code"
+    item: "task-run-quality"
     title: "implement_code: unify task execution and enforce Rust quality"
     description: "Use the supervised task executor in the TUI, expose checkpoint policy and live progress, and gate Rust authoring completion on all four checks. White-box verification: Cover per-task checkpoints, persisted menu selection, active component and queue progress, and mandatory ordered Rust verification."
     context: "Human-requested change; explicit advisory exception while receipts are unavailable."
@@ -7325,6 +7391,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "task-run-quality-write-tests"
+    item: "task-run-quality"
     title: "Public contract: task run quality"
     description: "Add a case named contract_task_run_quality to the external test suite. Using only the public interface and deterministic fixtures, verify that a nonzero approved test result cannot complete the selected task. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7345,7 +7412,28 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "task-run-quality-source-review"
+    item: "task-run-quality"
+    title: "Independent source review: task-run-quality"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "task-run-quality-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "task-run-quality-security-audit"
+    item: "task-run-quality"
     title: "security_audit: inspect task quality and checkpoint authority"
     description: "Review Git scope, approval binding, sandbox input projection, and fail-closed task completion."
     context: "Independent gate; no implementer certification."
@@ -7354,6 +7442,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "task-run-quality-source-review"
       - "task-run-quality-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
@@ -7364,6 +7453,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "task-run-quality-compliance-review"
+    item: "task-run-quality"
     title: "compliance_review: compare task quality with protected evidence"
     description: "Derive clean-slate observations and separately compare them with the task-run intent and test evidence."
     context: "Separate source-only observation from source-blind comparison."
@@ -7527,6 +7617,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-process-recovery-implement-code"
+    item: "verification-process-recovery"
     title: "implement_code: recover protected verification from process-limit interruptions"
     description: "Use the protocol ceiling, retain interruption evidence and retry the native Cargo stage with bounded parallelism. White-box verification: Script an interrupted Clippy stage and verify the host retries it at lower parallelism before advancing."
     context: "The host owns the deadline, throttling and verification disposition. No model can adjust sandbox policy."
@@ -7544,6 +7635,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-process-recovery-write-tests"
+    item: "verification-process-recovery"
     title: "Public contract: verification process recovery"
     description: "Add a case named contract_verification_process_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a bounded process-limit failure is reported separately from an assertion failure. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7564,7 +7656,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "verification-process-recovery-source-review"
+    item: "verification-process-recovery"
+    title: "Independent source review: verification-process-recovery"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "verification-process-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "verification-process-recovery-security-audit"
+    item: "verification-process-recovery"
     title: "security_audit: inspect protected verification retry authority"
     description: "Check that recovery cannot broaden argv, mounts, network, deadlines or model permissions."
     context: "The stderr signal can suggest a narrower retry but cannot establish test success."
@@ -7573,6 +7685,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "verification-process-recovery-source-review"
       - "verification-process-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
@@ -7583,6 +7696,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-process-recovery-compliance-review"
+    item: "verification-process-recovery"
     title: "compliance_review: compare recovery evidence with protected task intent"
     description: "Compare source-blind observations and targeted tests with the verification recovery requirements and contract."
     context: "An independent source observer supplies the implementation record."
@@ -7601,6 +7715,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-nesting-implement-code"
+    item: "verification-nesting"
     title: "implement_code: steer verification toward the correct test lane"
     description: "Teach authoring about nesting and keep failed Rust test diagnostics actionable within approved bounds. White-box verification: Script a Rust test-stage nesting diagnostic, including a repeated failure and a repaired outcome."
     context: "Protected execution cannot request host commands or add mounts, flags, or environment."
@@ -7618,6 +7733,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-nesting-write-tests"
+    item: "verification-nesting"
     title: "Public contract: verification nesting"
     description: "Add a case named contract_verification_nesting to the external test suite. Using only the public interface and deterministic fixtures, verify that a nested verification refusal remains a failure rather than a passing test result. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7638,7 +7754,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "verification-nesting-source-review"
+    item: "verification-nesting"
+    title: "Independent source review: verification-nesting"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "verification-nesting-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "verification-nesting-security-audit"
+    item: "verification-nesting"
     title: "security_audit: inspect nesting recovery authority"
     description: "Check that untrusted diagnostics cannot authorize host work, bypass limits, or attest success."
     context: "Only the existing approved verifier may run automatically."
@@ -7647,6 +7783,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "verification-nesting-source-review"
       - "verification-nesting-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
@@ -7657,6 +7794,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-nesting-compliance-review"
+    item: "verification-nesting"
     title: "compliance_review: compare nesting recovery evidence with intent"
     description: "Compare independent observations and repair evidence with requirements, contract, and design without reading source."
     context: "Focused recovery is not approval of a new test lane or acceptance."
@@ -7675,6 +7813,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "atomic-edit-batches-implement-code"
+    item: "atomic-edit-batches"
     title: "implement_code: commit ordered edits once per file"
     description: "Bind one starting revision and approved result to a staged file batch; steer on confirmed no-write rejection. White-box verification: Exercise ordered and dependent replacements, invalid matches, stale revisions and per-call results."
     context: "The protected authoring loop in DESIGN.md distinguishes pre-write rejection from uncertain dispatch."
@@ -7692,6 +7831,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "atomic-edit-batches-write-tests"
+    item: "atomic-edit-batches"
     title: "Public contract: atomic edit batches"
     description: "Add a case named contract_atomic_edit_batches to the external test suite. Using only the public interface and deterministic fixtures, verify that a rejected batch leaves the approved file unchanged. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7712,7 +7852,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "atomic-edit-batches-source-review"
+    item: "atomic-edit-batches"
+    title: "Independent source review: atomic-edit-batches"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "atomic-edit-batches-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "atomic-edit-batches-security-audit"
+    item: "atomic-edit-batches"
     title: "security_audit: inspect batch authority and failure certainty"
     description: "Review path and byte bounds, starting and final identity checks, and trusted rejection handling."
     context: "The sandbox remains the only writer of brokered source and test effects."
@@ -7721,6 +7881,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "atomic-edit-batches-source-review"
       - "atomic-edit-batches-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
@@ -7731,6 +7892,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "atomic-edit-batches-compliance-review"
+    item: "atomic-edit-batches"
     title: "compliance_review: compare edit batch evidence with intent"
     description: "Compare independent observations and targeted tests with the per-file atomicity and continuation contract."
     context: "The source-blind review uses IMPL.md and test evidence, not implementation text."
@@ -7749,6 +7911,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-implement-code"
+    item: "verification-syntax-recovery"
     title: "implement_code: defer syntax to verification and change recovery context"
     description: "Remove the brace heuristic, clarify exact-match failures, and use the existing context handoff at correction two. White-box verification: Apply valid delimiter-containing Rust and exercise the second generation correction through the model loop."
     context: "The broker still owns file scope, identity and bounds; verification owns syntax."
@@ -7767,6 +7930,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-write-tests"
+    item: "verification-syntax-recovery"
     title: "Public contract: verification syntax recovery"
     description: "Add a case named contract_verification_syntax_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that successful repair is followed by a fresh passing approved verification result. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7788,7 +7952,28 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "verification-syntax-recovery-source-review"
+    item: "verification-syntax-recovery"
+    title: "Independent source review: verification-syntax-recovery"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "verification-syntax-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "verification-syntax-recovery-security-audit"
+    item: "verification-syntax-recovery"
     title: "security_audit: review unchanged execution authority"
     description: "Review the write-scope and verification boundaries, handoff provenance, and treatment of discarded proposals."
     context: "No fresh attempt, grant, or tool execution follows from generation recovery."
@@ -7797,6 +7982,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "verification-syntax-recovery-source-review"
       - "verification-syntax-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
@@ -7807,6 +7993,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "verification-syntax-recovery-compliance-review"
+    item: "verification-syntax-recovery"
     title: "compliance_review: compare syntax and recovery evidence"
     description: "Compare independent observations and focused tests with the writing scope and protected resilience contract."
     context: "A successful scripted run is evidence, not human acceptance."
@@ -7826,6 +8013,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-implement-code"
+    item: "actionable-decision-gate"
     title: "implement_code: validate actionable authoring decisions"
     description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch. White-box verification: Script the Galla status proposal and a corrected real choice in the protected authoring loop."
     context: "Keep the existing proposal evidence envelope and host-generated policy escalations."
@@ -7843,6 +8031,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-write-tests"
+    item: "actionable-decision-gate"
     title: "Public contract: actionable decision gate"
     description: "Add a case named contract_actionable_decision_gate to the external test suite. Using only the public interface and deterministic fixtures, verify that a decision pauses only its dependent work and shows the supported resolution actions. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7863,7 +8052,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "actionable-decision-gate-source-review"
+    item: "actionable-decision-gate"
+    title: "Independent source review: actionable-decision-gate"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "actionable-decision-gate-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "actionable-decision-gate-security-audit"
+    item: "actionable-decision-gate"
     title: "security_audit: inspect decision and effect authority"
     description: "Check bounds, proposal redaction, mutation ordering and separate manifest/dependency policy gates."
     context: "Model proposals and the decision brief are advisory and do not confer authority."
@@ -7872,6 +8081,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "actionable-decision-gate-source-review"
       - "actionable-decision-gate-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
@@ -7882,6 +8092,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "actionable-decision-gate-compliance-review"
+    item: "actionable-decision-gate"
     title: "compliance_review: compare decision gate evidence"
     description: "Compare independent observed behavior and tests with local intent."
     context: "Use the scoped advisory exception while review receipts are unavailable; it is not acceptance."
@@ -7900,6 +8111,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "run-recovery-implement-code"
+    item: "run-recovery"
     title: "Implement exact continuous-run recovery and guidance"
     description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery. White-box verification: Exercise stale ledgers and exact retry. Start at tests/task_commands.rs for bulk_retry_resets_unfinished_tasks_without_rolling_back_files; use the recovery unit fixture for interrupted batch resumption. Verify no partial batch begins when a task is fenced; no source rollback or task execution."
     context: "A run ledger is distinct from a task attempt or an advisory decision."
@@ -7917,6 +8129,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "run-recovery-write-tests"
+    item: "run-recovery"
     title: "Public contract: run recovery"
     description: "Add a case named contract_run_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a retained ambiguous execution remains fenced until explicit recovery. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -7937,7 +8150,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "run-recovery-source-review"
+    item: "run-recovery"
+    title: "Independent source review: run-recovery"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "run-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "run-recovery-security-audit"
+    item: "run-recovery"
     title: "Audit recovery authority and evidence handling"
     description: "Independently inspect lock ownership, exact input binding, protected paths and interrupted application."
     context: "Recovery must not allow replay or write through untrusted retained state."
@@ -7946,6 +8179,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "run-recovery-source-review"
       - "run-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
@@ -7956,6 +8190,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "run-recovery-compliance-review"
+    item: "run-recovery"
     title: "Compare observed recovery behavior to approved intent"
     description: "Derive source-only observations and separately compare them and tests against the exact recovery contract."
     context: "Successful tests do not constitute human or compliance acceptance."
@@ -7974,6 +8209,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "baseline-recovery-implement-code"
+    item: "baseline-recovery"
     title: "Implement index-only baseline recovery"
     description: "Expose an exact approval flow and direct dirty-baseline guidance. White-box verification: Exercise the legacy acceptance index mismatch, stale approval and preservation of unrelated staging."
     context: "A checkpoint baseline is independent of a retained run."
@@ -7991,6 +8227,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "baseline-recovery-write-tests"
+    item: "baseline-recovery"
     title: "Public contract: baseline recovery"
     description: "Add a case named contract_baseline_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that worktree changes outside an approved checkpoint are not absorbed by recovery. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8011,7 +8248,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "baseline-recovery-source-review"
+    item: "baseline-recovery"
+    title: "Independent source review: baseline-recovery"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "baseline-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "baseline-recovery-security-audit"
+    item: "baseline-recovery"
     title: "Audit baseline recovery authority"
     description: "Independently inspect accepted-path identity, approval and lock boundaries."
     context: "Recovery changes the real Git index under explicit approval."
@@ -8020,6 +8277,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "baseline-recovery-source-review"
       - "baseline-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
@@ -8030,6 +8288,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "baseline-recovery-compliance-review"
+    item: "baseline-recovery"
     title: "Compare baseline recovery with intent"
     description: "Compare independent observations and test evidence against the baseline recovery contract."
     context: "Execution evidence does not establish compliance."
@@ -8048,6 +8307,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "read-argument-recovery-implement-code"
+    item: "read-argument-recovery"
     title: "Correct read arguments in place and display tool details"
     description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott. White-box verification: Exercise corrected and repeated malformed reads, withheld siblings, independent work, and redacted Skott summaries."
     context: "Reuse the protected broker, sequence budgets, and workspace feed."
@@ -8066,6 +8326,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "read-argument-recovery-write-tests"
+    item: "read-argument-recovery"
     title: "Public contract: read argument recovery"
     description: "Add a case named contract_read_argument_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a malformed file read is reported and cannot authorize a same-turn write. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8087,7 +8348,28 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "read-argument-recovery-source-review"
+    item: "read-argument-recovery"
+    title: "Independent source review: read-argument-recovery"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "read-argument-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
+      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "read-argument-recovery-security-audit"
+    item: "read-argument-recovery"
     title: "Audit correction authority and summary redaction"
     description: "Independently inspect scope denials, effect withholding, accounting, and redaction boundaries."
     context: "Tool proposals remain untrusted and may contain private payloads."
@@ -8096,6 +8378,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "read-argument-recovery-source-review"
       - "read-argument-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
@@ -8107,6 +8390,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "read-argument-recovery-compliance-review"
+    item: "read-argument-recovery"
     title: "Compare read correction and tool details against intent"
     description: "Compare independently observed behavior and test evidence against the approved contract."
     context: "Implementation evidence alone does not establish compliance."
@@ -8126,6 +8410,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "authoring-outcomes-implement-code"
+    item: "authoring-outcomes"
     title: "Recover protected tasks and verify structured reports"
     description: "Require changed-file evidence, persist timestamped independent reports, correct recoverable proposals, and defer exhausted transient model failures. White-box verification: Exercise oversized proposals, same-attempt handoff, safe deferral, and rejection of result reports without a confirmed file change."
     context: "The broker and checkpoint authority must remain unchanged."
@@ -8144,6 +8429,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "authoring-outcomes-write-tests"
+    item: "authoring-outcomes"
     title: "Public contract: authoring outcomes"
     description: "Add a case named contract_authoring_outcomes to the external test suite. Using only the public interface and deterministic fixtures, verify that failed or stopped authoring is distinguishable from verified task completion. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8165,7 +8451,28 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "authoring-outcomes-source-review"
+    item: "authoring-outcomes"
+    title: "Independent source review: authoring-outcomes"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "authoring-outcomes-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "authoring-outcomes-security-audit"
+    item: "authoring-outcomes"
     title: "Audit recovery fences and result evidence"
     description: "Independently check effect certainty, budget enforcement, and reported evidence scope."
     context: "The model may propose but never authorize effects or certify completion."
@@ -8174,6 +8481,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "authoring-outcomes-source-review"
       - "authoring-outcomes-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
@@ -8184,6 +8492,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "authoring-outcomes-compliance-review"
+    item: "authoring-outcomes"
     title: "Compare observed authoring outcomes to intent"
     description: "Compare independent observations and test evidence to the exact recovery and report clauses."
     context: "Successful tests do not imply acceptance."
@@ -8202,6 +8511,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "focused-task-context-implement-code"
+    item: "focused-task-context"
     title: "implement_code: use an authored brief and report measured phases"
     description: "Materialize only the selected brief and linked previews; report provider and local compaction timings separately. White-box verification: Start at tests/model_startup.rs with one fake-provider request and a large local artifact. Assert the exact final clause is absent from startup but readable through the approved snapshot. Do not inspect live server logs, use a real model, or change capacity probing."
     context: "Use the existing task context and requirements locators; preserve exact selected text through brokered reads."
@@ -8219,6 +8529,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "focused-task-context-write-tests"
+    item: "focused-task-context"
     title: "Public contract: focused task context"
     description: "Add a case named contract_focused_task_context to the external test suite. Using only the public interface and deterministic fixtures, verify that a protected run starts from the selected task and resolves approved artifact locators on demand. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8239,7 +8550,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "focused-task-context-source-review"
+    item: "focused-task-context"
+    title: "Independent source review: focused-task-context"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "focused-task-context-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "focused-task-context-security-audit"
+    item: "focused-task-context"
     title: "security_audit: inspect protected context authority"
     description: "Check snapshots, path scope, telemetry bounds, and the unchanged review inputs."
     context: "Virtual read aliases must not grant listing, redirection or effects."
@@ -8248,6 +8579,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "focused-task-context-source-review"
       - "focused-task-context-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
@@ -8258,6 +8590,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "focused-task-context-compliance-review"
+    item: "focused-task-context"
     title: "compliance_review: compare the focused context and diagnostics"
     description: "Compare requirements with source-derived observations and execution evidence."
     context: "The comparison must not read the implementation."
@@ -8276,6 +8609,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "scoped-review-choice-implement-code"
+    item: "scoped-review-choice"
     title: "Gate escalation on the final scoped review"
     description: "Start at src/agent/review.rs. Pass the selected task brief only to audits and comparisons, and accept a pause only from a final scoped decision. Do not add a review phase, model call, or tools. White-box verification: Start at tests/task_commands.rs. Pin continuous_review_only_pauses_for_a_scoped_final_choice with the existing gateway fixture. Exercise an intermediate proposal, an unrelated final proposal, and a final proposal citing the selected task. No live model, authoring tool changes, or queue recovery."
     context: "The audit and comparison can use the task assignment; the source-only compliance observer cannot."
@@ -8293,6 +8627,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "scoped-review-choice-write-tests"
+    item: "scoped-review-choice"
     title: "Public contract: scoped review choice"
     description: "Add a case named contract_scoped_review_choice to the external test suite. Using only the public interface and deterministic fixtures, verify that the continuous runner pauses only for a valid scoped final review choice. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8312,7 +8647,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "scoped-review-choice-source-review"
+    item: "scoped-review-choice"
+    title: "Independent source review: scoped-review-choice"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "scoped-review-choice-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "scoped-review-choice-security-audit"
+    item: "scoped-review-choice"
     title: "Check review proposal authority and isolation"
     description: "Start at src/agent/review.rs. Trace decision eligibility from a model response to a task pause and check what each request can see. Do not change authoring or recovery."
     context: "Models may return unsolicited proposals even when the response schema omits them."
@@ -8321,6 +8676,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "scoped-review-choice-source-review"
       - "scoped-review-choice-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
@@ -8331,6 +8687,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "scoped-review-choice-compliance-review"
+    item: "scoped-review-choice"
     title: "Compare final review choice evidence with intent"
     description: "Start at IMPL.md and the named integration result. Compare scope, final-only escalation, and advisory retention with local intent without reading raw source."
     context: "Review evidence is not acceptance, and the fixture cannot prove model judgment."
@@ -8349,6 +8706,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "lean-review-context-implement-code"
+    item: "lean-review-context"
     title: "Use lean evidence maps for independent reviews"
     description: "Start at src/task_commands/continuous.rs and src/agent/review.rs. Bound initial evidence and requested pages without changing review authority. Reconcile a cancelled read-only review to pending and stop the scheduler. White-box verification: Start at tests/task_commands.rs. Capture model requests against large evidence and assert bounded initial input, exact-range follow-up, phase isolation and cancellation without a blocker."
     context: "General authoring and advisory intent review are separate paths."
@@ -8369,6 +8727,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "lean-review-context-write-tests"
+    item: "lean-review-context"
     title: "Public contract: lean review context"
     description: "Add a case named contract_lean_review_context to the external test suite. Using only the public interface and deterministic fixtures, verify that a cancelled independent review leaves the task pending and stops scheduling. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8388,7 +8747,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "lean-review-context-source-review"
+    item: "lean-review-context"
+    title: "Independent source review: lean-review-context"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "lean-review-context-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "lean-review-context-security-audit"
+    item: "lean-review-context"
     title: "Inspect review evidence and cancellation boundaries"
     description: "Independently inspect read selection, phase separation, bounds and whether a partial outcome can bypass recovery."
     context: "Use only source and test observations."
@@ -8397,6 +8776,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "lean-review-context-source-review"
       - "lean-review-context-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
@@ -8407,6 +8787,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "lean-review-context-compliance-review"
+    item: "lean-review-context"
     title: "Compare lean review evidence with intent"
     description: "Compare source-only observations with the stated review-input and cancellation behavior separately and without source access."
     context: "Review evidence is not acceptance."
@@ -8425,6 +8806,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "retained-checkpoint-recovery-implement-code"
+    item: "retained-checkpoint-recovery"
     title: "Reconcile exact checkpoint baselines and page recovery previews"
     description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory. White-box verification: Use disposable Git fixtures to cover a large paginated keep-work preview, exact approval, and clean versus overlapping Git changes."
     context: "Do not bypass publication or acceptance boundaries."
@@ -8448,6 +8830,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "retained-checkpoint-recovery-write-tests"
+    item: "retained-checkpoint-recovery"
     title: "Public contract: retained checkpoint recovery"
     description: "Add a case named contract_retained_checkpoint_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that recovering a retained checkpoint preserves unrelated staged and worktree changes. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
@@ -8467,7 +8850,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "retained-checkpoint-recovery-source-review"
+    item: "retained-checkpoint-recovery"
+    title: "Independent source review: retained-checkpoint-recovery"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "retained-checkpoint-recovery-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "retained-checkpoint-recovery-security-audit"
+    item: "retained-checkpoint-recovery"
     title: "Inspect checkpoint recovery authority"
     description: "Observe how baseline inputs, approval scope and publication are separated."
     context: "Keep operator files and journals read-only."
@@ -8476,6 +8879,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
+      - "retained-checkpoint-recovery-source-review"
       - "retained-checkpoint-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
@@ -8486,6 +8890,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "retained-checkpoint-recovery-compliance-review"
+    item: "retained-checkpoint-recovery"
     title: "Compare checkpoint recovery with approved intent"
     description: "Compare source-only observations and test evidence without reading source."
     context: "Keep human acceptance separate."

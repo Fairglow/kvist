@@ -599,24 +599,24 @@ impl Shell {
             return LoopAction::Continue;
         };
         let next_ready = task_queue::next_ready_task_id(&scope.tasks);
-        let total = scope.tasks.len();
+        let visible = task_queue::current_phases(&scope.tasks);
+        let total = visible.len();
         let ready_ids = task_queue::ready_task_ids(&scope.tasks);
         // Ready tasks are the default view; `--all` or an explicit `--status`
         // lists the rest. The full count is always reported so hidden tasks are
         // never silently dropped.
         let ready_only = !parsed.all && parsed.status.is_none();
-        let rows: Vec<TaskRow> = scope
-            .tasks
-            .iter()
+        let rows: Vec<TaskRow> = visible
+            .into_iter()
             .filter(|task| {
                 if ready_only {
-                    ready_ids.iter().any(|id| id == &task.id)
+                    ready_ids.iter().any(|id| id == task.public_id())
                 } else {
                     parsed.status.is_none_or(|s| s == task.status)
                 }
             })
             .map(|task| TaskRow {
-                id: task.id.clone(),
+                id: task.public_id().to_owned(),
                 status: task.status,
                 kind: task.kind,
                 title: task.title.clone(),
@@ -1160,6 +1160,7 @@ fn kind_label(kind: TaskKind) -> &'static str {
         TaskKind::Test => "test",
         TaskKind::ContractTest => "contract-test",
         TaskKind::Implementation => "implementation",
+        TaskKind::SourceReview => "source-review",
         TaskKind::SecurityAudit => "security-audit",
         TaskKind::ComplianceReview => "compliance-review",
     }
@@ -1336,18 +1337,22 @@ pub(crate) fn next_command_for(
     match task.status {
         TaskStatus::Blocked => {
             let reopen = if task_queue::dependencies_completed(task, tasks) {
-                format!("kvist task transition {component} {} pending", task.id)
+                format!(
+                    "kvist task transition {component} {} pending",
+                    task.public_id()
+                )
             } else {
                 let n = task_queue::incomplete_dependency_count(task, tasks);
                 let unit = if n == 1 { "task" } else { "tasks" };
                 format!(
                     "kvist task transition {component} {} pending ({} dependency {unit} incomplete)",
-                    task.id, n
+                    task.public_id(),
+                    n
                 )
             };
             Some(format!(
                 "{reopen}; or analyze options: {}",
-                blocked_decision_command(component, &task.id)
+                blocked_decision_command(component, task.public_id())
             ))
         }
         TaskStatus::AwaitingDecision => {
@@ -1356,7 +1361,7 @@ pub(crate) fn next_command_for(
             );
             Some(format!(
                 "human decision needed; kvist decision {component} show {} (see 'kvist help task-states')",
-                crate::task_commands::decisions::shell_token(&task.id)
+                crate::task_commands::decisions::shell_token(task.public_id())
             ))
         }
         _ => None,
@@ -2404,6 +2409,7 @@ mod tests {
 
     fn ready_task(id: &str, status: TaskStatus, deps: &[&str]) -> task_queue::Task {
         task_queue::Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),

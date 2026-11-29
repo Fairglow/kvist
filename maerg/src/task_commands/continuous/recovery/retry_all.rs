@@ -17,6 +17,8 @@ struct Plan {
 #[serde(deny_unknown_fields)]
 struct Target {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item: Option<String>,
     status: TaskStatus,
     journal_before: String,
     reset: Option<JournalReset>,
@@ -40,6 +42,10 @@ struct Pending {
 }
 
 impl Target {
+    fn public_id(&self) -> &str {
+        self.item.as_deref().unwrap_or(&self.id)
+    }
+
     fn changes(&self) -> bool {
         self.status != TaskStatus::Pending || self.reset.is_some()
     }
@@ -196,7 +202,8 @@ fn prepare_target(
             &path,
             &format!(
                 "bulk retry refused: task `{}` is explicitly fenced at `{}`; reconcile it first",
-                task.id, state.attempt_id
+                task.public_id(),
+                state.attempt_id
             ),
         ));
     }
@@ -255,6 +262,7 @@ fn prepare_target(
     }
     Ok(Target {
         id: task.id.clone(),
+        item: task.item.clone(),
         status: task.status,
         journal_before,
         reset,
@@ -502,11 +510,19 @@ fn check_approval(path: &Path, command: &str, supplied: &str, approval: &str) ->
 }
 
 fn pending_list(plan: &Plan) -> String {
+    let changing = plan
+        .targets
+        .iter()
+        .filter(|target| target.changes())
+        .map(Target::public_id)
+        .collect::<BTreeSet<_>>();
+    let mut listed = BTreeSet::new();
     let unchanged = plan
         .targets
         .iter()
-        .filter(|target| !target.changes())
-        .map(|target| format!("`{}`", target.id))
+        .map(Target::public_id)
+        .filter(|id| !changing.contains(id) && listed.insert(*id))
+        .map(|id| format!("`{id}`"))
         .collect::<Vec<_>>();
     if unchanged.is_empty() {
         String::new()
@@ -532,7 +548,11 @@ fn preview(plan: &Plan, command: &str, approval: String, resuming: bool) -> Reco
             let exact = target.reset.as_ref().map_or_else(String::new, |reset| {
                 format!("; reset `{}`", reset.attempt_id)
             });
-            format!("- `{}` ({}{exact})", target.id, status_name(target.status))
+            format!(
+                "- `{}` ({}{exact})",
+                target.public_id(),
+                status_name(target.status)
+            )
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -551,7 +571,9 @@ fn applied(plan: &Plan) -> RecoveryReport {
         .targets
         .iter()
         .filter(|target| target.changes())
-        .count();
+        .map(Target::public_id)
+        .collect::<BTreeSet<_>>()
+        .len();
     RecoveryReport::baseline_result(
         format!(
             "Returned {count} task(s) to pending without accepting results. Local files, Git, prior evidence, and the continuous-run ledger were not rolled back."

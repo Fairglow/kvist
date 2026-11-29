@@ -49,13 +49,18 @@ documents or queue. Keep the task-specific `context` to a few sentences and
 put clause locators in `requirements`; the agent can look up the full clauses
 as needed. The task brief and initial instructions share an 8 KiB budget.
 
-Use the four phases for distinct outcomes: **implementation** delivers the
+Use the five phases for distinct outcomes: **implementation** delivers the
 behavior with passing white-box tests; **public-contract tests** independently
-exercise the published interface; **audit** records scoped independent findings
+exercise the published interface; **source review** independently checks code
+and test quality; **security audit** records scoped specialist findings
 and gaps; **compliance review** compares observed behavior and verification
 evidence against intent without source access. A completed report is not
 a clean verdict or acceptance. Discrepancies requiring arbitration should
 pause dependent work rather than be rewritten as passes.
+
+Use the public delivery ID in selection, status, logs, decisions and recovery.
+Each phase keeps a separate durable brief under that shared `item` identity.
+Do not use a phase record's internal ID at a command prompt.
 
 Shared quality gates (approved formatting, lint, build and test policy;
 independent review and human acceptance) are the common Definition of
@@ -95,7 +100,10 @@ component-private fixtures. Cargo still mounts read-only build inputs while
 compiling and running the target; it does not provide a source-free test runtime.
 If a contract assertion fails, retain it and schedule a new implementation task
 linked to the same requirement. That task must pass both suites without changing
-the public tests. Once it completes, reopen with
+the public tests. When remediation is added through a decision plan, its
+implementation precedes the failed assertion's reverification; its own new
+public tests wait until the pinned tests are green. Once the corrective
+implementation completes, reopen if needed with
 `kvist task transition COMPONENT TASK_ID pending`, then run
 `kvist task run COMPONENT TASK_ID`; Kvist reverifies the unchanged suite without
 calling the author. The external authoring lane currently requires Rust.
@@ -136,6 +144,10 @@ save this as `draft.json`:
       "description": "Exercise public status output from empty and blocked queues in the external suite.",
       "expected_outcome": "The named public case runs and passes with the approved component suite."
     },
+    "source_review": {
+      "description": "Review renderer structure, error behavior and the test coverage for both states.",
+      "expected_outcome": "Concrete material findings are held for a decision; preferences remain advisory."
+    },
     "security_audit": {
       "description": "Review handling of queue-derived text in the two status branches.",
       "expected_outcome": "Record findings and coverage gaps with source or test evidence."
@@ -148,7 +160,7 @@ save this as `draft.json`:
 }
 ```
 
-Use optional `depends_on` for existing or earlier generated task IDs. Use
+Use optional `depends_on` for existing or earlier generated public task IDs. Use
 optional `document_edits` entries with `path`, unique exact `before`, and
 literal `after` when a clause needs to be added or revised. The planner
 validates new locators in the materialized candidate; supported locators

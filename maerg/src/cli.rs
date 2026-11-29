@@ -795,7 +795,8 @@ pub enum TaskCommand {
     },
     /// Run an external AI agent to execute a task, tracking progress and token usage.
     ///
-    /// An exact TASK_ID runs only that task. Without it, execute ready tasks
+    /// An exact public TASK_ID runs all remaining phases of that task in order.
+    /// Phase IDs are not selectors. Without a task ID, execute ready tasks
     /// continuously with the configured checkpoint policy. Decisions hold
     /// dependent work, not independent ready tasks. No confirmation is needed.
     Run {

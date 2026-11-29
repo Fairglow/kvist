@@ -112,6 +112,9 @@ pub enum StalenessCauseKind {
 pub struct Task {
     /// Stable, queue-local task identity.
     pub id: String,
+    /// Stable public identity shared by the serial phases of a delivery task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
     /// One-line human-readable task label.
     pub title: String,
     /// Bounded description of the work to perform.
@@ -190,6 +193,8 @@ pub enum TaskKind {
     Implementation,
     /// Independently tests the public contract from outside the component.
     ContractTest,
+    /// Independently reviews source and tests for engineering quality.
+    SourceReview,
     /// Independently examines security-relevant boundaries and invariants.
     SecurityAudit,
     /// Performs the clean-slate and source-blind compliance lifecycle.
@@ -473,9 +478,77 @@ pub fn next_ready_task_id(tasks: &[Task]) -> Option<String> {
     ready_task_ids(tasks).into_iter().next()
 }
 
+impl Task {
+    /// The ID accepted by user-facing commands.
+    pub fn public_id(&self) -> &str {
+        self.item.as_deref().unwrap_or(&self.id)
+    }
+
+    pub(crate) fn phase_label(&self) -> &'static str {
+        match self.kind {
+            TaskKind::Test => "tests",
+            TaskKind::Implementation => "implementation",
+            TaskKind::ContractTest => "public contract tests",
+            TaskKind::SourceReview => "source review",
+            TaskKind::SecurityAudit => "security audit",
+            TaskKind::ComplianceReview => "compliance review",
+        }
+    }
+}
+
+impl TaskKind {
+    pub(crate) fn is_review(self) -> bool {
+        matches!(
+            self,
+            Self::SourceReview | Self::SecurityAudit | Self::ComplianceReview
+        )
+    }
+
+    fn delivery_order(self) -> Option<u8> {
+        match self {
+            Self::Test => None,
+            Self::Implementation => Some(0),
+            Self::ContractTest => Some(1),
+            Self::SourceReview => Some(2),
+            Self::SecurityAudit => Some(3),
+            Self::ComplianceReview => Some(4),
+        }
+    }
+}
+
+/// One visible row per task, in order of its first appearance in the queue.
+pub(crate) fn current_phases(tasks: &[Task]) -> Vec<&Task> {
+    let mut positions = BTreeMap::new();
+    let mut phases: Vec<&Task> = Vec::new();
+    for task in tasks {
+        let next = phases.len();
+        let position = *positions.entry(task.public_id()).or_insert(next);
+        if position == next {
+            phases.push(task);
+        } else if phases[position].status == TaskStatus::Completed {
+            phases[position] = task;
+        }
+    }
+    phases
+}
+
+pub(crate) fn current_phase<'a>(tasks: &'a [Task], id: &str) -> Option<&'a Task> {
+    current_phases(tasks)
+        .into_iter()
+        .find(|task| task.public_id() == id)
+}
+
+pub(crate) fn visible_status(task: &Task, status: &str) -> String {
+    if task.item.is_some() && task.status != TaskStatus::Completed {
+        format!("{status} in {}", task.phase_label())
+    } else {
+        status.to_owned()
+    }
+}
+
 pub(crate) fn awaiting_decision_count(tasks: &[Task]) -> usize {
-    tasks
-        .iter()
+    current_phases(tasks)
+        .into_iter()
         .filter(|task| task.status == TaskStatus::AwaitingDecision)
         .count()
 }
@@ -486,17 +559,14 @@ pub(crate) fn awaiting_decision_count(tasks: &[Task]) -> usize {
 /// listing numbers and that a bare positive integer passed to `task run`
 /// indexes, so the first listed task is always the next task.
 pub fn ready_task_ids(tasks: &[Task]) -> Vec<String> {
-    tasks
-        .iter()
+    current_phases(tasks)
+        .into_iter()
         .filter(|task| {
             task.status == TaskStatus::Pending
-                && task.depends_on.iter().all(|dependency| {
-                    tasks.iter().any(|other| {
-                        &other.id == dependency && other.status == TaskStatus::Completed
-                    })
-                })
+                && task.recovery_state.is_none()
+                && dependencies_completed(task, tasks)
         })
-        .map(|task| task.id.clone())
+        .map(|task| task.public_id().to_owned())
         .collect()
 }
 
@@ -650,6 +720,9 @@ fn append_component(output: &mut String, component: &ComponentState, indentation
 
 fn append_task(output: &mut String, task: &Task) {
     line(output, 2, &format!("- id: {}", yaml_string(&task.id)));
+    if let Some(item) = &task.item {
+        line(output, 4, &format!("item: {}", yaml_string(item)));
+    }
     for (field, value) in [
         ("title", &task.title),
         ("description", &task.description),
@@ -911,6 +984,8 @@ fn validate_tasks(
     }
 
     validate_acyclic(tasks, &positions)?;
+    let mut previous_phases = BTreeMap::<&str, (&Task, u8)>::new();
+    let mut unfinished_items = BTreeSet::new();
     for (index, task) in tasks.iter().enumerate() {
         for dependency in &task.depends_on {
             if positions[dependency.as_str()] >= index {
@@ -921,6 +996,50 @@ fn validate_tasks(
             }
         }
         validate_lifecycle_dependencies(task, tasks, &positions)?;
+        if let Some(item) = task.item.as_deref() {
+            if positions
+                .get(item)
+                .is_some_and(|index| tasks[*index].public_id() != item)
+            {
+                return Err(TaskQueueError::invalid(format!(
+                    "delivery task `{item}` collides with an internal phase ID"
+                )));
+            }
+            let stage = task.kind.delivery_order().ok_or_else(|| {
+                TaskQueueError::invalid(format!(
+                    "phase `{}` of `{item}` has no delivery stage",
+                    task.id
+                ))
+            })?;
+            if task.status != TaskStatus::Completed {
+                unfinished_items.insert(item);
+            }
+            if let Some((previous, before)) = previous_phases.insert(item, (task, stage)) {
+                if stage < before || stage > before + 1 || (stage == before && stage > 1) {
+                    return Err(TaskQueueError::invalid(format!(
+                        "phase `{}` of `{item}` is out of lifecycle order",
+                        task.id
+                    )));
+                }
+                if !task.depends_on.contains(&previous.id) {
+                    return Err(TaskQueueError::invalid(format!(
+                        "phase `{}` of `{item}` must depend on its previous phase `{}`",
+                        task.id, previous.id
+                    )));
+                }
+            } else if stage > 1 {
+                return Err(TaskQueueError::invalid(format!(
+                    "delivery task `{item}` must start with implementation or public-contract tests",
+                )));
+            }
+        }
+    }
+    for item in unfinished_items {
+        if previous_phases[item].0.kind != TaskKind::ComplianceReview {
+            return Err(TaskQueueError::invalid(format!(
+                "unfinished delivery task `{item}` is missing its terminal compliance phase"
+            )));
+        }
     }
     Ok(())
 }
@@ -929,6 +1048,13 @@ pub(crate) fn validate_task(
     task: &Task,
     validate_set_order: bool,
 ) -> std::result::Result<(), TaskQueueError> {
+    if let Some(item) = task.item.as_deref()
+        && !valid_task_id(item)
+    {
+        return Err(TaskQueueError::invalid(format!(
+            "invalid delivery task ID `{item}`"
+        )));
+    }
     if !valid_task_id(&task.id) {
         return Err(TaskQueueError::invalid(format!(
             "task ID `{}` must be 1-{MAX_TASK_ID_CHARS} lowercase kebab-case characters",
@@ -1128,6 +1254,8 @@ fn validate_lifecycle_dependencies(
     let required_predecessor = match task.kind {
         TaskKind::Test | TaskKind::Implementation => return Ok(()),
         TaskKind::ContractTest => TaskKind::Implementation,
+        TaskKind::SourceReview => TaskKind::ContractTest,
+        TaskKind::SecurityAudit if task.item.is_some() => TaskKind::SourceReview,
         TaskKind::SecurityAudit => TaskKind::Implementation,
         TaskKind::ComplianceReview => TaskKind::SecurityAudit,
     };
@@ -1261,6 +1389,7 @@ fn task_kind_name(kind: TaskKind) -> &'static str {
         TaskKind::Test => "test",
         TaskKind::Implementation => "implementation",
         TaskKind::ContractTest => "contract-test",
+        TaskKind::SourceReview => "source-review",
         TaskKind::SecurityAudit => "security-audit",
         TaskKind::ComplianceReview => "compliance-review",
     }
@@ -1325,6 +1454,7 @@ mod tests {
 
     fn task(id: &str, status: TaskStatus, deps: &[&str]) -> Task {
         Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),
@@ -1647,5 +1777,24 @@ tasks:
             parse_repairable(&unknown_dependency).is_err(),
             "unknown dependencies must fail"
         );
+    }
+    #[test]
+    fn a_delivery_item_exposes_only_its_current_phase_under_the_public_id() {
+        let mut implementation = task("acp-implement-code", TaskStatus::Completed, &[]);
+        let mut contract = task(
+            "acp-contract-tests",
+            TaskStatus::Blocked,
+            &["acp-implement-code"],
+        );
+        let mut review = task("acp-source-review", TaskStatus::Pending, &[]);
+        for phase in [&mut implementation, &mut contract, &mut review] {
+            phase.item = Some("acp".into());
+        }
+        let mut tasks = vec![implementation, contract, review];
+        assert_eq!(current_phases(&tasks), vec![&tasks[1]]);
+        assert!(current_phase(&tasks, "acp-contract-tests").is_none());
+        assert!(ready_task_ids(&tasks).is_empty());
+        tasks[1].status = TaskStatus::Completed;
+        assert_eq!(ready_task_ids(&tasks), ["acp"]);
     }
 }

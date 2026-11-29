@@ -1197,6 +1197,7 @@ mod tests {
     /// A minimal task record for fixtures.
     fn task(id: &str) -> Task {
         Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),

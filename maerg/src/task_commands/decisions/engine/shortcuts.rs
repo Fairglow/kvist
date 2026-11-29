@@ -245,6 +245,7 @@ pub(in crate::task_commands::decisions) fn options(
     context: &TaskContext,
     catalog: &Catalog,
     text: &str,
+    task: &Task,
 ) -> Result<Vec<ResponseAction>> {
     register(
         context,
@@ -253,7 +254,7 @@ pub(in crate::task_commands::decisions) fn options(
             .options
             .iter()
             .map(|option| Command::OptionPlan {
-                task: catalog.task_id.clone(),
+                task: task.public_id().to_owned(),
                 catalog_digest: digest(text.as_bytes()),
                 option: option.id.clone(),
                 title: option.title.clone(),
@@ -274,7 +275,7 @@ fn plan_commands(plan: &Plan) -> Vec<Command> {
         [false, true]
             .into_iter()
             .map(|continue_run| Command::ApplyPlan {
-                task: task.id.clone(),
+                task: task.public_id().to_owned(),
                 plan_id: plan.id.clone(),
                 approval: plan.approval.clone(),
                 continue_run,

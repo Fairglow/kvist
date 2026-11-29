@@ -56,7 +56,7 @@ pub(super) fn ready_for_reverification(
                 &path,
                 &format!(
                     "resolve failed public-contract task `{}` before editing its retained suite",
-                    other.id
+                    other.public_id()
                 ),
             ));
         }
@@ -100,6 +100,14 @@ pub(super) fn ready_for_reverification(
     Ok(true)
 }
 
+pub(super) fn has_hold(context: &TaskContext, task: &Task) -> Result<bool> {
+    let path = existing_attempt_path(&context.component_dir, &task.id);
+    Ok(read_attempt_journal(&path)?
+        .events
+        .iter()
+        .any(|event| event["phase"] == HELD))
+}
+
 pub(super) fn record_verification(
     context: &TaskContext,
     task: &Task,
@@ -108,7 +116,7 @@ pub(super) fn record_verification(
     scopes: &Value,
 ) -> Result<String> {
     let path = attempt_path(&context.component_dir, &task.id)?;
-    let attempt = next_attempt_id(&path)?;
+    let attempt = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
     if result.tests_failed {
         retain(context, &path, task, &attempt, queue)?;
     }
@@ -138,6 +146,7 @@ mod tests {
     fn task(id: &str, kind: TaskKind, status: TaskStatus) -> Task {
         let now = Timestamp::now().unwrap();
         Task {
+            item: None,
             id: id.into(),
             title: id.into(),
             description: String::new(),

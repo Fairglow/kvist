@@ -18,6 +18,7 @@ fn draft(reference: &str) -> Value {
             "regression_tests":["empty_queue_output"],
             "contract_tests":stage,
             "implement_code":stage,
+            "source_review":stage,
             "security_audit":stage,
             "compliance_review":stage
         }]
@@ -50,7 +51,8 @@ fn fresh_queue_plans_require_exact_approval_and_schedule_only() {
     assert_eq!(fs::read_to_string(&path).unwrap(), before_text);
     assert_eq!(staged.actions.len(), 1);
     assert!(staged.message.contains("kvist decision . do "));
-    assert!(staged.message.contains("empty-queue-output-contract-tests"));
+    assert!(staged.message.contains("### `empty-queue-output`"));
+    assert!(!staged.message.contains("empty-queue-output-contract-tests"));
     assert!(apply(fixture.project.path(), Path::new("."), id, "wrong").is_err());
     let plan = load_plan(fixture.project.path(), Path::new("."), id).unwrap();
     assert_eq!(plan.input.files["TODOS.yaml"], before_text);
@@ -74,12 +76,14 @@ fn fresh_queue_plans_require_exact_approval_and_schedule_only() {
         [
             "empty-queue-output-implement-code",
             "empty-queue-output-contract-tests",
+            "empty-queue-output-source-review",
             "empty-queue-output-security-audit",
             "empty-queue-output-compliance-review",
         ]
     );
     for (index, task) in queue.tasks.iter().enumerate() {
         assert_eq!(task.status, TaskStatus::Pending);
+        assert_eq!(task.public_id(), "empty-queue-output");
         assert!(task.acceptance_id.is_none());
         assert!(task.timestamps.completed_at.is_none());
         if index != 0 {

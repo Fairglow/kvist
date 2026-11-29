@@ -7,6 +7,7 @@ pub(super) struct AgentAttempt<'a> {
     pub context: &'a TaskContext,
     pub lock: &'a TaskLock,
     pub task_id: &'a str,
+    pub item: &'a str,
     pub attempt_id: &'a str,
     pub journal: &'a Path,
     pub redactions: &'a [String],
@@ -310,7 +311,7 @@ impl AgentAttempt<'_> {
     }
 
     pub fn decision(&self, run: &AgentRunResult, kind: TaskKind) -> Result<String> {
-        let evidence_dir = if matches!(kind, TaskKind::SecurityAudit | TaskKind::ComplianceReview) {
+        let evidence_dir = if kind.is_review() {
             self.context.component_dir.join(".kvist/continuous-reviews")
         } else {
             self.context
@@ -344,11 +345,11 @@ impl AgentAttempt<'_> {
         let component = decisions::component_argument(&self.context.component_path);
         Ok(format!(
             "# Decision required\n\ntask `{}` paused and transitioned to awaiting-decision. Only this task and its dependents wait for the decision.\n\nHuman-readable summary: {}\n\nOpen this Markdown file for alternatives, recommendations and response instructions.\nRaw proposal evidence: {}.\nLogs written to: {}\nNext Step: use `kvist decision {component} show {}` to discuss and stage the complete resolution; inspect its exact approval command before applying.",
-            self.task_id,
+            self.item,
             summary.display(),
             evidence_dir.display(),
             run.log_path.display(),
-            self.task_id,
+            self.item,
         ))
     }
 }

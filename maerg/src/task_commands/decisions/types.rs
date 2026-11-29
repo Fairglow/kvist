@@ -60,6 +60,8 @@ pub enum Action {
 #[serde(deny_unknown_fields)]
 pub struct TaskDefinition {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
     pub title: String,
     pub description: String,
     pub context: String,

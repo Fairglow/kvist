@@ -402,12 +402,20 @@ The `kvist` executable provides (the authoritative design is
 - `component commit ACCEPTANCE_ID`
 - `task next [COMPONENT_DIR]`
 - `task transition [COMPONENT_DIR] TASK_ID STATUS [--reason TEXT]`
+- A delivery task has one public ID (`item` on its durable phase records).
+  Its current phase is the first incomplete phase in queue order; after all
+  phases complete, the task is complete. `task next`, task listings and
+  completion use public IDs. Logs, decisions and recovery resolve the
+  applicable phase or attempt under that same ID. Manual `task transition`
+  can block or reopen a delivery task's current phase, but cannot start or
+  complete it; those states belong to the supervisor and verification gate.
 - `task run [COMPONENT_DIR [TASK_ID|N]] [--stream] [--allow-control]`: an exact
-  TASK_ID runs only that task. A bare positive integer N runs the Nth ready
+  TASK_ID runs only that task, advancing serially until completion or a pause.
+  Internal phase IDs are not selectors. A bare positive integer N runs the Nth ready
   task (1-based, the same ordering the `tasks` listing numbers). Without a
   target, execute ready tasks continuously in queue order, without
   confirmation. Omit the component too for project-wide selection. There is
-  no `all`, prefix selector, or separate whole-component command.
+  no `all`, partial-ID matching, or separate whole-component command.
 - `task log [COMPONENT_DIR] TASK_ID`
 - `task replay SESSION_JSONL [--max-turns N]`
 - `task approve-policy [PROJECT_DIR]`
@@ -538,15 +546,12 @@ the change. Explicit single-task implementation finalization is unchanged.
 Checkpoint Git/signing subprocesses have a five-minute per-command deadline
 and honor cancellation; stalled signing stops clearly without replaying tasks
 or bypassing signing policy.
-An item is the common task-ID prefix before a lifecycle suffix (`implement-code`,
-`contract-tests`, `security-audit`, `compliance-review`); the bare suffixes
-form one item. Existing task IDs are stable and may retain their original
-suffix. An implementation task whose ID equals the item prefix also belongs.
-Completed historical work is not regrouped or recommitted. Items may contain
-a full lifecycle, incremental implementation or tests, or follow-up reviews; component-wide
-lifecycle ordering still applies. Automatic item commits wait for every task
-of that item, and approved component verification must pass before any task completes.
-Ambiguous/non-lifecycle IDs require correction or a non-item commit policy.
+`item` is the explicit shared public ID for a delivery task's phase records;
+the scheduler does not infer a delivery task from a phase-ID prefix.
+Completed historical work is not rewritten or recommitted. A delivery task may
+have multiple implementation or public-contract test phases with different
+briefs. Automatic item checkpoints wait for every phase of that delivery task,
+and approved component verification must pass before any phase completes.
 Checkpoints are local, unaccepted work, never pushes or intent acceptance.
 When continuing independent work or adopting changed definitions would make
 changes from an unfinished checkpoint group unattributable, item/task
@@ -857,7 +862,7 @@ task IDs, and a description and expected evidence for each lifecycle phase.
 Rust work items supply `regression_tests`, up to 16 exact, unique libtest
 case names, for the `contract_tests` phase. The approved Cargo pipeline must
 observe each named case passing; unrelated failures also block completion.
-The host adds `implement-code`, `contract-tests`, `security-audit`, and
+The host adds `implement-code`, `contract-tests`, `source-review`, `security-audit`, and
 `compliance-review` in that order, ties each phase to its predecessor, and owns
 all lifecycle metadata. Implementation includes white-box tests. Contract
 tests are authored independently under `tests/<project-relative component path>/`.

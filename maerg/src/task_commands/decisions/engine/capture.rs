@@ -89,9 +89,8 @@ fn select_paused<'a>(
     queue: &'a TaskQueue,
     task: Option<&str>,
 ) -> Result<&'a Task> {
-    let paused = queue
-        .tasks
-        .iter()
+    let paused = crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|task| {
             matches!(
                 task.status,
@@ -102,7 +101,7 @@ fn select_paused<'a>(
     match task {
         Some(id) => paused
             .iter()
-            .find(|task| task.id == id)
+            .find(|task| task.public_id() == id)
             .copied()
             .ok_or_else(|| {
                 fail(
@@ -226,7 +225,7 @@ pub(super) fn guards(context: &TaskContext, queue: &TaskQueue) -> Result<()> {
                 ),
             ));
         }
-        ensure_task_attempt_recovered(&context.component_dir, &task.id, task.status, None)?;
+        ensure_task_attempt_recovered(&context.component_dir, task, None)?;
     }
     check_ledger(context)
 }

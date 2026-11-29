@@ -202,26 +202,22 @@ fn render_details(
         }
         match queue {
             Ok(queue) => {
-                let done = queue
-                    .tasks
+                let visible = crate::task_queue::current_phases(&queue.tasks);
+                let done = visible
                     .iter()
                     .filter(|task| task.status == crate::task_queue::TaskStatus::Completed)
                     .count();
                 let _ = write!(
                     output,
                     "\n**Task progress:** {done}/{} completed\n",
-                    queue.tasks.len()
+                    visible.len()
                 );
                 for status in [
                     crate::task_queue::TaskStatus::Blocked,
                     crate::task_queue::TaskStatus::AwaitingDecision,
                     crate::task_queue::TaskStatus::InProgress,
                 ] {
-                    let count = queue
-                        .tasks
-                        .iter()
-                        .filter(|task| task.status == status)
-                        .count();
+                    let count = visible.iter().filter(|task| task.status == status).count();
                     if count > 0 {
                         let _ =
                             writeln!(output, "\n- {count} {}", super::bark::status_label(status));
@@ -250,22 +246,28 @@ fn render_details(
                 } else {
                     output.push_str("\n**Next ready:** no ready task; inspect blockers/dependencies or review completed work.\n");
                 }
-                for task in &queue.tasks {
+                for task in visible {
                     if let Some(reason) = &task.blocked_reason {
-                        let _ = write!(
-                            output,
-                            "\n### {}: {}\n\n{}\n\n",
-                            super::bark::status_label(task.status),
-                            literal(&task.id),
-                            fence(reason, "text")
-                        );
+                        let label = super::bark::status_label(task.status);
+                        let heading = if task.item.is_some() {
+                            format!(
+                                "{} — {}",
+                                literal(task.public_id()),
+                                crate::task_queue::visible_status(task, label)
+                            )
+                        } else {
+                            format!("{label}: {}", literal(task.public_id()))
+                        };
+                        let _ = write!(output, "\n### {heading}\n\n{}\n\n", fence(reason, "text"));
                         if let Some(next) = super::bark::next_command_for(task, &queue.tasks, &path)
                         {
                             let _ = writeln!(output, "**Next:**\n\n{}", fence(&next, "sh"));
                         }
                         if task.recovery_state.is_none() {
-                            let retry =
-                                crate::task_commands::task_retry_command(&component.path, &task.id);
+                            let retry = crate::task_commands::task_retry_command(
+                                &component.path,
+                                task.public_id(),
+                            );
                             let _ = writeln!(output, "\n**Retry without accepting:** `{retry}`.");
                         }
                     }
@@ -354,22 +356,18 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
         let mut next = format!("kvist status {argument}");
         let progress = match queue {
             Ok(queue) => {
-                let completed = queue
-                    .tasks
+                let visible = crate::task_queue::current_phases(&queue.tasks);
+                let completed = visible
                     .iter()
                     .filter(|task| task.status == TaskStatus::Completed)
                     .count();
-                let mut progress = format!("{completed}/{} completed", queue.tasks.len());
+                let mut progress = format!("{completed}/{} completed", visible.len());
                 for status in [
                     TaskStatus::InProgress,
                     TaskStatus::Blocked,
                     TaskStatus::AwaitingDecision,
                 ] {
-                    let count = queue
-                        .tasks
-                        .iter()
-                        .filter(|task| task.status == status)
-                        .count();
+                    let count = visible.iter().filter(|task| task.status == status).count();
                     if count > 0 {
                         let _ = write!(progress, "; {count} {}", super::bark::status_label(status));
                     }
@@ -484,7 +482,7 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
                 let _ = writeln!(output, "\n**Active item:** {}", literal(item));
                 let _ = writeln!(
                     output,
-                    "\nUse `tasks {} --all` in the Kvist shell to find the item's task IDs, then inspect their logs with `kvist task log {} TASK_ID`.",
+                    "\nUse `tasks {} --all` to inspect task states, or `kvist task log {} TASK_ID` for the latest log under a public task ID.",
                     decisions::component_argument(component),
                     decisions::component_argument(component)
                 );

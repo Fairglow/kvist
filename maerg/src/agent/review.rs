@@ -15,6 +15,7 @@ const MAX_REPORT_BYTES: usize = 65_536;
 struct ReviewBrief {
     frame: String,
     requirements: Vec<String>,
+    delivery: bool,
 }
 
 impl ReviewBrief {
@@ -58,6 +59,7 @@ impl ReviewBrief {
         Self {
             frame,
             requirements,
+            delivery: task.item.is_some(),
         }
     }
 }
@@ -386,7 +388,9 @@ impl<'a> ReviewSession<'a> {
     ) -> Result<ReviewReport> {
         let allowed_scope = match phase {
             "source-only-observation" => task.is_none(),
-            "source-only-security" | "independent-comparison" => task.is_some(),
+            "source-only-quality" | "source-only-security" | "independent-comparison" => {
+                task.is_some()
+            }
             _ => false,
         };
         if self.decision_support || !allowed_scope {
@@ -424,9 +428,11 @@ impl<'a> ReviewSession<'a> {
                     "type":"review_evidence_lookup","phase":phase,"available_rounds":0,
                     "requested":report.evidence_requests.len(), "new_entries":0,
                 }))?;
-                if self.decision_support {
+                if self.decision_support || brief.is_some_and(|brief| brief.delivery) {
                     return Err(KvistError::AgentEvidenceFailed {
-                        reason: "advisory model requested more evidence after the lookup limit instead of returning a final report".into(),
+                        reason: format!(
+                            "{phase} requested more evidence after the lookup limit instead of returning a final report"
+                        ),
                     });
                 }
                 let notice = "\n\nEvidence limit: additional requested excerpts were not supplied.";
@@ -520,8 +526,11 @@ impl<'a> ReviewSession<'a> {
         };
         let min_input_reserve = self.input_reserve();
         let decision_support = phase.starts_with("decision-");
-        let may_pause = matches!(phase, "source-only-security" | "independent-comparison")
-            && brief.is_some_and(|brief| !brief.requirements.is_empty());
+        let may_pause = matches!(
+            phase,
+            "source-only-quality" | "source-only-security" | "independent-comparison"
+        ) && brief.is_some_and(|brief| !brief.requirements.is_empty());
+        let delivery_review = brief.is_some_and(|brief| brief.delivery);
         if let Some(brief) = brief {
             evidence.insert_str(0, &brief.frame);
         }
@@ -547,6 +556,15 @@ impl<'a> ReviewSession<'a> {
             "source-only-security" => {
                 "Report concrete security observations from source and test evidence."
             }
+            "source-only-quality" => {
+                "Review the selected change and its tests for correctness, idiomatic code, \
+                 maintainability, readability, separation of concerns, justified efficiency, \
+                 resource use, robustness, resilience, logging and actionable error handling. \
+                 Use source and test evidence only. Identify material defects or missing evidence, \
+                 and request a decision for each material blocker rather than accepting the result \
+                 or editing code. Keep style preferences advisory. Do not duplicate the separate \
+                 security audit or declare compliance."
+            }
             "independent-comparison" => {
                 "Compare supplied intent with observed evidence without source access."
             }
@@ -554,10 +572,10 @@ impl<'a> ReviewSession<'a> {
                 "Answer the supplied human question about this decision in Markdown. Consult prior discussion when the question relies on it. It is not compliance evidence. Explain assumptions and tradeoffs. Do not choose for the human or edit project state."
             }
             "decision-options" => {
-                "The report field MUST itself be a strict JSON object string with exact keys \"summary\" (nonempty string) and \"options\" (array of 1 to 32 objects). Each option object has exact string keys \"id\" (stable ASCII identifier using letters, digits, `-`, or `_`), \"title\", \"consequences\", and \"recommendation\". Do NOT write Markdown prose directly in report; put all explanation inside \"summary\" and the option fields. Offer substantive alternatives, not interaction actions such as ask/approve/reject. Security and compliance reviews are stateless. Resolving a paused review without new prerequisites or intent changes reruns it on unchanged evidence. Propose implementation with passing white-box tests, independent public-contract tests and review, or changes to local intent."
+                "The report field MUST itself be a strict JSON object string with exact keys \"summary\" (nonempty string) and \"options\" (array of 1 to 32 objects). Each option object has exact string keys \"id\" (stable ASCII identifier using letters, digits, `-`, or `_`), \"title\", \"consequences\", and \"recommendation\". Do NOT write Markdown prose directly in report; put all explanation inside \"summary\" and the option fields. Offer substantive alternatives, not interaction actions such as ask/approve/reject. Independent reviews are stateless. Resolving a paused review without new prerequisites or intent changes reruns it on unchanged evidence. Propose a separate remediation task with implementation and white-box tests, public-contract tests, source review, security audit and compliance, or changes to local intent."
             }
             "decision-plan" => {
-                "Translate the authorized human selection/guidance into a strict JSON draft object string inside report, not Markdown prose. The supplied draft_schema is authoritative. To resolve code or test findings, add prerequisite tasks in order: `<item>-implement-code` with passing white-box tests, `<item>-contract-tests`, `<item>-security-audit`, and `<item>-compliance-review`; or amend local intent in `documents`/`document_edits`. An empty plan only reruns the same stateless review. Added tasks are inserted before the paused task and must never depend on it. Each `{\"action\":\"add\",\"task\":{...}}` element closes with exactly TWO braces `}}`, never three `}}}`. Prefer small exact document_edits, not large rewrites or ellipses. Do not combine excerpt edits and full replacement on the same path. Only propose local intent changes and typed task edits. Never emit lifecycle, timestamp, acceptance or recovery fields. Preserve obligations and completed work. A withdrawal must explicitly retire its whole affected dependency closure and explain why; never discard completed or live work. Do not claim findings are verified. No source writes."
+                "Translate the authorized human selection/guidance into a strict JSON draft object string inside report, not Markdown prose. The supplied draft_schema is authoritative. To resolve code or test findings, add a separate delivery task. Set the same new `item` on each of its phase records and chain them in order: implementation with passing white-box tests, contract-test with exact `regression_tests`, source-review, security-audit, then compliance-review. The host links the new work to the paused phase and keeps failed public tests pinned until reverified; do not make new records depend on the paused phase yourself. Alternatively amend local intent in `documents`/`document_edits`. An empty plan only reruns the same stateless review. Each `{\"action\":\"add\",\"task\":{...}}` element closes with exactly TWO braces `}}`, never three `}}}`. Prefer small exact document_edits, not large rewrites or ellipses. Do not combine excerpt edits and full replacement on the same path. Only propose local intent changes and typed task edits. Never emit status, timestamp, acceptance or recovery fields. Preserve obligations and completed work. A withdrawal must explicitly retire its whole affected dependency closure and explain why; never discard completed or live work. Do not claim findings are verified. No source writes."
             }
             "decision-queue-plan" => {
                 "Decompose the human idea into one or more small work items using exactly the supplied draft_schema. Use local requirement headings or stable clause IDs; when the idea needs a new requirement, add it with an exact local document edit and cite it. Do not invent scope or product decisions. Give each phase a concrete check, regression fixture or review deliverable and specify what is out of scope. Use earlier task IDs only for real prerequisites. The host generates lifecycle tasks, status and timestamps. Do not emit any of those fields. Return strict JSON inside report, not prose."
@@ -605,6 +623,17 @@ impl<'a> ReviewSession<'a> {
                  and evidence needed for clarification. \
                  Any discrepancy or decision needing human arbitration must set decision_required=true. \
                  For the final response return JSON with exactly report (nonempty string) and decision_required (boolean)."
+            } else if may_pause && delivery_review {
+                "A concrete, material in-scope defect or compliance discrepancy blocks advancement \
+                 even if intent already settles the expected behavior: the human decides whether \
+                 to schedule remediation or withdraw the change. Cite evidence and set \
+                 decision_required=true for the most important blocker, or for a genuine scoped \
+                 design choice needing human authority. Do not waive a mandate, invent a choice, \
+                 or block on style preferences or mere missing evidence. Return JSON with report \
+                 (nonempty string), decision_required (boolean), and, if true, decision with summary, \
+                 why human authority is required, requirement (copy an exact selected locator), two \
+                 to four alternatives with action and consequence, and recommendation with rationale. \
+                 Omit decision when false. Keep the decision under 2 KiB. No extra keys."
             } else if may_pause {
                 "Report missing evidence with \
                  the exact check needed, and settled defects with a focused follow-up; neither \
@@ -980,6 +1009,14 @@ impl<'a> ReviewSession<'a> {
                     self.log(&serde_json::json!({
                         "type":"review_decision_rejected", "phase":phase, "reason":reason,
                     }))?;
+                    if delivery_review {
+                        return Err(KvistError::ReviewReportInvalid {
+                            phase,
+                            reason: format!(
+                                "delivery review reported a blocker without an actionable, scoped decision: {reason}"
+                            ),
+                        });
+                    }
                     eprintln!(
                         "Independent review: {phase}; Decision not surfaced: {reason}. Report retained as advisory evidence."
                     );

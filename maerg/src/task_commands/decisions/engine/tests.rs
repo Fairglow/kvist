@@ -40,6 +40,7 @@ impl Fixture {
         .enumerate()
         {
             queue.tasks.push(Task {
+                item: None,
                 id: ids[index].to_owned(),
                 title: format!("Authored {}", ids[index]),
                 description: "Perform the explicitly planned local lifecycle work".to_owned(),
@@ -278,6 +279,7 @@ fn draft_fields_paths_and_invalid_graphs_are_rejected() {
     let mut draft = fixture.draft();
     let task = fixture.input().task.unwrap();
     let definition = TaskDefinition {
+        item: None,
         id: "new-test".to_owned(),
         title: "Test a prerequisite".to_owned(),
         description: task.description.clone(),
@@ -309,6 +311,7 @@ fn symlinks_and_hardlinks_are_rejected_before_capture() {
 
 fn definition(task: &Task, id: &str, kind: TaskKind, depends_on: Vec<String>) -> TaskDefinition {
     TaskDefinition {
+        item: None,
         id: id.to_owned(),
         title: format!("Authored {id}"),
         description: task.description.clone(),
@@ -387,6 +390,77 @@ fn additions_form_a_full_lifecycle_before_the_resumed_task() {
     assert_eq!(
         next_ready_task_id(&read_queue(&fixture.component()).unwrap().tasks),
         Some("follow-test".to_owned())
+    );
+}
+
+#[test]
+fn pinned_contract_reverification_precedes_remediation_test_authoring() {
+    let fixture = Fixture::new();
+    let mut queue = fixture.input().queue;
+    let mut contract = queue.tasks.remove(0);
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].depends_on.clear();
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    contract.id = "scope-contract-tests".into();
+    contract.kind = TaskKind::ContractTest;
+    contract.status = TaskStatus::Blocked;
+    contract.depends_on = vec![queue.tasks[0].id.clone()];
+    contract.regression_tests = vec!["keeps_public_promise".into()];
+    let mut source = queue.tasks[1].clone();
+    source.id = "scope-source-review".into();
+    source.kind = TaskKind::SourceReview;
+    source.depends_on = vec![contract.id.clone()];
+    queue.tasks[1].depends_on = vec![source.id.clone()];
+    queue.tasks.splice(1..1, [contract, source]);
+    for phase in &mut queue.tasks {
+        phase.item = Some("scope".into());
+    }
+    write_queue(&fixture, &queue);
+    let mut draft = fixture.draft();
+    let context = context_for(fixture.project.path(), Path::new(".")).unwrap();
+    let contract = &queue.tasks[1];
+    let journal = attempt_path(&context.component_dir, &contract.id).unwrap();
+    contract_gate::retain(&context, &journal, contract, "attempt-0001", &queue).unwrap();
+    append_json_attempt(
+        &journal,
+        &serde_json::json!({
+            "phase": "committed",
+            "task_id": contract.id,
+            "from_status": "in-progress",
+            "to_status": "blocked",
+        }),
+        "record fixture contract failure disposition",
+    )
+    .unwrap();
+
+    let mut preceding = Vec::new();
+    for phase in &queue.tasks {
+        let id = phase.id.replace("scope-", "fix-");
+        let mut task = definition(phase, &id, phase.kind, preceding);
+        task.item = Some("fix".into());
+        draft.tasks.push(TaskEdit::Add { task });
+        preceding = vec![id];
+    }
+    let plan = fixture.prepare(draft).unwrap();
+    let queue = parse(&plan.outputs["TODOS.yaml"]).unwrap();
+    assert_eq!(
+        queue.tasks[..4]
+            .iter()
+            .map(|phase| phase.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "scope-implement-code",
+            "fix-implement-code",
+            "scope-contract-tests",
+            "fix-contract-tests"
+        ],
+    );
+    assert!(queue.tasks[2].depends_on.contains(&queue.tasks[1].id));
+    assert!(queue.tasks[3].depends_on.contains(&queue.tasks[2].id));
+    fixture.apply(&plan).unwrap();
+    assert_eq!(
+        next_ready_task_id(&read_queue(&fixture.component()).unwrap().tasks).as_deref(),
+        Some("fix")
     );
 }
 

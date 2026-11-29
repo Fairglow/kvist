@@ -8,7 +8,7 @@ use crate::{
     Result,
     context::ProjectContext,
     task_commands::{
-        TaskContext, read_queue, resolve_task_spec, validate_context, validate_continuous_context,
+        TaskContext, read_queue, resolve_task_spec, validate_continuous_context,
         workspace_run_components,
     },
     task_queue::{Task, TaskStatus, awaiting_decision_count},
@@ -114,11 +114,7 @@ impl TaskProgress {
             project_dir: project.to_path_buf(),
         }
         .resolve_component(Some(component))?;
-        let context = if spec.is_some() {
-            validate_context(project, &component)?
-        } else {
-            validate_continuous_context(project, &component)?
-        };
+        let context = validate_continuous_context(project, &component)?;
         Self::for_context(context, spec)
     }
 
@@ -171,23 +167,32 @@ fn summarize(
     selected: Option<&str>,
     already_active: &BTreeSet<String>,
 ) -> QueueProgress {
-    let active = tasks
+    let visible = crate::task_queue::current_phases(tasks);
+    let active = visible
         .iter()
         .enumerate()
         .find(|(_, task)| match selected {
             Some(id) => {
-                task.id == id && matches!(task.status, TaskStatus::Pending | TaskStatus::InProgress)
+                task.public_id() == id
+                    && matches!(task.status, TaskStatus::Pending | TaskStatus::InProgress)
             }
             None => task.status == TaskStatus::InProgress && !already_active.contains(&task.id),
         })
-        .map(|(index, task)| (index + 1, task.id.clone()));
+        .map(|(index, task)| {
+            let label = if task.item.is_some() {
+                format!("{} · {}", task.public_id(), task.phase_label())
+            } else {
+                task.public_id().to_owned()
+            };
+            (index + 1, label)
+        });
     QueueProgress {
         active,
-        completed: tasks
+        completed: visible
             .iter()
             .filter(|task| task.status == TaskStatus::Completed)
             .count(),
-        total: tasks.len(),
+        total: visible.len(),
         awaiting_decisions: awaiting_decision_count(tasks),
     }
 }
@@ -203,6 +208,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut queue = crate::task_queue::parse(include_str!("../../../../TODOS.yaml")).unwrap();
         queue.tasks.truncate(1);
+        queue.tasks[0].item = None;
         queue.tasks[0].status = TaskStatus::Pending;
         queue.tasks[0].blocked_reason = None;
         queue.tasks[0].timestamps.completed_at = None;
@@ -266,6 +272,7 @@ mod tests {
             ("unresolved-task", TaskStatus::AwaitingDecision),
         ]) {
             task.id = id.to_owned();
+            task.item = None;
             task.status = status;
         }
         let dir = tempfile::tempdir().unwrap();

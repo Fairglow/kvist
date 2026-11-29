@@ -77,17 +77,17 @@ impl Workspace {
                 let scope = self.state.scopes.get(&component).ok_or_else(|| {
                     io::Error::other(format!("no readable queue for `{component}`; run doctor"))
                 })?;
-                let total = scope.tasks.len();
+                let visible = crate::task_queue::current_phases(&scope.tasks);
+                let total = visible.len();
                 let ready_ids = crate::task_queue::ready_task_ids(&scope.tasks);
                 // Ready tasks are the default view; `--all` or an explicit
                 // `--status` lists the rest. The full count is always reported.
                 let ready_only = !parsed.all && parsed.status.is_none();
-                let rows: Vec<&crate::task_queue::Task> = scope
-                    .tasks
-                    .iter()
+                let rows: Vec<&crate::task_queue::Task> = visible
+                    .into_iter()
                     .filter(|task| {
                         if ready_only {
-                            ready_ids.iter().any(|id| id == &task.id)
+                            ready_ids.iter().any(|id| id == task.public_id())
                         } else {
                             parsed.status.is_none_or(|status| status == task.status)
                         }
@@ -103,7 +103,7 @@ impl Workspace {
                         ));
                     } else {
                         markdown.push_str(&format!(
-                            "**{} of {} ready.** `run N` executes the Nth row; `tasks --all` lists the other {}.\n\n| # | Task | Kind | Title |\n| --- | --- | --- | --- |\n",
+                            "**{} of {} ready.** `run N` executes the Nth row; `tasks --all` lists the other {}.\n\n| # | Task | Phase | Title |\n| --- | --- | --- | --- |\n",
                             rows.len(),
                             total,
                             total - rows.len()
@@ -112,21 +112,25 @@ impl Workspace {
                             markdown.push_str(&format!(
                                 "| {} | {} | {} | {} |\n",
                                 index + 1,
-                                presentation::literal(&task.id),
-                                bark::kind_label(task.kind),
+                                presentation::literal(task.public_id()),
+                                task.phase_label(),
                                 presentation::literal(&task.title)
                             ));
                         }
                     }
                 } else {
                     markdown
-                        .push_str("| Task | State | Kind | Title |\n| --- | --- | --- | --- |\n");
+                        .push_str("| Task | State | Phase | Title |\n| --- | --- | --- | --- |\n");
                     for task in rows.iter() {
                         markdown.push_str(&format!(
                             "| {} | {} | {} | {} |\n",
-                            presentation::literal(&task.id),
+                            presentation::literal(task.public_id()),
                             bark::status_label(task.status),
-                            bark::kind_label(task.kind),
+                            if task.status == crate::task_queue::TaskStatus::Completed {
+                                "—"
+                            } else {
+                                task.phase_label()
+                            },
                             presentation::literal(&task.title)
                         ));
                     }
@@ -134,14 +138,14 @@ impl Workspace {
                         if let Some(reason) = &task.blocked_reason {
                             markdown.push_str(&format!(
                                 "\n## {}\n\n{}\n\n",
-                                presentation::literal(&task.id),
+                                presentation::literal(task.public_id()),
                                 presentation::fence(reason, "text")
                             ));
                         }
                         if let Some(next) = bark::next_command_for(task, &scope.tasks, &component) {
                             markdown.push_str(&format!(
                                 "\n**Next for {}:** {}\n",
-                                presentation::literal(&task.id),
+                                presentation::literal(task.public_id()),
                                 presentation::fence(&next, "text")
                             ));
                         }

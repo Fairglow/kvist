@@ -84,7 +84,7 @@ fn retry_a_blocked_task_preserves_local_work_and_other_task_records() {
     let queue_path = context.component_dir.join("TODOS.yaml");
     let mut queue = read_queue(&context.component_dir).unwrap();
     queue.tasks = parse(include_str!("../../../TODOS.yaml")).unwrap().tasks;
-    let id = queue.tasks[0].id.clone();
+    let id = queue.tasks[0].public_id().to_owned();
     let other_tasks = queue.tasks[1..].to_vec();
     queue.tasks[0].status = TaskStatus::Blocked;
     queue.tasks[0].blocked_reason = Some("fixture failure".into());
@@ -452,9 +452,35 @@ fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
 
 #[test]
 fn repository_queue_has_unambiguous_complete_lifecycle_items() {
-    let queue = parse(include_str!("../../../TODOS.yaml")).expect("repository queue");
-    let groups = item_groups(&queue.tasks).expect("unambiguous lifecycle items");
-    assert!(groups.len() > 10);
+    for text in [
+        include_str!("../../../TODOS.yaml"),
+        include_str!("../../../../sav/TODOS.yaml"),
+        include_str!("../../../../skott/TODOS.yaml"),
+    ] {
+        let queue = parse(text).expect("repository queue");
+        let groups = item_groups(&queue.tasks).expect("unambiguous lifecycle items");
+        for task in crate::task_queue::current_phases(&queue.tasks)
+            .into_iter()
+            .filter(|task| task.status != TaskStatus::Completed)
+        {
+            let item = task.item.as_ref().expect("public delivery task identity");
+            let phases = &groups[item];
+            for kind in [
+                TaskKind::ContractTest,
+                TaskKind::SourceReview,
+                TaskKind::SecurityAudit,
+                TaskKind::ComplianceReview,
+            ] {
+                assert!(
+                    phases
+                        .iter()
+                        .any(|id| task_by_id(&queue.tasks, id)
+                            .is_some_and(|phase| phase.kind == kind)),
+                    "{item} lacks {kind:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

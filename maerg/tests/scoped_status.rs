@@ -187,6 +187,7 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     let timestamp: maerg::task_queue::Timestamp =
         serde_json::from_str("\"2026-11-04T08:54:29Z\"").unwrap();
     let template = Task {
+        item: None,
         id: "pending-work".into(),
         title: "Test compact progress".into(),
         description: "Expose deterministic progress and next actions.".into(),

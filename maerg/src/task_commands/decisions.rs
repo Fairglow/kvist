@@ -190,14 +190,24 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
                 plan.id
             );
             if continue_run {
-                let outcome = run_task_or_item(project_dir, component, None, false).map_err(|error| {
-                    decision_error(&format!(
-                        "plan `{}` was applied and recorded, but ordinary continuation stopped: {error}. \
-                         Its accepted effects remain; inspect the task diagnostic and decision receipt before resuming.",
-                        plan.id
-                    ))
-                })?;
-                message.push_str(&format!("\n{outcome}"));
+                let item = plan
+                    .input
+                    .task
+                    .as_ref()
+                    .and_then(|task| task.item.as_deref());
+                if item.is_some() && plan.disposition == Disposition::Withdraw {
+                    message
+                        .push_str("\nThe selected task was withdrawn; no other task was started.");
+                } else {
+                    let outcome = run_task_or_item(project_dir, component, item, false).map_err(|error| {
+                        decision_error(&format!(
+                            "plan `{}` was applied and recorded, but ordinary continuation stopped: {error}. \
+                             Its accepted effects remain; inspect the task diagnostic and decision receipt before resuming.",
+                            plan.id
+                        ))
+                    })?;
+                    message.push_str(&format!("\n{outcome}"));
+                }
             }
             Ok(Output {
                 message,
@@ -229,9 +239,8 @@ pub fn response_actions(project: &Path, component: &Path) -> Result<Vec<Response
 fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<Output> {
     let context = engine::context_for(project_dir, component)?;
     let queue = read_queue(&context.component_dir)?;
-    let paused = queue
-        .tasks
-        .iter()
+    let paused = crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|task| {
             matches!(
                 task.status,
@@ -245,8 +254,8 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             .map(|task| {
                 format!(
                     "- `{}` ({}): {}",
-                    task.id,
-                    status_name(task.status),
+                    task.public_id(),
+                    crate::task_queue::visible_status(task, status_name(task.status)),
                     task.blocked_reason
                         .as_deref()
                         .unwrap_or("No reason recorded.")
@@ -265,7 +274,7 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         ));
     }
     let task = match task_id {
-        Some(id) => queue.tasks.iter().find(|task| task.id == id),
+        Some(id) => crate::task_queue::current_phase(&queue.tasks, id),
         None => paused.first().copied(),
     }.ok_or_else(|| decision_error("the requested task does not exist; inspect retained decision history for withdrawn work"))?;
     let evidence = context
@@ -276,11 +285,11 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         "# Decision: {}\n\n{}\n\nState: `{}`.\n\n{}\n\n{}",
         task.title,
         task.description,
-        status_name(task.status),
+        crate::task_queue::visible_status(task, status_name(task.status)),
         task.blocked_reason
             .as_deref()
             .unwrap_or("No current pause reason."),
-        instructions(component, &task.id),
+        instructions(component, task.public_id()),
     );
     let evidence = match fs::symlink_metadata(&evidence) {
         Ok(_) => {
@@ -299,16 +308,16 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             });
         }
     };
-    let mut actions = engine::shortcuts::list_for_task(&context, &task.id)?;
+    let mut actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
     if task.status == TaskStatus::AwaitingDecision && actions.is_empty() {
-        if let Err(error) = options(project_dir, component, Some(&task.id)) {
+        if let Err(error) = options(project_dir, component, Some(task.public_id())) {
             tracing::warn!(
                 task_id = %task.id,
                 %error,
                 "could not auto-generate decision options during decision show; falling back to existing state"
             );
         } else {
-            actions = engine::shortcuts::list_for_task(&context, &task.id)?;
+            actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
         }
     }
     message.push_str(&support_index(&context, &task.id)?);
@@ -451,9 +460,9 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
             option.id, option.title, option.consequences, option.recommendation,
         ));
     }
-    markdown.push_str(&instructions(component, &task.id));
+    markdown.push_str(&instructions(component, task.public_id()));
     let path = save_support(&context, &name, &catalog, &markdown, previous.as_deref())?;
-    let actions = engine::shortcuts::options(&context, &catalog, &encode(&catalog)?)?;
+    let actions = engine::shortcuts::options(&context, &catalog, &encode(&catalog)?, task)?;
     let mut output = response(
         format!(
             "{markdown}\n\n{}",
@@ -524,7 +533,7 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
             exchange.answer,
         ));
     }
-    markdown.push_str(&instructions(component, &task.id));
+    markdown.push_str(&instructions(component, task.public_id()));
     let path = save_support(
         &context,
         &name,
@@ -616,8 +625,8 @@ fn prepare(
         "documents":{"REQUIREMENTS.md":"optional complete changed text", "CONTRACT.md":"optional complete changed text", "DESIGN.md":"optional complete changed text"},
         "document_edits":[{"path":"DESIGN.md","before":"exact unique excerpt from the supplied document","after":"replacement text"}],
         "tasks":[
-            {"action":"add","task":{"id":"fix-implement-code","title":"Implement the fix with white-box tests","description":"...","context":"...","purpose":"...","expected_outcome":"All approved component tests pass.","kind":"implementation","depends_on":[],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
-            {"action":"add","task":{"id":"fix-contract-tests","title":"Verify the public contract","description":"...","context":"...","purpose":"...","expected_outcome":"The public cases run and pass.","kind":"contract-test","depends_on":["fix-implement-code"],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
+            {"action":"add","task":{"id":"fix-implement-code","item":"fix","title":"Implement the fix with white-box tests","description":"...","context":"...","purpose":"...","expected_outcome":"All approved component tests pass.","kind":"implementation","depends_on":[],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
+            {"action":"add","task":{"id":"fix-contract-tests","item":"fix","title":"Verify the public contract","description":"...","context":"...","purpose":"...","expected_outcome":"The public cases run and pass.","kind":"contract-test","regression_tests":["fix_public_contract"],"depends_on":["fix-implement-code"],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
             {"action":"update","task":"same complete authored fields for an existing eligible task"},
             {"action":"retire","id":"uncompleted-task","reason":"explicit withdrawal reason"}
         ],

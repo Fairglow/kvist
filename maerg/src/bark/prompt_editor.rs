@@ -260,6 +260,7 @@ mod tests {
 
     fn sample_task(id: &str, description: &str) -> Task {
         Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: description.to_owned(),

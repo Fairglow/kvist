@@ -110,6 +110,16 @@ the implemented acquisition adapters.
 
 ### Public-contract test lane
 
+The scheduler projects phase records sharing an explicit `item` into one
+user-facing task in queue order. Execution, dependency validation, scoped
+prompts, attempt journals and review evidence retain the phase ID. Selected
+execution uses the continuous runner and its operation lock, but only admits
+the selected item's next incomplete phase. Checkpoint ownership remains
+separate from the selection. Source-quality review uses a fresh Developer
+session with read-only source/test evidence; the Security Reviewer then
+examines that evidence separately. A material finding uses the existing
+retained decision and approval path.
+
 The host selects a fixed project-relative suite for the component. During
 contract-test authoring the broker resolves ordinary paths under that suite
 only, provides the component's requirements and contract by exact artifact
@@ -1815,7 +1825,7 @@ queue order; its first element is exactly `next_ready_task_id`. The `tasks`
 builtin (shell and TUI) lists only those tasks by default, numbered, with the
 full count always shown so hidden work is never silently dropped; `--all` (or an
 explicit `--status`) lists every task with its state. `resolve_task_spec` maps a
-`task run` target to a task ID: an exact task ID always wins (task IDs may
+`task run` target to a public task ID: an exact public ID always wins (IDs may
 legally be all digits), otherwise a bare positive integer is a 1-based position
 in the ready list, so `run N` executes the Nth row the listing shows. The number
 is derived fresh from queue state each time — unlike decision response numbers,
@@ -1823,7 +1833,8 @@ which are durable and content-bound — so no registry is needed.
 
 Continuous execution uses one component operation lock across scheduling,
 task execution and checkpoint recording. The task executor accepts this owned
-lock rather than reacquiring it. Explicit task execution remains single-task.
+lock rather than reacquiring it. Explicit selection is scoped to one delivery
+task and repeatedly resolves its first incomplete phase under that lock.
 Implementation verification records execution completion and moves continuous
 tasks to completed without creating human acceptance records.
 

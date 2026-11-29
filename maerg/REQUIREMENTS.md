@@ -515,7 +515,13 @@ MUST NOT propagate merely because they are internal to the parent.
 DAG. Tasks MUST have stable IDs, bounded purpose and outcome fields, durable
 requirement references, legal lifecycle states, timestamps, and dependencies.
 New delivery chains MUST order implementation with white-box tests,
-independent public-contract tests, security audit, then compliance review.
+independent public-contract tests, fresh read-only source-quality review,
+specialist security audit, then compliance review. The CLI and TUI MUST select
+and display the delivery task by its stable public ID, never by a phase ID.
+Each phase keeps its own brief, evidence and durable execution state.
+Selecting one task MUST run only its serial phases and stop when it finishes
+or cannot advance. Material review findings MUST stop later phases pending
+human disposition; remediation is separately planned and reviewed.
 
 ### REQ-TASK-LIFECYCLE
 
@@ -971,8 +977,7 @@ durably await final human approval.
 Explicitly scheduling new work after that terminal execution state MUST permit
 a fresh approved run/baseline without replaying or accepting previous work.
 
-The lifecycle ID convention defines items: the common prefix before
-`implement-code`, `contract-tests`, `security-audit`, or `compliance-review`.
+An explicit `item` identity groups serial phase records as one selectable task.
 Implementation includes passing white-box tests. A separate contract-test task
 MUST depend on implementation and MUST use the component's public boundary.
 Contract-test authoring MUST be limited to a per-component directory outside
@@ -1604,15 +1609,16 @@ as established facts or approvals.
 An independent review MUST NOT create a decision from a Boolean or prose alone.
 Require a structured question, reason human authority is needed, two to four
 distinct actions with their distinct consequences, and a recommendation with
-rationale. Validate the structure and bounds after redaction. An invalid
-decision request in an otherwise usable report MUST remain advisory:
-retain the report and a rejection diagnostic without blocking progress.
-Source-only compliance observations and intermediate evidence requests
-MUST remain advisory. Only the final scoped audit or comparison may pause,
-and only for one unresolved choice anchored to a requirement referenced by
-the selected task. Missing evidence, already-settled behavior, and routine
-defect remediation MUST be reported as findings, not proposed decisions.
-The host MUST give an audit or comparison a bounded selected-task brief
+rationale. Validate the structure and bounds after redaction. Source-only
+compliance observations and intermediate evidence requests MUST remain
+advisory. For delivery tasks, a final scoped source review, security audit,
+or comparison MUST pause on a concrete material defect or unresolved choice
+anchored to a requirement referenced by that phase. A reported blocker with
+an invalid decision is an unusable delivery review, not a pass. Missing
+evidence alone, style preferences and out-of-scope findings are advisory.
+Previously ungrouped reviews retain their advisory handling of invalid
+requests and findings other than genuine unresolved choices.
+The host MUST give a final review a bounded selected-task brief
 without exposing intent to the source-only compliance observer or source to
 the comparison. Final reviews MUST consolidate repeated findings while retaining
 their evidence limits. Keep these review phases tool-free.

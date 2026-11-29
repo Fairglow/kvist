@@ -373,7 +373,7 @@ kvist reverse-discover /path/to/existing-codebase
    - **`REQUIREMENTS.md`:** Reverse-engineers functional requirements and acceptance criteria from existing test suites and documentation.
    - **`CONTRACT.md`:** Documents public API exports, public types, and invariants discovered in the code.
    - **`DESIGN.md`:** Outlines architectural modules, dependencies, and internal mechanics.
-   - **`TODOS.yaml`:** Synthesizes a structured lifecycle task queue (`implementation` with white-box tests -> `contract-test` -> `security-audit` -> `compliance-review`).
+   - **`TODOS.yaml`:** Synthesizes a structured lifecycle task queue (implementation with white-box tests → public-contract tests → source review → security audit → compliance review).
    - **`IMPL.md`:** Generates an initial observed implementation record.
 
 #### Step 2: Human Audit & Specification Refinement
@@ -468,11 +468,12 @@ kvist task run
 kvist task run .
 
 # Run a specific task with real-time output streaming
-kvist task run . implement-code --stream
+kvist task run sav acp-session --stream
 
 ```
 
-An exact `TASK` runs only that task if its prerequisites are fulfilled.
+An exact public `TASK` runs that task's remaining phases serially until it
+finishes or cannot advance. Phase IDs are internal and cannot be scheduled.
 A bare positive integer `N` runs the Nth ready task (1-based, the same
 ordering the `tasks` listing numbers), so `kvist task run . 1` runs the next
 ready task without typing its ID. Omit the target for continuous execution
@@ -561,20 +562,17 @@ completed reviews are not automatically invalidated or rerun.
 
 ### 5.4 Task lifecycle and ready work
 
-Every requirement carries its own four-stage lifecycle, in this order:
+Each delivery task follows this lifecycle:
 
 ```
-*-implement-code  ->  *-contract-tests  ->  *-security-audit  ->  *-compliance-review
+implementation → public-contract tests → source review → security audit → compliance review
 ```
 
-The compliance review is the last stage of **that requirement's** chain, not a
-single gate at the end of the whole queue. A requirement's review runs as soon
-as its own implementation, public-contract tests, and security audit are complete — even while
-other requirements still have pending work. This is why the _next_ task can be a
-`compliance-review` while many other tasks remain: the reviewed requirement is
-otherwise finished, and the review is simply the first ready task in queue
-order. New work introduced by a design change or a decision is inserted **before**
-the affected requirement's compliance review, so the review always sees the
+Compliance is the final phase of **that task**, not a single gate at the end
+of the queue. The task keeps the same ID while its phase changes; for example,
+`acp-session — blocked in security audit`. Approved remediation is a separate
+delivery task, not a new way to schedule a phase. A review of the affected
+task waits for the relevant prerequisite work so it sees the
 final implementation.
 
 **Ready work and the numbered shortcut.** `tasks` lists only the _ready_ tasks —

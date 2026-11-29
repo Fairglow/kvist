@@ -72,14 +72,19 @@ pub fn transition(
     let lock = TaskLock::for_context(&context, task_id, &started_at)?;
 
     let result = (|| {
+        let queue = read_queue(&context.component_dir)?;
+        let phase = public_phase(&context, &queue, task_id)?;
+        if phase.item.is_some() && !matches!(target, TaskStatus::Pending | TaskStatus::Blocked) {
+            return Err(transition_error(
+                phase,
+                target,
+                "delivery phases can only start or complete through task run",
+            ));
+        }
+        let task_id = phase.id.as_str();
         let mut observed_attempt = None;
         if target == TaskStatus::Completed {
-            let queue = read_queue(&context.component_dir)?;
-            let task =
-                task_by_id(&queue.tasks, task_id).ok_or_else(|| KvistError::TaskNotFound {
-                    component: context.component_path.clone(),
-                    task_id: task_id.to_owned(),
-                })?;
+            let task = phase;
             validate_transition(task, &queue.tasks, target, reason)?;
             ensure_component_attempts_recovered(&context.component_dir)?;
             contract_gate::ready_for_reverification(&context, task, &queue)?;
@@ -141,7 +146,7 @@ pub fn transition(
             }
         }
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-        transition_locked(
+        let output = transition_locked(
             &context,
             &lock,
             task_id,
@@ -149,7 +154,17 @@ pub fn transition(
             reason,
             &at,
             observed_attempt.as_deref(),
-        )
+        )?;
+        if phase.item.is_some() {
+            Ok(format!(
+                "{} — {} in {}.",
+                phase.public_id(),
+                status_name(target),
+                phase.phase_label(),
+            ))
+        } else {
+            Ok(output)
+        }
     })();
 
     let release = lock.release();
@@ -503,6 +518,63 @@ fn validate_context_where(
 
 pub(crate) fn read_queue(component_dir: &Path) -> Result<TaskQueue> {
     read_queue_snapshot(component_dir).map(|(queue, _)| queue)
+}
+
+fn public_phase<'a>(context: &TaskContext, queue: &'a TaskQueue, id: &str) -> Result<&'a Task> {
+    crate::task_queue::current_phase(&queue.tasks, id).ok_or_else(|| KvistError::TaskNotFound {
+        component: context.component_path.clone(),
+        task_id: id.to_owned(),
+    })
+}
+
+fn public_attempt_phase<'a>(
+    context: &TaskContext,
+    queue: &'a TaskQueue,
+    item: &str,
+    attempt_id: &str,
+) -> Result<&'a Task> {
+    let current = public_phase(context, queue, item)?;
+    if current.item.is_none() {
+        return Ok(current);
+    }
+    if !valid_attempt_id(attempt_id) {
+        return Err(journal_error(
+            &context.component_dir,
+            "attempt ID must be a bounded `attempt-` identity",
+        ));
+    }
+    let mut matched = None;
+    for phase in queue.tasks.iter().filter(|phase| phase.public_id() == item) {
+        let path = existing_attempt_path(&context.component_dir, &phase.id);
+        if read_attempt_journal(&path)?
+            .events
+            .iter()
+            .any(|event| event["attempt_id"] == attempt_id && event["phase"] == "prepared")
+            && matched.replace(phase).is_some()
+        {
+            return Err(journal_error(
+                &context.component_dir,
+                &format!(
+                    "attempt `{attempt_id}` is ambiguous for task `{item}`; inspect retained evidence"
+                ),
+            ));
+        }
+    }
+    matched.ok_or_else(|| {
+        journal_error(
+            &context.component_dir,
+            &format!("no prepared attempt `{attempt_id}` for task `{item}`"),
+        )
+    })
+}
+
+fn diagnostic_item(context: &TaskContext, phase_id: &str) -> String {
+    read_queue(&context.component_dir)
+        .ok()
+        .and_then(|queue| {
+            task_by_id(&queue.tasks, phase_id).map(|phase| phase.public_id().to_owned())
+        })
+        .unwrap_or_else(|| phase_id.to_owned())
 }
 
 fn read_queue_snapshot(component_dir: &Path) -> Result<(TaskQueue, String)> {
@@ -1748,27 +1820,26 @@ fn read_attempt_journal(path: &Path) -> Result<AttemptJournal> {
     })
 }
 
-fn next_attempt_id(path: &Path) -> Result<String> {
-    let journal = read_attempt_journal(path)?;
+fn next_attempt_id(component_dir: &Path, task: &Task, tasks: &[Task]) -> Result<String> {
     let mut used = BTreeSet::new();
-    for event in journal.events {
-        if event.get("schema_version").is_none() {
-            continue;
+    for phase in tasks
+        .iter()
+        .filter(|phase| phase.public_id() == task.public_id())
+    {
+        let path = existing_attempt_path(component_dir, &phase.id);
+        for event in read_attempt_journal(&path)?.events {
+            if event.get("schema_version").is_none() {
+                continue;
+            }
+            let attempt = event
+                .get("attempt_id")
+                .and_then(Value::as_str)
+                .filter(|id| valid_attempt_id(id))
+                .ok_or_else(|| {
+                    journal_error(&path, "versioned attempt evidence has no valid attempt_id")
+                })?;
+            used.insert(attempt.to_owned());
         }
-        let attempt = event
-            .get("attempt_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| KvistError::TaskQueueUnavailable {
-                path: path.to_path_buf(),
-                reason: "versioned attempt evidence is missing attempt_id".to_owned(),
-            })?;
-        if !valid_attempt_id(attempt) {
-            return Err(KvistError::TaskQueueUnavailable {
-                path: path.to_path_buf(),
-                reason: "versioned attempt evidence has an invalid attempt_id".to_owned(),
-            });
-        }
-        used.insert(attempt.to_owned());
     }
     for number in 1..=MAX_ATTEMPT_EVENTS {
         let attempt_id = format!("attempt-{number:04}");
@@ -1777,8 +1848,8 @@ fn next_attempt_id(path: &Path) -> Result<String> {
         }
     }
     Err(KvistError::TaskQueueUnavailable {
-        path: path.to_path_buf(),
-        reason: "attempt journal has no available bounded attempt identity".to_owned(),
+        path: component_dir.to_path_buf(),
+        reason: "the task has no available bounded attempt identity".to_owned(),
     })
 }
 
@@ -1820,12 +1891,12 @@ fn ensure_component_attempts_recovered_except(
         {
             return Err(unresolved_attempt_error(
                 &attempt_path,
-                &task.id,
+                task.public_id(),
                 std::slice::from_ref(&state.attempt_id),
                 task.status,
             ));
         }
-        ensure_task_attempt_recovered(component_dir, &task.id, task.status, permitted_attempt)?;
+        ensure_task_attempt_recovered(component_dir, task, permitted_attempt)?;
     }
     Ok(())
 }
@@ -1840,22 +1911,23 @@ fn ensure_other_task_attempts_recovered(
         if let Some(state) = other.recovery_state.as_ref() {
             return Err(unresolved_attempt_error(
                 &existing_attempt_path(component_dir, &other.id),
-                &other.id,
+                other.public_id(),
                 std::slice::from_ref(&state.attempt_id),
                 other.status,
             ));
         }
-        ensure_task_attempt_recovered(component_dir, &other.id, other.status, None)?;
+        ensure_task_attempt_recovered(component_dir, other, None)?;
     }
     Ok(())
 }
 
 fn ensure_task_attempt_recovered(
     component_dir: &Path,
-    task_id: &str,
-    status: TaskStatus,
+    task: &Task,
     permitted_attempt: Option<&str>,
 ) -> Result<()> {
+    let task_id = task.id.as_str();
+    let status = task.status;
     let path = existing_attempt_path(component_dir, task_id);
     let journal = read_attempt_journal(&path)?;
     if journal.events.is_empty() {
@@ -1888,7 +1960,7 @@ fn ensure_task_attempt_recovered(
     if !unresolved.is_empty() {
         return Err(unresolved_attempt_error(
             &path,
-            task_id,
+            task.public_id(),
             &unresolved,
             status,
         ));
@@ -1902,16 +1974,22 @@ fn unresolved_attempt_error(
     attempt_ids: &[String],
     status: TaskStatus,
 ) -> KvistError {
-    // The journal lives at `<component>/.kvist-attempts/<task>.jsonl`, so the
-    // component name is two parents up. Deriving it here keeps the suggested
-    // command copy-pasteable without threading the display path through every
-    // caller; the project-root component is the only case this approximates.
-    let component = path
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "<component>".to_owned());
+    let component =
+        path.parent()
+            .and_then(Path::parent)
+            .map(|dir| {
+                if dir.file_name().is_some_and(|name| {
+                    name == crate::conversion_state::CONVERSION_METADATA_DIRECTORY
+                }) && dir
+                    .parent()
+                    .is_some_and(|parent| parent.join("kvist.toml").is_file())
+                {
+                    ".".to_owned()
+                } else {
+                    decisions::component_argument(dir)
+                }
+            })
+            .unwrap_or_else(|| "<component>".to_owned());
     let attempts = attempt_ids.join(", ");
     let attempt_ref = if attempt_ids.len() == 1 {
         attempt_ids[0].clone()
@@ -2545,9 +2623,9 @@ pub fn accept(
         let next = match blocked {
             Some(task) => format!(
                 "the component remains blocked by task `{}`; after resolving its reason, run `kvist task transition {} {} pending`",
-                task.id,
-                context.component_path.display(),
-                task.id,
+                task.public_id(),
+                decisions::component_argument(&context.component_path),
+                task.public_id(),
             ),
             None => format!(
                 "the component is now current; next: kvist task next {}",
@@ -2913,6 +2991,11 @@ pub fn recover(
     }
     let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let context = validate_inspection_context(project_dir, component_path)?;
+    let queue = read_queue(&context.component_dir)?;
+    let item = task_id;
+    let task_id = public_attempt_phase(&context, &queue, item, attempt_id)?
+        .id
+        .as_str();
     ensure_task_attempt_is_recovery_candidate(&context, task_id, attempt_id)?;
     preflight_recovery_evidence(
         &existing_attempt_path(&context.component_dir, task_id),
@@ -3010,7 +3093,7 @@ pub fn recover(
             }
         }
         Ok(format!(
-            "recovered fenced attempt `{attempt_id}` for task `{task_id}` to {} because the authenticated runner descriptor failure occurred before launch",
+            "recovered fenced attempt `{attempt_id}` for task `{item}` to {} because the authenticated runner descriptor failure occurred before launch",
             inputs.prepared.pre_status
         ))
     })();
@@ -3596,6 +3679,11 @@ pub fn finalize(
     let lock = TaskLock::for_context(&context, "finalize", &started_at)?;
 
     let result = (|| -> Result<String> {
+        let queue = read_queue(&context.component_dir)?;
+        let item = task_id;
+        let task_id = public_attempt_phase(&context, &queue, item, attempt_id)?
+            .id
+            .as_str();
         if blocking {
             return block_attempt_locked(
                 &context,
@@ -3942,11 +4030,11 @@ pub fn finalize(
                                     "command": "task-finalize",
                                     "commit_oid": commit_oid,
                                     "accepted_paths": accepted_paths,
-                                    "message": format!("finalized and committed task `{task_id}` as {commit_oid}")
+                                    "message": format!("finalized and committed task `{item}` as {commit_oid}")
                                 }).to_string())
                     } else {
                         Ok(format!(
-                            "finalized and committed task `{task_id}` (attempt `{attempt_id}`) as {commit_oid}"
+                            "finalized and committed task `{item}` (attempt `{attempt_id}`) as {commit_oid}"
                         ))
                     }
                 }
@@ -3993,14 +4081,14 @@ pub fn finalize(
             }
         } else {
             let message = format!(
-                "finalized task `{task_id}` (attempt `{attempt_id}`) with disposition: accept"
+                "finalized task `{item}` (attempt `{attempt_id}`) with disposition: accept"
             );
             if is_json {
                 Ok(serde_json::json!({
                     "status": "success",
                     "command": "task-finalize",
                     "component_dir": context.component_dir.to_string_lossy(),
-                    "task_id": task_id,
+                    "task_id": item,
                     "attempt_id": attempt_id,
                     "disposition": "accept",
                     "message": message
@@ -4146,6 +4234,7 @@ fn block_attempt_locked(
             task_id: task_id.to_owned(),
         })?;
     let task = &queue.tasks[task_index];
+    let item = task.public_id().to_owned();
     if task.recovery_state.is_some() {
         return Err(journal_error(
             &context.component_dir,
@@ -4239,19 +4328,20 @@ fn block_attempt_locked(
             )
         })();
         recorded.map_err(|error| journal_error(&path, &format!(
-            "task `{task_id}` had its block decision stored, but disposition evidence could not be completed: {error}. Completion is not certified. Inspect retained state and repeat `kvist task finalize {} {task_id} {attempt_id} block --reason ...` with the identical reason; do not delete retained evidence",
-            context.component_path.display()
+            "task `{item}` had its block decision stored, but disposition evidence could not be completed: {error}. Completion is not certified. Inspect retained state and repeat `kvist task finalize {} {item} {attempt_id} block --reason ...` with the identical reason; do not delete retained evidence",
+            decisions::component_argument(&context.component_path)
         )))?;
     }
     let message = format!(
-        "finalized task `{task_id}` (attempt `{attempt_id}`) with disposition: block; completion is not certified and retained effects were not rolled back.\nNext: review changed intent and run `kvist component accept {component}` if stale; after resolving the blocked reason, run `kvist task transition {component} {task_id} pending`.",
-        component = context.component_path.display(),
+        "finalized task `{item}` (attempt `{attempt_id}`) with disposition: block; completion is not certified and retained effects were not rolled back.\nNext: review changed intent and run `kvist component accept {component}` if stale; after resolving the blocked reason, run `kvist task transition {component} {item} pending`.",
+        component = decisions::component_argument(&context.component_path),
     );
     if is_json {
         Ok(serde_json::json!({
             "status": "success", "command": "task-finalize", "component_dir": context.component_dir,
-            "task_id": task_id, "attempt_id": attempt_id, "disposition": "block", "message": message,
-        }).to_string())
+            "task_id": item, "attempt_id": attempt_id, "disposition": "block", "message": message,
+        })
+        .to_string())
     } else {
         Ok(message)
     }
@@ -4287,6 +4377,7 @@ fn reset_attempt_locked(
             task_id: task_id.to_owned(),
         })?;
     let task = &queue.tasks[task_index];
+    let item = task.public_id().to_owned();
     if task.recovery_state.is_some() {
         return Err(journal_error(
             &context.component_dir,
@@ -4376,19 +4467,20 @@ fn reset_attempt_locked(
             )
         })();
         recorded.map_err(|error| journal_error(&path, &format!(
-            "task `{task_id}` had its reset decision stored, but disposition evidence could not be completed: {error}. Completion is not certified. Inspect retained state and repeat `kvist task finalize {} {task_id} {attempt_id} reset`; do not delete retained evidence",
-            context.component_path.display()
+            "task `{item}` had its reset decision stored, but disposition evidence could not be completed: {error}. Completion is not certified. Inspect retained state and repeat `kvist task finalize {} {item} {attempt_id} reset`; do not delete retained evidence",
+            decisions::component_argument(&context.component_path)
         )))?;
     }
     let message = format!(
-        "reset task `{task_id}` (attempt `{attempt_id}`): the result was not accepted, the task is back at `pending`, and files and journal evidence were not rolled back. Re-run the task with `kvist task run {component} {task_id}` when ready.",
-        component = context.component_path.display(),
+        "reset task `{item}` (attempt `{attempt_id}`): the result was not accepted, the task is back at `pending`, and files and journal evidence were not rolled back. Re-run the task with `kvist task run {component} {item}` when ready.",
+        component = decisions::component_argument(&context.component_path),
     );
     if is_json {
         Ok(serde_json::json!({
             "status": "success", "command": "task-finalize", "component_dir": context.component_dir,
-            "task_id": task_id, "attempt_id": attempt_id, "disposition": "reset", "message": message,
-        }).to_string())
+            "task_id": item, "attempt_id": attempt_id, "disposition": "reset", "message": message,
+        })
+        .to_string())
     } else {
         Ok(message)
     }
@@ -4722,7 +4814,8 @@ fn fence_pre_spawn_failure(
         }
         ensure_component_attempts_recovered(&context.component_dir)?;
         let attempt_path = attempt_path(&context.component_dir, task_id)?;
-        let attempt_id = next_attempt_id(&attempt_path)?;
+        let attempt_id =
+            next_attempt_id(&context.component_dir, &queue.tasks[index], &queue.tasks)?;
         let write_scope = approved_write_scope(project_dir, &context, queue.tasks[index].kind)?;
         queue.tasks[index].status = TaskStatus::InProgress;
         queue.tasks[index].timestamps.updated_at = timestamp.clone();
@@ -5203,21 +5296,19 @@ pub fn run_task_with_controls(
     stream: bool,
     allow_control: bool,
 ) -> Result<String> {
-    run_task_under_lock(
+    run_task_or_item_with_controls(
         project_dir,
         component_path,
-        task_id,
+        Some(task_id),
         stream,
         allow_control,
-        false,
-        None,
     )
 }
 
 fn run_task_under_lock(
     project_dir: &Path,
     component_path: &Path,
-    task_id: &str,
+    (task_id, public_id): (&str, &str),
     stream: bool,
     allow_control: bool,
     continuous: bool,
@@ -5225,7 +5316,7 @@ fn run_task_under_lock(
 ) -> Result<String> {
     let started = std::time::Instant::now();
     crate::workspace_feed::boundary(serde_json::json!({
-        "type":"workspace_task_start","data":task_id,
+        "type":"workspace_task_start","data":public_id,
     }));
     let mut explanation = None;
     let result = execute_task_under_lock(
@@ -5460,9 +5551,10 @@ fn execute_task_under_lock(
 
         // 4. Load agent profile matching task type.
         let role = match task.kind {
-            TaskKind::Test | TaskKind::Implementation | TaskKind::ContractTest => {
-                crate::config::Role::Developer
-            }
+            TaskKind::Test
+            | TaskKind::Implementation
+            | TaskKind::ContractTest
+            | TaskKind::SourceReview => crate::config::Role::Developer,
             TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
             TaskKind::ComplianceReview => crate::config::Role::Architect,
         };
@@ -5471,7 +5563,7 @@ fn execute_task_under_lock(
 
         // 4. Sliced context files gathering
         let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
-        let attempt_id = next_attempt_id(&agent_attempt_path)?;
+        let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
         let suite = (task.kind == TaskKind::ContractTest)
             .then(|| crate::contract_tests::required(project_dir, &context.component_dir))
             .transpose()?;
@@ -5507,7 +5599,7 @@ fn execute_task_under_lock(
             &prepared,
             "append prepared run_task attempt",
         )?;
-        active_attempt = Some(attempt_id.clone());
+        active_attempt = Some((attempt_id.clone(), task.public_id().to_owned()));
 
         let mut context_files = vec![
             PathBuf::from("/workspace/component/REQUIREMENTS.md"),
@@ -5543,7 +5635,9 @@ fn execute_task_under_lock(
             "running task model turn on host (effect sandbox reserved)"
         );
         eprintln!(
-            "Running protected task `{task_id}` (attempt `{attempt_id}`, role `{}`)...",
+            "Running protected task `{}` ({}; attempt `{attempt_id}`, role `{}`)...",
+            task.public_id(),
+            task.phase_label(),
             role.as_str()
         );
 
@@ -5551,10 +5645,10 @@ fn execute_task_under_lock(
         // The approved runner identity and capability-confirmed probe are passed
         // so a successful non-loopback turn can be authorized and applied as a
         // bounded authoring sandbox request.
-        let review = matches!(
-            task.kind,
-            TaskKind::SecurityAudit | TaskKind::ComplianceReview
-        );
+        let review = task.kind.is_review();
+        let reviewed_scopes = (review && task.item.is_some())
+            .then(|| verification_source_scopes(&context))
+            .transpose()?;
         let prompt = if review {
             String::new()
         } else if suite.is_some() {
@@ -5623,6 +5717,7 @@ fn execute_task_under_lock(
             context: &context,
             lock,
             task_id,
+            item: task.public_id(),
             attempt_id: &attempt_id,
             journal: &agent_attempt_path,
             redactions: &redactions,
@@ -6041,10 +6136,11 @@ fn execute_task_under_lock(
                                     )
                                 });
                             Ok(format!(
-                                "task `{task_id}` executed and verified successfully; it is not completed yet. Awaiting human finalization.{}\n\nAnswer:\n{answer}\n\nAttempt: {attempt_id}\nLogs written to: {}\nNext Step: `kvist task finalize {} {task_id} {attempt_id} accept` after reviewing the changes and evidence.",
+                                "task `{item}` executed and verified successfully; it is not completed yet. Awaiting human finalization.{}\n\nAnswer:\n{answer}\n\nAttempt: {attempt_id}\nLogs written to: {}\nNext Step: `kvist task finalize {} {item} {attempt_id} accept` after reviewing the changes and evidence.",
                                 token_summary,
                                 run_result.log_path.display(),
-                                component_path.display(),
+                                decisions::component_argument(component_path),
+                                item = task.public_id(),
                                 answer = task_run_answer(&run_result.stdout),
                             ))
                         } else {
@@ -6147,6 +6243,12 @@ fn execute_task_under_lock(
                     continuous,
                     || Ok(()),
                 );
+                let verification = verification.and_then(|result| {
+                    if let Some(scopes) = &reviewed_scopes {
+                        require_current_verification_scopes(&context, scopes)?;
+                    }
+                    Ok(result)
+                });
                 match verification {
                     Ok(result) => {
                         if let Err(error) = require_green(&config, &result) {
@@ -6184,11 +6286,11 @@ fn execute_task_under_lock(
                     _ => "".to_owned(),
                 };
                 Ok(format!(
-                    "task `{task_id}` executed successfully and transitioned to completed.{}\n\nAnswer:\n{answer}\n\nLogs written to: {}\nNext Step: Run 'kvist task log {} {}' to inspect the execution logs.",
+                    "task `{item}` executed successfully and transitioned to completed.{}\n\nAnswer:\n{answer}\n\nLogs written to: {}\nNext Step: Run 'kvist task log {} {item}' to inspect the execution logs.",
                     token_summary,
                     run_result.log_path.display(),
-                    component_path.display(),
-                    task_id,
+                    decisions::component_argument(component_path),
+                    item = task.public_id(),
                     answer = task_run_answer(&run_result.stdout),
                 ))
             }
@@ -6226,7 +6328,7 @@ fn execute_task_under_lock(
         }
     })();
     let result = match (result, active_attempt) {
-        (Err(error), Some(attempt_id))
+        (Err(error), Some((attempt_id, item)))
             if !matches!(
                 error,
                 KvistError::TaskRunFailed { .. }
@@ -6235,15 +6337,15 @@ fn execute_task_under_lock(
             ) =>
         {
             Err(KvistError::TaskRunFailed {
-                task_id: task_id.to_owned(),
+                task_id: item.clone(),
                 reason: redact_bounded(
                     format!(
                         "attempt `{attempt_id}` could not persist its complete outcome: {error}\n\
                      Completion is not confirmed; retained state/effects must be inspected, not replayed.\n\
                      Attempt journal: {}\n\
-                     hint: inspect `kvist status`, `kvist task log {} {task_id}` and the attempt journal before explicit recovery/disposition; do not delete the fence.",
+                     hint: inspect `kvist status`, `kvist task log {} {item}` and the attempt journal before explicit recovery/disposition; do not delete the fence.",
                         existing_attempt_path(&context.component_dir, task_id).display(),
-                        component_path.display(),
+                        decisions::component_argument(component_path),
                     ),
                     &evidence_redactions(&config),
                     MAX_VERIFICATION_EVIDENCE_BYTES,
@@ -6270,14 +6372,15 @@ fn unresolved_run_error(
     cause: &str,
     recording: &KvistError,
 ) -> KvistError {
+    let item = diagnostic_item(context, task_id);
     KvistError::TaskRunFailed {
-        task_id: task_id.to_owned(),
+        task_id: item.clone(),
         reason: format!(
             "attempt `{attempt_id}` failed: {cause}\n\
              Could not persist the complete failure disposition: {recording}\n\
              Completion is unconfirmed; the attempt remains unresolved. Do not replay or delete its evidence.\n\
              Attempt journal: {}\n\
-             hint: inspect `kvist status`, `kvist task log {} {task_id}` and the retained journal before explicit recovery/disposition.",
+             hint: inspect `kvist status`, `kvist task log {} {item}` and the retained journal before explicit recovery/disposition.",
             existing_attempt_path(&context.component_dir, task_id).display(),
             context.component_path.display(),
         ),
@@ -6306,8 +6409,9 @@ fn blocked_run_error_with_disposition(
         format!("\nLogs written to: {}", path.display())
     });
     let component = decisions::component_argument(&context.component_path);
-    let task_arg = decisions::shell_token(task_id);
-    let retry = if task_local {
+    let item = diagnostic_item(context, task_id);
+    let task_arg = decisions::shell_token(&item);
+    let retry = if task_local && item == task_id {
         format!("kvist task run {component}")
     } else {
         format!("kvist task run {component} {task_arg}")
@@ -6320,9 +6424,9 @@ fn blocked_run_error_with_disposition(
              run `kvist task transition {component} {task_arg} pending` for an ordinary lifecycle transition. \
              Once pending, use `{retry}`. No whole-task replay was attempted.",
         existing_attempt_path(&context.component_dir, task_id).display(),
-        task_retry_command(&context.component_path, task_id),
+        task_retry_command(&context.component_path, &item),
     );
-    let task_id = task_id.to_owned();
+    let task_id = item;
     if task_local {
         KvistError::TaskLocallyBlocked { task_id, reason }
     } else {
@@ -6350,16 +6454,36 @@ pub fn run_task_or_item_with_controls(
 ) -> Result<String> {
     match task_spec {
         Some(spec) => {
-            let context = validate_context(project_dir, component_path)?;
+            let context = validate_continuous_context(project_dir, component_path)?;
             let queue = read_queue(&context.component_dir)?;
             let task_id =
                 resolve_task_spec(&queue.tasks, spec).ok_or_else(|| KvistError::TaskNotFound {
                     component: context.component_path.clone(),
                     task_id: spec.to_owned(),
                 })?;
-            run_task_with_controls(project_dir, component_path, &task_id, stream, allow_control)
+            if crate::task_queue::current_phase(&queue.tasks, &task_id)
+                .is_some_and(|task| task.item.is_some())
+            {
+                continuous::run(
+                    project_dir,
+                    component_path,
+                    Some(&task_id),
+                    stream,
+                    allow_control,
+                )
+            } else {
+                run_task_under_lock(
+                    project_dir,
+                    component_path,
+                    (&task_id, &task_id),
+                    stream,
+                    allow_control,
+                    false,
+                    None,
+                )
+            }
         }
-        None => continuous::run(project_dir, component_path, stream, allow_control),
+        None => continuous::run(project_dir, component_path, None, stream, allow_control),
     }
 }
 
@@ -6408,9 +6532,12 @@ pub(crate) fn run_selection(
             };
             let deferred_tasks = deferred.entry(context.component_path.clone()).or_default();
             if !skipped.contains(&context.component_path)
-                && (queue.tasks.iter().any(|task| {
-                    task_is_ready(task, &queue.tasks) && !deferred_tasks.contains(&task.id)
-                }) || continuous::needs_finalization(context, &queue)?)
+                && (crate::task_queue::current_phases(&queue.tasks)
+                    .into_iter()
+                    .any(|task| {
+                        task_is_ready(task, &queue.tasks) && !deferred_tasks.contains(&task.id)
+                    })
+                    || continuous::needs_finalization(context, &queue)?)
             {
                 match continuous::run_workspace_component(
                     context,
@@ -6528,8 +6655,8 @@ pub(crate) fn workspace_run_components(project_dir: &Path) -> Result<Vec<TaskCon
 /// ready-task list, matching the numbering the `tasks` listing displays. Returns
 /// `None` when neither matches so the caller reports the exact unresolved spec.
 pub(crate) fn resolve_task_spec(tasks: &[Task], spec: &str) -> Option<String> {
-    if let Some(task) = task_by_id(tasks, spec) {
-        return Some(task.id.clone());
+    if let Some(task) = crate::task_queue::current_phase(tasks, spec) {
+        return Some(task.public_id().to_owned());
     }
     spec.parse::<usize>()
         .ok()
@@ -6586,6 +6713,15 @@ fn is_runnable_task(task: &Task, tasks: &[Task]) -> bool {
 /// Reads and returns the most recent execution log file for a specific task.
 pub fn task_log(project_dir: &Path, component_path: &Path, task_id: &str) -> Result<String> {
     let context = validate_inspection_context(project_dir, component_path)?;
+    let queue = read_queue(&context.component_dir)?;
+    public_phase(&context, &queue, task_id)?;
+    let phase_ids = queue
+        .tasks
+        .iter()
+        .filter(|task| task.public_id() == task_id)
+        .enumerate()
+        .map(|(index, task)| (task.id.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
     let logs_dir = context.component_dir.join(".kvist").join("logs");
 
     let logs_metadata = fs::symlink_metadata(&logs_dir).ok();
@@ -6607,7 +6743,6 @@ pub fn task_log(project_dir: &Path, component_path: &Path, task_id: &str) -> Res
         source,
     })?;
 
-    let prefix = format!("{task_id}_");
     for entry in entries {
         let entry = entry.map_err(|source| KvistError::Io {
             operation: "inspect agent log file",
@@ -6616,7 +6751,10 @@ pub fn task_log(project_dir: &Path, component_path: &Path, task_id: &str) -> Res
         })?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str.starts_with(&prefix) && name_str.ends_with(".log") {
+        if let Some((phase, timestamp)) = name_str.split_once('_')
+            && let Some(index) = phase_ids.get(phase)
+            && timestamp.ends_with(".log")
+        {
             let path = entry.path();
             let metadata = fs::symlink_metadata(&path).map_err(|source| KvistError::Io {
                 operation: "inspect agent log file",
@@ -6624,14 +6762,14 @@ pub fn task_log(project_dir: &Path, component_path: &Path, task_id: &str) -> Res
                 source,
             })?;
             if metadata.file_type().is_file() && !is_link_like(&metadata) {
-                log_files.push(path);
+                log_files.push((timestamp.to_owned(), *index, path));
             }
         }
     }
 
-    // Sort by name in descending order (which corresponds to lexical timestamp sorting)
+    // Break second-resolution timestamp ties by phase order.
     log_files.sort();
-    let Some(most_recent) = log_files.last() else {
+    let Some((_, _, most_recent)) = log_files.last() else {
         return Err(KvistError::TaskQueueUnavailable {
             path: context
                 .component_dir
@@ -8083,13 +8221,15 @@ mod tests {
 
     use super::{
         MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES,
-        TaskLock, Timestamp, append_encoded_attempt, digest, digest_path_tree,
-        is_rust_verification, read_attempt_journal, resolve_task_spec, unresolved_attempt_error,
+        TaskContext, TaskLock, Timestamp, append_encoded_attempt, attempt_path, digest,
+        digest_path_tree, is_rust_verification, next_attempt_id, public_attempt_phase,
+        read_attempt_journal, read_queue, resolve_task_spec, unresolved_attempt_error,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
 
     fn task(id: &str, status: TaskStatus, deps: &[&str]) -> Task {
         Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),
@@ -8134,6 +8274,39 @@ mod tests {
         // A numeric task ID is still matched exactly, not treated as a position.
         let numeric = vec![task("7", TaskStatus::Pending, &[])];
         assert_eq!(resolve_task_spec(&numeric, "7"), Some("7".to_owned()));
+    }
+
+    #[test]
+    fn public_attempt_identity_remains_exact_after_the_task_advances() {
+        let project = TempDir::new().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: ".".into(),
+        };
+        let mut queue = read_queue(&context.component_dir).unwrap();
+        let mut previous = task("code", TaskStatus::Completed, &[]);
+        let mut current = task("review", TaskStatus::Pending, &["code"]);
+        previous.item = Some("delivery".into());
+        current.item = previous.item.clone();
+        queue.tasks = vec![previous, current];
+        let path = attempt_path(&context.component_dir, "code").unwrap();
+        fs::write(
+            path,
+            r#"{"schema_version":1,"phase":"prepared","attempt_id":"attempt-0001"}"#,
+        )
+        .unwrap();
+        let next = next_attempt_id(&context.component_dir, &queue.tasks[1], &queue.tasks).unwrap();
+        assert_eq!(next, "attempt-0002");
+        assert_eq!(
+            public_attempt_phase(&context, &queue, "delivery", "attempt-0001")
+                .unwrap()
+                .id,
+            "code"
+        );
+        assert!(public_attempt_phase(&context, &queue, "code", "attempt-0001").is_err());
+        assert!(public_attempt_phase(&context, &queue, "delivery", &next).is_err());
     }
 
     #[test]

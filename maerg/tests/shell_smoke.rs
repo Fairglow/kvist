@@ -38,6 +38,7 @@ fn add_editor_task(dir: &tempfile::TempDir) -> EditorQueues {
     let timestamp: maerg::task_queue::Timestamp =
         serde_json::from_str("\"2026-10-28T23:00:00Z\"").unwrap();
     queue.tasks.push(maerg::task_queue::Task {
+        item: None,
         id: "prefill-test".into(),
         title: "Test editor prefill".into(),
         description: "Never execute this task in the terminal fixture.".into(),

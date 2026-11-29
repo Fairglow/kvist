@@ -340,7 +340,9 @@ pub(crate) fn recover_task_retry(
     }
     let command = task_retry_command(&context.component_path, task_id);
     with_recovery_lock(&context, "task-retry", &command, approval, |apply| {
-        retry_task(&context, task_id, &command, apply)
+        let queue = read_queue(&context.component_dir)?;
+        let phase = public_phase(&context, &queue, task_id)?;
+        retry_task(&context, &phase.id, &command, apply)
     })
 }
 
@@ -355,6 +357,7 @@ fn retry_task(
         component: context.component_path.clone(),
         task_id: task_id.to_owned(),
     })?;
+    let item = task.public_id();
     let journal_path = existing_attempt_path(&context.component_dir, task_id);
     if task.status == TaskStatus::Completed || task.recovery_state.is_some() {
         return Err(journal_error(
@@ -398,7 +401,7 @@ fn retry_task(
     if task.status == TaskStatus::Pending && unresolved.is_none() {
         return Ok(RecoveryReport {
             state: RecoveryState::AlreadyPending,
-            message: format!("Task `{task_id}` is already pending. Nothing changed."),
+            message: format!("Task `{item}` is already pending. Nothing changed."),
             approval: None,
             apply_command: None,
         });
@@ -429,7 +432,7 @@ fn retry_task(
         });
         return Ok(RecoveryReport::preview(
             format!(
-                "**Nothing has changed.** Return `{task_id}` from `{}` to `pending` without accepting its result.{selected}\n\nNo local files, commits or prior evidence will be rolled back. If a clean source/test baseline is needed, preserve and set aside known drafts before execution. No task will start. A separately blocked run can be inspected with `{}`.",
+                "**Nothing has changed.** Return `{item}` from `{}` to `pending` without accepting its result.{selected}\n\nNo local files, commits or prior evidence will be rolled back. If a clean source/test baseline is needed, preserve and set aside known drafts before execution. No task will start. A separately blocked run can be inspected with `{}`.",
                 status_name(task.status),
                 keep_work_command(&context.component_path),
             ),
@@ -468,7 +471,7 @@ fn retry_task(
     }
     Ok(RecoveryReport::baseline_result(
         format!(
-            "Task `{task_id}` is pending again. No source, tests, commits or prior evidence were rolled back. Use `kvist status {argument}` to check admission before retrying."
+            "Task `{item}` is pending again. No source, tests, commits or prior evidence were rolled back. Use `kvist status {argument}` to check admission before retrying."
         ),
         true,
     ))

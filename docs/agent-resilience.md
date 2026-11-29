@@ -14,7 +14,7 @@ review receipt.
 | 4: Operations | Typed failures/recovery/effect certainty; actionable TUI/headless/transcript output; first-cause resource termination; aggregate authoring/repair model budgets; recurring repair signatures; cancellable backpressure; honest external capabilities | Integrated terminal/headless and protected-task evidence, offline lint/build/tests, independent final observations/comparison | Complete |
 
 New component delivery orders implementation with passing white-box tests,
-independent public-contract tests, security audit and compliance review in
+independent public-contract tests, source review, security audit and compliance review in
 `TODOS.yaml`. Completed historical queues retain their original order.
 Acceptance revisions are not rewritten to hide staleness. Advisory intent
 review is recorded as ordinary feedback, not an implemented receipt.

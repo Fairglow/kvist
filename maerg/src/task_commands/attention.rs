@@ -77,12 +77,16 @@ pub(super) fn decision(
     redactions: &[String],
     lock: &TaskLock,
 ) -> Result<PathBuf> {
+    let queue = read_queue(&context.component_dir)?;
+    let item = task_by_id(&queue.tasks, task)
+        .ok_or_else(|| journal_error(&context.component_dir, "decision phase disappeared"))?
+        .public_id();
     persist(
         context,
         Some(task),
         &format!(
             "# Decision required\n\n\
-             Task: `{task}`. Attempt: `{attempt}`. Snapshot: awaiting-decision.\n\n\
+             Task: `{item}`. Attempt: `{attempt}`. Snapshot: awaiting-decision.\n\n\
              This is advisory evidence, not human acceptance. It describes the \
              retained attempt, not a guarantee of current source or task state.\n\n\
              ## Agent explanation (advisory)\n\n\
@@ -90,7 +94,7 @@ pub(super) fn decision(
              Markdown proposal/review companions for full evidence.\n\n{explanation}\n\n\
              ## Evidence\n\nRaw proposal/review evidence: {}\n\n{}",
             evidence.display(),
-            resolution(&context.component_path, Some(task))
+            resolution(&context.component_path, Some(item))
         ),
         redactions,
         Some(lock),
@@ -155,9 +159,8 @@ pub(super) fn failure(
     let queued = match require_real_directory_chain(&context.project_dir, &context.component_dir)
         .and_then(|()| read_queue(&context.component_dir))
     {
-        Ok(queue) => queue
-            .tasks
-            .iter()
+        Ok(queue) => crate::task_queue::current_phases(&queue.tasks)
+            .into_iter()
             .filter(|task| {
                 matches!(
                     task.status,
@@ -167,8 +170,8 @@ pub(super) fn failure(
             .map(|task| {
                 format!(
                     "- `{}` ({}): {}\n",
-                    task.id,
-                    status_name(task.status),
+                    task.public_id(),
+                    crate::task_queue::visible_status(task, status_name(task.status)),
                     task.blocked_reason
                         .as_deref()
                         .unwrap_or("No reason recorded.")
@@ -177,9 +180,10 @@ pub(super) fn failure(
             .collect::<String>(),
         Err(recording) => format!("Current queue inspection is unavailable: {recording}"),
     };
-    let task_id = task.unwrap_or("continuous-run");
+    let public_id = task.map(|id| diagnostic_item(&context, id));
+    let task_id = public_id.as_deref().unwrap_or("continuous-run");
     let component = decisions::component_argument(&context.component_path);
-    let actions = match task.map(argument) {
+    let actions = match public_id.as_deref().map(argument) {
         Some(task) if deferred => format!(
             "## Deferred\n\nThe task is pending. Independent ready work remains eligible. \
              Inspect `kvist task log {component} {task}`; a later run can retry without a status reset.\n"
@@ -232,7 +236,7 @@ pub(super) fn failure(
          Lifecycle instructions and diagnostics are host-written; any available \
          agent explanation is labelled above. No extra inference was performed to write this diagnostic. \
          No whole-task replay was attempted.\n\n{actions}",
-        task.unwrap_or("continuous component run"),
+        public_id.as_deref().unwrap_or("continuous component run"),
     );
     let task_id = task_id.to_owned();
     match persist(&context, task, &text, &redactions, inherited_lock) {

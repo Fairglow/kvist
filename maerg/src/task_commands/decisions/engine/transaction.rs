@@ -33,7 +33,11 @@ pub(super) fn prepare(
     review: IntentReview,
 ) -> Result<Plan> {
     let context = context_for(project_dir, &input.component)?;
-    let fresh = capture(project_dir, &input.component, Some(&input.paused()?.id))?;
+    let fresh = capture(
+        project_dir,
+        &input.component,
+        Some(input.paused()?.public_id()),
+    )?;
     if encode(&fresh)? != encode(&input)? {
         return Err(fail(
             &context.component_dir,
@@ -122,7 +126,7 @@ pub(in crate::task_commands::decisions) fn prepare_changes(
         ));
     }
     let fresh = match &plan.input.task {
-        Some(task) => capture(project_dir, &plan.input.component, Some(&task.id))?,
+        Some(task) => capture(project_dir, &plan.input.component, Some(task.public_id()))?,
         None => capture_queue(project_dir, &plan.input.component)?,
     };
     if encode(&fresh)? != encode(&plan.input)? {
@@ -612,7 +616,7 @@ fn preview(plan: &Plan) -> Result<String> {
         "# Deterministic decision plan\n\nPlan: `{}`\n\nComponent: `{}`\n\nPaused task: `{}`\n\nDisposition: `{:?}`\n\nExact approval: `{}`\n\nThis approves only these local intent and scheduling changes, not execution, compliance, model findings or Git publication. Application is a durable, recoverable multi-file transaction, not one atomic filesystem operation.\n\n## Selected option and human guidance\n\n{}\n## Rationale\n\n{}\n## Advisory review or explicit exception\n\nException: `{}`\n\n{}\n",
         plan.id,
         plan.input.component.display(),
-        task.id,
+        task.public_id(),
         plan.disposition,
         plan.approval,
         code_block(&encode(&plan.selection)?),
@@ -641,7 +645,7 @@ fn preview(plan: &Plan) -> Result<String> {
         code_block(&encode(&plan.retired)?),
         code_block(&encode(&plan.retirement_reasons)?)
     ));
-    text.push_str("\n## Evidence and follow-up\n\nRetained IMPL.md and source-derived reports remain historical observations; new intent needs fresh tests, implementation, independent audit, clean-slate observation and source-blind comparison. No source was removed and no task was marked completed by this decision.\n\n### Frozen input bindings\n\n");
+    text.push_str("\n## Evidence and follow-up\n\nRetained IMPL.md and source-derived reports remain historical observations. New work needs implementation with passing tests, independent contract tests, source review, security audit, and compliance. No source was removed and no task was marked completed by this decision.\n\n### Frozen input bindings\n\n");
     text.push_str(&code_block(&encode(&plan.input.bindings)?));
     Ok(text)
 }
@@ -658,21 +662,33 @@ fn queue_preview(plan: &Plan) -> Result<String> {
                 "scheduling output does not preserve the original queue",
             )
         })?;
+    let delivery_tasks = crate::task_queue::current_phases(additions);
     let mut text = format!(
         "# Schedule new work\n\nComponent: `{}`\n\nPlan: `{}`\n\nApproval schedules {} new tasks. It does not execute, accept or commit them.\n\n## Idea and rationale\n\n{}{}\n## Advisory review or exception\n\n{}",
         plan.input.component.display(),
         plan.id,
-        additions.len(),
+        delivery_tasks.len(),
         code_block(&plan.selection.guidance),
         code_block(&plan.rationale),
         code_block(&plan.review.report),
     );
-    for task in additions {
-        text.push_str(&format!("\n### `{}`\n\n{}", task.id, code_block(&format!(
-            "{}\n\nWork: {}\nContext: {}\nPurpose: {}\nExpected evidence: {}\nReferences: {}\nAfter: {}",
-            task.title, task.description, task.context, task.purpose, task.expected_outcome,
-            task.requirements.join(", "), if task.depends_on.is_empty() { "none".into() } else { task.depends_on.join(", ") },
-        ))));
+    for delivery in delivery_tasks {
+        let id = delivery.public_id();
+        text.push_str(&format!("\n### `{id}`\n"));
+        for task in additions.iter().filter(|task| task.public_id() == id) {
+            let dependencies = task
+                .depends_on
+                .iter()
+                .filter_map(|dep| queue.tasks.iter().find(|phase| &phase.id == dep))
+                .map(Task::public_id)
+                .filter(|parent| *parent != id)
+                .collect::<BTreeSet<_>>();
+            text.push_str(&format!("\n**{}**\n\n{}", task.phase_label(), code_block(&format!(
+                "{}\n\nWork: {}\nContext: {}\nPurpose: {}\nExpected evidence: {}\nReferences: {}\nAfter: {}",
+                task.title, task.description, task.context, task.purpose, task.expected_outcome,
+                task.requirements.join(", "), if dependencies.is_empty() { "none".into() } else { dependencies.into_iter().collect::<Vec<_>>().join(", ") },
+            ))));
+        }
     }
     for name in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {
         if let Some(after) = plan.outputs.get(name) {

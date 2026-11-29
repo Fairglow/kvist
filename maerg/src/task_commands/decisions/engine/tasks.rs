@@ -65,6 +65,12 @@ pub(super) fn outputs(
                         )
                     })?;
                 editable(existing, &paused.id, &context.component_dir)?;
+                if task.item.is_some() && task.item != existing.item {
+                    return Err(fail(
+                        &context.component_dir,
+                        "cannot change an existing task's public identity",
+                    ));
+                }
                 authored(existing, task);
                 existing.timestamps.updated_at = at.clone();
             }
@@ -94,6 +100,7 @@ pub(super) fn outputs(
         }
     }
     let mut retired = Vec::new();
+    let mut after_paused = Vec::new();
     match draft.disposition {
         Disposition::Resolve => {
             if !retirements.is_empty() {
@@ -101,6 +108,28 @@ pub(super) fn outputs(
                     &context.component_dir,
                     "resolve cannot retire work; use an explicit withdraw disposition",
                 ));
+            }
+            if paused.item.is_some() && additions.iter().any(|phase| phase.item.is_none()) {
+                return Err(fail(
+                    &context.component_dir,
+                    "remediation phases must share an explicit public task ID",
+                ));
+            }
+            if paused.kind == TaskKind::ContractTest && contract_gate::has_hold(context, paused)? {
+                // The pinned suite must be reverified before a new test author
+                // can edit it. Only the corrective implementation precedes it.
+                let (implementation, later): (Vec<_>, Vec<_>) = additions
+                    .into_iter()
+                    .partition(|task| task.kind == TaskKind::Implementation);
+                additions = implementation;
+                after_paused = later;
+                for task in &mut after_paused {
+                    if task.kind == TaskKind::ContractTest {
+                        task.depends_on.push(paused.id.clone());
+                        task.depends_on.sort();
+                        task.depends_on.dedup();
+                    }
+                }
             }
             let task = &mut queue.tasks[selected];
             task.status = TaskStatus::Pending;
@@ -139,6 +168,7 @@ pub(super) fn outputs(
             }
         }
     }
+    queue.tasks.splice(selected + 1..selected + 1, after_paused);
     queue.tasks.splice(selected..selected, additions);
     queue
         .tasks
@@ -244,6 +274,7 @@ fn authored(existing: &mut Task, definition: TaskDefinition) {
 fn new_task(definition: TaskDefinition, at: &Timestamp) -> Task {
     let mut task = Task {
         id: definition.id.clone(),
+        item: definition.item.clone(),
         title: String::new(),
         description: String::new(),
         context: String::new(),

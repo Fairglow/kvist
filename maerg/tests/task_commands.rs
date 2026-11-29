@@ -6148,6 +6148,143 @@ fn continuous_run_explicit_selection_is_single_and_prerequisite_checked() {
     assert!(!project.path().join("src/.kvist/continuous.json").exists());
 }
 
+#[cfg(target_os = "linux")]
+fn delivery_review_project(endpoint: &str) -> TempDir {
+    use maerg::task_queue::{TaskKind, TaskStatus, parse, serialize};
+
+    let project = continuous_project(endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut implementation = queue.tasks[1].clone();
+    implementation.depends_on.clear();
+    implementation.status = TaskStatus::Completed;
+    implementation.timestamps.completed_at = Some(implementation.timestamps.updated_at.clone());
+    let mut contract = implementation.clone();
+    contract.id = "one-contract-tests".into();
+    contract.kind = TaskKind::ContractTest;
+    contract.regression_tests = vec!["fixture_public_contract".into()];
+    contract.depends_on = vec![implementation.id.clone()];
+    let mut source = queue.tasks[2].clone();
+    source.id = "one-source-review".into();
+    source.kind = TaskKind::SourceReview;
+    source.depends_on = vec![contract.id.clone()];
+    let mut security = queue.tasks[2].clone();
+    security.depends_on = vec![source.id.clone()];
+    let mut other = queue.tasks[4].clone();
+    other.depends_on.clear();
+    queue.tasks = vec![
+        implementation,
+        contract,
+        source,
+        security,
+        queue.tasks[3].clone(),
+    ];
+    for phase in &mut queue.tasks {
+        phase.item = Some("one".into());
+    }
+    queue.tasks.push(other);
+    fs::write(&path, serialize(&queue).unwrap()).unwrap();
+    project
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
+    use maerg::task_queue::{TaskStatus, parse};
+    use std::sync::{Arc, Mutex};
+
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let requests = observed.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let body = String::from_utf8_lossy(body);
+            for phase in [
+                "source-only-quality",
+                "source-only-security",
+                "source-only-observation",
+                "independent-comparison",
+            ] {
+                if body.contains(phase) {
+                    requests.lock().unwrap().push(phase);
+                    return gateway_review_body("No material findings.", false);
+                }
+            }
+            gateway_text_body("Unexpected authoring request.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = delivery_review_project(&gateway.endpoint);
+    let denied = run_kvist(&project, &["task", "run", ".", "one-source-review"]);
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(observed.lock().unwrap().is_empty());
+    let next = run_kvist(&project, &["task", "next", "."]);
+    assert_eq!(
+        String::from_utf8_lossy(&next.stdout).lines().last(),
+        Some("one")
+    );
+
+    let run = run_kvist(&project, &["task", "run", ".", "one"]);
+    assert!(run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stdout).contains("Task `one` completed"));
+    let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
+    assert!(
+        queue.tasks[..5]
+            .iter()
+            .all(|phase| phase.status == TaskStatus::Completed)
+    );
+    assert_eq!(queue.tasks[5].status, TaskStatus::Pending);
+    assert_eq!(
+        *observed.lock().unwrap(),
+        [
+            "source-only-quality",
+            "source-only-security",
+            "source-only-observation",
+            "independent-comparison"
+        ],
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn delivery_source_findings_pause_the_public_task_before_specialist_review() {
+    use maerg::task_queue::{TaskStatus, parse};
+
+    let gateway = MockGateway::serve(
+        move |body| {
+            if String::from_utf8_lossy(body).contains("source-only-quality") {
+                gateway_review_body("A material source defect needs remediation.", true)
+            } else {
+                gateway_review_body("A later phase should not run.", false)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = delivery_review_project(&gateway.endpoint);
+    let run = run_kvist(&project, &["task", "run", ".", "1"]);
+    assert!(run.status.success(), "{run:?}");
+    let output = String::from_utf8_lossy(&run.stdout);
+    assert!(output.contains("in source review"), "{output}");
+    assert!(output.contains("show one"), "{output}");
+    let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
+    assert_eq!(queue.tasks[2].status, TaskStatus::AwaitingDecision);
+    assert!(
+        queue.tasks[3..]
+            .iter()
+            .all(|phase| phase.status == TaskStatus::Pending)
+    );
+    let status = run_kvist(&project, &["status", ".", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.contains("awaiting-decision in source review"),
+        "{status}"
+    );
+    assert!(!status.contains("`one-source-review`"), "{status}");
+    let log = run_kvist(&project, &["task", "log", ".", "one"]);
+    assert!(log.status.success(), "{log:?}");
+    assert!(String::from_utf8_lossy(&log.stdout).contains("material source defect"));
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn continuous_run_keeps_large_review_inputs_compact_at_both_context_sizes() {

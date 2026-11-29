@@ -15,6 +15,7 @@ fn interrupted_bulk_retry_requires_exact_approval_and_never_duplicates_reset_evi
         .tasks;
     queue.tasks.truncate(2);
     for task in &mut queue.tasks {
+        task.item = None;
         task.status = TaskStatus::InProgress;
         task.blocked_reason = None;
         task.timestamps.completed_at = None;

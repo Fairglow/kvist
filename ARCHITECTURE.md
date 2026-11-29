@@ -125,8 +125,10 @@ not inferred from this architectural decision.
    author receives approved public intent and an external test directory, not
    component source or private fixtures. Verification compiles and runs both
    suites using the approved offline toolchain. A contract failure holds the
-   item for separately scheduled development; security audit and independent
-   compliance review follow successful verification.
+   item for separately scheduled development. Fresh, read-only source-quality
+   and specialist security reviews follow successful verification in that
+   order, before compliance. Material findings hold progression for human
+   disposition and separately scheduled remediation; reviews do not edit code.
 6. A clean-slate documenter derives `IMPL.md` from code and tests without
    intended requirements, contract, or design. A separate reviewer compares
    intended documents with the observed record without source access.

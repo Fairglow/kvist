@@ -27,6 +27,7 @@ pub(super) struct WorkItem {
     regression_tests: Vec<String>,
     implement_code: Phase,
     contract_tests: Phase,
+    source_review: Phase,
     security_audit: Phase,
     compliance_review: Phase,
 }
@@ -80,12 +81,10 @@ pub(super) fn stage_with(
     let draft: QueueDraft = if let Some(path) = import {
         strict_parse(&bounded_read(path)?)?
     } else {
-        let queue = input
-            .queue
-            .tasks
-            .iter()
+        let queue = crate::task_queue::current_phases(&input.queue.tasks)
+            .into_iter()
             .map(|task| {
-                serde_json::json!({"id":task.id, "title":task.title, "requirements":task.requirements})
+                serde_json::json!({"id":task.public_id(), "title":task.title, "requirements":task.requirements})
             })
             .collect::<Vec<_>>();
         let phase = serde_json::json!({
@@ -94,7 +93,7 @@ pub(super) fn stage_with(
         });
         let brief = serde_json::json!({
             "human_request":guidance,
-            "drafting_guidance":"Implement with white-box tests first. The next phase independently tests the public contract in the external suite without reading component source. Name exact public Rust libtest cases and expect them to pass. Do not rewrite or retire existing tasks.",
+            "drafting_guidance":"Use public delivery IDs in depends_on. Implement with white-box tests first. Independently test the public contract in the external suite without reading component source. Name exact public Rust libtest cases and expect them to pass. Follow with source review, specialist security audit and compliance. Do not rewrite or retire existing tasks.",
             "draft_schema":{
                 "schema_version":1,
                 "rationale":"Why this work is needed and what is deliberately excluded",
@@ -104,7 +103,7 @@ pub(super) fn stage_with(
                     "context":"Short task-specific starting facts, constraints and prerequisites; link to exact clauses instead of copying documents", "purpose":"Why the outcome matters",
                     "requirements":["REQUIREMENTS.md#REQ-ID"], "depends_on":[],
                     "regression_tests":["public_case_runs_and_passes"],
-                    "implement_code":phase, "contract_tests":phase,
+                    "implement_code":phase, "contract_tests":phase, "source_review":phase,
                     "security_audit":phase, "compliance_review":phase
                 }]
             }
@@ -297,9 +296,15 @@ pub(super) fn definitions(
         .iter()
         .map(|t| t.id.clone())
         .collect::<BTreeSet<_>>();
-    let mut definitions = Vec::with_capacity(items.len() * 4);
+    let mut public = input
+        .queue
+        .tasks
+        .iter()
+        .map(|task| (task.public_id().to_owned(), task.id.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut definitions = Vec::with_capacity(items.len() * 5);
     for item in items {
-        if !valid_task_id(&item.id) || ids.contains(&item.id) {
+        if !valid_task_id(&item.id) || ids.contains(&item.id) || public.contains_key(&item.id) {
             return Err(decision_error(&format!(
                 "invalid or existing work-item stem `{}`",
                 item.id
@@ -323,17 +328,22 @@ pub(super) fn definitions(
                 )));
             }
         }
-        let mut dependencies = item.depends_on;
+        let mut dependencies = item
+            .depends_on
+            .iter()
+            .map(|id| {
+                public.get(id).cloned().ok_or_else(|| {
+                    decision_error(&format!(
+                        "item `{}` depends on unknown or later delivery task `{id}`",
+                        item.id
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         if item.regression_tests.is_empty() || !is_rust_verification(&context.project_dir) {
             return Err(decision_error(
                 "public-contract work requires exact test names and the approved Rust verification pipeline",
             ));
-        }
-        if let Some(id) = dependencies.iter().find(|id| !ids.contains(*id)) {
-            return Err(decision_error(&format!(
-                "item `{}` depends on unknown or later task `{id}`",
-                item.id
-            )));
         }
         for (suffix, label, kind, phase) in [
             (
@@ -347,6 +357,12 @@ pub(super) fn definitions(
                 "Public contract tests",
                 TaskKind::ContractTest,
                 item.contract_tests,
+            ),
+            (
+                "source-review",
+                "Source review",
+                TaskKind::SourceReview,
+                item.source_review,
             ),
             (
                 "security-audit",
@@ -369,6 +385,7 @@ pub(super) fn definitions(
             }
             definitions.push(TaskDefinition {
                 id: id.clone(),
+                item: Some(item.id.clone()),
                 title: format!("{label}: {}", item.title),
                 description: phase.description,
                 context: item.context.clone(),
@@ -383,6 +400,7 @@ pub(super) fn definitions(
             });
             dependencies = vec![id];
         }
+        public.insert(item.id, dependencies.remove(0));
     }
     Ok(definitions)
 }

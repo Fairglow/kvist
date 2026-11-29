@@ -84,7 +84,9 @@ constraint set injected into component work.
   review` receipt or record a deliberate exception before recording revisions.
   Project-level acceptance remains separate and planned.
 - `TODOS.yaml` orders new work as implementation with white-box tests,
-  independent public-contract tests, security audit, then compliance review.
+  independent public-contract tests, independent source-quality review,
+  specialist security audit, then independent compliance review. Each task
+  has one public identity; its serial phases are not individually schedulable.
   Public-contract tests are authored outside the component from its contract
   and public interface, without access to its implementation. A failing
   contract test holds acceptance until separately scheduled development fixes

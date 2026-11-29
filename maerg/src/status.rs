@@ -483,47 +483,49 @@ fn guidance_entries(
     component_path: &str,
 ) -> (Vec<GuidanceEntry>, Vec<GuidanceEntry>) {
     let mut blocked = Vec::new();
-    for task in queue
-        .tasks
-        .iter()
+    for task in crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|t| t.status == crate::task_queue::TaskStatus::Blocked)
     {
         let next = if crate::task_queue::dependencies_completed(task, &queue.tasks) {
-            format!("kvist task transition {component_path} {} pending", task.id)
+            format!(
+                "kvist task transition {component_path} {} pending",
+                task.public_id()
+            )
         } else {
             let n = crate::task_queue::incomplete_dependency_count(task, &queue.tasks);
             let unit = if n == 1 { "task" } else { "tasks" };
             format!(
                 "kvist task transition {component_path} {} pending ({} dependency {unit} incomplete)",
-                task.id, n
+                task.public_id(),
+                n
             )
         };
         let next = format!(
             "{next}; or analyze options: {}",
-            crate::bark::blocked_decision_command(component_path, &task.id)
+            crate::bark::blocked_decision_command(component_path, task.public_id())
         );
         let next = with_retry_guidance(next, component_path, task);
         blocked.push(GuidanceEntry {
-            id: task.id.clone(),
-            reason: first_line(task.blocked_reason.as_deref().unwrap_or("")),
+            id: task.public_id().to_owned(),
+            reason: guidance_reason(task),
             next,
         });
     }
     let mut decisions = Vec::new();
-    for task in queue
-        .tasks
-        .iter()
+    for task in crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|t| t.status == crate::task_queue::TaskStatus::AwaitingDecision)
     {
         decisions.push(GuidanceEntry {
-            id: task.id.clone(),
-            reason: first_line(task.blocked_reason.as_deref().unwrap_or("")),
+            id: task.public_id().to_owned(),
+            reason: guidance_reason(task),
             next: with_retry_guidance(format!(
                 "human decision needed; kvist decision {} show {} (see 'kvist help task-states')",
                 crate::task_commands::decisions::component_argument(std::path::Path::new(
                     component_path
                 )),
-                crate::task_commands::decisions::shell_token(&task.id),
+                crate::task_commands::decisions::shell_token(task.public_id()),
             ), component_path, task),
         });
     }
@@ -538,8 +540,17 @@ fn with_retry_guidance(
     if task.recovery_state.is_some() {
         return next;
     }
-    let retry = task_commands::task_retry_command(Path::new(component_path), &task.id);
+    let retry = task_commands::task_retry_command(Path::new(component_path), task.public_id());
     format!("{next}; or preview retry without accepting: {retry}")
+}
+
+fn guidance_reason(task: &crate::task_queue::Task) -> String {
+    let reason = first_line(task.blocked_reason.as_deref().unwrap_or(""));
+    if task.item.is_some() {
+        format!("{}: {reason}", task.phase_label())
+    } else {
+        reason
+    }
 }
 
 /// Renders the text-report entries for blocked and decision tasks.
@@ -903,29 +914,25 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
         };
         let (tasks_summary, next_task, blocked_entries, decision_entries) = if let Ok(queue) = queue
         {
-            let comp_total = queue.tasks.len();
-            let comp_completed = queue
-                .tasks
+            let visible = crate::task_queue::current_phases(&queue.tasks);
+            let comp_total = visible.len();
+            let comp_completed = visible
                 .iter()
                 .filter(|t| t.status == crate::task_queue::TaskStatus::Completed)
                 .count();
-            let comp_in_progress = queue
-                .tasks
+            let comp_in_progress = visible
                 .iter()
                 .filter(|t| t.status == crate::task_queue::TaskStatus::InProgress)
                 .count();
-            let comp_pending = queue
-                .tasks
+            let comp_pending = visible
                 .iter()
                 .filter(|t| t.status == crate::task_queue::TaskStatus::Pending)
                 .count();
-            let comp_blocked = queue
-                .tasks
+            let comp_blocked = visible
                 .iter()
                 .filter(|t| t.status == crate::task_queue::TaskStatus::Blocked)
                 .count();
-            let comp_awaiting = queue
-                .tasks
+            let comp_awaiting = visible
                 .iter()
                 .filter(|t| t.status == crate::task_queue::TaskStatus::AwaitingDecision)
                 .count();
@@ -967,8 +974,8 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
                 .is_none()
                 .then(|| crate::task_queue::next_ready_task_id(&queue.tasks))
                 .flatten()
-                .and_then(|id| queue.tasks.iter().find(|t| t.id == id))
-                .map(|t| (t.id.clone(), t.title.clone()));
+                .and_then(|id| crate::task_queue::current_phase(&queue.tasks, &id))
+                .map(|t| (t.public_id().to_owned(), t.title.clone()));
 
             let (blocked_entries, decision_entries) = guidance_entries(&queue, &comp_path_str);
 

@@ -554,6 +554,7 @@ component:
     causes: []
 tasks:
   - id: align-existing-implementation
+    item: adopt-component
     title: Align implementation with approved component intent
     description: Make only the implementation changes needed to meet approved intent and add passing white-box tests.
     context: {context}
@@ -571,6 +572,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: verify-existing-contract-tests
+    item: adopt-component
     title: Independently verify the public contract
     description: After the operator places the adopted component below the project root and registers its external kvist-contract target, add adopted_component_honors_public_contract using only the published interface.
     context: {context}
@@ -590,13 +592,14 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: audit-existing-boundaries
-    title: Audit existing implementation boundaries
-    description: Independently audit filesystem, process, and data-input boundaries of the converted component.
+  - id: review-existing-source
+    item: adopt-component
+    title: Independently review implementation quality
+    description: Review the implementation and its tests for correctness, maintainability, efficiency, robustness and error handling.
     context: {context}
-    purpose: Identify security risks before certifying imported implementation work.
-    expected_outcome: Security findings are resolved or recorded for human arbitration.
-    kind: security-audit
+    purpose: Find material engineering defects before the specialist audit.
+    expected_outcome: Material findings are held for human disposition.
+    kind: source-review
     status: pending
     depends_on:
       - verify-existing-contract-tests
@@ -608,7 +611,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: audit-existing-boundaries
+    item: adopt-component
+    title: Audit existing implementation boundaries
+    description: Independently audit filesystem, process, and data-input boundaries of the converted component.
+    context: {context}
+    purpose: Identify security risks before certifying imported implementation work.
+    expected_outcome: Security findings are resolved or recorded for human arbitration.
+    kind: security-audit
+    status: pending
+    depends_on:
+      - review-existing-source
+    requirements:
+      - REQUIREMENTS.md#Functional-requirements
+    timestamps:
+      created_at: {generated_at}
+      updated_at: {generated_at}
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: review-converted-component
+    item: adopt-component
     title: Independently review converted component
     description: Create a clean-slate implementation record and compare it against the approved intent documents.
     context: {context}
@@ -883,6 +906,7 @@ mod tests {
             [
                 crate::task_queue::TaskKind::Implementation,
                 crate::task_queue::TaskKind::ContractTest,
+                crate::task_queue::TaskKind::SourceReview,
                 crate::task_queue::TaskKind::SecurityAudit,
                 crate::task_queue::TaskKind::ComplianceReview,
             ],

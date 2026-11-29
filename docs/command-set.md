@@ -412,12 +412,13 @@ every task with its state. A bare positive integer targets the Nth ready task:
 the component is explicit (`kvist task run COMPONENT_DIR 3`); in the shell it
 comes from focus. An exact task ID always wins over a number, so an all-digit
 ID is never mistaken for a position.
+The ID represents a whole delivery task, not a phase. A selected run advances
+only that task; the phase appears as its current state.
 
 The default `[task_run] commit = "item"` checkpoints each complete TODO
-item, waiting for all its queued test, implementation and review stages. Item IDs use
-the shared prefix before those lifecycle suffixes. Dependencies can span
-items and their stages need not be contiguous. `"task"` checkpoints each
-completed task before starting the next;
+delivery task, waiting for all its phases. Phase records share an explicit
+`item` ID. Dependencies can span tasks and their records need not be contiguous.
+`"task"` checkpoints each completed phase before starting the next;
 `"component"` checkpoints once at the end; `"manual"` leaves commits to the
 operator. In the TUI, press Esc and open **Auto-commit** to see or change the
 setting. The header shows the setting, executing component, task ID and queue
@@ -478,6 +479,11 @@ commands are refused, never redirected. The advanced
 `apply PLAN_ID --approve SHA256 [--continue]` remains available. Apply calls no model and
 creates no Git commit. It validates frozen inputs, owns queue metadata and
 reopens only the selected resolved pause with approved prerequisites wired first.
+For a delivery task, `--continue` selects only that task. If remediation is
+scheduled as a separate prerequisite, run it by its public ID before retrying,
+or run the component to advance all ready tasks. When a contract failure pins a
+test suite, corrective implementation runs before the pinned assertions are
+reverified; new public-test authoring waits until that reverification succeeds.
 Changed inputs invalidate staged approval; interrupted application fences ordinary
 writers until the exact command completes. Withdrawal archives the full explicitly
 selected uncompleted dependant closure with reasons, never fake completion.
