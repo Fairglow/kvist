@@ -12,6 +12,8 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("sav currently supports Linux only");
 
+pub mod acp;
+mod acp_wire;
 mod catalog;
 mod command;
 mod direct_transport;

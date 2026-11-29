@@ -391,19 +391,45 @@ placed inside an externally enforced sandbox. It negotiates `initialize` v1,
 opens a session in the sandbox cwd with an empty MCP-server list and no client
 filesystem, terminal, or MCP capabilities, sends prompt turns, and maps agent
 output, plans, tool updates and stop reasons into the common journal event
-stream. It reuses bounded newline-delimited JSON framing, numeric response-ID
-correlation, provider-to-client request rejection, and process-group cleanup.
-Frame sizes, queue lengths and total throughput are bounded; protocol output
-and stderr stay separate. It advertises no host filesystem or terminal
+stream. It uses bounded newline-delimited JSON framing and numeric response-ID
+correlation. Protocol output and stderr stay separate; the host owns
+process-group cleanup. Sav advertises no host filesystem or terminal
 callbacks and denies unsupported reverse requests. It owns no workspace grant,
 no inference channel, and no host credentials: the embedding host supplies the
 run-scoped inference-only channel and the cancellation capability. ACP output
 is bounded and untrusted; it is mapped into the journal, never treated as
 native tool intent or as authority for an effect. Cancellation and mandatory
 recording failure both tear the session down through the host-owned
-process-group cleanup. ACP is in public preview; the backend pins and
-qualifies the CLI/protocol pair and surfaces unsupported capabilities rather
-than assuming them.
+process-group cleanup. ACP is in public preview; the host must pin and qualify
+the CLI/protocol pair before enabling it. Sav surfaces unsupported
+capabilities rather than assuming them.
+
+`sav::acp::run_session(reader, writer, request, record, cleanup)` drives one
+ACP v1 connection over host-prepared protocol-only streams. `SessionRequest`
+supplies the absolute sandbox cwd, one to 64 text prompts, a shared deadline,
+and a cancellation token. The host must provide I/O and a recording sink that
+can return within that deadline and unblock on cancellation; Sav cannot
+interrupt arbitrary blocking `BufRead`, `Write` or callbacks. Sav checks both
+conditions at I/O and observation boundaries and calls `cleanup` exactly
+once on every returned outcome. There is no replay or fallback. A cleanup
+failure is surfaced even if a protocol failure also occurred.
+
+Frames are newline-delimited (LF or CRLF), at most 64 KiB excluding the
+terminator, with at most 4096 received frames and 4 MiB of traffic per
+connection, including framing. Only one request is outstanding. Unsupported
+reverse requests, wrong IDs, unknown update kinds, and wrong session identities
+fail closed. The driver accepts text output, plans and tool lifecycle
+observations; it ignores baseline informational updates, not unnegotiated
+extensions. Stop reasons are diagnostic. Only `end_turn` advances to another
+supplied prompt. A refusal, cancellation reported by the provider, or a provider
+limit is returned as its explicit stop reason, not host acceptance.
+
+`AcpEvent` serializes to standard run-journal application records. The sink
+must treat strings as untrusted and redact them (including across output
+chunks) before publication. No raw tool inputs, outputs, locations, reasoning
+or extension metadata are passed to the sink. Neither the session driver nor
+its events grant tool, filesystem, terminal, or MCP authority. There is no
+CLI selection or provider qualification in this interface.
 
 `DirectModelTransport::loaded_model` reads `/props` for standalone llama-server
 identity (`model`, `model_alias`, then `model_path`). Router-mode properties

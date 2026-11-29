@@ -1,4 +1,4 @@
-{"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}}
+{"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}}}}}
 {"receive":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}}
 {"send":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/workspace/component","mcpServers":[]}}}
 {"receive":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-session"}}}

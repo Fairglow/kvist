@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    CancellationToken, Error, Result, direct_transport::get_bounded, interrupt,
+    CancellationToken, Error, Result, acp_wire, direct_transport::get_bounded, interrupt,
     supervisor::SignalCancellation,
 };
 
@@ -29,7 +29,7 @@ const MAX_MODEL_NAME_BYTES: usize = 1_024;
 const MAX_MODEL_DESCRIPTION_BYTES: usize = 4_096;
 const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
 const MAX_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_ACP_RECORD_BYTES: usize = 64 * 1024;
+const MAX_ACP_RECORD_BYTES: usize = acp_wire::MAX_FRAME_BYTES;
 const ACP_POLL_MILLISECONDS: u16 = 50;
 const ACP_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -635,19 +635,18 @@ impl AcpProcess {
             if let Some(index) = self.pending.iter().position(|byte| *byte == b'\n') {
                 let mut record = self.pending.drain(..=index).collect::<Vec<_>>();
                 record.pop();
-                if record.last() == Some(&b'\r') {
-                    record.pop();
-                }
-                if record.is_empty() {
+                if record.is_empty() || record == b"\r" {
                     continue;
                 }
-                if record.len() > MAX_ACP_RECORD_BYTES {
-                    return Err(Error::ModelCatalogInvalid {
-                        reason: format!("ACP record exceeded {MAX_ACP_RECORD_BYTES} bytes"),
-                    });
-                }
-                return serde_json::from_slice(&record).map_err(|_| Error::ModelCatalogInvalid {
-                    reason: "ACP provider emitted malformed JSON".to_owned(),
+                return acp_wire::decode(&record).map_err(|error| Error::ModelCatalogInvalid {
+                    reason: match error {
+                        acp_wire::FrameError::Oversized => {
+                            format!("ACP record exceeded {MAX_ACP_RECORD_BYTES} bytes")
+                        }
+                        acp_wire::FrameError::Malformed => {
+                            "ACP provider emitted malformed JSON-RPC object".to_owned()
+                        }
+                    },
                 });
             }
             if self.pending.len() > MAX_ACP_RECORD_BYTES {

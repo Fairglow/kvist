@@ -213,21 +213,21 @@ never owns the workspace grant, and never mediates effects.
 `acp` owns the session: it negotiates `initialize` v1, opens a session in the
 sandbox cwd with an empty MCP-server list and no client filesystem, terminal,
 or MCP capabilities, sends prompt turns, and maps agent output, plans, tool
-updates and stop reasons into the common journal event stream. It reuses the
-discovery client's bounded newline-delimited JSON framing, numeric response-ID
-correlation, provider-to-client request rejection, and process-group cleanup.
-Frame sizes, queue lengths and total throughput are bounded; protocol output
-and stderr stay separate streams. It advertises no host filesystem or terminal
-callbacks and denies unsupported reverse requests.
+updates and stop reasons into the common journal event stream. It shares the
+bounded newline-delimited JSON decoder with discovery and follows the same
+numeric response-ID correlation and reverse-request rejection rules. The
+embedding host owns process-group cleanup and keeps protocol output and stderr
+on separate streams. Sav advertises no host filesystem or terminal callbacks.
 
 The host injects the transport boundary. Sav opens no sandbox, grants no
 workspace, and binds no inference channel; the embedding host supplies the
 run-scoped, inference-only channel to its broker and the cancellation
-capability. The session backend owns turn lifecycle, mapping and journaling
-only. ACP is in public preview, so the backend pins and qualifies the
-CLI/protocol pair and surfaces unsupported capabilities rather than assuming
-them. It does not claim per-action authority: ACP reports what the agent says
-it did, and the host broker plus Galla remain the authority boundary.
+capability. The session backend owns turn lifecycle and observation mapping
+only. ACP is in public preview, so the embedding host must pin and qualify the
+CLI/protocol pair before enabling it. Sav surfaces unsupported capabilities
+rather than assuming them. It does not claim per-action authority: ACP reports
+what the agent says it did, and the host broker plus Galla remain the authority
+boundary.
 
 Use `agent-client-protocol-schema` 1.22.0 (default features disabled) for
 stable v1 payloads. Validate JSON-RPC version, message kind, method, numeric
@@ -241,18 +241,36 @@ bundle is indexed by `acp/README.md`. Read the small protocol pages directly:
 `acp/spec/docs/protocol/v1/prompt-turn.mdx`, or
 `acp/spec/docs/protocol/v1/tool-calls.mdx`, not the full generated schema.
 
-Start the private driver with a host-supplied `BufRead` protocol input and
+The driver in `src/acp.rs` accepts host-supplied `BufRead` protocol input and
 `Write` protocol output. The host owns stdio preparation, stderr, interruption
-of blocking I/O and process-group reaping. The driver accepts the sandbox cwd,
-prompt and a fallible sink (`FnMut(AcpEvent) -> sav::Result<()>`), with no effect
-callback. An in-memory test passes a `Cursor` and `Vec<u8>` for the streams and
-collects events; it must not launch a child. Keep the driver off CLI dispatch
-until the limits and cleanup phase is verified. For the common observation
-journal use ordered `acp_output`, `acp_plan`, `acp_tool_call`,
+of blocking I/O, and process-group reaping. The driver tracks one numeric
+request at a time and calls a fallible event sink synchronously, so it
+never needs an internal queue. Check the joint byte budget as bytes are
+consumed or sent, and bound metadata before handing it to the sink. Use
+the schema's typed payloads, but never let its permissive deserializers
+silently replace malformed status or discard malformed plan entries.
+An in-memory test passes a `Cursor` and `Vec<u8>` for the streams and collects
+events; it must not launch a child. Keep the driver off CLI dispatch until
+the outer host can supply deadline-aware I/O, redaction and qualification.
+For the common observation journal use ordered `acp_output`, `acp_plan`, `acp_tool_call`,
 `acp_tool_call_update` and `acp_stop` records, keeping ACP tool IDs only as
 observation correlation keys. Do not emit native tool dispatch or effect
 records from these updates. The embedding wrapper routes terminal errors,
 including sink failure, to its supplied lifecycle owner.
+
+**Handoff.** In the sandbox start at `/workspace/component/src/acp.rs` and
+`/workspace/component/tests/acp_session.rs`, using `src/acp.rs` and
+`tests/acp_session.rs` with the protected read broker. Cargo resolves the
+locked crate through `/rust/cargo-registry`, also linked at
+`/tmp/cargo-home/registry`. When extracted in the cache, module sources are
+under `/rust/cargo-registry/src/<registry-id>/agent-client-protocol-schema-1.22.0/src/v1/`
+(`agent.rs`, `client.rs`, `tool_call.rs`, `plan.rs`). An explicit vendor export
+may instead place the crate under `/rust/vendor`. Neither is a component-relative
+broker path; do not invoke a shell from protected authoring to inspect it.
+Build and run the in-memory cases via the normal offline verification lane.
+Finish the delivery with independent public tests, then host-owned integration
+against a qualified executable; do not reproduce the SDK transport or add
+provider-to-client callbacks.
 
 ## Loaded-model metadata
 

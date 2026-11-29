@@ -1,48 +1,275 @@
-use agent_client_protocol_schema::v1::{
-    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, SessionNotification, SessionUpdate, StopReason,
+use std::{
+    cell::Cell,
+    io::{BufReader, Cursor},
+    path::Path,
+    time::{Duration, Instant},
 };
-use serde::de::DeserializeOwned;
-use serde_json::Value;
+
+use sav::{
+    CancellationToken, Error,
+    acp::{AcpEvent, AcpStopReason, SessionRequest, run_session},
+};
+use serde_json::{Value, json};
 
 const TRANSCRIPT: &str = include_str!("fixtures/acp-v1-turn.jsonl");
+const PROMPT: &str = "Inspect the example.";
 
 #[test]
-fn acp_fixture_payloads_decode_with_pinned_v1_schema() {
-    let frames: Vec<Value> = TRANSCRIPT
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("fixture frame"))
+fn acp_session_records_scripted_turn() {
+    let (result, written, events) = drive(&peer_frames(&fixture()), &[PROMPT]);
+    assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+    let expected: Vec<_> = fixture()
+        .into_iter()
+        .filter_map(|row| row.get("send").cloned())
         .collect();
-    let init: InitializeRequest = decode(&frames[0]["send"], "params");
-    let initialized: InitializeResponse = decode(&frames[1]["receive"], "result");
-    assert_eq!(init.protocol_version, initialized.protocol_version);
-    let open: NewSessionRequest = decode(&frames[2]["send"], "params");
-    assert!(open.mcp_servers.is_empty());
-    let opened: NewSessionResponse = decode(&frames[3]["receive"], "result");
-    let prompt: PromptRequest = decode(&frames[4]["send"], "params");
-    assert_eq!(prompt.session_id, opened.session_id);
-
-    let updates: Vec<_> = frames[5..9]
-        .iter()
-        .map(|frame| {
-            let update: SessionNotification = decode(&frame["receive"], "params");
-            assert_eq!(update.session_id, opened.session_id);
-            update.update
-        })
-        .collect();
-    assert!(matches!(
-        updates.as_slice(),
-        [
-            SessionUpdate::AgentMessageChunk(_),
-            SessionUpdate::Plan(_),
-            SessionUpdate::ToolCall(_),
-            SessionUpdate::ToolCallUpdate(_)
-        ]
-    ));
-    let stopped: PromptResponse = decode(&frames[9]["receive"], "result");
-    assert_eq!(stopped.stop_reason, StopReason::EndTurn);
+    assert_eq!(written, expected);
+    assert_eq!(
+        serde_json::to_value(events).unwrap(),
+        json!([
+            {"type":"acp_output","data":{"text":"Inspecting the example."}},
+            {"type":"acp_plan","data":{"entries":[{"content":"Inspect the example","priority":"medium","status":"in_progress"}]}},
+            {"type":"acp_tool_call","data":{"id":"fixture-tool","title":"Read example","status":"in_progress"}},
+            {"type":"acp_tool_call_update","data":{"id":"fixture-tool","title":null,"status":"completed"}},
+            {"type":"acp_stop","data":{"reason":"end_turn"}}
+        ])
+    );
 }
 
-fn decode<T: DeserializeOwned>(frame: &Value, member: &str) -> T {
-    serde_json::from_value(frame[member].clone()).expect("fixture payload matches ACP v1")
+#[test]
+fn acp_session_fails_closed() {
+    let mut frames = fixture();
+    // Reject even null IDs on agent-to-client requests. Never send a callback reply.
+    frames[5]["receive"]["id"] = Value::Null;
+    let (result, calls, events) = drive(&peer_frames(&frames), &[PROMPT, "not replayed"]);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("provider-to-client")
+    );
+    assert_eq!(calls.len(), 3);
+    assert!(events.is_empty());
+
+    frames = fixture();
+    frames[9]["receive"]["id"] = json!("3");
+    let (result, calls, _) = drive(&peer_frames(&frames), &[PROMPT, "not replayed"]);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("numeric request ID 3")
+    );
+    assert_eq!(calls.len(), 3);
+
+    let mut frames = peer_frames(&fixture());
+    frames.pop();
+    assert_error(&frames, "truncated frame");
+    assert_error(&"x".repeat(64 * 1024 + 3), "incoming ACP frame");
+
+    frames = peer_frames(&fixture());
+    let cancel = CancellationToken::new();
+    let mut recorded = 0;
+    let mut cleaned = 0;
+    let outcome = run_session(
+        Cursor::new(frames.as_bytes()),
+        Vec::new(),
+        request(&cancel, &[PROMPT]),
+        |_| {
+            recorded += 1;
+            cancel.cancel();
+            Ok(())
+        },
+        || {
+            cleaned += 1;
+            Ok(())
+        },
+    );
+    assert!(matches!(outcome, Err(Error::Cancelled)));
+    assert_eq!((recorded, cleaned), (1, 1));
+
+    let mut recorded = 0;
+    let mut cleaned = 0;
+    let outcome = run_session(
+        Cursor::new(frames.as_bytes()),
+        Vec::new(),
+        request(&CancellationToken::new(), &[PROMPT]),
+        |_| {
+            recorded += 1;
+            Err(Error::Observation {
+                reason: "fixture sink failed".into(),
+            })
+        },
+        || {
+            cleaned += 1;
+            Err(Error::OutputStreamsRetained)
+        },
+    );
+    match outcome.unwrap_err() {
+        Error::AcpCleanup { session, cleanup } => {
+            assert!(matches!(
+                session.as_deref(),
+                Some(Error::Observation { .. })
+            ));
+            assert!(matches!(cleanup.as_ref(), Error::OutputStreamsRetained));
+        }
+        error => panic!("missing cleanup and session evidence: {error}"),
+    }
+    assert_eq!((recorded, cleaned), (1, 1));
+}
+
+#[test]
+fn acp_session_honors_the_host_deadline_before_dispatch() {
+    let cancel = CancellationToken::new();
+    let expired = SessionRequest {
+        deadline: Instant::now(),
+        ..request(&cancel, &[PROMPT])
+    };
+    let mut written = Vec::new();
+    let mut cleaned = 0;
+    let outcome = run_session(
+        Cursor::new([]),
+        &mut written,
+        expired,
+        |_| panic!("no observations before dispatch"),
+        || {
+            cleaned += 1;
+            Ok(())
+        },
+    );
+    assert!(matches!(outcome, Err(Error::AcpSessionTimedOut)));
+    assert_eq!(cleaned, 1);
+    assert!(written.is_empty());
+}
+
+#[test]
+fn acp_session_preserves_observation_boundaries_and_stops_before_more_work() {
+    let mut frames = fixture();
+    frames[7]["receive"]["params"]["update"]["rawInput"] = json!("not observation data");
+    frames[9]["receive"]["result"]["stopReason"] = json!("refusal");
+    let (result, requests, events) = drive(&peer_frames(&frames), &[PROMPT, "never sent"]);
+    assert_eq!(result.unwrap(), AcpStopReason::Refusal);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        events.last(),
+        Some(&AcpEvent::Stop {
+            reason: AcpStopReason::Refusal
+        })
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("not observation data")
+    );
+
+    frames[9]["receive"]["result"]["stopReason"] = json!("end_turn");
+    frames.push(json!({"receive":{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}}));
+    let (result, requests, _) = drive(&peer_frames(&frames), &[PROMPT, "next turn"]);
+    assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+    assert_eq!(requests[3]["id"], 4);
+    assert_eq!(requests[3]["params"]["sessionId"], "fixture-session");
+
+    frames[5]["receive"]["params"]["sessionId"] = json!("another-session");
+    assert_error(&peer_frames(&frames), "did not match the open session");
+    frames[5]["receive"]["params"]["sessionId"] = json!("fixture-session");
+    frames[8]["receive"]["params"]["update"]["status"] = json!("invented_status");
+    assert_error(&peer_frames(&frames), "malformed ACP tool status");
+    frames[8]["receive"]["params"]["update"]["status"] = json!("completed");
+    frames[6]["receive"]["params"]["update"]["entries"][0]["priority"] = json!("invented");
+    assert_error(&peer_frames(&frames), "malformed or oversized ACP plan");
+}
+
+#[test]
+fn acp_session_bounds_repeated_notifications() {
+    let frames = fixture();
+    let prefix = peer_frames(&frames[..5]);
+    let notification = frames[5]["receive"].to_string() + "\n";
+    assert_error(
+        &(prefix.clone() + &notification.repeat(4095)),
+        "4096 received",
+    );
+    let mut update = frames[5]["receive"].clone();
+    update["params"]["update"]["content"]["text"] = json!("a".repeat(60 * 1024));
+    let notification = update.to_string() + "\n";
+    let input = prefix + &notification.repeat(70);
+    let result = run_session(
+        Cursor::new(input.as_bytes()),
+        Vec::new(),
+        request(&CancellationToken::new(), &[PROMPT]),
+        |_| Ok(()),
+        || Ok(()),
+    );
+    assert!(result.unwrap_err().to_string().contains("4 MiB"));
+}
+
+#[test]
+fn acp_session_frame_limit_excludes_lf_and_crlf_terminators() {
+    let rows = fixture();
+    let prefix = peer_frames(&rows[..5]);
+    let reply = rows[9]["receive"].to_string();
+    let padding = " ".repeat(64 * 1024 - reply.len());
+    for terminator in ["\n", "\r\n"] {
+        let input = format!("{prefix}{reply}{padding}{terminator}");
+        let (result, _, _) = drive(&input, &[PROMPT]);
+        assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+        assert_error(
+            &format!("{prefix}{reply}{padding} {terminator}"),
+            "incoming ACP frame exceeds 64 KiB",
+        );
+    }
+}
+
+fn request<'a>(token: &'a CancellationToken, prompts: &'a [&'a str]) -> SessionRequest<'a> {
+    SessionRequest {
+        cwd: Path::new("/workspace/component"),
+        prompts,
+        deadline: Instant::now() + Duration::from_secs(30),
+        cancellation: token,
+    }
+}
+
+fn fixture() -> Vec<Value> {
+    TRANSCRIPT
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn peer_frames(rows: &[Value]) -> String {
+    rows.iter()
+        .filter_map(|row| row.get("receive"))
+        .map(|frame| frame.to_string() + "\n")
+        .collect()
+}
+
+fn drive(input: &str, prompts: &[&str]) -> (sav::Result<AcpStopReason>, Vec<Value>, Vec<AcpEvent>) {
+    let mut written = Vec::new();
+    let mut events = Vec::new();
+    let cleaned = Cell::new(0);
+    let outcome = run_session(
+        BufReader::with_capacity(19, Cursor::new(input.as_bytes())),
+        &mut written,
+        request(&CancellationToken::new(), prompts),
+        |event| {
+            assert_eq!(cleaned.get(), 0, "observed event after cleanup");
+            events.push(event);
+            Ok(())
+        },
+        || {
+            cleaned.set(cleaned.get() + 1);
+            Ok(())
+        },
+    );
+    assert_eq!(cleaned.get(), 1);
+    let written = std::str::from_utf8(&written)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (outcome, written, events)
+}
+
+fn assert_error(input: &str, expected: &str) {
+    let (result, _, _) = drive(input, &[PROMPT]);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains(expected), "{error}");
 }

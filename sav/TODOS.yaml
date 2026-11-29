@@ -13,8 +13,8 @@ tasks:
   - id: "acp-session-implement-code"
     item: "acp-session"
     title: "implement_code: bounded ACP v1 session backend"
-    description: "Read DESIGN.md#Sandboxed-external-agent-session-backend and tests/fixtures/acp-v1-turn.jsonl first. Drive initialize, session/new and session/prompt with method-specific types from agent-client-protocol-schema. Use the private stream and recorder shape specified in the design. Add acp_session_records_scripted_turn to tests/acp_session.rs using Cursor input, Vec output and a fallible event collector. Check sandbox cwd, empty MCP/client grants, numeric correlation and ordered output, plan, tool call, tool update and stop records. Reuse framing/correlation patterns in src/catalog.rs, not its subprocess fixtures. No subprocess, network, real provider or failure-path work."
-    context: "The host owns the sandbox and lifecycle. Do not enable a user-facing path before the follow-on failure and cleanup task. Optional in-component ACP spec bundle starts at acp/README.md, not the generated schema."
+    description: "Start at src/acp.rs and tests/acp_session.rs. Review the supplied run_session implementation and named in-memory regression against DESIGN.md#Sandboxed-external-agent-session-backend and the fixture tests/fixtures/acp-v1-turn.jsonl. Fix concrete discrepancies without duplicating protocol types or rewriting catalog discovery. Use the pinned agent-client-protocol-schema only for v1 wire payloads; keep framing, correlation, observations and lifecycle in Sav and its embedding host. Do not launch a subprocess, contact a provider, or enable CLI dispatch."
+    context: "Files are inside /workspace/component; use component-relative paths with read_file. The design handoff names the read-only Cargo cache location and the host responsibilities. Use request_information for unavailable prerequisites."
     purpose: "Drive and observe one ACP turn without treating agent-reported tools as authority."
     expected_outcome: "acp_session_records_scripted_turn passes, with existing catalog behavior unchanged. All approved component tests pass."
     kind: implementation
@@ -25,6 +25,8 @@ tasks:
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     required_read_paths:
+      - "src/acp.rs"
+      - "tests/acp_session.rs"
       - "tests/fixtures/acp-v1-turn.jsonl"
     regression_tests:
       - "acp_session_records_scripted_turn"
@@ -37,7 +39,7 @@ tasks:
   - id: "acp-session-limits-implement-code"
     item: "acp-session"
     title: "Implement fail-closed ACP session limits"
-    description: "Start with acp_session_fails_closed in tests/acp_session.rs. Bound protocol frames, queue and total throughput; reject unsupported reverse requests and mismatched responses. Route terminal failures, cancellation and recording failure through the supplied lifecycle owner. No replay, host callbacks, provider installation or credentials. White-box verification: Start at tests/acp_session.rs. Extend the fake stdio fixture with acp_session_fails_closed: cover a denied reverse request, mismatched numeric ID, oversized or truncated frame, mid-turn cancellation and mandatory recorder failure. Assert the injected cleanup owner is invoked and no effects are retried. Do not require a process namespace or real model."
+    description: "Start with the existing acp_session_fails_closed regression in tests/acp_session.rs. Verify frame, byte and update bounds, strict correlation, recorder failure, cancellation, and exactly-once lifecycle handoff. Fix any concrete discrepancy and retain the scripted regression. No replay, agent-to-host callbacks, provider installation or credentials. Do not require a process namespace or real model."
     context: "The outer host lane verifies actual descendant cleanup; portable tests exercise the owner handoff."
     purpose: "Keep malformed or interrupted ACP sessions bounded with explicit disposition."
     expected_outcome: "acp_session_fails_closed and the normal scripted turn pass offline. All approved component tests pass."
@@ -47,8 +49,11 @@ tasks:
       - "acp-session-implement-code"
     requirements:
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    required_read_paths:
+      - "tests/acp_session.rs"
     regression_tests:
       - "acp_session_fails_closed"
+      - "acp_session_frame_limit_excludes_lf_and_crlf_terminators"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-28T11:34:38Z"

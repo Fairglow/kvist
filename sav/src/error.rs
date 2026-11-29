@@ -52,6 +52,22 @@ pub enum Error {
     #[error("provider model discovery timed out")]
     ModelDiscoveryTimedOut,
 
+    /// The ACP session could not be driven within its wire or policy boundary.
+    #[error("ACP session failed: {reason}")]
+    AcpSession { reason: String },
+
+    /// The shared ACP session deadline expired.
+    #[error("ACP session deadline elapsed")]
+    AcpSessionTimedOut,
+
+    /// Host cleanup could not confirm the end of the ACP process lifetime.
+    #[error("ACP session cleanup failed (prior session error: {session:?}): {cleanup}")]
+    AcpCleanup {
+        session: Option<Box<Error>>,
+        #[source]
+        cleanup: Box<Error>,
+    },
+
     /// A canonical model request violates a size, schema, or identity invariant.
     #[error("invalid model request: {reason}")]
     InvalidModelRequest { reason: String },

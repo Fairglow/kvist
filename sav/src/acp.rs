@@ -1,0 +1,527 @@
+//! ACP v1 protocol driver for an already-confined, host-owned agent.
+
+use std::{
+    collections::HashSet,
+    io::{BufRead, Write},
+    path::{Component, Path},
+    time::Instant,
+};
+
+use agent_client_protocol_schema::{ProtocolVersion, v1 as wire};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+use crate::{CancellationToken, Error, Result, acp_wire};
+
+const MAX_TURNS: usize = 64;
+const MAX_FRAMES: usize = 4096;
+const MAX_TRAFFIC_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ID_BYTES: usize = 256;
+const MAX_TEXT_CHUNK: usize = 8 * 1024;
+const MAX_PLAN_ENTRIES: usize = 64;
+
+/// Bounded work for a single connection to an already-started ACP agent.
+pub struct SessionRequest<'a> {
+    /// Absolute working directory in the sandbox, not a host filesystem grant.
+    pub cwd: &'a Path,
+    /// One to 64 text prompts. An encoded request must fit one 64 KiB frame.
+    pub prompts: &'a [&'a str],
+    /// Shared deadline for negotiation and all prompt turns.
+    pub deadline: Instant,
+    /// Host cancellation for this session; it must also reach the supplied I/O.
+    pub cancellation: &'a CancellationToken,
+}
+
+/// Stable stop category reported by the peer. It does not certify task completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpStopReason {
+    EndTurn,
+    MaxTokens,
+    MaxTurnRequests,
+    Refusal,
+    Cancelled,
+}
+
+/// A bounded, advisory plan entry, independent of upstream wire structs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AcpPlanEntry {
+    pub content: String,
+    pub priority: &'static str,
+    pub status: &'static str,
+}
+
+/// An ACP observation, never an effect request. Redact before persisting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum AcpEvent {
+    #[serde(rename = "acp_output")]
+    Output { text: String },
+    #[serde(rename = "acp_plan")]
+    Plan { entries: Vec<AcpPlanEntry> },
+    #[serde(rename = "acp_tool_call")]
+    ToolCall {
+        id: String,
+        title: String,
+        status: &'static str,
+    },
+    #[serde(rename = "acp_tool_call_update")]
+    ToolCallUpdate {
+        id: String,
+        title: Option<String>,
+        status: Option<&'static str>,
+    },
+    #[serde(rename = "acp_stop")]
+    Stop { reason: AcpStopReason },
+}
+
+/// Drive the connection without launching a process, handling reverse requests,
+/// or replaying a turn. A non-`EndTurn` stop is recorded and ends the session.
+///
+/// The host must arrange for blocking I/O and the event sink to return on
+/// deadline/cancellation. The sink is synchronous, must propagate mandatory
+/// recording failures, and must redact untrusted text before publishing it.
+/// `cleanup` is called once after the streams are dropped, even on failure.
+pub fn run_session(
+    reader: impl BufRead,
+    writer: impl Write,
+    request: SessionRequest<'_>,
+    mut record: impl FnMut(AcpEvent) -> Result<()>,
+    cleanup: impl FnOnce() -> Result<()>,
+) -> Result<AcpStopReason> {
+    let result = Driver {
+        reader,
+        writer,
+        request,
+        bytes: 0,
+        frames: 0,
+        tools: HashSet::new(),
+    }
+    .run(&mut record);
+
+    match cleanup() {
+        Ok(()) => result,
+        Err(cleanup) => Err(Error::AcpCleanup {
+            session: result.err().map(Box::new),
+            cleanup: Box::new(cleanup),
+        }),
+    }
+}
+
+struct Driver<'a, R, W> {
+    reader: R,
+    writer: W,
+    request: SessionRequest<'a>,
+    bytes: usize,
+    frames: usize,
+    tools: HashSet<String>,
+}
+
+impl<R: BufRead, W: Write> Driver<'_, R, W> {
+    fn run(mut self, sink: &mut impl FnMut(AcpEvent) -> Result<()>) -> Result<AcpStopReason> {
+        self.check()?;
+        let cwd = self.request.cwd;
+        if !cwd.is_absolute()
+            || cwd.components().any(|part| part == Component::ParentDir)
+            || !cwd
+                .to_str()
+                .is_some_and(|path| path.len() <= 4096 && !path.chars().any(char::is_control))
+        {
+            return Err(invalid("cwd must be a bounded absolute UTF-8 sandbox path"));
+        }
+        let prompts = self.request.prompts;
+        if !(1..=MAX_TURNS).contains(&prompts.len())
+            || prompts.iter().any(|text| {
+                text.len() > acp_wire::MAX_FRAME_BYTES
+                    || text.trim().is_empty()
+                    || text.contains('\0')
+            })
+        {
+            return Err(invalid("expected one to 64 nonblank bounded text prompts"));
+        }
+        // The schema crate supplies payloads, not framing, correlation or authority.
+        self.send(
+            1,
+            "initialize",
+            wire::InitializeRequest::new(ProtocolVersion::V1),
+        )?;
+        let initialized: wire::InitializeResponse = self.receive(1, None, sink)?;
+        if initialized.protocol_version != ProtocolVersion::V1 {
+            return Err(invalid("initialize did not negotiate ACP v1"));
+        }
+        self.send(2, "session/new", wire::NewSessionRequest::new(cwd))?;
+        let opened: wire::NewSessionResponse = self.receive(2, None, sink)?;
+        validate_id(&opened.session_id.0)?;
+
+        for (index, prompt) in (3_u64..).zip(prompts) {
+            self.send(
+                index,
+                "session/prompt",
+                wire::PromptRequest::new(
+                    opened.session_id.clone(),
+                    vec![wire::ContentBlock::Text(wire::TextContent::new(*prompt))],
+                ),
+            )?;
+            let done: wire::PromptResponse = self.receive(index, Some(&opened.session_id), sink)?;
+            let reason = match done.stop_reason {
+                wire::StopReason::EndTurn => AcpStopReason::EndTurn,
+                wire::StopReason::MaxTokens => AcpStopReason::MaxTokens,
+                wire::StopReason::MaxTurnRequests => AcpStopReason::MaxTurnRequests,
+                wire::StopReason::Refusal => AcpStopReason::Refusal,
+                wire::StopReason::Cancelled => AcpStopReason::Cancelled,
+                _ => return Err(invalid("unsupported ACP stop reason")),
+            };
+            self.emit(sink, AcpEvent::Stop { reason })?;
+            if reason != AcpStopReason::EndTurn {
+                return Ok(reason);
+            }
+        }
+        Ok(AcpStopReason::EndTurn)
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.request.cancellation.is_cancelled() {
+            Err(Error::Cancelled)
+        } else if Instant::now() >= self.request.deadline {
+            Err(Error::AcpSessionTimedOut)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn send(&mut self, id: u64, method: &'static str, params: impl Serialize) -> Result<()> {
+        self.check()?;
+        let params = serde_json::to_value(params)
+            .map_err(|_| invalid("cannot encode ACP request payload"))?;
+        let mut frame = serde_json::to_vec(
+            &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
+        )
+        .map_err(|_| invalid("cannot encode ACP request envelope"))?;
+        if frame.len() > acp_wire::MAX_FRAME_BYTES {
+            return Err(invalid("outgoing ACP frame exceeds 64 KiB"));
+        }
+        frame.push(b'\n');
+        self.bytes = charged(self.bytes, frame.len())?;
+        let mut pending = frame.as_slice();
+        while !pending.is_empty() {
+            self.check()?;
+            let result = self.writer.write(pending);
+            self.check()?;
+            match result {
+                Ok(0) => return Err(invalid("ACP protocol writer stopped accepting bytes")),
+                Ok(written) => pending = &pending[written..],
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(io_failure("write protocol frame", error)),
+            }
+        }
+        let result = self.writer.flush();
+        self.check()?;
+        result.map_err(|error| io_failure("flush protocol frame", error))
+    }
+
+    fn read_frame(&mut self) -> Result<Envelope> {
+        if self.frames >= MAX_FRAMES {
+            return Err(invalid("ACP session exceeded 4096 received frames"));
+        }
+        let mut frame = Vec::new();
+        loop {
+            self.check()?;
+            let available = match self.reader.fill_buf() {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    self.check()?;
+                    return Err(io_failure("read protocol frame", error));
+                }
+            };
+            if available.is_empty() {
+                self.check()?;
+                return Err(invalid(if frame.is_empty() {
+                    "ACP stream ended before the expected response"
+                } else {
+                    "ACP stream ended in a truncated frame"
+                }));
+            }
+            let room = acp_wire::MAX_FRAME_BYTES + 2 - frame.len();
+            let newline = available[..available.len().min(room)]
+                .iter()
+                .position(|byte| *byte == b'\n');
+            let size = newline.map_or(available.len(), |index| index + 1);
+            if frame.len() + size > acp_wire::MAX_FRAME_BYTES + 2 {
+                return Err(invalid("incoming ACP frame exceeds 64 KiB"));
+            }
+            self.bytes = charged(self.bytes, size)?;
+            frame.extend_from_slice(&available[..size]);
+            self.reader.consume(size);
+            if newline.is_some() {
+                break;
+            }
+            if frame.len() > acp_wire::MAX_FRAME_BYTES
+                && !(frame.len() == acp_wire::MAX_FRAME_BYTES + 1 && frame.ends_with(b"\r"))
+            {
+                return Err(invalid("incoming ACP frame exceeds 64 KiB"));
+            }
+        }
+        self.check()?;
+        self.frames += 1;
+        frame.pop();
+        acp_wire::decode(&frame).map_err(|error| match error {
+            acp_wire::FrameError::Oversized => invalid("incoming ACP frame exceeds 64 KiB"),
+            acp_wire::FrameError::Malformed => invalid("malformed ACP JSON-RPC frame"),
+        })
+    }
+
+    fn receive<T: DeserializeOwned>(
+        &mut self,
+        expected: u64,
+        session: Option<&wire::SessionId>,
+        sink: &mut impl FnMut(AcpEvent) -> Result<()>,
+    ) -> Result<T> {
+        loop {
+            let frame = self.read_frame()?;
+            if frame.jsonrpc != "2.0" {
+                return Err(invalid("ACP envelope did not declare JSON-RPC 2.0"));
+            }
+            if let Some(method) = frame.method {
+                if frame.id.is_some() {
+                    return Err(invalid("ACP provider-to-client requests are unsupported"));
+                }
+                if frame.result.is_some() || frame.error.is_some() {
+                    return Err(invalid("ACP notification carried response members"));
+                }
+                if method.as_str() != Some("session/update") {
+                    return Err(invalid("unsupported ACP notification method"));
+                }
+                let session =
+                    session.ok_or_else(|| invalid("ACP session update arrived before a prompt"))?;
+                let params = frame
+                    .params
+                    .ok_or_else(|| invalid("ACP update has no params"))?;
+                self.update(params, session, sink)?;
+                continue;
+            }
+            if frame.id.as_ref().and_then(Value::as_u64) != Some(expected) {
+                return Err(invalid(format!(
+                    "ACP response did not match numeric request ID {expected}"
+                )));
+            }
+            if frame.params.is_some() || frame.result.is_some() == frame.error.is_some() {
+                return Err(invalid(
+                    "ACP response must carry exactly one of result or error",
+                ));
+            }
+            if let Some(error) = frame.error {
+                let code = error["code"]
+                    .as_i64()
+                    .ok_or_else(|| invalid("malformed ACP error"))?;
+                return Err(invalid(format!(
+                    "ACP request {expected} failed (peer code {code})"
+                )));
+            }
+            return decode_object(frame.result.ok_or_else(|| invalid("missing ACP result"))?);
+        }
+    }
+
+    fn emit(&self, sink: &mut impl FnMut(AcpEvent) -> Result<()>, event: AcpEvent) -> Result<()> {
+        self.check()?;
+        sink(event)?;
+        self.check()
+    }
+
+    fn update(
+        &mut self,
+        params: Value,
+        session: &wire::SessionId,
+        sink: &mut impl FnMut(AcpEvent) -> Result<()>,
+    ) -> Result<()> {
+        if params["sessionId"].as_str() != Some(&session.0) {
+            return Err(invalid("ACP update did not match the open session"));
+        }
+        let raw = &params["update"];
+        let kind = raw["sessionUpdate"].as_str();
+        // Some schema fields default on invalid input. Check consumed status and
+        // plan shape against the raw payload so malformed observations stay visible.
+        let status = if matches!(kind, Some("tool_call" | "tool_call_update")) {
+            raw.get("status")
+                .filter(|value| !(kind == Some("tool_call_update") && value.is_null()))
+                .map(|value| {
+                    serde_json::from_value::<wire::ToolCallStatus>(value.clone())
+                        .map_err(|_| invalid("malformed ACP tool status"))
+                        .and_then(tool_status)
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        if kind == Some("tool_call_update")
+            && raw
+                .get("title")
+                .is_some_and(|value| !value.is_null() && !value.is_string())
+        {
+            return Err(invalid("malformed ACP tool title update"));
+        }
+        let plan_count = raw["entries"].as_array().map(Vec::len);
+        let update: wire::SessionNotification = decode_object(params)?;
+        let event = match update.update {
+            wire::SessionUpdate::AgentMessageChunk(chunk) => {
+                let wire::ContentBlock::Text(content) = chunk.content else {
+                    return Err(invalid("unsupported nontext ACP output"));
+                };
+                let mut text = content.text.as_str();
+                while !text.is_empty() {
+                    let length = text.floor_char_boundary(MAX_TEXT_CHUNK.min(text.len()));
+                    let (part, remaining) = text.split_at(length);
+                    self.emit(sink, AcpEvent::Output { text: part.into() })?;
+                    text = remaining;
+                }
+                return Ok(());
+            }
+            wire::SessionUpdate::Plan(plan) => {
+                if plan_count != Some(plan.entries.len()) || plan.entries.len() > MAX_PLAN_ENTRIES {
+                    return Err(invalid("malformed or oversized ACP plan"));
+                }
+                let entries = plan
+                    .entries
+                    .into_iter()
+                    .map(plan_entry)
+                    .collect::<Result<_>>()?;
+                AcpEvent::Plan { entries }
+            }
+            wire::SessionUpdate::ToolCall(call) => {
+                validate_id(&call.tool_call_id.0)?;
+                let id = call.tool_call_id.0.to_string();
+                if !self.tools.insert(id.clone()) {
+                    return Err(invalid("duplicate ACP tool call identity"));
+                }
+                AcpEvent::ToolCall {
+                    id,
+                    title: excerpt(&call.title, 1024),
+                    status: status.unwrap_or("pending"),
+                }
+            }
+            wire::SessionUpdate::ToolCallUpdate(call) => {
+                let id = call.tool_call_id.0.to_string();
+                if !self.tools.contains(&id) {
+                    return Err(invalid(
+                        "ACP tool update did not match an observed tool call",
+                    ));
+                }
+                AcpEvent::ToolCallUpdate {
+                    id,
+                    title: call
+                        .fields
+                        .title
+                        .as_deref()
+                        .map(|title| excerpt(title, 1024)),
+                    status,
+                }
+            }
+            wire::SessionUpdate::UserMessageChunk(_)
+            | wire::SessionUpdate::AgentThoughtChunk(_)
+            | wire::SessionUpdate::AvailableCommandsUpdate(_)
+            | wire::SessionUpdate::CurrentModeUpdate(_)
+            | wire::SessionUpdate::ConfigOptionUpdate(_)
+            | wire::SessionUpdate::SessionInfoUpdate(_)
+            | wire::SessionUpdate::UsageUpdate(_) => return Ok(()),
+            _ => {
+                return Err(invalid(
+                    "ACP update requires an unsupported client capability",
+                ));
+            }
+        };
+        self.emit(sink, event)
+    }
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    jsonrpc: String,
+    #[serde(default, deserialize_with = "present")]
+    id: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    method: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    params: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    result: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    error: Option<Value>,
+}
+
+// An explicit null is still a member; it must not turn a reverse request into a notification.
+fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+fn decode_object<T: DeserializeOwned>(value: Value) -> Result<T> {
+    if !value.is_object() {
+        return Err(invalid("ACP payload must be a JSON object"));
+    }
+    serde_json::from_value(value).map_err(|_| invalid("malformed or unsupported ACP v1 payload"))
+}
+
+fn validate_id(id: &str) -> Result<()> {
+    if id.trim().is_empty() || id.len() > MAX_ID_BYTES || id.chars().any(char::is_control) {
+        return Err(invalid("invalid ACP session or tool identity"));
+    }
+    Ok(())
+}
+
+fn excerpt(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        value.into()
+    } else {
+        let end = value.floor_char_boundary(max_bytes - 3);
+        format!("{}...", &value[..end])
+    }
+}
+
+fn plan_entry(entry: wire::PlanEntry) -> Result<AcpPlanEntry> {
+    use wire::{PlanEntryPriority as Priority, PlanEntryStatus as Status};
+    Ok(AcpPlanEntry {
+        content: excerpt(&entry.content, 128),
+        priority: match entry.priority {
+            Priority::High => "high",
+            Priority::Medium => "medium",
+            Priority::Low => "low",
+            _ => return Err(invalid("unsupported ACP plan priority")),
+        },
+        status: match entry.status {
+            Status::Pending => "pending",
+            Status::InProgress => "in_progress",
+            Status::Completed => "completed",
+            _ => return Err(invalid("unsupported ACP plan status")),
+        },
+    })
+}
+
+fn tool_status(status: wire::ToolCallStatus) -> Result<&'static str> {
+    use wire::ToolCallStatus::*;
+    match status {
+        Pending => Ok("pending"),
+        InProgress => Ok("in_progress"),
+        Completed => Ok("completed"),
+        Failed => Ok("failed"),
+        _ => Err(invalid("unsupported ACP tool status")),
+    }
+}
+
+fn charged(previous: usize, bytes: usize) -> Result<usize> {
+    let total = previous.saturating_add(bytes);
+    if total > MAX_TRAFFIC_BYTES {
+        return Err(invalid("ACP session exceeded 4 MiB of protocol traffic"));
+    }
+    Ok(total)
+}
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::AcpSession {
+        reason: reason.into(),
+    }
+}
+
+fn io_failure(operation: &str, error: std::io::Error) -> Error {
+    invalid(format!("cannot {operation}: {}", error.kind()))
+}
