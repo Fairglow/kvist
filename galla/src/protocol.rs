@@ -43,6 +43,9 @@ pub const MAX_PROCESSES: u64 = 4096;
 pub const PROCESS_LIMIT_EXIT: u8 = 3;
 /// Terminal stderr line of a non-interactive process-limit kill.
 pub const PROCESS_LIMIT_DIAGNOSTIC: &str = "galla: process count limit exceeded";
+/// The sole additional native Cargo test target allowed for contract evidence.
+pub const CARGO_CONTRACT_TEST_ARGS: [&str; 5] =
+    ["test", "--offline", "--locked", "--test", "kvist-contract"];
 /// The only permitted native verification parallelism override.
 pub const SERIAL_CARGO_ENV: [(&str, &str); 2] =
     [("CARGO_BUILD_JOBS", "1"), ("RUST_TEST_THREADS", "1")];

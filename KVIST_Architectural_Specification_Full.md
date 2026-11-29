@@ -233,15 +233,18 @@ component across transparent namespace directories. It contains one or more
 carry durable requirement locators and explicit dependency edges. Each
 deliverable chain orders:
 
-1. `write_tests`
-2. `implement_code`
+1. `implement_code` (including white-box tests)
+2. `contract_tests` (independent public integration)
 3. `security_audit`
 4. `compliance_review`
 
 ### Stage 4: Tests and implementation
 
-Tests are written from the approved intent before production code. The
-implementer receives only the bounded context authorized for that component
+Implementation and white-box tests are delivered together. A separate author
+then uses the public contract and interface to write tests outside the
+component, without its implementation context. Failed assertions require a
+separate development follow-up. Every task must pass approved verification.
+The implementer receives only the bounded context authorized for that component
 and cannot read peer implementation details merely for convenience. Native
 language documentation describes code-level use; it does not replace the
 consumer contract or observed implementation record.

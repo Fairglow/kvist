@@ -952,6 +952,25 @@ fn native_cache_rejects_access_identity_path_and_mode_mutations() {
 }
 
 #[test]
+fn native_contract_verification_accepts_only_the_fixed_external_target() {
+    let mut verify = request(false, false, false);
+    verify["argv"] = json!([
+        "/workspace/toolchain/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--test",
+        "kvist-contract"
+    ]);
+    assert!(validate(&verify).is_ok());
+    for target in ["other-test", "--no-fail-fast"] {
+        let mut changed = verify.clone();
+        changed["argv"][5] = json!(target);
+        assert!(validate(&changed).is_err());
+    }
+}
+
+#[test]
 fn native_cache_rejects_nonexact_home_scratch_runtime_and_cargo_argv() {
     for acquisition in [false, true] {
         let original = request(acquisition, false, false);

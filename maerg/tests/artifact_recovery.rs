@@ -482,7 +482,10 @@ fn every_semantic_error_family_has_salvage_or_reset_without_weakening_validation
         ("self-edge", task("self-edge", "self-edge")),
         (
             "lifecycle",
-            task("lifecycle", "").replace("kind: test", "kind: implementation"),
+            task("lifecycle", "").replace(
+                "kind: test",
+                "kind: contract-test\n    regression_tests: [public_behavior]",
+            ),
         ),
         ("duplicate", task("duplicate", "") + &task("duplicate", "")),
         ("metadata", task("metadata", "")),

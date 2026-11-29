@@ -427,6 +427,7 @@ mod tests {
             cancelled: false,
             process_limit_exceeded: false,
             nested_sandbox: false,
+            tests_failed: false,
             stdout: "failure diagnostics".into(),
             stderr: String::new(),
         };

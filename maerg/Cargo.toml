@@ -16,6 +16,10 @@ name = "maerg"
 name = "kvist"
 path = "src/main.rs"
 
+[[test]]
+name = "kvist-contract"
+path = "../tests/maerg/contract.rs"
+
 [dependencies]
 roetter = { package = "kvist-roetter", version = "0.3", path = "../roetter" }
 chrono = "0.4"

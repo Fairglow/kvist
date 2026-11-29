@@ -10,60 +10,19 @@ component:
     stale_since: null
     causes: []
 tasks:
-  - id: "gren-write-tests"
-    title: "write_tests: show only awaiting decisions in the project inbox"
-    description: "Start at tests/tui_workspace.rs. Add one synthetic two-component fixture containing awaiting-decision and blocked tasks. Check that the ordinary workspace exposes a stable ordered list of only the awaiting decisions. No real model, retained .kvist journal reads, approval, or background viewer."
-    context: "Use fresh fixture artifacts and an injected terminal; the current workspace has Split, not the planned Sovra decision view."
-    purpose: "Pin the read-only, project-wide inbox before implementing detail or actions."
-    expected_outcome: "gren_inbox_projects_only_awaiting_decisions compiles and fails at the inbox row assertion on the current workspace; the fixture queues remain byte-identical."
-    kind: test
-    status: blocked
+  - id: "gren-projection-implement-code"
+    title: "implement_code: project a read-only decision inbox"
+    description: "Start in src/bark/tui/workspace.rs from the fixture in tests/tui_workspace.rs. Expose a private inbox projection for current awaiting-decision rows; keep Split and existing notices. No details, model calls, writes, or application. White-box verification: Start at tests/tui_workspace.rs. Add one synthetic two-component fixture containing awaiting-decision and blocked tasks. Check that the ordinary workspace exposes a stable ordered list of only the awaiting decisions. No real model, retained .kvist journal reads, approval, or background viewer."
+    context: "Use the existing project and queue readers rather than parsing presentation output."
+    purpose: "Expose a deterministic cross-component list."
+    expected_outcome: "gren_inbox_projects_only_awaiting_decisions passes; blocked tasks are absent and incomplete discovery is distinguishable from an empty inbox. All approved component tests pass."
+    kind: implementation
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
     regression_tests:
       - "gren_inbox_projects_only_awaiting_decisions"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-28T23:25:01Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/gren-write-tests_2026-11-28T23-15-55Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
-    recovery_state: null
-    disposition: reset
-  - id: "gren-projection-implement-code"
-    title: "implement_code: project a read-only decision inbox"
-    description: "Start in src/bark/tui/workspace.rs from the fixture in tests/tui_workspace.rs. Expose a private inbox projection for current awaiting-decision rows; keep Split and existing notices. No details, model calls, writes, or application."
-    context: "Use the existing project and queue readers rather than parsing presentation output."
-    purpose: "Expose a deterministic cross-component list."
-    expected_outcome: "gren_inbox_projects_only_awaiting_decisions passes; blocked tasks are absent and incomplete discovery is distinguishable from an empty inbox."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-    regression_tests:
-      - "gren_inbox_projects_only_awaiting_decisions"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-reader-write-tests"
-    title: "write_tests: inspect decision background without moving the selection"
-    description: "Start at tests/tui_workspace.rs. Extend the synthetic inbox fixture with bounded current, stale and missing detail evidence. Open a row, inspect background in the reader, and back out. Do not exercise approvals, discussion, or execution."
-    context: "Use current-pause evidence, not the latest brief by filename; no real provider."
-    purpose: "Pin read-only navigation and its evidence boundary."
-    expected_outcome: "gren_reader_keeps_inbox_selection fails before the reader exists; details expose only current evidence, and missing evidence remains non-actionable."
-    kind: test
-    status: pending
-    depends_on:
-      - "gren-projection-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-    regression_tests:
-      - "gren_reader_keeps_inbox_selection"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
       updated_at: "2026-11-26T08:24:16Z"
@@ -72,14 +31,14 @@ tasks:
     recovery_state: null
   - id: "gren-reader-implement-code"
     title: "implement_code: build the decision browser and Blad background viewport"
-    description: "Start with gren_reader_keeps_inbox_selection. Load validated revision-bound options, evidence and exact resolve-plan links on demand; retain structured alternatives at producers where currently flattened. Wire bounded refresh, stable selection, filter, contextual help, resize, keyboard routing and full-area embedded Blad rendering without replacing Split. No apply, dismiss or discussion."
+    description: "Start with gren_reader_keeps_inbox_selection. Load validated revision-bound options, evidence and exact resolve-plan links on demand; retain structured alternatives at producers where currently flattened. Wire bounded refresh, stable selection, filter, contextual help, resize, keyboard routing and full-area embedded Blad rendering without replacing Split. No apply, dismiss or discussion. White-box verification: Start at tests/tui_workspace.rs. Extend the synthetic inbox fixture with bounded current, stale and missing detail evidence. Open a row, inspect background in the reader, and back out. Do not exercise approvals, discussion, or execution."
     context: "Reading background should not send the operator to a separate process or cost their place."
     purpose: "Make the decision and consequences quick to scan, with detail on demand."
-    expected_outcome: "The operator can inspect choices and rendered background, then back out without losing selection or changing workspace focus or draft. Empty, filtered, partial and missing-evidence states are distinguishable."
+    expected_outcome: "The operator can inspect choices and rendered background, then back out without losing selection or changing workspace focus or draft. Empty, filtered, partial and missing-evidence states are distinguishable. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on:
-      - "gren-reader-write-tests"
+      - "gren-projection-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
       - "REQUIREMENTS.md#REQ-SOVRA-READER"
@@ -91,61 +50,21 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "gren-apply-write-tests"
-    title: "write_tests: apply an exact choice without starting a task"
-    description: "Start at tests/tui_workspace.rs. Confirm a synthetic frozen apply plan; include Esc and stale or interrupted input as negative cases. Do not cover dismissal, busy targets or discussion."
-    context: "Use a synthetic native approval plan, with runner and commit spies."
-    purpose: "Pin apply-only authority."
-    expected_outcome: "gren_apply_does_not_start_tasks fails before apply exists; Esc and stale or interrupted input do not publish success."
-    kind: test
+  - id: "gren-apply-implement-code"
+    title: "implement_code: prepare, review and apply the exact choice without starting a run"
+    description: "Start at tests/tui_workspace.rs with gren_apply_does_not_start_tasks. Exercise an exact apply-only confirmation, including Esc and stale or partial results. Reuse native guards, then refresh after the durable result. No dismissal, background run reconciliation or discussion. White-box verification: Start at tests/tui_workspace.rs. Confirm a synthetic frozen apply plan; include Esc and stale or interrupted input as negative cases. Do not cover dismissal, busy targets or discussion."
+    context: "Option selection is advisory until the operator approves the exact frozen plan."
+    purpose: "Remove command and token handling without conflating review, approval or execution."
+    expected_outcome: "A prepared plan can be reviewed and applied offline in Sovra with no copied tokens. Prerequisites and resumed work appear in the ordinary queue without runner or commit calls. Stale and partial results are not success. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "gren-reader-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-    regression_tests:
-      - "gren_apply_does_not_start_tasks"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-apply-implement-code"
-    title: "implement_code: prepare, review and apply the exact choice without starting a run"
-    description: "Start at tests/tui_workspace.rs with gren_apply_does_not_start_tasks. Exercise an exact apply-only confirmation, including Esc and stale or partial results. Reuse native guards, then refresh after the durable result. No dismissal, background run reconciliation or discussion."
-    context: "Option selection is advisory until the operator approves the exact frozen plan."
-    purpose: "Remove command and token handling without conflating review, approval or execution."
-    expected_outcome: "A prepared plan can be reviewed and applied offline in Sovra with no copied tokens. Prerequisites and resumed work appear in the ordinary queue without runner or commit calls. Stale and partial results are not success."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-apply-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
       - "REQUIREMENTS.md#REQ-SOVRA-READER"
     regression_tests:
       - "gren_apply_does_not_start_tasks"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-dismiss-write-tests"
-    title: "write_tests: dismiss only the selected pause"
-    description: "Start at tests/tui_workspace.rs. Confirm dismissal of one synthetic pause with retained evidence and an unrelated task; check that Esc has no effect. No task withdrawal, run or discussion."
-    context: "Run after the apply regression is green so the quality pipeline sees only this new red case."
-    purpose: "Pin dismissal as a scoped queue transition."
-    expected_outcome: "gren_dismiss_returns_only_selected_task_to_pending fails before dismissal exists; all other task records and historical evidence are retained."
-    kind: test
-    status: pending
-    depends_on:
-      - "gren-apply-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-    regression_tests:
-      - "gren_dismiss_returns_only_selected_task_to_pending"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
       updated_at: "2026-11-26T08:24:16Z"
@@ -154,14 +73,14 @@ tasks:
     recovery_state: null
   - id: "gren-dismiss-implement-code"
     title: "implement_code: dismiss an exact decision and return only its task to pending"
-    description: "Start at tests/tui_workspace.rs with gren_dismiss_returns_only_selected_task_to_pending. Exercise Esc and stale identity as negative cases. Bind the guarded dismissal to the affected pause and retain history. Do not withdraw tasks, start a run, or implement cross-component deferral."
+    description: "Start at tests/tui_workspace.rs with gren_dismiss_returns_only_selected_task_to_pending. Exercise Esc and stale identity as negative cases. Bind the guarded dismissal to the affected pause and retain history. Do not withdraw tasks, start a run, or implement cross-component deferral. White-box verification: Start at tests/tui_workspace.rs. Confirm dismissal of one synthetic pause with retained evidence and an unrelated task; check that Esc has no effect. No task withdrawal, run or discussion."
     context: "Ignoring an unnecessary decision is neither deferring the question nor withdrawing the task."
     purpose: "Dismiss false alarms without losing work or evidence."
-    expected_outcome: "The selected task remains pending with its dependencies intact and historical evidence retained. Unrelated queue state is unchanged, and Esc, stale identity and unresolved effects cannot dismiss the task."
+    expected_outcome: "The selected task remains pending with its dependencies intact and historical evidence retained. Unrelated queue state is unchanged, and Esc, stale identity and unresolved effects cannot dismiss the task. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on:
-      - "gren-dismiss-write-tests"
+      - "gren-apply-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
     regression_tests:
@@ -172,37 +91,17 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "gren-concurrency-write-tests"
-    title: "write_tests: reconcile only the exact deferred approval"
-    description: "Start at tests/tui_workspace.rs with a supervised fixture held open. Resolve an available peer while the busy target retains its exact approval; reconcile only that approval after release. Include restart, input drift, recovery fences and interrupted acknowledgment. No discussion or menu changes."
-    context: "Keep real provider and long-running commands out of the fixture."
-    purpose: "Pin lock-safe decision progress during execution."
-    expected_outcome: "gren_reconciles_exact_deferred_approval fails before lock-safe deferred apply exists; a later pause never inherits old approval."
-    kind: test
+  - id: "gren-concurrency-implement-code"
+    title: "implement_code: retain exact decisions and apply them without pausing work"
+    description: "Start at tests/tui_workspace.rs with gren_reconciles_exact_deferred_approval. Use a supervised fixture held open while an available peer resolves and a busy target defers. Cover restart, drift, recovery fences and interrupted acknowledgment. Do not implement discussion or cut over the workspace. White-box verification: Start at tests/tui_workspace.rs with a supervised fixture held open. Resolve an available peer while the busy target retains its exact approval; reconcile only that approval after release. Include restart, input drift, recovery fences and interrupted acknowledgment. No discussion or menu changes."
+    context: "The continuous executor holds a component-scoped lock across tasks; the workspace's global running flag is not an admission rule."
+    purpose: "Let the operator continue deciding without waiting for the run, without bypassing authority or freshness."
+    expected_outcome: "A second component resolves while the run is active. A busy target records approval and stays awaiting decision until safe apply. Restart, input drift, recovery fences and interrupted acknowledgment do not replay uncertain operations or approve a later pause. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "gren-apply-implement-code"
       - "gren-dismiss-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-    regression_tests:
-      - "gren_reconciles_exact_deferred_approval"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-concurrency-implement-code"
-    title: "implement_code: retain exact decisions and apply them without pausing work"
-    description: "Start at tests/tui_workspace.rs with gren_reconciles_exact_deferred_approval. Use a supervised fixture held open while an available peer resolves and a busy target defers. Cover restart, drift, recovery fences and interrupted acknowledgment. Do not implement discussion or cut over the workspace."
-    context: "The continuous executor holds a component-scoped lock across tasks; the workspace's global running flag is not an admission rule."
-    purpose: "Let the operator continue deciding without waiting for the run, without bypassing authority or freshness."
-    expected_outcome: "A second component resolves while the run is active. A busy target records approval and stays awaiting decision until safe apply. Restart, input drift, recovery fences and interrupted acknowledgment do not replay uncertain operations or approve a later pause."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-concurrency-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
       - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
@@ -215,36 +114,16 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "gren-discuss-write-tests"
-    title: "write_tests: isolate decision discussion replies"
-    description: "Start at tests/tui_workspace.rs. Hold a fake advice response open while switching decisions, then deliver it and assert it never crosses decision revisions or prevents another approval. No real model, steering, or menu changes."
-    context: "Use a tool-free fake with deterministic response release."
-    purpose: "Pin decision identity and nonblocking advice."
-    expected_outcome: "gren_discussion_drops_replies_for_old_decisions fails until discussion is isolated."
-    kind: test
-    status: pending
-    depends_on:
-      - "gren-concurrency-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
-    regression_tests:
-      - "gren_discussion_drops_replies_for_old_decisions"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
   - id: "gren-discuss-implement-code"
     title: "implement_code: embed scoped, tool-free Skott discussion"
-    description: "Start at tests/tui_workspace.rs with gren_discussion_drops_replies_for_old_decisions; use a delayed fake model. Route the scoped tool-free transcript, cancellation and retention by decision identity. Do not change running-task controls, approval, or workspace cutover."
+    description: "Start at tests/tui_workspace.rs with gren_discussion_drops_replies_for_old_decisions; use a delayed fake model. Route the scoped tool-free transcript, cancellation and retention by decision identity. Do not change running-task controls, approval, or workspace cutover. White-box verification: Start at tests/tui_workspace.rs. Hold a fake advice response open while switching decisions, then deliver it and assert it never crosses decision revisions or prevents another approval. No real model, steering, or menu changes."
     context: "The ordinary Skott workspace and protected task steering have different authority from decision advice."
     purpose: "Let the operator clarify issues and tradeoffs while work continues."
-    expected_outcome: "An operator can ask about one choice and return to it during a run. A slow answer cannot block approval elsewhere. Responses cannot cross decision revisions, steer or cancel running work, mutate task state, or authorize a plan."
+    expected_outcome: "An operator can ask about one choice and return to it during a run. A slow answer cannot block approval elsewhere. Responses cannot cross decision revisions, steer or cancel running work, mutate task state, or authorize a plan. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on:
-      - "gren-discuss-write-tests"
+      - "gren-concurrency-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
       - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
@@ -257,18 +136,19 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "gren-workspace-write-tests"
-    title: "write_tests: enter Sovra without stopping an active run"
-    description: "Start at tests/tui_workspace.rs. Exercise F3/F6 during a fake run and assert the workspace leads to Sovra with a concise Kvist notice. Do not alter explicit CLI inspection, transcripts or recovery diagnostics."
-    context: "Keep Split until this cutover is implemented."
-    purpose: "Pin live workspace discovery without losing durable evidence."
-    expected_outcome: "gren_is_reachable_during_a_run fails until the shortcuts and notice route to Sovra."
-    kind: test
+  - id: "gren-workspace-implement-code"
+    title: "implement_code: switch the workspace from Split to Sovra and simplify notices"
+    description: "Start at tests/tui_workspace.rs with gren_is_reachable_during_a_run. Verify F3 and F6, then replace Split and shorten ordinary decision notices; update workspace help. Do not change explicit CLI inspection, durable evidence, old transcripts or recovery diagnostics. White-box verification: Start at tests/tui_workspace.rs. Exercise F3/F6 during a fake run and assert the workspace leads to Sovra with a concise Kvist notice. Do not alter explicit CLI inspection, transcripts or recovery diagnostics."
+    context: "The current workspace views and detailed Kvist decision presentation stay available until cutover."
+    purpose: "Make live decision making discoverable without duplicating Sovra's content or losing noninteractive inspection."
+    expected_outcome: "The complete inbox flow is reachable from both workspace views during a run. New ordinary Kvist notices omit choices and background only after Sovra can show them; explicit CLI inspection, durable evidence, old transcripts and recovery diagnostics are unchanged. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "gren-concurrency-implement-code"
       - "gren-discuss-implement-code"
     requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
       - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
     regression_tests:
       - "gren_is_reachable_during_a_run"
@@ -278,24 +158,144 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "gren-workspace-implement-code"
-    title: "implement_code: switch the workspace from Split to Sovra and simplify notices"
-    description: "Start at tests/tui_workspace.rs with gren_is_reachable_during_a_run. Verify F3 and F6, then replace Split and shorten ordinary decision notices; update workspace help. Do not change explicit CLI inspection, durable evidence, old transcripts or recovery diagnostics."
-    context: "The current workspace views and detailed Kvist decision presentation stay available until cutover."
-    purpose: "Make live decision making discoverable without duplicating Sovra's content or losing noninteractive inspection."
-    expected_outcome: "The complete inbox flow is reachable from both workspace views during a run. New ordinary Kvist notices omit choices and background only after Sovra can show them; explicit CLI inspection, durable evidence, old transcripts and recovery diagnostics are unchanged."
-    kind: implementation
+  - id: "gren-write-tests"
+    title: "Public contract: gren"
+    description: "Add a case named contract_gren to the external test suite. Using only the public interface and deterministic fixtures, verify that the workspace exposes only actionable awaiting decisions in stable order. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren runs and passes with the approved component suite."
+    kind: contract-test
     status: pending
     depends_on:
-      - "gren-workspace-write-tests"
+      - "gren-workspace-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
     regression_tests:
-      - "gren_is_reachable_during_a_run"
+      - "contract_gren"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "gren-reader-write-tests"
+    title: "Public contract: gren reader"
+    description: "Add a case named contract_gren_reader to the external test suite. Using only the public interface and deterministic fixtures, verify that a decision remains selected when its detail view is reopened. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren_reader runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "gren-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
+    regression_tests:
+      - "contract_gren_reader"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-apply-write-tests"
+    title: "Public contract: gren apply"
+    description: "Add a case named contract_gren_apply to the external test suite. Using only the public interface and deterministic fixtures, verify that applying an approved decision does not start execution without an explicit request. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren_apply runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "gren-reader-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+    regression_tests:
+      - "contract_gren_apply"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-dismiss-write-tests"
+    title: "Public contract: gren dismiss"
+    description: "Add a case named contract_gren_dismiss to the external test suite. Using only the public interface and deterministic fixtures, verify that dismissing a decision returns only that task to the ready queue. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren_dismiss runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "gren-apply-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+    regression_tests:
+      - "contract_gren_dismiss"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-concurrency-write-tests"
+    title: "Public contract: gren concurrency"
+    description: "Add a case named contract_gren_concurrency to the external test suite. Using only the public interface and deterministic fixtures, verify that decision approval checks the exact retained revision. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren_concurrency runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "gren-dismiss-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
+    regression_tests:
+      - "contract_gren_concurrency"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-discuss-write-tests"
+    title: "Public contract: gren discuss"
+    description: "Add a case named contract_gren_discuss to the external test suite. Using only the public interface and deterministic fixtures, verify that a late discussion response is not attributed to a different decision. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren_discuss runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "gren-concurrency-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
+    regression_tests:
+      - "contract_gren_discuss"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "gren-workspace-write-tests"
+    title: "Public contract: gren workspace"
+    description: "Add a case named contract_gren_workspace to the external test suite. Using only the public interface and deterministic fixtures, verify that the decision inbox is available during a run. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_gren_workspace runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "gren-discuss-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
+    regression_tests:
+      - "contract_gren_workspace"
+    timestamps:
+      created_at: "2026-11-26T08:24:16Z"
+      updated_at: "2026-11-29T14:53:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -308,7 +308,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "gren-workspace-implement-code"
+      - "gren-workspace-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
       - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
@@ -344,34 +344,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "task-planning-write-tests"
-    title: "Test standalone task planning"
-    description: "Exercise a manual idea draft, exact approval, reference validation, stale inputs, and preserved prior state using a temporary component."
-    context: "The decision planner requires paused work; normal scaffolds have an empty queue."
-    purpose: "Specify a local, inspectable way to add work without granting models queue authority."
-    expected_outcome: "Fixtures reject invalid input without scheduling, and accept one exact plan with ordered lifecycle tasks."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
-    timestamps:
-      created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-11-29T00:25:08Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-planning-write-tests_2026-11-28T23-25-03Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files ."
-    recovery_state: null
-    disposition: reset
   - id: "task-planning-implement-code"
     title: "Stage and schedule new component work"
-    description: "Connect typed work-item planning to existing transaction and numbered approval facilities."
+    description: "Connect typed work-item planning to existing transaction and numbered approval facilities. White-box verification: Exercise a manual idea draft, exact approval, reference validation, stale inputs, and preserved prior state using a temporary component."
     context: "Reuse native literal document edits, attempt fences and the exact approval boundary."
     purpose: "Let operators move from an idea to bounded and traceable pending tasks."
-    expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next."
+    expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "task-planning-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-PLANNING"
     timestamps:
@@ -380,6 +361,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "task-planning-write-tests"
+    title: "Public contract: task planning"
+    description: "Add a case named contract_task_planning to the external test suite. Using only the public interface and deterministic fixtures, verify that an exact approved plan schedules an implementation followed by public contract tests without running either. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_task_planning runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "task-planning-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+    regression_tests:
+      - "contract_task_planning"
+    timestamps:
+      created_at: "2026-11-23T13:03:00Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "task-planning-security-audit"
     title: "Audit new-work scheduling boundaries"
     description: "Review the local plan, reference scope, approval, concurrent drift and interrupted application boundaries independently."
@@ -389,7 +391,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "task-planning-implement-code"
+      - "task-planning-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-PLANNING"
     timestamps:
@@ -7304,34 +7306,15 @@ tasks:
       completed_at: "2026-11-21T04:20:24Z"
     blocked_reason: null
     recovery_state: null
-  - id: "task-run-quality-write-tests"
-    title: "write_tests: pin protected task quality and workspace feedback"
-    description: "Cover per-task checkpoints, persisted menu selection, active component and queue progress, and mandatory ordered Rust verification."
-    context: "The former embedded path could mark agent answers complete without protected verification."
-    purpose: "Prevent regressions in task completion and operator visibility."
-    expected_outcome: "Focused tests distinguish successful execution from failed verification and show the active queue position."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
-    timestamps:
-      created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-29T01:09:07Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-run-quality-write-tests_2026-11-29T00-58-50Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
-    recovery_state: null
-    disposition: reset
   - id: "task-run-quality-implement-code"
     title: "implement_code: unify task execution and enforce Rust quality"
-    description: "Use the supervised task executor in the TUI, expose checkpoint policy and live progress, and gate Rust authoring completion on all four checks."
+    description: "Use the supervised task executor in the TUI, expose checkpoint policy and live progress, and gate Rust authoring completion on all four checks. White-box verification: Cover per-task checkpoints, persisted menu selection, active component and queue progress, and mandatory ordered Rust verification."
     context: "Human-requested change; explicit advisory exception while receipts are unavailable."
     purpose: "Keep interactive and non-interactive behavior consistent."
-    expected_outcome: "Only verified task work completes; operators can see progress and choose checkpoints."
+    expected_outcome: "Only verified task work completes; operators can see progress and choose checkpoints. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "task-run-quality-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
       - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
@@ -7341,6 +7324,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "task-run-quality-write-tests"
+    title: "Public contract: task run quality"
+    description: "Add a case named contract_task_run_quality to the external test suite. Using only the public interface and deterministic fixtures, verify that a nonzero approved test result cannot complete the selected task. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_task_run_quality runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "task-run-quality-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+    regression_tests:
+      - "contract_task_run_quality"
+    timestamps:
+      created_at: "2026-11-22T20:37:40Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "task-run-quality-security-audit"
     title: "security_audit: inspect task quality and checkpoint authority"
     description: "Review Git scope, approval binding, sandbox input projection, and fail-closed task completion."
@@ -7350,7 +7354,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "task-run-quality-implement-code"
+      - "task-run-quality-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
     timestamps:
@@ -7522,34 +7526,15 @@ tasks:
       completed_at: "2026-11-29T01:34:26Z"
     blocked_reason: null
     recovery_state: null
-  - id: "verification-process-recovery-write-tests"
-    title: "write_tests: pin process-limit recovery during protected verification"
-    description: "Script an interrupted Clippy stage and verify the host retries it at lower parallelism before advancing."
-    context: "REQ-TASK-LIFECYCLE and the contract's locked Rust quality pipeline govern the 4096 ceiling, evidence ordering and model guidance."
-    purpose: "Catch misclassification, repeated stages and accidental verification skips."
-    expected_outcome: "The journal retains both outcomes, later stages run, and a persistent breach receives focused model recovery instead of an ordinary source repair."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
-    timestamps:
-      created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-29T01:57:44Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/verification-process-recovery-write-tests_2026-11-29T01-34-27Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
-    recovery_state: null
-    disposition: reset
   - id: "verification-process-recovery-implement-code"
     title: "implement_code: recover protected verification from process-limit interruptions"
-    description: "Use the protocol ceiling, retain interruption evidence and retry the native Cargo stage with bounded parallelism."
+    description: "Use the protocol ceiling, retain interruption evidence and retry the native Cargo stage with bounded parallelism. White-box verification: Script an interrupted Clippy stage and verify the host retries it at lower parallelism before advancing."
     context: "The host owns the deadline, throttling and verification disposition. No model can adjust sandbox policy."
     purpose: "Preserve the task and approved checks when a verifier is killed for concurrency."
-    expected_outcome: "Verification uses 4096 tasks, keeps the exact commands and independently bounds resource recovery."
+    expected_outcome: "Verification uses 4096 tasks, keeps the exact commands and independently bounds resource recovery. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "verification-process-recovery-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
@@ -7558,6 +7543,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "verification-process-recovery-write-tests"
+    title: "Public contract: verification process recovery"
+    description: "Add a case named contract_verification_process_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a bounded process-limit failure is reported separately from an assertion failure. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_verification_process_recovery runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "verification-process-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "contract_verification_process_recovery"
+    timestamps:
+      created_at: "2026-11-23T15:17:11Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "verification-process-recovery-security-audit"
     title: "security_audit: inspect protected verification retry authority"
     description: "Check that recovery cannot broaden argv, mounts, network, deadlines or model permissions."
@@ -7567,7 +7573,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "verification-process-recovery-implement-code"
+      - "verification-process-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
@@ -7594,34 +7600,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "verification-nesting-write-tests"
-    title: "write_tests: exercise protected Rust nesting recovery"
-    description: "Script a Rust test-stage nesting diagnostic, including a repeated failure and a repaired outcome."
-    context: "REQ-TASK-LIFECYCLE and the protected verification repair section of CONTRACT.md govern continuation."
-    purpose: "Prevent nested verification failures from consuming ordinary repair rounds."
-    expected_outcome: "One focused recovery re-runs verification; recurrence records an actionable blocker instead of accepting a red result."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
-    timestamps:
-      created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-29T02:52:34Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/verification-nesting-write-tests_2026-11-29T01-57-45Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
-    recovery_state: null
-    disposition: reset
   - id: "verification-nesting-implement-code"
     title: "implement_code: steer verification toward the correct test lane"
-    description: "Teach authoring about nesting and keep failed Rust test diagnostics actionable within approved bounds."
+    description: "Teach authoring about nesting and keep failed Rust test diagnostics actionable within approved bounds. White-box verification: Script a Rust test-stage nesting diagnostic, including a repeated failure and a repaired outcome."
     context: "Protected execution cannot request host commands or add mounts, flags, or environment."
     purpose: "Continue productively without weakening coverage or authority."
-    expected_outcome: "Record one focused recovery; if it fails again, lead with the host prerequisite and retain evidence."
+    expected_outcome: "Record one focused recovery; if it fails again, lead with the host prerequisite and retain evidence. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "verification-nesting-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
@@ -7630,6 +7617,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "verification-nesting-write-tests"
+    title: "Public contract: verification nesting"
+    description: "Add a case named contract_verification_nesting to the external test suite. Using only the public interface and deterministic fixtures, verify that a nested verification refusal remains a failure rather than a passing test result. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_verification_nesting runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "verification-nesting-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "contract_verification_nesting"
+    timestamps:
+      created_at: "2026-11-23T19:15:21Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "verification-nesting-security-audit"
     title: "security_audit: inspect nesting recovery authority"
     description: "Check that untrusted diagnostics cannot authorize host work, bypass limits, or attest success."
@@ -7639,7 +7647,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "verification-nesting-implement-code"
+      - "verification-nesting-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
@@ -7666,34 +7674,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "atomic-edit-batches-write-tests"
-    title: "write_tests: exercise same-file batch composition and steering"
-    description: "Exercise ordered and dependent replacements, invalid matches, stale revisions and per-call results."
-    context: "The broker and staged applier share the writing scope in CONTRACT.md. This user-directed change proceeds without an advisory receipt; the exception is only to pre-acceptance advisory review, not to verification or acceptance."
-    purpose: "Catch partial writes and ensure rejection leads to a corrected turn in the same attempt."
-    expected_outcome: "One dispatch commits valid same-file edits; rejection writes nothing and permits a corrected next turn."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
-    timestamps:
-      created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-11-29T03:56:40Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/atomic-edit-batches-write-tests_2026-11-29T02-52-36Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files src"
-    recovery_state: null
-    disposition: reset
   - id: "atomic-edit-batches-implement-code"
     title: "implement_code: commit ordered edits once per file"
-    description: "Bind one starting revision and approved result to a staged file batch; steer on confirmed no-write rejection."
+    description: "Bind one starting revision and approved result to a staged file batch; steer on confirmed no-write rejection. White-box verification: Exercise ordered and dependent replacements, invalid matches, stale revisions and per-call results."
     context: "The protected authoring loop in DESIGN.md distinguishes pre-write rejection from uncertain dispatch."
     purpose: "Preserve atomic effects and model context without unsafe retries."
-    expected_outcome: "No intermediate hash or file write; unknown dispatch outcomes remain fenced."
+    expected_outcome: "No intermediate hash or file write; unknown dispatch outcomes remain fenced. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "atomic-edit-batches-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
     timestamps:
@@ -7702,6 +7691,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "atomic-edit-batches-write-tests"
+    title: "Public contract: atomic edit batches"
+    description: "Add a case named contract_atomic_edit_batches to the external test suite. Using only the public interface and deterministic fixtures, verify that a rejected batch leaves the approved file unchanged. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_atomic_edit_batches runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "atomic-edit-batches-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    regression_tests:
+      - "contract_atomic_edit_batches"
+    timestamps:
+      created_at: "2026-11-23T21:27:13Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "atomic-edit-batches-security-audit"
     title: "security_audit: inspect batch authority and failure certainty"
     description: "Review path and byte bounds, starting and final identity checks, and trusted rejection handling."
@@ -7711,7 +7721,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "atomic-edit-batches-implement-code"
+      - "atomic-edit-batches-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
     timestamps:
@@ -7738,35 +7748,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "verification-syntax-recovery-write-tests"
-    title: "write_tests: reproduce false delimiter rejection and repeated generation"
-    description: "Apply valid delimiter-containing Rust and exercise the second generation correction through the model loop."
-    context: "See the protected resilience contract and REQ-COMPONENT-WRITING-SCOPE. The advisory receipt mechanism is unavailable; this increment does not waive verification or acceptance."
-    purpose: "Catch incorrect file rejections and retries that reuse the looping context."
-    expected_outcome: "Both write tools admit valid Rust; correction two retains task and observations in a fresh context."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
-    timestamps:
-      created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-11-29T04:50:15Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/verification-syntax-recovery-write-tests_2026-11-29T03-56-41Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files tests/live_runtime/generation.rs"
-    recovery_state: null
-    disposition: reset
   - id: "verification-syntax-recovery-implement-code"
     title: "implement_code: defer syntax to verification and change recovery context"
-    description: "Remove the brace heuristic, clarify exact-match failures, and use the existing context handoff at correction two."
+    description: "Remove the brace heuristic, clarify exact-match failures, and use the existing context handoff at correction two. White-box verification: Apply valid delimiter-containing Rust and exercise the second generation correction through the model loop."
     context: "The broker still owns file scope, identity and bounds; verification owns syntax."
     purpose: "Give the model actionable feedback without repeatedly presenting the same stalled context."
-    expected_outcome: "No brace-only refusal or automatic replay; shared correction and resource budgets are unchanged."
+    expected_outcome: "No brace-only refusal or automatic replay; shared correction and resource budgets are unchanged. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "verification-syntax-recovery-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
       - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
@@ -7776,6 +7766,28 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "verification-syntax-recovery-write-tests"
+    title: "Public contract: verification syntax recovery"
+    description: "Add a case named contract_verification_syntax_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that successful repair is followed by a fresh passing approved verification result. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_verification_syntax_recovery runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "verification-syntax-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+    regression_tests:
+      - "contract_verification_syntax_recovery"
+    timestamps:
+      created_at: "2026-11-23T22:24:00Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "verification-syntax-recovery-security-audit"
     title: "security_audit: review unchanged execution authority"
     description: "Review the write-scope and verification boundaries, handoff provenance, and treatment of discarded proposals."
@@ -7785,7 +7797,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "verification-syntax-recovery-implement-code"
+      - "verification-syntax-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
     timestamps:
@@ -7813,34 +7825,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "actionable-decision-gate-write-tests"
-    title: "write_tests: reproduce non-decision pauses"
-    description: "Script the Galla status proposal and a corrected real choice in the protected authoring loop."
-    context: "See REQ-DECISION-SURFACING and the Maerg authoring contract."
-    purpose: "Prove a status report does not pause or certify the attempt and an actionable choice still stops before effects."
-    expected_outcome: "The same attempt receives steering, then a real completion or a pre-effect pause with actionable evidence."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
-    timestamps:
-      created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-11-29T05:45:22Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/actionable-decision-gate-write-tests_2026-11-29T04-50-17Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files tests/live_runtime.rs"
-    recovery_state: null
-    disposition: reset
   - id: "actionable-decision-gate-implement-code"
     title: "implement_code: validate actionable authoring decisions"
-    description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch."
+    description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch. White-box verification: Script the Galla status proposal and a corrected real choice in the protected authoring loop."
     context: "Keep the existing proposal evidence envelope and host-generated policy escalations."
     purpose: "Require enough information to make a choice without treating free-form status as a decision."
-    expected_outcome: "Only a qualifying choice pauses; incomplete calls get corrective feedback without writes, acquisitions or completion."
+    expected_outcome: "Only a qualifying choice pauses; incomplete calls get corrective feedback without writes, acquisitions or completion. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "actionable-decision-gate-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
     timestamps:
@@ -7849,6 +7842,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "actionable-decision-gate-write-tests"
+    title: "Public contract: actionable decision gate"
+    description: "Add a case named contract_actionable_decision_gate to the external test suite. Using only the public interface and deterministic fixtures, verify that a decision pauses only its dependent work and shows the supported resolution actions. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_actionable_decision_gate runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "actionable-decision-gate-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    regression_tests:
+      - "contract_actionable_decision_gate"
+    timestamps:
+      created_at: "2026-11-24T06:59:40Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "actionable-decision-gate-security-audit"
     title: "security_audit: inspect decision and effect authority"
     description: "Check bounds, proposal redaction, mutation ordering and separate manifest/dependency policy gates."
@@ -7858,7 +7872,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "actionable-decision-gate-implement-code"
+      - "actionable-decision-gate-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
     timestamps:
@@ -7885,34 +7899,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "run-recovery-write-tests"
-    title: "Test retained continuous-run recovery"
-    description: "Exercise stale ledgers and exact retry. Start at tests/task_commands.rs for bulk_retry_resets_unfinished_tasks_without_rolling_back_files; use the recovery unit fixture for interrupted batch resumption. Verify no partial batch begins when a task is fenced; no source rollback or task execution."
-    context: "Maerg can have valid ready tasks and an obsolete durable run that refuses resumption."
-    purpose: "Pin preservation and no-replay behavior before implementing recovery."
-    expected_outcome: "Fixtures show the safe action or refusal and preserve unrelated state."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
-    timestamps:
-      created_at: "2026-11-26T11:37:44Z"
-      updated_at: "2026-11-29T07:11:15Z"
-      completed_at: null
-    blocked_reason: "no confirmed file change after two refocus restarts; last action: search_files src/task_commands/continuous/recovery/retry_all/tests.rs\nAuthoring sequence: elapsed 5152.24s; remaining not configured; model charge 73124789 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 10 interventions; repair rounds 3 remaining; stop Some(Stalled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo test --offline --locked', Exit code: Some(101).\n---\nStdout:\n\nrunning 824 tests\ntest acquisition::tests::source_identity_golden_vectors_and_field_substitutions ... ok\ntest agent::accounting::tests::phase4_unlimited_policy_still_records_conservative_unknown_debit ... ok\ntest acquisition::tests::plans_reject_lexically_overlapping_host_roots ... ok\ntest agent::accounting::tests::failed_attempt_reservations_survive_retries_and_steering ... ok\ntest agent::accounting::tests::unavailable_and_zero_usage_do_not_replenish_the_budget ... ok\ntest agent::accounting::tests::remaining_budget_caps_output_and_known_usage_is_cumulative ... ok\ntest acquisition::tests::validates_manual_config_count_overlap_and_production_origins ... ok\ntest acquisition::tests::verification_is_offline_locked_with_independent_scratch ... ok\ntest agent::progress::tests::focus_nudges_then_refreshes_on_elapsed_stagnation_and_resets_after_progress ... ok\ntest agent::decisions_reusing_call_ids_retain_separate_evidence ... ok\ntest acquisition::tests::production_origins_reject_numeric_ipv4_aliases_and_mapped_ipv6 ... ok\ntest agent::accounting::tests::phase4_known_usage_below_reservation_never_refunds_model_charge ... ok\ntest acquisition::tests::typed_paths_reject_relative_noncanonical_and_non_utf8_inputs ... ok\ntest agent::progress::tests::repeated_inspection_cannot_keep_restarting_a_task ... ok\ntest agent::regression_tests::gateway_probe_observes_precancelled_tokens_wi\n[... middle omitted ...]\nat_apply_is_idempotent\n    task_commands::decisions::engine::tests::unknown_attempt_history_and_live_owners_are_not_silently_ignored\n    task_commands::decisions::engine::tests::withdrawal_never_archives_completed_dependants_or_live_work\n    vendor_command::protected_tests::native_acquisition_fetches_a_locked_workspace_without_building_or_downloading\n    vendor_command::protected_tests::native_configured_metadata_admits_cached_git_without_building_or_host_fallback\n    vendor_command::protected_tests::protected_native_readiness_leaves_legacy_export_fences_untouched\n    vendor_command::protected_tests::protected_readiness_reuses_ready_rust_without_rewriting_state\n    vendor_command::protected_tests::protected_vendor_does_not_fulfill_unbound_requests_from_unrelated_ready_rust\n    vendor_command::protected_tests::protected_vendor_does_not_replace_the_approved_runner_identity\n    vendor_command::protected_tests::protected_vendor_never_launches_host_package_managers\n    vendor_command::protected_tests::protected_vendor_refuses_precancelled_and_exhausted_work_before_inspection\n    vendor_command::protected_tests::protected_vendor_refuses_unbound_requests_without_filesystem_inspection\n    vendor_command::protected_tests::protected_vendor_rejects_malformed_policy_identity\n\ntest result: FAILED. 728 passed; 94 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1.11s\n\n\n---\nStderr:\n   Compiling uuid v1.29.3\n   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n    Finished `test` profile [optimized + debuginfo] target(s) in 21.32s\n     Running unittests src/lib.rs (/workspace/scratch/target/debug/build/kvist-maerg/edf012367436b2ab/out/maerg-edf012367436b2ab)\nerror: unrecognized subcommand 'unknown-command'\n\nUsage: kvist [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\nSelect or transition component tasks\n\nUsage: kvist task [OPTIONS] <COMMAND>\n\nCommands:\n  plan            Draft and review new component work; scheduling requires separate approval\n  apply           Schedule one reviewed plan using its exact approval; do not run it\n  next            Print the first ready task without changing durable state\n  transition      Persist one legal task status transition and audit attempt\n  run             Run an external AI agent to execute a task, tracking progress and token usage\n  log             View the raw execution log of an agent task attempt\n  replay          Replay an agent execution session from a structured JSONL journal file\n  approve-policy  Approve the current test-command policy\n  unlock          Unlock a locked component directory\n  recover         Reconcile one fenced attempt only when durable host evidence proves no execution began\n  finalize        Finalize a completed task attempt with explicit human disposition\n\nOptions:\n \n[... middle omitted ...]\n2026-11-29T06:14:11.497387Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpdHXXrK/src components_found=1 directories_scanned=3\n2026-11-29T06:14:11.497391Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpdHXXrK selection=Auto required_paths_count=8\n2026-11-29T06:14:11.497937Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpdHXXrK/src\n2026-11-29T06:14:11.497948Z DEBUG maerg::discovery: found component component= status=Complete\n2026-11-29T06:14:11.497968Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpdHXXrK/src components_found=1 directories_scanned=3\n2026-11-29T06:14:11.498047Z DEBUG maerg::project_state: inspected project state project_dir=/tmp/.tmpdHXXrK state=\"current\" components_count=1 has_toolchain=false\n2026-11-29T06:14:11.498084Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpdHXXrK/src\n2026-11-29T06:14:11.498092Z DEBUG maerg::discovery: found component component= status=Complete\n2026-11-29T06:14:11.498109Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpdHXXrK/src components_found=1 directories_scanned=3\n2026-11-29T06:14:11.498113Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpdHXXrK selection=Auto required_paths_count=8\nerror: test failed, to rerun pass `--lib`\n"
-    recovery_state: null
-    disposition: reset
   - id: "run-recovery-implement-code"
     title: "Implement exact continuous-run recovery and guidance"
-    description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery."
+    description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery. White-box verification: Exercise stale ledgers and exact retry. Start at tests/task_commands.rs for bulk_retry_resets_unfinished_tasks_without_rolling_back_files; use the recovery unit fixture for interrupted batch resumption. Verify no partial batch begins when a task is fenced; no source rollback or task execution."
     context: "A run ledger is distinct from a task attempt or an advisory decision."
     purpose: "Let the operator move forward without hand-editing or destroying evidence."
-    expected_outcome: "A stale run can be reconciled without invoking the runner; an exactly approved bulk retry is resumable and resets only unfinished tasks."
+    expected_outcome: "A stale run can be reconciled without invoking the runner; an exactly approved bulk retry is resumable and resets only unfinished tasks. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "run-recovery-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     timestamps:
@@ -7921,6 +7916,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "run-recovery-write-tests"
+    title: "Public contract: run recovery"
+    description: "Add a case named contract_run_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a retained ambiguous execution remains fenced until explicit recovery. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_run_recovery runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "run-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+    regression_tests:
+      - "contract_run_recovery"
+    timestamps:
+      created_at: "2026-11-26T11:37:44Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "run-recovery-security-audit"
     title: "Audit recovery authority and evidence handling"
     description: "Independently inspect lock ownership, exact input binding, protected paths and interrupted application."
@@ -7930,7 +7946,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "run-recovery-implement-code"
+      - "run-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     timestamps:
@@ -7957,34 +7973,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "baseline-recovery-write-tests"
-    title: "Test exact Git baseline recovery"
-    description: "Exercise the legacy acceptance index mismatch, stale approval and preservation of unrelated staging."
-    context: "An older acceptance commit can leave the queue's index at the parent version."
-    purpose: "Pin the evidence and preservation boundaries before changing staging."
-    expected_outcome: "Fixtures prove that only a verified queue entry can be repaired."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
-    timestamps:
-      created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-11-29T08:14:45Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/baseline-recovery-write-tests_2026-11-29T07-11-17Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files src/task_commands/decisions.rs"
-    recovery_state: null
-    disposition: reset
   - id: "baseline-recovery-implement-code"
     title: "Implement index-only baseline recovery"
-    description: "Expose an exact approval flow and direct dirty-baseline guidance."
+    description: "Expose an exact approval flow and direct dirty-baseline guidance. White-box verification: Exercise the legacy acceptance index mismatch, stale approval and preservation of unrelated staging."
     context: "A checkpoint baseline is independent of a retained run."
     purpose: "Recover verified stale staging without touching genuine edits."
-    expected_outcome: "A verified stale queue index entry can be repaired without committing or rewriting work."
+    expected_outcome: "A verified stale queue index entry can be repaired without committing or rewriting work. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "baseline-recovery-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
     timestamps:
@@ -7993,6 +7990,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "baseline-recovery-write-tests"
+    title: "Public contract: baseline recovery"
+    description: "Add a case named contract_baseline_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that worktree changes outside an approved checkpoint are not absorbed by recovery. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_baseline_recovery runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "baseline-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+    regression_tests:
+      - "contract_baseline_recovery"
+    timestamps:
+      created_at: "2026-11-26T13:40:41Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "baseline-recovery-security-audit"
     title: "Audit baseline recovery authority"
     description: "Independently inspect accepted-path identity, approval and lock boundaries."
@@ -8002,7 +8020,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "baseline-recovery-implement-code"
+      - "baseline-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
     timestamps:
@@ -8029,35 +8047,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "read-argument-recovery-write-tests"
-    title: "Test malformed read recovery and embedded tool details"
-    description: "Exercise corrected and repeated malformed reads, withheld siblings, independent work, and redacted Skott summaries."
-    context: "A missing read path blocked Maerg while independent work was ready."
-    purpose: "Pin the task-local recovery and presentation boundaries."
-    expected_outcome: "Fixtures reproduce the stop and distinguish proposed calls from executed effects."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
-      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
-    timestamps:
-      created_at: "2026-11-26T18:11:48Z"
-      updated_at: "2026-11-29T08:55:32Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/read-argument-recovery-write-tests_2026-11-29T08-14-47Z.log\nCause: no confirmed file change after two refocus restarts; last action: search_files src/agent/live.rs"
-    recovery_state: null
-    disposition: reset
   - id: "read-argument-recovery-implement-code"
     title: "Correct read arguments in place and display tool details"
-    description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott."
+    description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott. White-box verification: Exercise corrected and repeated malformed reads, withheld siblings, independent work, and redacted Skott summaries."
     context: "Reuse the protected broker, sequence budgets, and workspace feed."
     purpose: "Continue safe work without a human reset and show what the model is trying to do."
-    expected_outcome: "Safe corrections preserve authority and the task view shows bounded redacted summaries."
+    expected_outcome: "Safe corrections preserve authority and the task view shows bounded redacted summaries. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "read-argument-recovery-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
@@ -8067,6 +8065,28 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "read-argument-recovery-write-tests"
+    title: "Public contract: read argument recovery"
+    description: "Add a case named contract_read_argument_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a malformed file read is reported and cannot authorize a same-turn write. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_read_argument_recovery runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "read-argument-recovery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
+      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+    regression_tests:
+      - "contract_read_argument_recovery"
+    timestamps:
+      created_at: "2026-11-26T18:11:48Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "read-argument-recovery-security-audit"
     title: "Audit correction authority and summary redaction"
     description: "Independently inspect scope denials, effect withholding, accounting, and redaction boundaries."
@@ -8076,7 +8096,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "read-argument-recovery-implement-code"
+      - "read-argument-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
       - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
@@ -8105,35 +8125,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "authoring-outcomes-write-tests"
-    title: "Test budget-aware execution and evidence-backed reports"
-    description: "Exercise oversized proposals, same-attempt handoff, safe deferral, and rejection of result reports without a confirmed file change."
-    context: "A local context preflight stopped a component with ready work."
-    purpose: "Pin recovery without weakening execution fences."
-    expected_outcome: "Fixtures continue safe work and retain evidence of reported results."
-    kind: test
-    status: blocked
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
-    timestamps:
-      created_at: "2026-11-27T06:47:19Z"
-      updated_at: "2026-11-29T09:50:38Z"
-      completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/authoring-outcomes-write-tests_2026-11-29T08-55-33Z.log\nCause: no confirmed file change after two refocus restarts; last action: tool steering"
-    recovery_state: null
-    disposition: reset
   - id: "authoring-outcomes-implement-code"
     title: "Recover protected tasks and verify structured reports"
-    description: "Require changed-file evidence, persist timestamped independent reports, correct recoverable proposals, and defer exhausted transient model failures."
+    description: "Require changed-file evidence, persist timestamped independent reports, correct recoverable proposals, and defer exhausted transient model failures. White-box verification: Exercise oversized proposals, same-attempt handoff, safe deferral, and rejection of result reports without a confirmed file change."
     context: "The broker and checkpoint authority must remain unchanged."
     purpose: "Keep ready work running within the approved limits."
-    expected_outcome: "Verified outcomes advance normally; context-limited tasks remain pending."
+    expected_outcome: "Verified outcomes advance normally; context-limited tasks remain pending. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "authoring-outcomes-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
@@ -8143,6 +8143,28 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "authoring-outcomes-write-tests"
+    title: "Public contract: authoring outcomes"
+    description: "Add a case named contract_authoring_outcomes to the external test suite. Using only the public interface and deterministic fixtures, verify that failed or stopped authoring is distinguishable from verified task completion. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_authoring_outcomes runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "authoring-outcomes-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+    regression_tests:
+      - "contract_authoring_outcomes"
+    timestamps:
+      created_at: "2026-11-27T06:47:19Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "authoring-outcomes-security-audit"
     title: "Audit recovery fences and result evidence"
     description: "Independently check effect certainty, budget enforcement, and reported evidence scope."
@@ -8152,7 +8174,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "authoring-outcomes-implement-code"
+      - "authoring-outcomes-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
     timestamps:
@@ -8179,34 +8201,15 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "focused-task-context-write-tests"
-    title: "write_tests: bound protected task startup"
-    description: "Start at tests/model_startup.rs with one fake-provider request and a large local artifact. Assert the exact final clause is absent from startup but readable through the approved snapshot. Do not inspect live server logs, use a real model, or change capacity probing."
-    context: "The process-recovery test started with 151515 input tokens. Pin authored brief size, snapshot lookup, and fail-closed behavior."
-    purpose: "Prevent unrelated component text from consuming startup context."
-    expected_outcome: "Extend provisional_budget_keeps_large_approved_artifacts_available_on_demand with the authored brief versus snapshot assertion; retain malformed-locator and timing work for their existing downstream checks."
-    kind: test
-    status: pending
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
-    timestamps:
-      created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-11-29T11:36:04Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
   - id: "focused-task-context-implement-code"
     title: "implement_code: use an authored brief and report measured phases"
-    description: "Materialize only the selected brief and linked previews; report provider and local compaction timings separately."
+    description: "Materialize only the selected brief and linked previews; report provider and local compaction timings separately. White-box verification: Start at tests/model_startup.rs with one fake-provider request and a large local artifact. Assert the exact final clause is absent from startup but readable through the approved snapshot. Do not inspect live server logs, use a real model, or change capacity probing."
     context: "Use the existing task context and requirements locators; preserve exact selected text through brokered reads."
     purpose: "Reduce startup latency and make model performance attributable."
-    expected_outcome: "Bounded authoring messages retain role, evidence, and scope; completed measurements are visible without server management."
+    expected_outcome: "Bounded authoring messages retain role, evidence, and scope; completed measurements are visible without server management. All approved component tests pass."
     kind: implementation
     status: pending
-    depends_on:
-      - "focused-task-context-write-tests"
+    depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
     timestamps:
@@ -8215,6 +8218,27 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "focused-task-context-write-tests"
+    title: "Public contract: focused task context"
+    description: "Add a case named contract_focused_task_context to the external test suite. Using only the public interface and deterministic fixtures, verify that a protected run starts from the selected task and resolves approved artifact locators on demand. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_focused_task_context runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "focused-task-context-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    regression_tests:
+      - "contract_focused_task_context"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
   - id: "focused-task-context-security-audit"
     title: "security_audit: inspect protected context authority"
     description: "Check snapshots, path scope, telemetry bounds, and the unchanged review inputs."
@@ -8224,7 +8248,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "focused-task-context-implement-code"
+      - "focused-task-context-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
     timestamps:
@@ -8251,13 +8275,13 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "scoped-review-choice-write-tests"
-    title: "Test which review proposals can pause a task"
-    description: "Start at tests/task_commands.rs. Pin continuous_review_only_pauses_for_a_scoped_final_choice with the existing gateway fixture. Exercise an intermediate proposal, an unrelated final proposal, and a final proposal citing the selected task. No live model, authoring tool changes, or queue recovery."
-    context: "An intermediate compliance observation or fragment could pause a task despite the final review not escalating."
-    purpose: "Reserve operator attention for choices in the final review's scope."
-    expected_outcome: "Only the final exact locator match creates an awaiting-decision task; the other reports stay advisory."
-    kind: test
+  - id: "scoped-review-choice-implement-code"
+    title: "Gate escalation on the final scoped review"
+    description: "Start at src/agent/review.rs. Pass the selected task brief only to audits and comparisons, and accept a pause only from a final scoped decision. Do not add a review phase, model call, or tools. White-box verification: Start at tests/task_commands.rs. Pin continuous_review_only_pauses_for_a_scoped_final_choice with the existing gateway fixture. Exercise an intermediate proposal, an unrelated final proposal, and a final proposal citing the selected task. No live model, authoring tool changes, or queue recovery."
+    context: "The audit and comparison can use the task assignment; the source-only compliance observer cannot."
+    purpose: "Retain findings while avoiding false decision pauses."
+    expected_outcome: "continuous_review_only_pauses_for_a_scoped_final_choice passes without weakening phase isolation. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
@@ -8268,21 +8292,23 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "scoped-review-choice-implement-code"
-    title: "Gate escalation on the final scoped review"
-    description: "Start at src/agent/review.rs. Pass the selected task brief only to audits and comparisons, and accept a pause only from a final scoped decision. Do not add a review phase, model call, or tools."
-    context: "The audit and comparison can use the task assignment; the source-only compliance observer cannot."
-    purpose: "Retain findings while avoiding false decision pauses."
-    expected_outcome: "continuous_review_only_pauses_for_a_scoped_final_choice passes without weakening phase isolation."
-    kind: implementation
+  - id: "scoped-review-choice-write-tests"
+    title: "Public contract: scoped review choice"
+    description: "Add a case named contract_scoped_review_choice to the external test suite. Using only the public interface and deterministic fixtures, verify that the continuous runner pauses only for a valid scoped final review choice. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_scoped_review_choice runs and passes with the approved component suite."
+    kind: contract-test
     status: pending
     depends_on:
-      - "scoped-review-choice-write-tests"
+      - "scoped-review-choice-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+    regression_tests:
+      - "contract_scoped_review_choice"
     timestamps:
       created_at: "2026-11-28T10:51:56Z"
-      updated_at: "2026-11-28T10:51:56Z"
+      updated_at: "2026-11-29T14:53:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8295,7 +8321,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "scoped-review-choice-implement-code"
+      - "scoped-review-choice-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
     timestamps:
@@ -8322,13 +8348,13 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "lean-review-context-write-tests"
-    title: "Test initial review scope and cancellation"
-    description: "Start at tests/task_commands.rs. Capture model requests against large evidence and assert bounded initial input, exact-range follow-up, phase isolation and cancellation without a blocker."
-    context: "Use a synthetic gateway; no operator queue or model service."
-    purpose: "Prevent review prefill and cancellation from drowning out or blocking task work."
-    expected_outcome: "Regressions exercise a large source snapshot, an out-of-scope read, and a cancelled read-only review."
-    kind: test
+  - id: "lean-review-context-implement-code"
+    title: "Use lean evidence maps for independent reviews"
+    description: "Start at src/task_commands/continuous.rs and src/agent/review.rs. Bound initial evidence and requested pages without changing review authority. Reconcile a cancelled read-only review to pending and stop the scheduler. White-box verification: Start at tests/task_commands.rs. Capture model requests against large evidence and assert bounded initial input, exact-range follow-up, phase isolation and cancellation without a blocker."
+    context: "General authoring and advisory intent review are separate paths."
+    purpose: "Keep review prompts proportional to the selected task."
+    expected_outcome: "Relevant evidence is discoverable without automatically exposing files, and cancelled reviews can be retried explicitly. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
@@ -8342,24 +8368,23 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "lean-review-context-implement-code"
-    title: "Use lean evidence maps for independent reviews"
-    description: "Start at src/task_commands/continuous.rs and src/agent/review.rs. Bound initial evidence and requested pages without changing review authority. Reconcile a cancelled read-only review to pending and stop the scheduler."
-    context: "General authoring and advisory intent review are separate paths."
-    purpose: "Keep review prompts proportional to the selected task."
-    expected_outcome: "Relevant evidence is discoverable without automatically exposing files, and cancelled reviews can be retried explicitly."
-    kind: implementation
+  - id: "lean-review-context-write-tests"
+    title: "Public contract: lean review context"
+    description: "Add a case named contract_lean_review_context to the external test suite. Using only the public interface and deterministic fixtures, verify that a cancelled independent review leaves the task pending and stops scheduling. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_lean_review_context runs and passes with the approved component suite."
+    kind: contract-test
     status: pending
     depends_on:
-      - "lean-review-context-write-tests"
+      - "lean-review-context-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     regression_tests:
-      - "cancelled_review_returns_to_pending_and_stops_scheduling"
-      - "continuous_review_only_pauses_for_a_scoped_final_choice"
+      - "contract_lean_review_context"
     timestamps:
       created_at: "2026-11-28T12:32:23Z"
-      updated_at: "2026-11-28T12:32:23Z"
+      updated_at: "2026-11-29T14:53:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8372,7 +8397,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "lean-review-context-implement-code"
+      - "lean-review-context-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
     timestamps:
@@ -8399,18 +8424,20 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "retained-checkpoint-recovery-write-tests"
-    title: "Test large keep-work previews and retained checkpoint reconciliation"
-    description: "Use disposable Git fixtures to cover a large paginated keep-work preview, exact approval, and clean versus overlapping Git changes."
-    context: "Do not touch live operator recovery state."
-    purpose: "Pin checkpoint recovery independently of model execution."
-    expected_outcome: "Fixtures expose blocked finalization, retain completed work and preserve unrelated staging."
-    kind: test
+  - id: "retained-checkpoint-recovery-implement-code"
+    title: "Reconcile exact checkpoint baselines and page recovery previews"
+    description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory. White-box verification: Use disposable Git fixtures to cover a large paginated keep-work preview, exact approval, and clean versus overlapping Git changes."
+    context: "Do not bypass publication or acceptance boundaries."
+    purpose: "Continue independent work and let operators recover without editing Git internals."
+    expected_outcome: "Verified nonconflicting deltas resume automatically; other cases have a visible in-Kvist recovery path. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     regression_tests:
+      - "checkpoint_reanchors_exact_published_paths_without_absorbing_overlap"
+      - "checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit"
       - "keep_work_pages_hundreds_of_paths_but_approves_the_entire_snapshot"
       - "mismatched_retained_baseline_is_not_replaced_by_a_dirty_snapshot"
       - "workspace_finalization_fences_staged_overlap_without_replaying_completed_tasks"
@@ -8420,24 +8447,23 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "retained-checkpoint-recovery-implement-code"
-    title: "Reconcile exact checkpoint baselines and page recovery previews"
-    description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory."
-    context: "Do not bypass publication or acceptance boundaries."
-    purpose: "Continue independent work and let operators recover without editing Git internals."
-    expected_outcome: "Verified nonconflicting deltas resume automatically; other cases have a visible in-Kvist recovery path."
-    kind: implementation
+  - id: "retained-checkpoint-recovery-write-tests"
+    title: "Public contract: retained checkpoint recovery"
+    description: "Add a case named contract_retained_checkpoint_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that recovering a retained checkpoint preserves unrelated staged and worktree changes. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_retained_checkpoint_recovery runs and passes with the approved component suite."
+    kind: contract-test
     status: pending
     depends_on:
-      - "retained-checkpoint-recovery-write-tests"
+      - "retained-checkpoint-recovery-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     regression_tests:
-      - "checkpoint_reanchors_exact_published_paths_without_absorbing_overlap"
-      - "checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit"
+      - "contract_retained_checkpoint_recovery"
     timestamps:
       created_at: "2026-11-28T20:46:08Z"
-      updated_at: "2026-11-28T20:46:08Z"
+      updated_at: "2026-11-29T14:53:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8450,7 +8476,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "retained-checkpoint-recovery-implement-code"
+      - "retained-checkpoint-recovery-write-tests"
     requirements:
       - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
     timestamps:

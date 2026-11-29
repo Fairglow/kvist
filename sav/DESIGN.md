@@ -586,14 +586,17 @@ deterministic list output. Negative ACP cases cover wrong response IDs,
 unsolicited requests, incomplete initialization, empty or inconsistent model
 state, oversized records, timeout, cancellation, and retained descendants.
 
-ACP session-backend tests use a deterministic fake agent over a bounded stdio
-pair (no external process or model): a scripted turn that emits output, a plan,
+ACP session-backend tests use a deterministic fake agent over bounded in-memory
+streams: a scripted turn that emits output, a plan,
 a tool update and a stop reason; a turn that denies an unsupported reverse
 request; an oversized frame; a truncated stream; and cancellation mid-turn.
 They assert bounded framing, numeric ID correlation, provider-to-client
-rejection, event mapping into the journal, and complete process-group
-cleanup on every outcome. No real Copilot CLI, model or network is required;
-real-model compatibility is a separate qualification, not a unit test.
+rejection, event mapping into the journal, and handoff to the supplied
+lifecycle owner. These cases do not spawn a process: the embedding host owns
+launch and process-group reaping, which need separate host-lane tests. This
+keeps protocol verification deterministic and independent of executable
+setup, shell behavior and process timing. Real-model compatibility is a
+separate qualification, not a unit test.
 
 Conformance tests compare canonical behavior across the direct Ollama and
 llama-server transports. Platform support requires native

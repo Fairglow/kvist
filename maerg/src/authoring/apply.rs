@@ -135,6 +135,14 @@ pub fn stage_intent(
 /// root. Every bound is re-validated and the content identity is proven before
 /// any byte is written.
 pub fn apply_intent(component_root: &Path, intent_file: &Path) -> Result<String> {
+    apply_scoped_intent(component_root, intent_file, false)
+}
+
+pub(crate) fn apply_scoped_intent(
+    component_root: &Path,
+    intent_file: &Path,
+    flat_suite: bool,
+) -> Result<String> {
     let staged = read_staged_intent(intent_file)?;
     if staged.schema_version != STAGED_INTENT_SCHEMA_VERSION {
         return Err(KvistError::AuthoringEffectFailed {
@@ -163,6 +171,14 @@ pub fn apply_intent(component_root: &Path, intent_file: &Path) -> Result<String>
         call_id: staged.call_id.clone(),
         reason,
     })?;
+    if flat_suite
+        && !crate::contract_tests::immediate_file(&component_root.join("tests"), &resolved)
+    {
+        return Err(KvistError::AuthoringEffectFailed {
+            call_id: staged.call_id,
+            reason: "contract authoring can apply only to an immediate file under tests/".into(),
+        });
+    }
     // No path segment between the component root and the destination may be a
     // symlink, so the effect cannot be redirected outside the writable root.
     verify_no_follow_ancestors(component_root, resolved.parent().map(Path::to_path_buf))?;
@@ -453,6 +469,36 @@ mod tests {
                 "content": content
             }),
         }
+    }
+
+    #[test]
+    fn flat_suite_applier_refuses_a_staged_child_write() {
+        let root = component();
+        fs::create_dir(root.path().join("tests/child")).unwrap();
+        let child = "tests/child/contract.rs";
+        let staged = stage_intent(
+            root.path(),
+            "child",
+            &write_effect(child, "child assertion"),
+            &raw_write("call-1", child, "child assertion"),
+        )
+        .unwrap();
+        assert!(apply_scoped_intent(root.path(), &staged, true).is_err());
+        assert!(!root.path().join(child).exists());
+
+        let parent = "tests/contract.rs";
+        let staged = stage_intent(
+            root.path(),
+            "parent",
+            &write_effect(parent, "parent assertion"),
+            &raw_write("call-1", parent, "parent assertion"),
+        )
+        .unwrap();
+        apply_scoped_intent(root.path(), &staged, true).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join(parent)).unwrap(),
+            "parent assertion"
+        );
     }
 
     #[test]

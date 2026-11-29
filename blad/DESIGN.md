@@ -1175,8 +1175,9 @@ overflow. Width/charset changes invalidate diagram layout. No persistent cache
 is introduced; any measured need for caching requires a bounded in-memory key
 including source, width, charset, palette and engine/options identity.
 
-Each milestone uses failing tests before production code, followed by scoped
-security inspection and independent source-derived/source-blind evidence.
+Each new milestone uses implementation with passing white-box tests, independent
+public-contract tests, scoped security inspection and independent compliance
+evidence.
 Finite test evidence does not establish universal compliance or human acceptance.
 
 P0 advisory input was requested in a separate read-only intent context. Its

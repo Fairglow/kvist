@@ -629,7 +629,7 @@ pub fn find_parent_component_dir(
     }
 }
 
-fn is_component_dir(path: &Path) -> Result<bool> {
+pub(crate) fn is_component_dir(path: &Path) -> Result<bool> {
     for artifact in &REQUIRED_ARTIFACTS {
         let artifact_path = path.join(artifact.filename());
         match fs::symlink_metadata(&artifact_path) {

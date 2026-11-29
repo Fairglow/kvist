@@ -442,7 +442,7 @@ fn apply_locked(
         plan: plan.clone(),
         applied_at: now()?,
         source_derived_evidence_stale: true,
-        follow_up: "Run the ordinary test, implementation, independent security audit and clean-slate observation/source-blind compliance review lifecycle for changed intent; retained IMPL.md and reports were not rewritten and do not certify the new intent.".to_owned(),
+        follow_up: "Implement with passing white-box tests, run independent public-contract tests, then conduct the security audit and source-blind compliance review. Retained IMPL.md and reports do not certify changed intent.".to_owned(),
         execution_accepted: false,
         compliance_certified: false,
         model_findings_accepted: false,

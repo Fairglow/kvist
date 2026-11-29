@@ -11,6 +11,36 @@ struct Repo {
     context: TaskContext,
 }
 
+#[test]
+fn checkpoint_keeps_component_local_tests_and_external_suite_distinct_from_children() {
+    let repo = Repo::new();
+    fs::create_dir_all(repo.directory.path().join("tests/component/child")).unwrap();
+    repo.write("tests/component/contract.rs", "parent external\n");
+    repo.write("tests/component/child/contract.rs", "child external\n");
+    repo.write("component/tests/contract.rs", "parent local\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "record tests"]);
+
+    repo.write("tests/component/child/contract.rs", "staged child update\n");
+    repo.git(&["add", "tests/component/child/contract.rs"]);
+    let before = capture(&repo.context).unwrap();
+    let head = ensure_clean(&repo.context, &before).unwrap();
+
+    repo.write("tests/component/contract.rs", "new parent external\n");
+    repo.write("component/tests/contract.rs", "new parent local\n");
+    let after = capture(&repo.context).unwrap();
+    let prepared = prepare(&repo.context, &head, &before, &after, "checkpoint").unwrap();
+    finish(&repo.context, &prepared).unwrap();
+    assert_eq!(
+        repo.git(&["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]),
+        "component/tests/contract.rs\ntests/component/contract.rs"
+    );
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-only"]),
+        "tests/component/child/contract.rs"
+    );
+}
+
 impl Repo {
     fn new() -> Self {
         Self::with_format("sha1")

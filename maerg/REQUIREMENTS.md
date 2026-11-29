@@ -514,8 +514,8 @@ MUST NOT propagate merely because they are internal to the parent.
 `TODOS.yaml` MUST be a strict, versioned, deterministically serialized local
 DAG. Tasks MUST have stable IDs, bounded purpose and outcome fields, durable
 requirement references, legal lifecycle states, timestamps, and dependencies.
-Lifecycle chains MUST order test, implementation, security audit, then
-compliance review.
+New delivery chains MUST order implementation with white-box tests,
+independent public-contract tests, security audit, then compliance review.
 
 ### REQ-TASK-LIFECYCLE
 
@@ -971,11 +971,21 @@ durably await final human approval.
 Explicitly scheduling new work after that terminal execution state MUST permit
 a fresh approved run/baseline without replaying or accepting previous work.
 
-The existing lifecycle ID convention defines items: the common prefix before
-`write-tests`, `implement-code`, `security-audit`, or `compliance-review`.
-Nested implementation prefixes belong to the enclosing test lifecycle.
+The lifecycle ID convention defines items: the common prefix before
+`implement-code`, `contract-tests`, `security-audit`, or `compliance-review`.
+Implementation includes passing white-box tests. A separate contract-test task
+MUST depend on implementation and MUST use the component's public boundary.
+Contract-test authoring MUST be limited to a per-component directory outside
+the component, approved intent and public interface information; it MUST NOT
+read or change implementation files, change component-local tests, or
+observe or edit another component's suite, including a descendant's. The
+approved verifier MUST run the component's tests and attributed external
+contract cases. Every task must have passing approved verification before
+completion. A failed contract assertion MUST block the item and require a
+separate development follow-up; the contract-test author MUST NOT repair the
+component or weaken its assertions to pass.
 Completed historical tasks MUST NOT block new work merely because their names
-predate that convention. Items MAY be test/implementation, review-only or a full
+predate that convention. Items MAY be implementation-only, review-only or a full
 lifecycle; component-wide lifecycle ordering and implementation verification
 still apply, and final review remains separate from checkpoint commits.
 All active tasks sharing that prefix belong to the item; unrecognized IDs MUST fail

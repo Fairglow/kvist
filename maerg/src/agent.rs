@@ -938,6 +938,7 @@ struct EffectSandbox<'a> {
     probe: &'a crate::sandbox::SandboxProbe,
     steering: &'a RunControls<'a>,
     budget: &'a TurnBudget,
+    suite: Option<&'a Path>,
 }
 
 /// Bounded outcome of one authorized effect dispatch, for evidence.
@@ -996,21 +997,33 @@ fn dispatch_effect(
         backend: &sandbox.probe.backend,
         policy_identity: request.policy_identity,
     };
-    crate::sandbox::execute_with_cancellation(
-        sandbox.config,
-        execution_request,
-        crate::sandbox::ExecutionOptions {
-            timeout: Some(
-                sandbox
-                    .budget
-                    .operation_deadline(sandbox.steering.cancellation, EFFECT_DEADLINE)?,
-            ),
-            output_limit: Some(profile.max_output_bytes),
-            live_stdout: None,
-        },
-        sandbox.expected_runner,
-        sandbox.steering.cancellation,
-    )
+    let options = crate::sandbox::ExecutionOptions {
+        timeout: Some(
+            sandbox
+                .budget
+                .operation_deadline(sandbox.steering.cancellation, EFFECT_DEADLINE)?,
+        ),
+        output_limit: Some(profile.max_output_bytes),
+        live_stdout: None,
+    };
+    if let Some(suite) = sandbox.suite {
+        crate::sandbox::execute_contract_test_effect(
+            sandbox.config,
+            execution_request,
+            options,
+            sandbox.expected_runner,
+            sandbox.steering.cancellation,
+            suite,
+        )
+    } else {
+        crate::sandbox::execute_with_cancellation(
+            sandbox.config,
+            execution_request,
+            options,
+            sandbox.expected_runner,
+            sandbox.steering.cancellation,
+        )
+    }
 }
 
 /// Stages and applies every authorized effect, one sandbox request per effect.
@@ -1040,16 +1053,24 @@ fn apply_authoring_effects(
             ),
         })?;
     let program = kvist_binary.to_string_lossy().into_owned();
-    let arguments = [
+    let mut arguments = vec![
         "authoring-apply".to_owned(),
         "--component".to_owned(),
         "/workspace/component".to_owned(),
         "--intent-file".to_owned(),
         STAGED_INTENT_MOUNT_PATH.to_owned(),
     ];
+    let broker_policy = if sandbox.suite.is_some() {
+        arguments.push("--flat-suite".to_owned());
+        BrokerPolicy::contract_suite()
+    } else {
+        BrokerPolicy::default()
+    };
 
     apply_authoring_effects_with(
         request,
+        sandbox.suite.unwrap_or(request.target_dir),
+        &broker_policy,
         plan,
         turn,
         session_id,
@@ -1065,6 +1086,8 @@ fn apply_authoring_effects(
 #[allow(clippy::too_many_arguments)]
 fn apply_authoring_effects_with(
     request: &AgentExecutionRequest<'_>,
+    authoring_root: &Path,
+    broker_policy: &BrokerPolicy,
     plan: &AuthoringPlan,
     turn: &ModelTurn,
     session_id: &str,
@@ -1111,7 +1134,7 @@ fn apply_authoring_effects_with(
         let before = if let Some(revision) = starting_revision {
             revision.strip_prefix("sha256:").map(str::to_owned)
         } else {
-            progress::effect_revision(request.target_dir, effect)?
+            progress::effect_revision(authoring_root, effect, broker_policy)?
         };
         let staged_path =
             authoring::apply::stage_intent(request.target_dir, session_id, effect, raw)?;
@@ -1174,7 +1197,8 @@ fn apply_authoring_effects_with(
         }
         let revisions = if record.applied
             && let Some(expected) = effect.content_identity.strip_prefix("sha256:")
-            && progress::effect_revision(request.target_dir, effect)?.as_deref() == Some(expected)
+            && progress::effect_revision(authoring_root, effect, broker_policy)?.as_deref()
+                == Some(expected)
         {
             Some((before, expected.to_owned()))
         } else {
@@ -1485,6 +1509,7 @@ pub fn execute_agent_with_controls(
         probe,
         request,
         None,
+        None,
         allow_control,
         &mut AuthoringSequence::new(profile)?,
     )
@@ -1507,6 +1532,7 @@ pub fn execute_agent_controlled(
         probe,
         request,
         None,
+        None,
         controls,
         cancellation,
         false,
@@ -1528,6 +1554,7 @@ pub(crate) fn execute_agent_in_sequence(
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
     repair: Option<VerificationRepair<'_>>,
+    suite: Option<&Path>,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
@@ -1540,6 +1567,7 @@ pub(crate) fn execute_agent_in_sequence(
         probe,
         request,
         repair,
+        suite,
         &sav::runtime::ControlMailbox::default(),
         &cancellation,
         allow_control,
@@ -1555,11 +1583,20 @@ fn execute_agent_inner(
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
     repair: Option<VerificationRepair<'_>>,
+    suite: Option<&Path>,
     controls: &sav::runtime::ControlMailbox,
     cancellation: &CancellationToken,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
+    let authoring_root = suite.unwrap_or(request.target_dir);
+    let mut tools = authoring::authoring_tool_definitions();
+    let broker_policy = if suite.is_some() {
+        tools.retain(|tool| tool.name != "request_dependency");
+        BrokerPolicy::contract_suite()
+    } else {
+        BrokerPolicy::default()
+    };
     let execution_prompt = repair
         .as_ref()
         .map_or(request.prompt, |repair| repair.prompt);
@@ -1691,7 +1728,7 @@ fn execute_agent_inner(
                     .unwrap_or_else(|| choice.model.clone()),
             },
             effort,
-            authoring::authoring_tool_definitions(),
+            tools,
             task_context.system,
         );
         conversation.begin_task(execution_prompt);
@@ -2255,9 +2292,9 @@ fn execute_agent_inner(
 
             // 2. Broker: reduce untrusted intents to capability-bound effects.
             let plan = authoring::authorize_turn_with_context(
-                request.target_dir,
+                authoring_root,
                 &turn,
-                &BrokerPolicy::default(),
+                &broker_policy,
                 &task_context.documents,
             );
             current.drops = plan.dropped.clone();
@@ -2806,6 +2843,7 @@ fn execute_agent_inner(
                 probe,
                 steering: &steering,
                 budget,
+                suite,
             };
             let effect_report = apply_authoring_effects(
                 profile,

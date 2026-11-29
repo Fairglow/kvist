@@ -10,6 +10,55 @@ pub(super) fn config() -> SandboxConfig {
 }
 
 #[test]
+fn verification_projects_only_the_registered_external_suite_read_only() {
+    let project = tempfile::tempdir().unwrap();
+    let member = project.path().join("member");
+    let suite = project.path().join("tests/member");
+    let other = project.path().join("tests/other");
+    let child = suite.join("child");
+    for path in [&member.join("src"), &suite, &other, &child] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(
+        project.path().join("Cargo.toml"),
+        "[workspace]\nmembers=['member']",
+    )
+    .unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n[[test]]\nname='kvist-contract'\npath='../tests/member/contract.rs'\n",
+    )
+    .unwrap();
+    fs::write(member.join("src/lib.rs"), "").unwrap();
+    fs::write(suite.join("contract.rs"), "").unwrap();
+    fs::write(other.join("contract.rs"), "").unwrap();
+    fs::write(child.join("contract.rs"), "").unwrap();
+
+    let verification =
+        prepare_verification(&config(), project.path(), &member, Instant::now()).unwrap();
+    let external: Vec<_> = verification
+        .grants
+        .iter()
+        .filter(|grant| grant.destination.contains("/tests/"))
+        .collect();
+    assert_eq!(external.len(), 1);
+    assert!(
+        external[0]
+            .destination
+            .ends_with("/tests/member/contract.rs")
+    );
+    assert_eq!(external[0].access, "read-only");
+
+    let authoring = prepare(&config(), project.path(), &member, Instant::now()).unwrap();
+    assert!(
+        authoring
+            .grants
+            .iter()
+            .all(|grant| !grant.destination.contains("/tests/"))
+    );
+}
+
+#[test]
 fn acquisition_snapshot_preserves_metadata_but_not_source_or_host_configuration() {
     let project = tempfile::tempdir().unwrap();
     let destination = tempfile::tempdir().unwrap();

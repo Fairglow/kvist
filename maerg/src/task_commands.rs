@@ -42,6 +42,7 @@ pub(crate) use continuous::recovery::{
     recover_all_task_retries, recover_retired_attempts, recover_run, recover_task_retry,
     task_retry_command,
 };
+mod contract_gate;
 pub mod decisions;
 mod regression;
 mod repair;
@@ -70,7 +71,86 @@ pub fn transition(
     let started_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let lock = TaskLock::for_context(&context, task_id, &started_at)?;
 
-    let result = transition_locked(&context, &lock, task_id, target, reason, &started_at, None);
+    let result = (|| {
+        let mut observed_attempt = None;
+        if target == TaskStatus::Completed {
+            let queue = read_queue(&context.component_dir)?;
+            let task =
+                task_by_id(&queue.tasks, task_id).ok_or_else(|| KvistError::TaskNotFound {
+                    component: context.component_path.clone(),
+                    task_id: task_id.to_owned(),
+                })?;
+            validate_transition(task, &queue.tasks, target, reason)?;
+            ensure_component_attempts_recovered(&context.component_dir)?;
+            contract_gate::ready_for_reverification(&context, task, &queue)?;
+            let config = crate::config::load(&context.project_dir)?;
+            let (approval, _) =
+                load_authenticated_execution_approval(&context.project_dir, &config)?;
+            let runner = check_execution_approved(&context.project_dir, &config)?;
+            let sandbox =
+                config
+                    .sandbox
+                    .as_ref()
+                    .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
+                        reason: "task completion requires a configured verification sandbox".into(),
+                    })?;
+            let backend =
+                crate::sandbox::backend_identity(sandbox, &context.project_dir, config.vcs)?;
+            let probe = crate::sandbox::ensure_available(
+                sandbox,
+                &context.project_dir,
+                config.vcs,
+                &runner,
+                &backend,
+            )?;
+            let scopes = verification_source_scopes(&context)?;
+            let verification = verify_task(
+                &context.component_path,
+                task,
+                &context.project_dir,
+                &config,
+                &probe,
+                &approval.approval_digest,
+            )?;
+            require_current_verification_scopes(&context, &scopes)?;
+            if task.kind == TaskKind::ContractTest {
+                observed_attempt = Some(contract_gate::record_verification(
+                    &context,
+                    task,
+                    &queue,
+                    &verification,
+                    &scopes,
+                )?);
+            }
+            if let Err(error) = require_green(&config, &verification) {
+                if let Some(attempt) = observed_attempt.as_deref() {
+                    let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+                    transition_locked(
+                        &context,
+                        &lock,
+                        task_id,
+                        TaskStatus::Blocked,
+                        Some(
+                            "Public-contract verification failed; see retained verification evidence.",
+                        ),
+                        &at,
+                        Some(attempt),
+                    )?;
+                }
+                return Err(error);
+            }
+        }
+        let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+        transition_locked(
+            &context,
+            &lock,
+            task_id,
+            target,
+            reason,
+            &at,
+            observed_attempt.as_deref(),
+        )
+    })();
 
     let release = lock.release();
     match (result, release) {
@@ -2056,6 +2136,7 @@ fn assess_attempt_journal(
             }
             "execution-finished"
             | "verification-finished"
+            | contract_gate::HELD
             | "agent-execution"
             | "verification-repair"
             | "verification-resource-recovery"
@@ -3262,7 +3343,7 @@ fn recovery_inputs(
             != approved_write_scope(
                 &revalidated_context.project_dir,
                 &revalidated_context,
-                &config,
+                task.kind,
             )?
     {
         return Err(journal_error(
@@ -3539,7 +3620,8 @@ pub fn finalize(
         let journal_path = existing_attempt_path(&context.component_dir, task_id);
         let journal = read_attempt_journal(&journal_path)?;
         validate_finalization_identity(&journal_path, &journal, task_id, attempt_id)?;
-        require_successful_finalization_evidence(&journal_path, &journal, attempt_id)?;
+        let verified_scopes =
+            require_successful_finalization_evidence(&journal_path, &journal, attempt_id)?;
         let (mut queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
         let task_index = queue
             .tasks
@@ -3632,8 +3714,7 @@ pub fn finalize(
         let mut tampered = false;
         let mut tamper_reason = String::new();
 
-        let config = crate::config::load(&context.project_dir)?;
-        let maerg_approved = approved_write_scope(&context.project_dir, &context, &config)?;
+        let maerg_approved = approved_write_scope(&context.project_dir, &context, task.kind)?;
         let maerg_scope_paths: Vec<PathBuf> = maerg_approved
             .into_iter()
             .map(|s| {
@@ -3660,7 +3741,12 @@ pub fn finalize(
                 .components()
                 .filter(|c| !matches!(c, std::path::Component::CurDir))
                 .collect();
-            let in_scope = if !normalized_write_scopes.is_empty() {
+            let in_scope = if task.kind == TaskKind::ContractTest {
+                maerg_scope_paths.iter().any(|scope| {
+                    (normalized_write_scopes.is_empty() || normalized_write_scopes.contains(scope))
+                        && crate::contract_tests::immediate_file(scope, &normalized_change)
+                })
+            } else if !normalized_write_scopes.is_empty() {
                 normalized_write_scopes
                     .iter()
                     .any(|s| normalized_change.starts_with(s) || normalized_change == *s)
@@ -3741,6 +3827,7 @@ pub fn finalize(
                     serialize(&queue).map_err(|e| journal_error(&journal_path, &e.to_string()))?;
                 replace_file_atomically(&queue_path, &serialized)?;
             }
+
             return Err(journal_error(
                 &journal_path,
                 &format!("evidence tampering detected: {tamper_reason}"),
@@ -3748,6 +3835,7 @@ pub fn finalize(
         }
 
         let expected_queue_digest = if !already_accepted {
+            require_current_verification_scopes(&context, verified_scopes)?;
             let completed_task = &mut queue.tasks[task_index];
             completed_task.status = TaskStatus::Completed;
             completed_task.acceptance_id = Some(attempt_id.to_string());
@@ -3980,12 +4068,13 @@ fn validate_finalization_identity(
     Ok(())
 }
 
-fn require_successful_finalization_evidence(
+fn require_successful_finalization_evidence<'a>(
     path: &Path,
-    journal: &AttemptJournal,
+    journal: &'a AttemptJournal,
     attempt_id: &str,
-) -> Result<()> {
+) -> Result<&'a Value> {
     let mut stage = 0;
+    let mut scopes = None;
     for event in journal
         .events
         .iter()
@@ -3994,7 +4083,12 @@ fn require_successful_finalization_evidence(
         let success = event["result"] == "success";
         stage = match (stage, event["phase"].as_str(), success) {
             (0, Some("execution-finished"), true) => 1,
-            (1, Some("verification-finished"), true) => 2,
+            (1, Some("verification-finished"), true)
+                if event["exit_code"] == 0 && event["expected_test_result"] != "red" =>
+            {
+                scopes = event.get("source_scopes");
+                2
+            }
             (2, Some("pending-human-disposition"), _) => 3,
             (
                 _,
@@ -4010,7 +4104,12 @@ fn require_successful_finalization_evidence(
             "accept requires successful execution and verification evidence pending human disposition for this exact attempt",
         ));
     }
-    Ok(())
+    scopes.ok_or_else(|| {
+        journal_error(
+            path,
+            "accept requires a current verified source and test snapshot",
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4480,7 +4579,9 @@ fn detect_language(component_dir: &Path) -> &'static str {
 
 fn authoring_prompt(component: &Path, lang: &str, write_scope: &[AttemptWriteScope]) -> String {
     let mut prompt = format!(
-        "Selected component `{}`. Execute the selected task according to the approved intent.\n",
+        "Selected component `{}`. Execute the selected task according to the approved intent. \
+         Deliver implementation changes with passing white-box tests; do not write outside the \
+         component or modify independent public-contract tests.\n",
         component.display(),
     );
     prompt.push_str(match lang {
@@ -4524,7 +4625,7 @@ fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
          - Do not write at the component root or anywhere outside those directories; \
          the sandbox rejects any other destination. Use `read_file` to read `Cargo.toml` and `request_dependency` to request dependencies.\n\
          - This task is ALREADY approved by the user. If local intent settles an issue, keep working within it. Use `propose_decision` only for a material uncovered choice that blocks safe progress; cite local intent and explain the consequences of each alternative. Do not use it for progress, completion, or normal implementation/test details.\n\
-         - There is no shell or `cargo` tool during authoring: Kvist runs the Rust formatter check, Clippy, build, and tests in a separate Galla verification sandbox after your final text summary with NO tool calls. Tests must pass against the resulting code; if a test-first change intentionally fails, surface it for human review rather than declaring the task complete.\n\
+         - There is no shell or `cargo` tool during authoring. Report the changed files with `report_result`; Kvist runs offline verification separately. Every test must pass, including named cases. Never intentionally leave a failing test or skip, ignore, or weaken a test to pass verification.\n\
          - Do not launch Galla from protected tests: the verifier is already inside Galla and nesting is refused. Run portable assertions directly; put assertions that genuinely need a fresh sandbox in the project's explicit outer-host test lane. Do not hide a failed prerequisite behind an early return. No tool runs tests on the host.\n",
         list.join(", ")
     )
@@ -4589,7 +4690,7 @@ fn fence_pre_spawn_failure(
     component_path: &Path,
     task_id: &str,
     project_dir: &Path,
-    config: &crate::config::ProjectConfig,
+    _config: &crate::config::ProjectConfig,
     approval: &ExecutionApproval,
     secret: &[u8],
     runner_error: &KvistError,
@@ -4622,7 +4723,7 @@ fn fence_pre_spawn_failure(
         ensure_component_attempts_recovered(&context.component_dir)?;
         let attempt_path = attempt_path(&context.component_dir, task_id)?;
         let attempt_id = next_attempt_id(&attempt_path)?;
-        let write_scope = approved_write_scope(project_dir, &context, config)?;
+        let write_scope = approved_write_scope(project_dir, &context, queue.tasks[index].kind)?;
         queue.tasks[index].status = TaskStatus::InProgress;
         queue.tasks[index].timestamps.updated_at = timestamp.clone();
         queue.tasks[index].recovery_state = Some(RecoveryState {
@@ -4715,8 +4816,24 @@ fn can_fence_pre_spawn(task: &Task, tasks: &[Task]) -> bool {
 fn approved_write_scope(
     project_dir: &Path,
     context: &TaskContext,
-    _: &crate::config::ProjectConfig,
+    kind: TaskKind,
 ) -> Result<Vec<AttemptWriteScope>> {
+    if kind == TaskKind::ContractTest {
+        let suite = crate::contract_tests::required(project_dir, &context.component_dir)?;
+        let relative = suite.strip_prefix(project_dir).map_err(|error| {
+            scope_hash_error(
+                &suite,
+                &format!("public-contract suite is outside the project: {error}"),
+            )
+        })?;
+        let path = relative
+            .to_str()
+            .ok_or_else(|| scope_hash_error(relative, "public-contract test path must be UTF-8"))?;
+        return Ok(vec![AttemptWriteScope {
+            path: path.to_owned(),
+            pre_digest: digest_scope(&suite, true)?,
+        }]);
+    }
     let mut scopes = Vec::new();
     for sub in ["src", "tests"] {
         let scope = context.component_dir.join(sub);
@@ -4757,7 +4874,39 @@ fn approved_write_scope(
     Ok(scopes)
 }
 
+fn verification_source_scopes(context: &TaskContext) -> Result<Value> {
+    let (src, tests) = agent_outcome::source_test_digests(&context.component_dir)?;
+    Ok(serde_json::json!({
+        "src": src,
+        "tests": tests,
+        "contract_tests": contract_suite_digest(context)?,
+        "manifest": digest_path_tree(&context.component_dir.join("Cargo.toml"))?,
+        "lockfile": digest_path_tree(&context.project_dir.join("Cargo.lock"))?,
+        "build_script": digest_path_tree(&context.component_dir.join("build.rs"))?,
+    }))
+}
+
+fn contract_suite_digest(context: &TaskContext) -> Result<String> {
+    match crate::contract_tests::root(&context.project_dir, &context.component_dir)? {
+        Some(suite) => digest_scope(&suite, true),
+        None => Ok(scoped_digest(b"absent", b"")),
+    }
+}
+
+fn require_current_verification_scopes(context: &TaskContext, verified: &Value) -> Result<()> {
+    if verification_source_scopes(context)? != *verified {
+        return Err(KvistError::AgentEvidenceFailed {
+            reason: "component source, build inputs, or tests changed since verification; rerun verification before completing the task".to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn digest_path_tree(path: &Path) -> Result<String> {
+    digest_scope(path, false)
+}
+
+fn digest_scope(path: &Path, flat: bool) -> Result<String> {
     enum Visit {
         Enter(PathBuf, usize),
         Exit(PathBuf, Vec<(String, PathBuf)>),
@@ -4799,7 +4948,13 @@ fn digest_path_tree(path: &Path) -> Result<String> {
                             "approved write scope exceeds the directory-depth limit",
                         ));
                     }
-                    let entries = read_scope_entries(&current, &mut budget)?;
+                    if flat && depth != 0 {
+                        return Err(scope_hash_error(
+                            &current,
+                            "public-contract file became a directory while hashing",
+                        ));
+                    }
+                    let entries = scope_entries(&current, &mut budget, flat)?;
                     pending.push(Visit::Exit(current, entries.clone()));
                     for (_, child) in entries.into_iter().rev() {
                         pending.push(Visit::Enter(child, depth + 1));
@@ -4813,7 +4968,7 @@ fn digest_path_tree(path: &Path) -> Result<String> {
                 }
             },
             Visit::Exit(current, entries) => {
-                let reread = read_scope_entries(&current, &mut budget)?;
+                let reread = scope_entries(&current, &mut budget, flat)?;
                 if entries
                     .iter()
                     .map(|(name, _)| name)
@@ -4849,6 +5004,30 @@ fn digest_path_tree(path: &Path) -> Result<String> {
             "approved write scope hash was not produced for the requested path",
         )
     })
+}
+
+fn scope_entries(
+    path: &Path,
+    budget: &mut ScopeHashBudget,
+    flat: bool,
+) -> Result<Vec<(String, PathBuf)>> {
+    let mut entries = read_scope_entries(path, budget)?;
+    if flat {
+        let mut files = Vec::new();
+        for (name, entry) in entries {
+            let metadata = crate::contract_tests::metadata(&entry)?.ok_or_else(|| {
+                scope_hash_error(
+                    &entry,
+                    "public-contract path changed while it was inventoried",
+                )
+            })?;
+            if !metadata.is_dir() {
+                files.push((name, entry));
+            }
+        }
+        entries = files;
+    }
+    Ok(entries)
 }
 
 #[derive(Default)]
@@ -5191,6 +5370,7 @@ fn execute_task_under_lock(
 
         let task = &queue.tasks[task_index];
 
+        let reverification = contract_gate::ready_for_reverification(&context, task, &queue)?;
         if task.status != TaskStatus::InProgress {
             validate_transition(task, &queue.tasks, TaskStatus::InProgress, None)?;
         } else if !is_runnable_task(task, &queue.tasks) {
@@ -5228,10 +5408,61 @@ fn execute_task_under_lock(
                 &format!("task `{task_id}` is not ready for execution"),
             ));
         }
+        if reverification {
+            let scopes = verification_source_scopes(&context)?;
+            let result = verify_task_controlled(
+                component_path,
+                task,
+                project_dir,
+                &config,
+                &sandbox_probe,
+                &policy_identity,
+                &mut crate::sandbox::CargoParallelism::Normal,
+                None,
+                continuous,
+                || Ok(()),
+            );
+            let mut observed_attempt = None;
+            let verification = result.and_then(|result| {
+                require_current_verification_scopes(&context, &scopes)?;
+                observed_attempt = Some(contract_gate::record_verification(
+                    &context, task, &queue, &result, &scopes,
+                )?);
+                require_green(&config, &result)
+            });
+            let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+            if let Err(error) = verification {
+                let reason = format!("Public-contract reverification blocked: {error}");
+                transition_locked(
+                    &context,
+                    lock,
+                    task_id,
+                    TaskStatus::Blocked,
+                    Some(&reason),
+                    &at,
+                    observed_attempt.as_deref(),
+                )?;
+                return Err(error);
+            }
+            transition_locked(
+                &context,
+                lock,
+                task_id,
+                TaskStatus::Completed,
+                None,
+                &at,
+                observed_attempt.as_deref(),
+            )?;
+            return Ok(format!(
+                "task `{task_id}` completed after the unchanged contract tests passed."
+            ));
+        }
 
         // 4. Load agent profile matching task type.
         let role = match task.kind {
-            TaskKind::Test | TaskKind::Implementation => crate::config::Role::Developer,
+            TaskKind::Test | TaskKind::Implementation | TaskKind::ContractTest => {
+                crate::config::Role::Developer
+            }
             TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
             TaskKind::ComplianceReview => crate::config::Role::Architect,
         };
@@ -5241,7 +5472,14 @@ fn execute_task_under_lock(
         // 4. Sliced context files gathering
         let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
         let attempt_id = next_attempt_id(&agent_attempt_path)?;
-        let write_scope = approved_write_scope(project_dir, &context, &config)?;
+        let suite = (task.kind == TaskKind::ContractTest)
+            .then(|| crate::contract_tests::required(project_dir, &context.component_dir))
+            .transpose()?;
+        let suite_before = suite
+            .as_deref()
+            .map(|suite| completion::changes(project_dir, &context.component_dir, Some(suite)))
+            .transpose()?;
+        let write_scope = approved_write_scope(project_dir, &context, task.kind)?;
         let pre_queue_digest = current_queue_digest(&context.component_dir)?;
 
         // Build the PreparedAttempt struct with all required fields.
@@ -5274,11 +5512,15 @@ fn execute_task_under_lock(
         let mut context_files = vec![
             PathBuf::from("/workspace/component/REQUIREMENTS.md"),
             PathBuf::from("/workspace/component/CONTRACT.md"),
-            PathBuf::from("/workspace/component/DESIGN.md"),
             PathBuf::from("/workspace/component/TODOS.yaml"),
-            PathBuf::from("/workspace/component/IMPL.md"),
             PathBuf::from("/workspace/context/ROOT_CONTRACT.md"),
         ];
+        if suite.is_none() {
+            context_files.extend([
+                PathBuf::from("/workspace/component/DESIGN.md"),
+                PathBuf::from("/workspace/component/IMPL.md"),
+            ]);
+        }
         let mut read_only_mounts = vec![crate::sandbox::ReadOnlyMount::file(
             project_dir.join("ROOT_CONTRACT.md"),
             "/workspace/context/ROOT_CONTRACT.md".to_owned(),
@@ -5315,6 +5557,20 @@ fn execute_task_under_lock(
         );
         let prompt = if review {
             String::new()
+        } else if suite.is_some() {
+            format!(
+                "Author independent tests for the public contract of `{}`. Read the selected task \
+                 and public intent. Use only public Rust APIs or the documented CLI, and public \
+                 inputs/outputs. Your `tests/` exposes only the flat external suite, not the \
+                 component's own files or descendant suites. Add named cases to `tests/contract.rs` \
+                 or sibling modules it declares. \
+                 Do not import source with include or path attributes, inspect source at runtime, \
+                 use private fixtures, or alter the implementation. Cite changed files in \
+                 `report_result`; Kvist runs verification and completes the task only when all \
+                 tests pass. If a valid assertion exposes a discrepancy, retain it for separate \
+                 development instead of weakening it.",
+                context.component_path.display()
+            )
         } else {
             let lang = detect_language(&context.component_dir);
             context_files.extend(crate::agent::guidance_path(&context.component_dir, lang)?);
@@ -5344,6 +5600,7 @@ fn execute_task_under_lock(
                     policy_identity: &policy_identity,
                 },
                 None,
+                suite.as_deref(),
                 allow_control,
                 sequence,
             )
@@ -5379,10 +5636,7 @@ fn execute_task_under_lock(
             attempt.decision(&run_result, task.kind)
         } else if run_result.success {
             let rust_verification = is_rust_verification(project_dir);
-            if task.kind == TaskKind::Implementation
-                || task.kind == TaskKind::Test
-                    && (rust_verification || !task.regression_tests.is_empty())
-            {
+            if !review {
                 let needs_finalization = !continuous && task.kind == TaskKind::Implementation;
                 let verification_label = if rust_verification {
                     "Rust quality verification"
@@ -5420,6 +5674,7 @@ fn execute_task_under_lock(
                         "running task verification"
                     );
                     eprintln!("Running {verification_label}...");
+                    let scopes_before = verification_source_scopes(&context);
                     let res = verify_task_controlled(
                         component_path,
                         task,
@@ -5431,8 +5686,24 @@ fn execute_task_under_lock(
                         Some(sequence.cancellation()),
                         continuous,
                         || sequence.check(),
-                    );
-                    let Ok(verify_res) = res else {
+                    )
+                    .and_then(|verification| {
+                        let scopes = scopes_before.and_then(|scopes| {
+                            require_current_verification_scopes(&context, &scopes)?;
+                            Ok(scopes)
+                        });
+                        match scopes {
+                            Ok(scopes) => Ok((verification, scopes)),
+                            Err(error) if verification.success => Err(error),
+                            Err(error) => Err(KvistError::AgentEvidenceFailed {
+                                reason: format!(
+                                    "{error}\n{}",
+                                    agent_outcome::verification_cause(&verification, &redactions)
+                                ),
+                            }),
+                        }
+                    });
+                    let Ok((verify_res, scopes)) = res else {
                         break res;
                     };
                     let verification_cause =
@@ -5441,7 +5712,9 @@ fn execute_task_under_lock(
                         history.remember(&verification_cause, &redactions);
                     }
                     let process_limit = verify_res.process_limit_exceeded;
-                    if !process_limit && !agent_outcome::repairable(&verify_res) {
+                    if task.kind == TaskKind::ContractTest
+                        || (!process_limit && !agent_outcome::repairable(&verify_res))
+                    {
                         if verify_res.success
                             && let Err(error) = sequence.check()
                         {
@@ -5451,7 +5724,7 @@ fn execute_task_under_lock(
                             ));
                             return Err(attempt.block(&reason, Some(&run_result.log_path))?);
                         }
-                        break Ok(verify_res);
+                        break Ok((verify_res, scopes));
                     }
                     if let Err(error) = sequence.check() {
                         let reason = attempt.cause(
@@ -5592,6 +5865,7 @@ fn execute_task_under_lock(
                             prompt: &repair_prompt,
                             diagnostics: &repair::failure_details(&verify_res, &redactions),
                         }),
+                        None,
                         allow_control,
                         sequence,
                     );
@@ -5648,26 +5922,27 @@ fn execute_task_under_lock(
                     );
                 };
                 match verify_outcome {
-                    Ok(verify_res) => {
+                    Ok((verify_res, verified_scopes)) => {
                         if verify_res.success {
                             let collected = completion::collect(sequence, || {
-                                let verified_digests =
-                                    agent_outcome::source_test_digests(&context.component_dir)
-                                        .map_err(|error| KvistError::AgentEvidenceFailed {
-                                            reason: format!(
-                                                "source/test digest evidence failed: {error}"
-                                            ),
-                                        })?;
-                                let changes =
-                                    completion::changes(project_dir, &context.component_dir)
-                                        .map_err(|error| KvistError::AgentEvidenceFailed {
-                                            reason: format!(
-                                                "final change-detail observation failed: {error}"
-                                            ),
-                                        })?;
-                                Ok((verified_digests, changes))
+                                require_current_verification_scopes(&context, &verified_scopes)?;
+                                let changes = if let (Some(suite), Some(before)) =
+                                    (suite.as_deref(), suite_before)
+                                {
+                                    completion::contract_changes(project_dir, suite, before)
+                                } else {
+                                    completion::changes(project_dir, &context.component_dir, None)
+                                }
+                                .map_err(|error| {
+                                    KvistError::AgentEvidenceFailed {
+                                        reason: format!(
+                                            "final change-detail observation failed: {error}"
+                                        ),
+                                    }
+                                })?;
+                                Ok(changes)
                             });
-                            let (verified_digests, changes) = match collected {
+                            let changes = match collected {
                                 Ok(collected) => collected,
                                 Err(error) => {
                                     let reason = attempt.cause(
@@ -5700,11 +5975,8 @@ fn execute_task_under_lock(
                                 "command": verify_res.command,
                                 "exit_code": verify_res.exit_code,
                                 "regression_tests": task.regression_tests,
-                                "expected_test_result": if task.regression_tests.is_empty() { None } else if task.kind == TaskKind::Test { Some("red") } else { Some("green") },
-                                "source_scopes": {
-                                    "src": verified_digests.0,
-                                    "tests": verified_digests.1,
-                                },
+                                "expected_test_result": (!task.regression_tests.is_empty()).then_some("green"),
+                                "source_scopes": verified_scopes,
                                 "stdout": redact_bounded(verify_res.stdout.clone(), &evidence_redactions(&config), 16384),
                                 "stderr": redact_bounded(verify_res.stderr.clone(), &evidence_redactions(&config), 16384)
                                 ,"model_sequence": sequence.diagnostics(sav::runtime::StopReason::Completed)
@@ -5776,6 +6048,15 @@ fn execute_task_under_lock(
                                 answer = task_run_answer(&run_result.stdout),
                             ))
                         } else {
+                            if task.kind == TaskKind::ContractTest && verify_res.tests_failed {
+                                contract_gate::retain(
+                                    &context,
+                                    &agent_attempt_path,
+                                    task,
+                                    &attempt_id,
+                                    &queue,
+                                )?;
+                            }
                             let timed_out_msg = if verify_res.timed_out {
                                 " (timed out)"
                             } else {
@@ -5783,8 +6064,13 @@ fn execute_task_under_lock(
                             };
                             let blocker_reason = attempt.cause(Some(&history.cause()), &redact_bounded(
                                 format!(
-                                    "{verification_label} failed{}. Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
+                                    "{verification_label} failed{}.{} Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
                                     timed_out_msg,
+                                    if task.kind == TaskKind::ContractTest {
+                                        " Retain the contract tests and schedule a separate development task to resolve any behavior discrepancy before retrying."
+                                    } else {
+                                        ""
+                                    },
                                     verify_res.command,
                                     verify_res.exit_code,
                                     verify_res.stdout,
@@ -5797,7 +6083,10 @@ fn execute_task_under_lock(
                                 &blocker_reason,
                                 &run_result.log_path,
                                 &verify_res,
-                                continuous && !sequence.cancellation().is_cancelled(),
+                                continuous
+                                    && !(task.kind == TaskKind::ContractTest
+                                        && verify_res.tests_failed)
+                                    && !sequence.cancellation().is_cancelled(),
                             )?)
                         }
                     }
@@ -5846,6 +6135,36 @@ fn execute_task_under_lock(
                     }
                 }
             } else {
+                let verification = verify_task_controlled(
+                    component_path,
+                    task,
+                    project_dir,
+                    &config,
+                    &sandbox_probe,
+                    &policy_identity,
+                    &mut crate::sandbox::CargoParallelism::Normal,
+                    None,
+                    continuous,
+                    || Ok(()),
+                );
+                match verification {
+                    Ok(result) => {
+                        if let Err(error) = require_green(&config, &result) {
+                            return Err(attempt.block_verification(
+                                &error.to_string(),
+                                &run_result.log_path,
+                                &result,
+                                continuous,
+                            )?);
+                        }
+                    }
+                    Err(error) => {
+                        return Err(attempt.block(
+                            &format!("verification blocked: {error}"),
+                            Some(&run_result.log_path),
+                        )?);
+                    }
+                }
                 let transition_at =
                     Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
                 let _ = transition_locked(
@@ -7101,6 +7420,8 @@ pub struct VerificationResult {
     pub process_limit_exceeded: bool,
     /// A failed Rust test reported Galla's no-nesting diagnostic.
     pub nested_sandbox: bool,
+    /// True if the Rust harness ran and reported runtime test failures.
+    pub tests_failed: bool,
     /// Captured stdout bytes up to max_output_bytes converted to string.
     pub stdout: String,
     /// Captured stderr bytes up to max_output_bytes converted to string.
@@ -7420,6 +7741,22 @@ fn verify_task_controlled(
         validate_context(project_dir, component_path)?
     };
 
+    if task.kind == TaskKind::ContractTest {
+        if !is_rust_verification(project_dir) {
+            return Err(KvistError::AgentEvidenceFailed {
+                reason: "external public-contract verification requires the approved Rust pipeline"
+                    .into(),
+            });
+        }
+        if task.regression_tests.is_empty() {
+            return Err(KvistError::AgentEvidenceFailed {
+                reason: "a public-contract task must name the exact cases that must run and pass"
+                    .into(),
+            });
+        }
+        crate::contract_tests::required(project_dir, &context.component_dir)?;
+    }
+
     if is_rust_verification(project_dir) {
         return crate::sandbox::run_offline_cargo_quality_checks(
             sandbox_config,
@@ -7432,15 +7769,22 @@ fn verify_task_controlled(
             policy.max_output_bytes,
             parallelism,
             cancellation,
+            task.kind == TaskKind::ContractTest,
             check_retry,
-            |command, output, is_test| {
-                let expected = is_test.then_some((
-                    task.regression_tests.as_slice(),
-                    task.kind == TaskKind::Test,
-                ));
-                finalize_verification(
+            |command, output, check_named_cases| {
+                let expected = command
+                    .starts_with("cargo test ")
+                    .then_some(if check_named_cases {
+                        task.regression_tests.as_slice()
+                    } else {
+                        &[]
+                    });
+                let mut verification = finalize_verification(
                     &context, &task.id, command, output, policy, config, expected,
-                )
+                )?;
+                verification.tests_failed &= check_named_cases;
+                let success = verification.success;
+                Ok((verification, success))
             },
         );
     }
@@ -7514,6 +7858,22 @@ fn verify_task_controlled(
         config,
         None,
     )
+}
+
+fn require_green(config: &crate::config::ProjectConfig, result: &VerificationResult) -> Result<()> {
+    if result.success {
+        return Ok(());
+    }
+    Err(KvistError::AgentEvidenceFailed {
+        reason: redact_bounded(
+            format!(
+                "component verification failed: `{}` (exit {:?})\n{}\n{}",
+                result.command, result.exit_code, result.stdout, result.stderr
+            ),
+            &evidence_redactions(config),
+            MAX_VERIFICATION_EVIDENCE_BYTES,
+        ),
+    })
 }
 
 /// Run offline verification for a vendored non-Rust project, returning the
@@ -7618,7 +7978,7 @@ fn finalize_verification(
     result: &crate::sandbox::ExecutionResult,
     policy: &crate::config::TestPolicy,
     config: &crate::config::ProjectConfig,
-    rust_tests: Option<(&[String], bool)>,
+    rust_tests: Option<&[String]>,
 ) -> Result<VerificationResult> {
     let crate::sandbox::ExecutionResult {
         output,
@@ -7639,26 +7999,30 @@ fn finalize_verification(
         && rust_tests.is_some()
         && exit_code.is_some_and(|code| code != 0)
         && repair::reports_nesting(&output.stdout, &output.stderr);
-    let expected = rust_tests.filter(|(names, _)| !names.is_empty());
+    let tests_failed = observed
+        && !nested_sandbox
+        && rust_tests.is_some()
+        && exit_code == Some(101)
+        && std::str::from_utf8(&output.stdout).is_ok_and(|stdout| {
+            stdout
+                .lines()
+                .any(|line| line.starts_with("test result: FAILED. "))
+        });
+    let expected = rust_tests.filter(|names| !names.is_empty());
     let success = observed
         && !nested_sandbox
         && expected.map_or_else(
             || output.status.success(),
-            |(names, red)| {
-                exit_code == Some(if red { 101 } else { 0 })
+            |names| {
+                exit_code == Some(0)
                     && std::str::from_utf8(&output.stdout)
-                        .is_ok_and(|stdout| regression::matches_result(stdout, names, red))
+                        .is_ok_and(|stdout| regression::matches_result(stdout, names))
             },
         );
     let mut diagnostics = String::new();
-    if let Some((names, red)) = expected {
+    if let Some(names) = expected {
         diagnostics = format!(
-            "Kvist expected {} for [{}]; expectation {}.\n",
-            if red {
-                "failed tests and no other failures"
-            } else {
-                "passing tests"
-            },
+            "Kvist expected passing tests for [{}]; expectation {}.\n",
             names.join(", "),
             if success { "met" } else { "not met" },
         );
@@ -7705,6 +8069,7 @@ fn finalize_verification(
         cancelled: *cancelled,
         process_limit_exceeded,
         nested_sandbox,
+        tests_failed,
         stdout,
         stderr,
     })

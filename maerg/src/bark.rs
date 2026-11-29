@@ -1158,6 +1158,7 @@ pub(crate) fn status_label(status: TaskStatus) -> &'static str {
 fn kind_label(kind: TaskKind) -> &'static str {
     match kind {
         TaskKind::Test => "test",
+        TaskKind::ContractTest => "contract-test",
         TaskKind::Implementation => "implementation",
         TaskKind::SecurityAudit => "security-audit",
         TaskKind::ComplianceReview => "compliance-review",

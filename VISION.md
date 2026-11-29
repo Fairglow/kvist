@@ -90,7 +90,8 @@ status, and attempt logs, is exempt.
 1. **Human authority before autonomy.** Product and architecture decisions need
    explicit human approval.
 2. **Structure before syntax.** Vision and architecture precede component
-   requirements, contracts, designs, tests, and implementation.
+   requirements, contracts, designs, and implementation. Implementation includes
+   white-box tests, followed by independent tests of the public contract.
 3. **One authoritative home per fact.** Requirements state what must hold,
    contracts state what consumers may rely on, designs state how a component
    intends to satisfy them, and implementation records state what code

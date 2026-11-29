@@ -371,6 +371,8 @@ pub struct BrokerPolicy {
     pub max_destination_depth: usize,
     /// Plan-wide authored-content byte bound.
     pub max_plan_content_bytes: usize,
+    /// Map the virtual `tests/` root to one flat public-contract suite.
+    pub flat_contract_suite: bool,
 }
 
 impl Default for BrokerPolicy {
@@ -380,6 +382,17 @@ impl Default for BrokerPolicy {
             max_content_bytes: MAX_CONTENT_BYTES,
             max_destination_depth: MAX_DESTINATION_DEPTH,
             max_plan_content_bytes: MAX_PLAN_CONTENT_BYTES,
+            flat_contract_suite: false,
+        }
+    }
+}
+
+impl BrokerPolicy {
+    pub(crate) fn contract_suite() -> Self {
+        Self {
+            writable_roots: vec!["tests".to_owned()],
+            flat_contract_suite: true,
+            ..Self::default()
         }
     }
 }
@@ -496,7 +509,9 @@ fn authorize_with_context(
             let destination = intent.arguments.get("destination")?.as_str()?;
             normalize_destination(component_root, destination, policy)
                 .ok()
-                .filter(|path| path != &component_root.join("Cargo.toml"))
+                .filter(|path| {
+                    policy.flat_contract_suite || path != &component_root.join("Cargo.toml")
+                })
         })
         .collect::<Vec<_>>();
     let mut groups = BTreeMap::<&Path, Vec<usize>>::new();
@@ -629,25 +644,44 @@ fn classify_intent(
     }
     warn_extra_tool_arguments(&intent.name, obj);
     match intent.name.as_str() {
-        "read_file" => match authorize_read_file(component_root, intent, obj, documents) {
+        "read_file" => match authorize_read_file(
+            component_root,
+            intent,
+            obj,
+            documents,
+            policy.flat_contract_suite,
+        ) {
             Ok(read) => BrokerOutcome::Read(read),
             Err(reason) => BrokerOutcome::Drop(reason),
         },
-        "list_files" => match authorize_list_files(component_root, intent, obj) {
-            Ok(read) => BrokerOutcome::Read(read),
-            Err(reason) => BrokerOutcome::Drop(reason),
-        },
-        "search_files" => match search::authorize(component_root, intent, obj, search_budget) {
+        "list_files" => {
+            match authorize_list_files(component_root, intent, obj, policy.flat_contract_suite) {
+                Ok(read) => BrokerOutcome::Read(read),
+                Err(reason) => BrokerOutcome::Drop(reason),
+            }
+        }
+        "search_files" => match search::authorize(
+            component_root,
+            intent,
+            obj,
+            search_budget,
+            policy.flat_contract_suite,
+        ) {
             Ok(read) => BrokerOutcome::Read(read),
             Err(reason) => BrokerOutcome::Drop(reason),
         },
         "write_file" => {
-            if let Some(outcome) = check_manifest_decision(component_root, intent, obj) {
+            if !policy.flat_contract_suite
+                && let Some(outcome) = check_manifest_decision(component_root, intent, obj)
+            {
                 return outcome;
             }
-            if let Some(noop_or_guard) =
-                check_write_noop_or_destructive_overwrite(component_root, intent, obj)
-            {
+            if let Some(noop_or_guard) = check_write_noop_or_destructive_overwrite(
+                component_root,
+                intent,
+                obj,
+                policy.flat_contract_suite,
+            ) {
                 return noop_or_guard;
             }
             match authorize_write(component_root, intent, obj, policy) {
@@ -656,7 +690,9 @@ fn classify_intent(
             }
         }
         "edit_file" => {
-            if let Some(outcome) = check_manifest_decision(component_root, intent, obj) {
+            if !policy.flat_contract_suite
+                && let Some(outcome) = check_manifest_decision(component_root, intent, obj)
+            {
                 return outcome;
             }
             let result = string_arg(obj, "destination", false)
@@ -664,7 +700,12 @@ fn classify_intent(
                 .and_then(|path| authorize_edit_batch(component_root, &path, &[intent], policy));
             result.map_or_else(BrokerOutcome::Drop, BrokerOutcome::Effect)
         }
-        "request_dependency" => classify_dependency(intent, obj),
+        "request_dependency" if policy.writable_roots.iter().any(|root| root == "src") => {
+            classify_dependency(intent, obj)
+        }
+        "request_dependency" => BrokerOutcome::Drop(
+            "dependency requests are not authorized for a tests-only scope".into(),
+        ),
         // The allowlist check above makes this arm unreachable; it is kept as a
         // fail-closed default rather than a panic.
         _ => BrokerOutcome::Drop(format!(
@@ -1144,6 +1185,17 @@ pub(crate) fn normalize_destination(
         ));
     }
 
+    if policy.flat_contract_suite {
+        let suite = component_root.join("tests");
+        let name = resolved
+            .strip_prefix(suite)
+            .ok()
+            .and_then(crate::contract_tests::only_name)
+            .ok_or(
+                "destination is not under a writable root: use `tests/<file>` in this flat suite",
+            )?;
+        return Ok(component_root.join(name));
+    }
     Ok(resolved)
 }
 
@@ -1153,6 +1205,15 @@ fn normalized_relative(component_root: &Path, resolved: &Path) -> String {
         .strip_prefix(component_root)
         .map(|rel| rel.display().to_string())
         .unwrap_or_else(|_| resolved.display().to_string())
+}
+
+fn authoring_relative(root: &Path, path: &Path, flat: bool) -> String {
+    let relative = normalized_relative(root, path);
+    if flat {
+        format!("tests/{relative}")
+    } else {
+        relative
+    }
 }
 
 /// Compute the `sha256:hex` content identity of authored bytes, honoring the
@@ -1248,7 +1309,7 @@ fn authorize_write(
         call_id: intent.id.clone(),
         tool: "write_file".to_owned(),
         op,
-        destination: normalized_relative(component_root, &resolved),
+        destination: authoring_relative(component_root, &resolved, policy.flat_contract_suite),
         content_identity,
         edit: None,
         content_bytes: byte_len,
@@ -1266,7 +1327,7 @@ fn authorize_edit_batch(
 ) -> Result<CheckedIntent, String> {
     const MAX_EDITS_PER_FILE: usize = 32;
     let (first, siblings) = calls.split_first().ok_or("empty edit batch")?;
-    let destination = normalized_relative(component_root, resolved);
+    let destination = authoring_relative(component_root, resolved, policy.flat_contract_suite);
     if calls.iter().any(|call| call.name != "edit_file") {
         return Err(format!(
             "`{destination}` mixes `write_file` and `edit_file`; choose one or use separate turns"
@@ -1468,10 +1529,14 @@ fn check_write_noop_or_destructive_overwrite(
     component_root: &Path,
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
+    flat: bool,
 ) -> Option<BrokerOutcome> {
     let destination = obj.get("destination").and_then(serde_json::Value::as_str)?;
     let content = obj.get("content").and_then(serde_json::Value::as_str)?;
-    let (resolved, rel) = resolve_safe_read_path(component_root, destination, false).ok()?;
+    let (resolved, rel) = resolve_safe_read_path(component_root, destination, false, flat).ok()?;
+    if flat && !fs::symlink_metadata(&resolved).ok()?.is_file() {
+        return None;
+    }
     let existing = fs::read_to_string(&resolved).ok()?;
     if existing.trim() == content.trim() {
         return Some(BrokerOutcome::Read(ReadRecord {
@@ -1484,7 +1549,8 @@ fn check_write_noop_or_destructive_overwrite(
             ),
         }));
     }
-    if resolved.starts_with(component_root.join("src"))
+    if !flat
+        && resolved.starts_with(component_root.join("src"))
         && existing.len() >= 256
         && content.len().saturating_mul(2) < existing.len()
     {
@@ -1595,6 +1661,7 @@ fn resolve_safe_read_path(
     component_root: &Path,
     raw_path: &str,
     allow_root: bool,
+    flat: bool,
 ) -> Result<(PathBuf, String), String> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
@@ -1604,6 +1671,31 @@ fn resolve_safe_read_path(
         return Err(format!(
             "path `{trimmed}` must be relative to the component"
         ));
+    }
+    if flat {
+        let path = Path::new(trimmed);
+        if allow_root && matches!(trimmed, "." | "tests" | "tests/") {
+            return Ok((component_root.to_owned(), "tests".into()));
+        }
+        let name = path
+            .strip_prefix("tests")
+            .ok()
+            .and_then(crate::contract_tests::only_name)
+            .ok_or("this flat suite exposes only `tests/<file>` paths")?;
+        let name = name.to_str().ok_or("path must be valid UTF-8")?;
+        if EXCLUDED_READ_DIRS.contains(&name) {
+            return Err("path is excluded from authoring".into());
+        }
+        let resolved = component_root.join(name);
+        match fs::symlink_metadata(&resolved) {
+            Ok(metadata) if !metadata.is_file() || crate::filesystem::is_link_like(&metadata) => {
+                return Err("only regular files in this suite may be inspected".into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("cannot inspect suite path: {error}")),
+        }
+        return Ok((resolved, format!("tests/{name}")));
     }
     let mut resolved = PathBuf::from(component_root);
     let mut rel_parts = Vec::new();
@@ -1658,12 +1750,13 @@ fn authorize_read_file(
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
     documents: &BTreeMap<&str, String>,
+    flat: bool,
 ) -> Result<ReadRecord, String> {
     let raw_path = string_arg(obj, "path", false)?;
     if let Some(text) = documents.get(raw_path.as_str()) {
         return Ok(render_file_page(intent, obj, raw_path, text));
     }
-    let (resolved, rel) = resolve_safe_read_path(component_root, &raw_path, false)?;
+    let (resolved, rel) = resolve_safe_read_path(component_root, &raw_path, false, flat)?;
     if let Some(text) = documents.get(rel.as_str()) {
         return Ok(render_file_page(intent, obj, rel, text));
     }
@@ -1823,13 +1916,14 @@ fn authorize_list_files(
     component_root: &Path,
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
+    flat: bool,
 ) -> Result<ReadRecord, String> {
     let raw_path = obj
         .get("path")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(".");
-    let (resolved, rel) = resolve_safe_read_path(component_root, raw_path, true)?;
+    let (resolved, rel) = resolve_safe_read_path(component_root, raw_path, true, flat)?;
     let metadata = match fs::symlink_metadata(&resolved) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1865,7 +1959,7 @@ fn authorize_list_files(
         truncated: false,
     };
     if let Err(error) =
-        collect_directory_entries(component_root, &resolved, 0, &mut entries, &mut scan)
+        collect_directory_entries(component_root, &resolved, 0, &mut entries, &mut scan, flat)
     {
         let (outcome, reason) = match error {
             ListError::Io(error) => {
@@ -1945,6 +2039,7 @@ fn collect_directory_entries(
     depth: usize,
     out: &mut Vec<String>,
     scan: &mut ListScan,
+    flat: bool,
 ) -> Result<(), ListError> {
     if depth >= MAX_LIST_DEPTH || out.len() >= MAX_LIST_ENTRIES {
         scan.truncated = true;
@@ -1982,10 +2077,12 @@ fn collect_directory_entries(
         if metadata.file_type().is_symlink() {
             continue;
         }
-        let rel = normalized_relative(component_root, &child);
+        let rel = authoring_relative(component_root, &child, flat);
         if metadata.is_dir() {
-            out.push(format!("{rel}/"));
-            collect_directory_entries(component_root, &child, depth + 1, out, scan)?;
+            if !flat {
+                out.push(format!("{rel}/"));
+                collect_directory_entries(component_root, &child, depth + 1, out, scan, flat)?;
+            }
         } else if metadata.is_file() {
             out.push(format!("{rel} ({} bytes)", metadata.len()));
         }
@@ -2114,6 +2211,42 @@ mod tests {
     }
 
     #[test]
+    fn contract_author_can_edit_its_files_but_cannot_observe_or_write_child_suites() {
+        let suite = tempdir().unwrap();
+        fs::create_dir(suite.path().join("child")).unwrap();
+        fs::write(suite.path().join("contract.rs"), "parent assertion").unwrap();
+        fs::write(suite.path().join("child/contract.rs"), "child assertion").unwrap();
+        let plan = authorize_intents(
+            suite.path(),
+            &[
+                intent("list_files", serde_json::json!({})),
+                intent(
+                    "search_files",
+                    serde_json::json!({"path":"tests","query":"assertion"}),
+                ),
+                intent(
+                    "read_file",
+                    serde_json::json!({"path":"tests/child/contract.rs"}),
+                ),
+                edit_intent("tests/contract.rs", "parent assertion", "new assertion"),
+                write_intent("tests/child/new.rs", "child write"),
+            ],
+            &BrokerPolicy::contract_suite(),
+        );
+        assert_eq!(plan.dropped.len(), 2);
+        assert_eq!(plan.effects.len(), 1);
+        assert_eq!(plan.effects[0].destination, "tests/contract.rs");
+        assert_eq!(plan.reads.len(), 2);
+        assert!(plan.reads[0].content.contains("tests/contract.rs"));
+        assert!(plan.reads[1].content.contains("parent assertion"));
+        assert!(
+            plan.reads
+                .iter()
+                .all(|read| !read.content.contains("child"))
+        );
+    }
+
+    #[test]
     fn list_files_marks_a_bounded_result_page() {
         let dir = tempdir().unwrap();
         for index in 0..513 {
@@ -2142,7 +2275,8 @@ mod tests {
                 &dir.path().join("missing"),
                 0,
                 &mut Vec::new(),
-                &mut scan
+                &mut scan,
+                false
             ),
             Err(ListError::TimedOut)
         ));

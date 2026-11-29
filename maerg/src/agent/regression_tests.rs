@@ -734,6 +734,8 @@ fn phase3_terminal_dispatch_failure_precedes_loop_protection() {
     let mut dispatched = 0;
     let report = apply_authoring_effects_with(
         &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
         &plan,
         &turn,
         "failed-effects",
@@ -817,6 +819,8 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
         let mut calls = 0;
         let error = apply_authoring_effects_with(
             &request,
+            request.target_dir,
+            &BrokerPolicy::default(),
             &plan,
             &retained.turn,
             "effects",

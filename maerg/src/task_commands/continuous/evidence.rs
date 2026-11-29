@@ -18,10 +18,11 @@ impl Scope {
         let mut hints = task_hints(task);
         let mut verification = Vec::new();
         let mut changed_paths = BTreeSet::new();
-        let current_scopes = serde_json::json!({
-            "src":digest_path_tree(&context.component_dir.join("src"))?,
-            "tests":digest_path_tree(&context.component_dir.join("tests"))?,
-        });
+        let current_scopes = verification_source_scopes(context)?;
+        let suite_prefix = crate::contract_tests::relative_to_project(
+            &context.project_dir,
+            &context.component_dir,
+        )?;
         while let Some(id) = pending.pop_front() {
             if visited.len() == 32 || verification.len() == 4 {
                 break;
@@ -37,7 +38,10 @@ impl Scope {
             if prior.status != TaskStatus::Completed {
                 continue;
             }
-            if !matches!(prior.kind, TaskKind::Implementation | TaskKind::Test) {
+            if !matches!(
+                prior.kind,
+                TaskKind::Implementation | TaskKind::Test | TaskKind::ContractTest
+            ) {
                 if verification.is_empty() {
                     pending.extend(prior.depends_on.iter().map(String::as_str));
                 }
@@ -47,6 +51,9 @@ impl Scope {
                 pending.extend(prior.depends_on.iter().map(String::as_str).filter(|id| {
                     task_by_id(&queue.tasks, id).is_some_and(|parent| parent.kind == TaskKind::Test)
                 }));
+            }
+            if prior.kind == TaskKind::ContractTest {
+                pending.extend(prior.depends_on.iter().map(String::as_str));
             }
             hints.push_str(&task_hints(prior));
             let path = existing_attempt_path(&context.component_dir, &prior.id);
@@ -102,6 +109,10 @@ impl Scope {
                                     && let Some(relative) = relative.to_str()
                                 {
                                     changed_paths.insert(relative.to_owned());
+                                } else if suite_prefix.as_ref().is_some_and(|suite| {
+                                    crate::contract_tests::immediate_file(suite, Path::new(path))
+                                }) {
+                                    changed_paths.insert(path.to_owned());
                                 }
                             }
                         }

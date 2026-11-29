@@ -160,8 +160,11 @@ constraint set injected into component work.
 
 ## Change and compliance rules
 
-- `TODOS.yaml` orders work as tests, implementation, security audit, then
-  compliance review.
+- `TODOS.yaml` orders new work as implementation with white-box tests,
+  independent public-contract tests, security audit, then compliance review.
+- Public-contract tests are authored independently outside the component, using
+  only its public interface. If they expose a discrepancy, retain the tests and
+  schedule development to resolve it. Every task must pass approved verification.
 - Requirements state what must be achieved, contracts state what consumers may
   rely on, and designs state how the component intends to satisfy them. Do not
   duplicate normative facts across these artifacts.

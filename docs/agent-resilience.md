@@ -13,8 +13,9 @@ review receipt.
 | 3: Progress | State-aware repeat protection; discovery/failure/observation tracking; bounded multi-action cycles; no-op resistance; fair batch intervention; pagination/reverification preservation | Alternating/long cycles, repeated refusals, changed-state testing, bulk investigation and compaction regressions | Complete |
 | 4: Operations | Typed failures/recovery/effect certainty; actionable TUI/headless/transcript output; first-cause resource termination; aggregate authoring/repair model budgets; recurring repair signatures; cancellable backpressure; honest external capabilities | Integrated terminal/headless and protected-task evidence, offline lint/build/tests, independent final observations/comparison | Complete |
 
-Each component phase has ordered `write_tests`, `implement_code`,
-`security_audit` and `compliance_review` tasks in its adjacent `TODOS.yaml`.
+New component delivery orders implementation with passing white-box tests,
+independent public-contract tests, security audit and compliance review in
+`TODOS.yaml`. Completed historical queues retain their original order.
 Acceptance revisions are not rewritten to hide staleness. Advisory intent
 review is recorded as ordinary feedback, not an implemented receipt.
 
@@ -334,10 +335,10 @@ detects repeated unchanged verification signatures, and preserves every
 decision/error/cancellation/effect fence. Verification keeps separate approved
 enforcement while its elapsed time consumes the model sequence deadline.
 
-Each local phase follows tests-before-code, independent source/security
-observation and separate source-blind comparison. Exact operational intent is
-recorded in each bundle before implementation under the existing human-directed
-advisory exception; no implemented review receipt or acceptance is invented.
+These completed phases used the then-current test-first order, independent
+source/security observation, and separate source-blind comparison. The
+human-directed advisory exception did not constitute a review receipt or
+acceptance.
 
 ### Phase 4 shared evidence
 

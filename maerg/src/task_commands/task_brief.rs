@@ -37,7 +37,7 @@ pub(crate) fn retained_verification(
             return Ok(Some(json!({
                 "attempt_id":attempt,
                 "observed": match event["expected_test_result"].as_str() {
-                    Some("red") => "approved regression failure",
+                    Some("red") => "historical expected failure, not a passing verification",
                     Some("green") => "approved regression success",
                     _ => "approved verification success",
                 },
@@ -159,7 +159,10 @@ mod tests {
         let shown = retained_verification(&observed, "local-tests")
             .unwrap()
             .unwrap();
-        assert_eq!(shown["observed"], "approved regression failure");
+        assert_eq!(
+            shown["observed"],
+            "historical expected failure, not a passing verification"
+        );
         assert!(shown.get("stdout").is_none());
         assert!(
             retained_verification(&observed, "other-task")

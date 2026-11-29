@@ -121,8 +121,12 @@ not inferred from this architectural decision.
    Verification is a separate request and may read approved provider source
    and workspace metadata needed by build tools without adding it to agent
    context or write authority.
-5. Tests precede implementation. Security audit and independent compliance
-   review follow implementation.
+5. Implementation includes white-box tests. A separate public-contract test
+   author receives approved public intent and an external test directory, not
+   component source or private fixtures. Verification compiles and runs both
+   suites using the approved offline toolchain. A contract failure holds the
+   item for separately scheduled development; security audit and independent
+   compliance review follow successful verification.
 6. A clean-slate documenter derives `IMPL.md` from code and tests without
    intended requirements, contract, or design. A separate reviewer compares
    intended documents with the observed record without source access.

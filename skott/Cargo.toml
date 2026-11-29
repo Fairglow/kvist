@@ -9,6 +9,10 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/Fairglow/kvist"
 build = "build.rs"
 
+[[test]]
+name = "kvist-contract"
+path = "../tests/skott/contract.rs"
+
 [lib]
 name = "skott"
 

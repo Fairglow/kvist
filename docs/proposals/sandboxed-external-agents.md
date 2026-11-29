@@ -8,8 +8,8 @@ the queued implementation. The full Skott path has not shipped.
 | Component | Priority work |
 | --- | --- |
 | [Galla](../../galla/TODOS.yaml) | The versioned session runner and its original lifecycle are recorded complete. `session-lane-current-evidence-compliance-review` is the remaining current-evidence comparison; host integration evidence is distinct from portable fixtures. |
-| [Sav](../../sav/TODOS.yaml) | `acp-session-write-tests` starts fake-stdio turn coverage, followed by the session backend, fail-closed handling and cleanup handoff, and independent review. |
-| [Skott](../../skott/TODOS.yaml) | `external-session-write-tests` starts the offline launch plan. Relay policy, session ownership and presentation, and independent review follow. |
+| [Sav](../../sav/TODOS.yaml) | `acp-session-implement-code` starts the session backend and white-box coverage; fail-closed handling, independent public tests on in-memory streams, and review follow. |
+| [Skott](../../skott/TODOS.yaml) | `external-session-implement-code` starts the offline launch plan. Relay policy, owner and presentation, independent public tests, and review follow. |
 
 [Sovra](decision-engine.md) can proceed independently. Start Sav before
 Skott's real wiring:

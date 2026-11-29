@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::support::{
     ACCEPTANCE_ID, ATTEMPT_ID, TASK_ID, assert_success, create_target_project, git, output_text,
     run, run_kvist, run_kvist_with_path, sha256_file, task_block, temporary_directory,
-    write_finalizable_attempt,
+    verification_scopes, write_finalizable_attempt,
 };
 
 fn parse_json_stdout(output: &std::process::Output, operation: &str) -> Value {
@@ -629,6 +629,32 @@ fn invalid_or_oversized_commit_messages_refuse_before_acceptance_mutation() {
 }
 
 #[test]
+fn change_outside_reported_edits_invalidates_verified_snapshot() {
+    let project = create_target_project("pending");
+    write_finalizable_attempt(project.path(), true);
+    let contract = project.path().join("tests/maerg");
+    fs::create_dir_all(&contract).unwrap();
+    fs::write(
+        contract.join("contract.rs"),
+        "#[test]\nfn newly_failing_contract() { panic!(\"broken contract\"); }\n",
+    )
+    .unwrap();
+
+    let output = run_kvist(
+        project.path(),
+        &["task", "finalize", ".", TASK_ID, ATTEMPT_ID, "accept"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        output_text(&output).contains("changed since verification"),
+        "{}",
+        output_text(&output)
+    );
+    let queue = fs::read_to_string(project.path().join("maerg/TODOS.yaml")).unwrap();
+    assert!(task_block(&queue, TASK_ID).contains("status: in-progress"));
+}
+
+#[test]
 fn tampered_attempt_evidence_cannot_be_finalized_and_committed() {
     let project = create_target_project("pending");
     commit_commit_policy(project.path(), "off");
@@ -744,7 +770,7 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
     let events = [
         json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"prepared"}),
         json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"execution-finished","result":"success","changes":changes}),
-        json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"verification-finished","result":"success"}),
+        json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"verification-finished","result":"success","exit_code":0,"source_scopes":verification_scopes(project.path())}),
         json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"pending-human-disposition"}),
     ];
     fs::write(

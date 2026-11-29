@@ -1,25 +1,69 @@
 use crate::{Result, agent::AuthoringSequence};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 /// The existing change list is shallow; recursive scope digests remain separate.
-pub(super) fn changes(project: &Path, component: &Path) -> Result<Vec<serde_json::Value>> {
-    changes_with_read(project, component, super::read_bounded_scope_file)
+pub(super) fn changes(
+    project: &Path,
+    component: &Path,
+    suite: Option<&Path>,
+) -> Result<Vec<serde_json::Value>> {
+    let local = component.join("tests");
+    changes_with_read(
+        project,
+        suite.unwrap_or(&local),
+        super::read_bounded_scope_file,
+    )
+}
+
+pub(super) fn contract_changes(
+    project: &Path,
+    suite: &Path,
+    before: Vec<serde_json::Value>,
+) -> Result<Vec<serde_json::Value>> {
+    fn path(record: &serde_json::Value) -> Result<&str> {
+        record["path"]
+            .as_str()
+            .ok_or_else(|| crate::KvistError::AgentEvidenceFailed {
+                reason: "contract change inventory is missing a file path".into(),
+            })
+    }
+    let mut before: BTreeMap<_, _> = before
+        .iter()
+        .map(|record| Ok((path(record)?, &record["post_digest"])))
+        .collect::<Result<_>>()?;
+    let mut changes = Vec::new();
+    for mut record in changes_with_read(project, suite, super::read_bounded_scope_file)? {
+        if let Some(digest) = before.remove(path(&record)?) {
+            if digest == &record["post_digest"] {
+                continue;
+            }
+            record["operation"] = "modify".into();
+            record["pre_digest"] = digest.clone();
+        }
+        changes.push(record);
+    }
+    if !before.is_empty() {
+        return Err(super::scope_hash_error(
+            suite,
+            "public-contract files were removed outside the authoring tools",
+        ));
+    }
+    Ok(changes)
 }
 
 fn changes_with_read(
     project: &Path,
-    component: &Path,
+    scope: &Path,
     mut read: impl FnMut(&Path, &fs::Metadata, &mut super::ScopeHashBudget) -> Result<Vec<u8>>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut changes = Vec::new();
     let mut budget = super::ScopeHashBudget::default();
-    let scope = component.join("tests");
-    let metadata = match fs::symlink_metadata(&scope) {
+    let metadata = match fs::symlink_metadata(scope) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(changes),
         Err(source) => {
             return Err(crate::KvistError::Io {
                 operation: "inspect final change inventory directory",
-                path: scope,
+                path: scope.to_owned(),
                 source,
             });
         }
@@ -27,11 +71,11 @@ fn changes_with_read(
     };
     if super::is_link_like(&metadata) || !metadata.is_dir() {
         return Err(super::scope_hash_error(
-            &scope,
+            scope,
             "final change inventory must be a non-link directory",
         ));
     }
-    for (_, path) in super::read_scope_entries(&scope, &mut budget)? {
+    for (_, path) in super::read_scope_entries(scope, &mut budget)? {
         let metadata = fs::symlink_metadata(&path).map_err(|source| crate::KvistError::Io {
             operation: "inspect final change inventory entry",
             path: path.clone(),
@@ -95,6 +139,29 @@ mod tests {
     use super::*;
     use crate::config::{AgentProfile, Role};
     use sav::CancellationToken;
+
+    #[test]
+    fn contract_changes_record_edits_to_the_flat_suite_only() {
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("parent");
+        let suite = project.path().join("tests/parent");
+        fs::create_dir_all(suite.join("child")).unwrap();
+        let entry = suite.join("contract.rs");
+        fs::write(&entry, "scaffold").unwrap();
+        let before = changes(project.path(), &component, Some(&suite)).unwrap();
+        fs::write(&entry, "new assertion").unwrap();
+        fs::write(suite.join("child/contract.rs"), "child assertion").unwrap();
+
+        assert_eq!(
+            contract_changes(project.path(), &suite, before).unwrap(),
+            vec![serde_json::json!({
+                "path": "tests/parent/contract.rs",
+                "operation": "modify",
+                "pre_digest": super::super::digest(b"scaffold"),
+                "post_digest": super::super::digest(b"new assertion"),
+            })],
+        );
+    }
 
     fn exercise(expire: bool) {
         let fixture = tempfile::tempdir_in(".").unwrap();
@@ -183,13 +250,17 @@ mod tests {
         let result = collect(&sequence, || {
             super::super::agent_outcome::source_test_digests(&component)?;
             fs::write(component.join("completed-effects.log"), "retained effect").unwrap();
-            changes_with_read(project.path(), &component, |path, metadata, budget| {
-                reads.set(reads.get() + 1);
-                if path.file_name().is_some_and(|name| name == "b.rs") {
-                    fs::remove_file(path).unwrap();
-                }
-                super::super::read_bounded_scope_file(path, metadata, budget)
-            })
+            changes_with_read(
+                project.path(),
+                &component.join("tests"),
+                |path, metadata, budget| {
+                    reads.set(reads.get() + 1);
+                    if path.file_name().is_some_and(|name| name == "b.rs") {
+                        fs::remove_file(path).unwrap();
+                    }
+                    super::super::read_bounded_scope_file(path, metadata, budget)
+                },
+            )
         });
         let error = result.expect_err("a failed observed-file open must fence success");
         assert!(matches!(
@@ -225,7 +296,7 @@ mod tests {
                 .unwrap()
                 .set_len(super::super::MAX_SCOPE_FILE_BYTES + 1)
                 .unwrap();
-            changes(project.path(), &component)
+            changes(project.path(), &component, None)
         });
         let error = result.expect_err("a late oversized file must fence success");
         assert!(error.to_string().contains("per-file byte limit"), "{error}");
@@ -250,7 +321,7 @@ mod tests {
                     .set_len(super::super::MAX_SCOPE_FILE_BYTES)
                     .unwrap();
             }
-            changes(project.path(), &component)
+            changes(project.path(), &component, None)
         });
         let error = result.expect_err("late aggregate inventory growth must fence success");
         assert!(
@@ -264,7 +335,7 @@ mod tests {
         let (project, component) = inventory_fixture();
         fs::remove_dir(component.join("tests")).unwrap();
         fs::write(component.join("tests"), "not a directory").unwrap();
-        let error = changes(project.path(), &component)
+        let error = changes(project.path(), &component, None)
             .expect_err("a selected inventory that cannot be enumerated is not empty");
         assert!(error.to_string().contains("directory"), "{error}");
     }
@@ -280,7 +351,7 @@ mod tests {
             "not inventoried",
         )
         .unwrap();
-        let observed = changes(project.path(), &component).unwrap();
+        let observed = changes(project.path(), &component, None).unwrap();
         assert_eq!(
             observed,
             vec![
@@ -296,7 +367,11 @@ mod tests {
     fn phase4_final_inventory_absent_directory_remains_empty() {
         let (project, component) = inventory_fixture();
         fs::remove_dir(component.join("tests")).unwrap();
-        assert!(changes(project.path(), &component).unwrap().is_empty());
+        assert!(
+            changes(project.path(), &component, None)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

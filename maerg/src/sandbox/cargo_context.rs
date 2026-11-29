@@ -694,6 +694,11 @@ fn prepare_with_policy(
         if value.get("package").is_none() {
             continue;
         }
+        if purpose == SnapshotPurpose::Verification
+            && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
+        {
+            candidates.extend(crate::contract_tests::registered_files(&suite)?);
+        }
         for entry in fs::read_dir(root)
             .map_err(|e| sandbox_path_error(config, "select Cargo build resources", root, e))?
         {

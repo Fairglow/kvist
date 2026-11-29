@@ -101,10 +101,11 @@ Before changing implementation, inspect `VISION.md`, `ARCHITECTURE.md`,
 component contract when present. Provider internals are not implicit component
 context; use declared provider contracts at those boundaries.
 
-For each increment, approve its exact intent before writing failing tests.
+For each increment, approve its exact intent before implementation.
 Record atomic, requirement-traceable tasks in `skott/TODOS.yaml` with
-`write_tests`, `implement_code`, `security_audit` and `compliance_review` in
-that order. This Markdown plan is not a substitute for that queue.
+implementation and passing white-box tests, independent public-contract tests,
+security audit and compliance review in that order. This Markdown plan is not
+a substitute for that queue.
 
 ### T01 — Resolve semantics and prepare steering intent
 
@@ -135,7 +136,7 @@ The implementation currently queues whole prompts between autonomous runs.
 **Done when:** Approved steering requirements, contract, design, verification
 obligations and an ordered component task bundle exist.
 
-### T02 — Write failing steering and continuity tests
+### T02 — Implement coordinated immediate steering with white-box tests
 
 **Dependencies:** T01.
 
@@ -143,7 +144,10 @@ obligations and an ordered component task bundle exist.
 handling with deterministic fake transports/executors and synchronization
 barriers, not timing-dependent sleeps.
 
-**Work:** Cover steering during generation, backoff, an executing tool and
+**Work:** Implement typed control messages, worker-owned delivery, and
+operation-scoped interruption without ending the session. Reconcile tool
+results and expose pending edit/withdraw controls and truthful statuses.
+Cover steering during generation, backoff, an executing tool and
 between tools; repeated steering; edit/withdraw versus claim; a concurrent final
 answer; late events; stop; shutdown; recording failure; and budget exhaustion.
 Assert preservation of original goal/context and completed changes, valid
@@ -151,27 +155,20 @@ tool-call/result pairing, no stale next-tool dispatch, no automatic effect
 replay, and no new session. Verify that guidance reaches a subsequent model
 request before the original autonomous run would otherwise finish.
 
-**Done when:** Tests fail for the current FIFO-only behavior and pin the exact
-approved semantics, including a measurable fake-controlled interruption bound.
+**Done when:** Local tests pass for the approved semantics, including a
+measurable fake-controlled interruption bound.
 
-### T03 — Implement coordinated immediate steering
+### T03 — Independently verify the steering contract
 
 **Dependencies:** T02.
 
-**Context:** Primary files are `run.rs`, `session.rs`, `tui/mod.rs` and
-`tui/app.rs`. A bare "cancel, then send String" is insufficient because token
-reset, queued work and terminal events can race.
+**Work:** Use the public session boundary to verify that claimed guidance
+reaches the active task without replaying effects, losing accounted work,
+or changing session identity. Cover idle submission and bootstrap-held initial
+prompts without inspecting implementation.
 
-**Work:** Add typed, correlated control messages and a worker-owned delivery
-handoff. Use operation-scoped interruption without ending the session or
-misreporting the task as completed/cancelled. Reconcile observed and skipped
-tool results, append claimed guidance in order, preserve task accounting and
-resume through context preflight. Expose pending edit/withdraw controls and
-truthful statuses such as "interrupting" and "added to model context."
-Handle idle submission and bootstrap-held initial prompts without regressions.
-
-**Done when:** T02 passes, the existing targeted lifecycle/context tests remain
-valid, help explains the new default, and normal submission no longer silently
+**Done when:** The public cases and local suite pass, help explains the new
+default, and normal submission no longer silently
 waits for task completion. Run the smallest applicable formatter, test, lint
 and build commands.
 
@@ -223,36 +220,33 @@ Prepare the intent/review opportunity and ordered task bundle.
 **Done when:** Approved semantics distinguish saved text from execution
 authorization and make retention/deletion guarantees explicit.
 
-### T07 — Write failing prompt-store tests
+### T07 — Implement the prompt store with white-box tests
 
 **Dependencies:** T06.
 
 **Context:** Reuse existing private-path and bounded-read patterns through their
 supported interfaces; keep filesystem fixtures isolated.
 
-**Work:** Test exact multiline/Unicode text round trips, stable ordering, revision
+**Work:** Implement bounded, private, atomic persistence and explicit save,
+restore, pin/unpin, archive/unarchive and delete operations. Record storage
+location, retention and no-log behavior. Test exact multiline/Unicode round
+trips, stable ordering, revision
 conflicts, restart recovery, malformed/oversized records, links/special files,
 write interruption and permission failures. Test pinning, archival thresholds,
 unarchive, deletion scope and no-log behavior using an injected clock.
 Verify saved drafts never enter execution and recovery never replays effects.
 
-**Done when:** The approved storage and retention invariants have failing tests.
+**Done when:** The store's local storage and retention tests pass.
 
-### T08 — Implement the prompt store and saved-draft operations
+### T08 — Independently verify saved-draft guarantees
 
 **Dependencies:** T07.
 
-**Context:** Keep storage and lifecycle logic separate from TUI widgets and from
-canonical Kvist workflow evidence.
+**Work:** Use only the published interface to verify that exact submitted text
+round-trips, saved drafts survive an allowed restart without executing, and
+steering and saved drafts don't produce contradictory consumer-visible history.
 
-**Work:** Implement bounded, private, atomic persistence and explicit lifecycle
-operations. Integrate accepted/claimed/delivered messages from steering without
-creating contradictory transcript and store histories. Add save, restore,
-pin/unpin, archive/unarchive and delete operations with observable errors.
-Retain exact submitted text; deriving a heading must not alter it.
-Document storage location, retention and no-log behavior.
-
-**Done when:** T07 and targeted recording tests pass; saved drafts survive an
+**Done when:** The public cases and local suite pass; saved drafts survive an
 allowed restart without executing. Run applicable quality gates.
 
 ### T09 — Independently audit prompt persistence
@@ -297,37 +291,34 @@ fallbacks. Prepare approved intent and the ordered task bundle.
 **Done when:** Every action, focus transition and data-loss boundary has
 acceptance criteria, including narrow-terminal and keyboard-only use.
 
-### T12 — Write failing browser and clipboard tests
+### T12 — Implement the prompt browser and clipboard with white-box tests
 
 **Dependencies:** T11.
 
 **Context:** Use existing App key tests and render tests; test adapters rather
 than relying on an actual desktop clipboard.
 
-**Work:** Cover menu/Ctrl+P entry, filtering/search, stable selection during live
+**Work:** Add the browser, menu/help, and approved lifecycle actions. Reuse
+scrollbar/wrapping helpers; use OSC 52 where appropriate without querying the
+clipboard automatically or blocking the UI. Cover menu/Ctrl+P entry,
+filtering/search, stable selection during live
 updates, draft preservation on close/restore, full prompt visibility,
 independent scrolling, resize and long Unicode text. Cover pending-message claim
 conflicts and visible copy/paste errors. Assert that selection, restore and
 clipboard paste never execute a prompt. Preserve existing session replay.
 
-**Done when:** Browser behavior and terminal fallback requirements have failing
-state/render tests.
+**Done when:** Browser behavior and terminal fallbacks pass local state/render
+tests.
 
-### T13 — Implement the prompt browser and clipboard integration
+### T13 — Independently verify browser and clipboard behavior
 
 **Dependencies:** T12.
 
-**Context:** Main integration points are `tui/app.rs`, `tui/render.rs` and
-`tui/mod.rs`, backed by the prompt-store interface.
+**Work:** Exercise the documented terminal controls and verify that long
+prompts are reachable, draft text survives navigation, and copying, selection,
+restoring, and pasting never execute a prompt.
 
-**Work:** Add the browser and menu/help changes, reuse themed scrollbar/wrapping
-helpers, and provide the approved lifecycle actions. Keep expensive history
-reads off the input-critical path. Reuse OSC 52 for copying where appropriate;
-support terminal paste into editable text without automatic submission.
-Do not automatically query clipboard contents. Handle capabilities explicitly
-and avoid unbounded preview allocation or blocking UI-thread clipboard calls.
-
-**Done when:** T12 passes; Ctrl+P opens the browser; long prompts are fully
+**Done when:** The public cases and local suite pass; Ctrl+P opens the browser; long prompts are fully
 reachable; draft text survives navigation. Run applicable quality gates and
 document the changed binding.
 
@@ -370,36 +361,35 @@ Prepare approved intent and the ordered task bundle.
 **Done when:** Queue lifecycle, authorization, recovery and all automatic-start
 conditions are unambiguous.
 
-### T17 — Write failing queue scheduling and recovery tests
+### T17 — Implement queue controls and scheduling with white-box tests
 
 **Dependencies:** T16.
 
 **Context:** Use deterministic worker/controller tests and persisted-store
 fixtures, not a live provider.
 
-**Work:** Cover FIFO, edit/reorder/remove versus claim, idle start, normal
+**Work:** Implement explicit queue authorization, ordering, pause/resume and
+claim transitions under one authoritative owner. Add Run next, queue position,
+reorder/remove, and visible pause reasons. Cover FIFO, edit/reorder/remove
+versus claim, idle start, normal
 completion advancement, steering priority and concurrent completion/submission.
 Verify pauses for every non-success terminal condition. Test target mismatch,
 New session, model changes, restart and shutdown. Assert saved drafts never
 run, only one task dispatches at a time, and recovered/in-flight work never
 silently re-executes.
 
-**Done when:** Exact scheduling and recovery obligations have failing tests.
+**Done when:** Local scheduling and recovery tests pass.
 
-### T18 — Implement queue controls and scheduling
+### T18 — Independently verify queue scheduling and recovery
 
 **Dependencies:** T17.
 
-**Context:** Reuse prompt identities, revision checks, persistence and correlated
-worker control. Do not add a second independent scheduler inside the UI.
+**Work:** Use public inputs and outcomes to verify that normal completion
+advances the authorized queue, failure pauses it, and restart restores
+inspectable state without executing saved or recovered prompts.
 
-**Work:** Implement explicit queue authorization, ordering, pause/resume and
-claim transitions under one authoritative owner. Integrate normal-completion
-events and steering priority. Add Run next, queue position, reorder/remove and
-visible pause reasons to the browser/menu. Ensure restart restores inspectable
-state without automatic execution. Document queued versus saved prompts.
-
-**Done when:** T17 passes and all automatic starts match approved semantics.
+**Done when:** The public cases and local suite pass and all automatic starts
+match approved semantics.
 Run applicable quality gates and relevant cross-increment regression coverage.
 
 ### T19 — Independently audit automatic execution and recovery

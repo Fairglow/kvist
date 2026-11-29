@@ -373,7 +373,7 @@ kvist reverse-discover /path/to/existing-codebase
    - **`REQUIREMENTS.md`:** Reverse-engineers functional requirements and acceptance criteria from existing test suites and documentation.
    - **`CONTRACT.md`:** Documents public API exports, public types, and invariants discovered in the code.
    - **`DESIGN.md`:** Outlines architectural modules, dependencies, and internal mechanics.
-   - **`TODOS.yaml`:** Synthesizes a structured lifecycle task queue (`test` -> `implementation` -> `security-audit` -> `compliance-review`).
+   - **`TODOS.yaml`:** Synthesizes a structured lifecycle task queue (`implementation` with white-box tests -> `contract-test` -> `security-audit` -> `compliance-review`).
    - **`IMPL.md`:** Generates an initial observed implementation record.
 
 #### Step 2: Human Audit & Specification Refinement
@@ -400,7 +400,7 @@ Every Kvist component is governed by five standard files:
 | **`REQUIREMENTS.md`** | Architect / Stakeholder     | Owns outcomes, user stories, resource constraints, and testable acceptance criteria.                                                                 |
 | **`CONTRACT.md`**     | Architect / Component Owner | Owns external observable interfaces, public APIs, wire protocols, and invariants.                                                                    |
 | **`DESIGN.md`**       | Tech Lead / Designer        | Owns internal state machines, algorithms, internal file structure, and technical mechanics.                                                          |
-| **`TODOS.yaml`**      | Designer / Lead             | The durable task queue. Declares tasks, dependencies, kinds (`test`, `implementation`, `security-audit`, `compliance-review`), and revision digests. |
+| **`TODOS.yaml`**      | Designer / Lead             | The durable task queue. Declares tasks, dependencies, lifecycle kinds, and revision digests. |
 | **`IMPL.md`**         | Clean-Slate Documenter      | Observed implementation evidence. Documented purely from source code without reading intent documents.                                               |
 
 ---
@@ -484,10 +484,11 @@ another component. A stalled review gets one fresh generation with focused
 guidance when the existing limits allow it. If that still stalls, the task
 is blocked as a failed review, not queued as a decision.
 
-In a locked Rust project, test and implementation tasks must pass Rustfmt,
+In a locked Rust project, each task must pass Rustfmt,
 strict Clippy, build, and tests in that order. Install Rustfmt and Clippy for
 the pinned toolchain and update the installed Galla runner before reapproving
-policy. A failed stage blocks completion if the bounded repair cannot fix it.
+policy. A failed stage blocks completion. A failed public-contract assertion requires
+a separate development follow-up, not a repair turn for the test author.
 
 ### 5.3 Automated Unattended Task Loop
 
@@ -563,12 +564,12 @@ completed reviews are not automatically invalidated or rerun.
 Every requirement carries its own four-stage lifecycle, in this order:
 
 ```
-*-write-tests  ->  *-implement-code  ->  *-security-audit  ->  *-compliance-review
+*-implement-code  ->  *-contract-tests  ->  *-security-audit  ->  *-compliance-review
 ```
 
 The compliance review is the last stage of **that requirement's** chain, not a
 single gate at the end of the whole queue. A requirement's review runs as soon
-as its own tests, implementation, and security audit are complete — even while
+as its own implementation, public-contract tests, and security audit are complete — even while
 other requirements still have pending work. This is why the _next_ task can be a
 `compliance-review` while many other tasks remain: the reviewed requirement is
 otherwise finished, and the review is simply the first ready task in queue
@@ -597,11 +598,11 @@ task ID always wins, so a real ID that happens to be all digits is never
 mistaken for a position.
 
 **Already-implemented work.** When a task's work already exists — because it was
-done outside Kvist, or a previous run finished it — the supervised agent verifies
-the existing code and tests satisfy the task and closes it with a plain summary
-and no further edits; it does not redo the work. A status report or incomplete
-`propose_decision` gets steering, not a human approval prompt or completion.
-Only a separate final response without tool calls advances to verification.
+done outside Kvist, or a previous run finished it — the supervised agent checks
+the evidence and avoids redundant edits. Submit `report_result` alone with the
+requested evidence; a status report or incomplete `propose_decision` does not
+advance to verification. Tasks requiring a net edit cannot be completed by a
+no-op. Kvist runs passing verification separately before completion.
 A genuine decision pauses the task and its dependent work. Its brief names the
 choice, cites local intent, explains why authorized work cannot continue, and
 compares alternatives and their consequences.

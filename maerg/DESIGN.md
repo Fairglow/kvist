@@ -108,6 +108,25 @@ the implemented acquisition adapters.
 
 ## Contextual sandbox failures
 
+### Public-contract test lane
+
+The host selects a fixed project-relative suite for the component. During
+contract-test authoring the broker resolves ordinary paths under that suite
+only, provides the component's requirements and contract by exact artifact
+lookup. The broker and trusted effect applier address only immediate files in
+the selected suite as `tests/<file>`. The Cargo verification projection selects
+suite files individually; source evidence and Git checkpoints exclude
+descendant suites from a parent's ownership.
+The Cargo verifier builds the component and the registered external integration
+target from read-only resources, using private build scratch. The external
+target consumes the crate as an ordinary downstream Rust crate. Named cases
+must run and pass; the full approved component suite must also pass.
+Verification failure in this lane blocks the task instead of giving the
+test author a repair turn that could alter the contract assertions. A separate
+implementation follow-up fixes the component and rechecks the unchanged suite.
+Task evidence and checkpoints include the suite alongside normal component
+scopes. Historical completed task records remain intact.
+
 Keep the existing sandbox error variant, but use neutral preparation/execution
 wording instead of claiming runner absence for input-validation failures.
 Cargo-context errors attach the operation and exact affected path. Reuse shared
@@ -1822,7 +1841,8 @@ there was one, defer checkpoints: its retained effects must not be attributed
 to a newly selected group.
 
 The continuous ledger captures a bounded, no-link inventory of approved
-`src/` and `tests/`, `TODOS.yaml`, `IMPL.md` and host review reports. Item IDs
+`src/` and `tests/`, the external contract suite, `TODOS.yaml`, `IMPL.md`
+and host review reports. Item IDs
 are derived from exact lifecycle suffixes; matching item prefixes are resolved
 longest-first and a task cannot belong ambiguously. A completed item's
 checkpoint is written before Git mutation. An isolated index starts at the

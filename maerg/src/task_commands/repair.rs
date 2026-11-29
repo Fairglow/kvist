@@ -106,6 +106,7 @@ mod tests {
             cancelled: false,
             process_limit_exceeded: false,
             nested_sandbox: false,
+            tests_failed: false,
             stdout: "failure".into(),
             stderr: String::new(),
         }

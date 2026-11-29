@@ -10,102 +10,40 @@ component:
     stale_since: null
     causes: []
 tasks:
-  - id: "external-session-write-tests"
-    title: "write_tests: sandboxed external-agent session with a fake ACP agent"
-    description: "Start at tests/external_agent.rs. Add external_session_builds_confined_launch in tests/external_session.rs. Use a disposable workspace and fake installed runtime/launcher to assert an explicit pinned profile produces bounded, shell-free session metadata and only the permitted mounts, environment and stdio/IPC grants. Reject missing runtime or sandbox. No real Copilot, nested Galla, model or network."
-    context: "Proposal sandboxed-external-agents; explicit scoped advisory exception. Focused failing regressions precede the session implementation. The existing opaque host runner and native loop are unchanged."
-    purpose: "Expose missing sandboxed external-agent session behavior before production changes."
-    expected_outcome: "external_session_builds_confined_launch compiles and fails at a runtime assertion before the launch plan exists."
-    regression_tests:
-      - "external_session_builds_confined_launch"
-    kind: test
+  - id: "external-session-implement-code"
+    title: "implement_code: sandboxed external-agent session"
+    description: "Start at src/sandbox.rs and the named regression. Resolve a versioned installed Linux runtime without installing or updating it, build the explicit shell-free launch plan, minimize the workspace grant and give the payload a private home and secret-free configuration. Keep bounded Galla launch metadata separate from ACP stdio; never put the prompt in argv. Do not start a relay or enable a user-facing run yet. White-box verification: Start at tests/external_agent.rs. Add external_session_builds_confined_launch in tests/external_session.rs. Use a disposable workspace and fake installed runtime/launcher to assert an explicit pinned profile produces bounded, shell-free session metadata and only the permitted mounts, environment and stdio/IPC grants. Reject missing runtime or sandbox. No real Copilot, nested Galla, model or network."
+    context: "The Sandboxed external-agent session contract governs runtime identity, mount exclusions, Git state, hooks, remote tools and environment grants. Fixtures do not claim OS confinement."
+    purpose: "Build a fail-closed launch plan without requiring Sav's session implementation."
+    expected_outcome: "external_session_builds_confined_launch passes with the fake launcher; existing native and opaque paths remain unchanged. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-28T11:23:48Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
-  - id: "external-session-implement-code"
-    title: "implement_code: sandboxed external-agent session"
-    description: "Start at src/sandbox.rs and the named regression. Resolve a versioned installed Linux runtime without installing or updating it, build the explicit shell-free launch plan, minimize the workspace grant and give the payload a private home and secret-free configuration. Keep bounded Galla launch metadata separate from ACP stdio; never put the prompt in argv. Do not start a relay or enable a user-facing run yet."
-    context: "The Sandboxed external-agent session contract governs runtime identity, mount exclusions, Git state, hooks, remote tools and environment grants. Fixtures do not claim OS confinement."
-    purpose: "Build a fail-closed launch plan without requiring Sav's session implementation."
-    expected_outcome: "external_session_builds_confined_launch passes with the fake launcher; existing native and opaque paths remain unchanged."
     regression_tests:
       - "external_session_builds_confined_launch"
-    kind: implementation
-    status: pending
-    depends_on:
-      - "external-session-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
       updated_at: "2026-11-18T12:00:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "external-session-relay-write-tests"
-    title: "Test the inference-only relay without networking"
-    description: "Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
-    context: "The relay is for inference, not a general proxy. Host IPC and OS confinement are qualified separately."
-    purpose: "Pin the relay's request and resource boundary."
-    expected_outcome: "The named test compiles and fails before the bounded relay policy exists."
-    regression_tests:
-      - "external_session_relay_accepts_only_pinned_inference"
-    kind: test
+  - id: "external-session-relay-implement-code"
+    title: "Implement the bounded local inference relay"
+    description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure. White-box verification: Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
+    context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence."
+    purpose: "Provide only the declared local model capability to the external agent."
+    expected_outcome: "The named regression passes without network or a real provider. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "external-session-implement-code"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-    timestamps:
-      created_at: "2026-11-28T11:34:38Z"
-      updated_at: "2026-11-28T11:34:38Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "external-session-relay-implement-code"
-    title: "Implement the bounded local inference relay"
-    description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure."
-    context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence."
-    purpose: "Provide only the declared local model capability to the external agent."
-    expected_outcome: "The named regression passes without network or a real provider."
     regression_tests:
       - "external_session_relay_accepts_only_pinned_inference"
-    kind: implementation
-    status: pending
-    depends_on:
-      - "external-session-relay-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
-    timestamps:
-      created_at: "2026-11-28T11:34:38Z"
-      updated_at: "2026-11-28T11:34:38Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "external-session-owner-write-tests"
-    title: "Test shared external-session ownership and outcomes"
-    description: "Start at tests/external_session.rs. Add external_session_owner_reports_and_cleans_up with fake ACP streams, launcher and relay; assert the same scoped redacted outcome is available to TUI and headless callers, cancellation and recording failure tear down once, and observer detach does not cancel. No provider, nested Galla or host fallback."
-    context: "Cover follow-up turns and truthful finished, denied, failed, cancelled and uncertain outcomes without claiming actual process-group reap."
-    purpose: "Pin the externally visible session lifecycle and evidence shared by both interfaces."
-    expected_outcome: "The named test compiles and fails before session ownership is wired."
-    regression_tests:
-      - "external_session_owner_reports_and_cleans_up"
-    kind: test
-    status: pending
-    depends_on:
-      - "external-session-relay-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-28T11:34:38Z"
@@ -114,21 +52,83 @@ tasks:
     recovery_state: null
   - id: "external-session-owner-implement-code"
     title: "Wire the sandboxed session into Skott"
-    description: "Start with external_session_owner_reports_and_cleans_up. Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No new resume, stronger authority, raw host fallback or native/opaque behavior changes."
+    description: "Start with external_session_owner_reports_and_cleans_up. Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No new resume, stronger authority, raw host fallback or native/opaque behavior changes. White-box verification: Start at tests/external_session.rs. Add external_session_owner_reports_and_cleans_up with fake ACP streams, launcher and relay; assert the same scoped redacted outcome is available to TUI and headless callers, cancellation and recording failure tear down once, and observer detach does not cancel. No provider, nested Galla or host fallback."
     context: "Before wiring, verify Sav's ACP session and limits implementation and Galla's session runner are available through the approved build inputs. If not, report the exact missing provider/version as a dependency blocker; do not build a parallel ACP client or ship a production mock."
     purpose: "Make the confined backend usable in both Skott entry points."
-    expected_outcome: "The named portable regression passes with fake ACP and launcher effects; real runtime interoperability and OS cleanup remain host qualification."
-    regression_tests:
-      - "external_session_owner_reports_and_cleans_up"
+    expected_outcome: "The named portable regression passes with fake ACP and launcher effects; real runtime interoperability and OS cleanup remain host qualification. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on:
-      - "external-session-owner-write-tests"
+      - "external-session-relay-implement-code"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    regression_tests:
+      - "external_session_owner_reports_and_cleans_up"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-28T11:34:38Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-write-tests"
+    title: "Public contract: external session"
+    description: "Add a case named contract_external_session to the external test suite. Using only the public interface and deterministic fixtures, verify that the declared public external session reports a pinned execution tier and refuses to launch without the required runtime or sandbox. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_external_session runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "external-session-owner-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "contract_external_session"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "external-session-relay-write-tests"
+    title: "Public contract: external session relay"
+    description: "Add a case named contract_external_session_relay to the external test suite. Using only the public interface and deterministic fixtures, verify that a public external session refuses inference outside the pinned model and approved route, using deterministic test doubles. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_external_session_relay runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "external-session-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    regression_tests:
+      - "contract_external_session_relay"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "external-session-owner-write-tests"
+    title: "Public contract: external session owner"
+    description: "Add a case named contract_external_session_owner to the external test suite. Using only the public interface and deterministic fixtures, verify that the public session reports the same bounded outcome to headless and interactive consumers and hands off teardown once. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_external_session_owner runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "external-session-relay-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    regression_tests:
+      - "contract_external_session_owner"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-29T14:53:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -141,7 +141,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "external-session-owner-implement-code"
+      - "external-session-owner-write-tests"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -3482,6 +3482,27 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "skott-exit-codes-and-list-models-contract-tests"
+    title: "Public contract: skott exit codes and list models"
+    description: "Add contract_skott_exit_codes_and_list_models to the external suite. Verify that the CLI exposes the documented distinct failure exit codes and kebab-case model provider names using only the public interface."
+    context: "Independent verification after the implementation and its white-box coverage."
+    purpose: "Check consumer-visible behavior without implementation context."
+    expected_outcome: "contract_skott_exit_codes_and_list_models runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "skott-exit-codes-and-list-models"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "CONTRACT.md#Error-Result"
+    regression_tests:
+      - "contract_skott_exit_codes_and_list_models"
+    timestamps:
+      created_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "skott-docs-drift-reconcile"
     title: "Reconcile remaining documentation drift from the implementation review"
     description: "Reconcile the residual doc/impl drift recorded by the independent implementation review: (1) REQUIREMENTS claims additional read roots may be declared in configuration, but no config field exists, and BuildRequest.read_roots is documented as directories while build_context_grant silently skips anything that is not a file; (2) check_writable_scope checks only the top level while docs say the writable scope; (3) DESIGN says Ctrl+Up/Down scrolls while the UI binds plain Up/Down to both scrolling and prompt history; (4) emit_progress's doc comment calls a dropped sink non-fatal while the call propagates the error; (5) session_log's header claims only argument shapes are recorded while full argument values are written, and state_mutated is derived from output presence; (6) record_tool_result is documented redacted and bounded while only bounded is implemented; (7) cosmetic: leading-ellipsis truncation in summarize_path and context truncate/bounded_summary, MAX_SUMMARY_BYTES counting chars, the Debug effort label (Medium vs medium), the config search name skott.toml versus the contract's kvist.toml-style wording, and leading spaces on wrapped lines. Update the affected intent documents and code together for each deliberate decision, with tests where behavior changes."
@@ -3506,6 +3527,29 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "skott-docs-drift-reconcile-contract-tests"
+    title: "Public contract: skott docs drift reconcile"
+    description: "Add contract_skott_docs_drift_reconcile to the external suite. Verify that a representative public CLI behavior affected by the reconciled contract matches its reviewed description using only the public interface."
+    context: "Independent verification after the implementation and its white-box coverage."
+    purpose: "Check consumer-visible behavior without implementation context."
+    expected_outcome: "contract_skott_docs_drift_reconcile runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "skott-docs-drift-reconcile"
+    requirements:
+      - "CONTRACT.md#Command-line-interface"
+      - "DESIGN.md#Security-posture"
+      - "DESIGN.md#Terminal-UI"
+      - "REQUIREMENTS.md#Constraints"
+    regression_tests:
+      - "contract_skott_docs_drift_reconcile"
+    timestamps:
+      created_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "skott-security-audit"
     title: "Audit skott authority"
     description: "Review tool rendering, shell denylist, write-root enforcement, sandbox request construction, environment allowlist, fail-closed execution, cancellation, and untrusted-input validation for authority escalation, disclosure, or false enforcement."
@@ -3536,8 +3580,8 @@ tasks:
     kind: compliance-review
     status: pending
     depends_on:
-      - "skott-docs-drift-reconcile"
-      - "skott-exit-codes-and-list-models"
+      - "skott-docs-drift-reconcile-contract-tests"
+      - "skott-exit-codes-and-list-models-contract-tests"
       - "skott-security-audit"
     requirements:
       - "CONTRACT.md#SandboxRequestBuilder"
@@ -3863,39 +3907,16 @@ tasks:
       completed_at: "2026-11-26T09:52:49Z"
     blocked_reason: null
     recovery_state: null
-  - id: "skott-review-write-tests"
-    title: "Write one regression for headless reviewer model selection"
-    description: "Start at tests/model_selection.rs. Use a fixture with distinct implementation, configured reviewer and override models. Verify that headless settings select the override, then the config value, then inherit the implementation model. No real provider, review session, report parsing, or writes."
-    context: "Use the existing model-selection test fixture rather than opening every CONTRACT.md."
-    purpose: "Pin the selected reviewer model before adding the phase."
-    expected_outcome: "review_model_selection_prefers_cli_then_config fails at reviewer policy resolution before review settings exist; an unknown reviewer is rejected before provider I/O."
-    kind: test
-    status: pending
-    depends_on:
-      - "skott-model-selection-compliance-review"
-    requirements:
-      - "CONTRACT.md#Independent-review-extension"
-      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    regression_tests:
-      - "review_model_selection_prefers_cli_then_config"
-    timestamps:
-      created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-11-28T11:23:48Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
   - id: "skott-review-implement-code"
     title: "Resolve reviewer model policy before provider I/O"
-    description: "Start at src/config.rs from review_model_selection_prefers_cli_then_config. Parse [review], validate max_turns 1..=500, unknown keys and budgets, and wire the review CLI overrides to policy/model resolution. No provider requests, phase execution, report rendering, or new grants."
+    description: "Start at src/config.rs from review_model_selection_prefers_cli_then_config. Parse [review], validate max_turns 1..=500, unknown keys and budgets, and wire the review CLI overrides to policy/model resolution. No provider requests, phase execution, report rendering, or new grants. White-box verification: Start at tests/model_selection.rs. Use a fixture with distinct implementation, configured reviewer and override models. Verify that headless settings select the override, then the config value, then inherit the implementation model. No real provider, review session, report parsing, or writes."
     context: "Use the existing profile resolution and execution settings."
     purpose: "Give headless review a deterministic, validated model choice."
-    expected_outcome: "review_model_selection_prefers_cli_then_config passes; unknown IDs and invalid policy fail before transport."
+    expected_outcome: "review_model_selection_prefers_cli_then_config passes; unknown IDs and invalid policy fail before transport. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on:
-      - "skott-review-write-tests"
+      - "skott-model-selection-compliance-review"
     requirements:
       - "CONTRACT.md#Independent-review-extension"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
@@ -3908,13 +3929,13 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "skott-review-lifecycle-write-tests"
-    title: "Write one regression for fresh headless review sessions"
-    description: "Start at tests/headless_cli.rs with an injected transport. Drive a completed headless run and inspect the next request and journal. Use disabled and failed, cancelled, exhausted or budget-limited runs as negative cases. No fixes or report policy."
-    context: "Use a sentinel that appears only in the implementation transcript."
-    purpose: "Pin the trigger and fresh-session boundary."
-    expected_outcome: "headless_review_starts_once_with_a_fresh_session fails before phase execution exists; the new request excludes the sentinel and the separate journal identifies both models."
-    kind: test
+  - id: "skott-review-lifecycle-implement-code"
+    title: "Start a fresh reviewer only after completed headless work"
+    description: "Start from headless_review_starts_once_with_a_fresh_session. In the headless path start a fresh session, context, transport and executor with reviewer budgets, a separate -review- journal, model metadata and review_start. Build the bounded rubric prompt from original task and implementation answer as untrusted data; omit the transcript and report skip reasons. Do not add fix authority or verdict handling. White-box verification: Start at tests/headless_cli.rs with an injected transport. Drive a completed headless run and inspect the next request and journal. Use disabled and failed, cancelled, exhausted or budget-limited runs as negative cases. No fixes or report policy."
+    context: "The review is advisory and must not reuse implementation-session state."
+    purpose: "Run an independent second pass only for eligible runs."
+    expected_outcome: "headless_review_starts_once_with_a_fresh_session passes without broader sandbox grants. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "skott-review-implement-code"
@@ -3928,33 +3949,13 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "skott-review-lifecycle-implement-code"
-    title: "Start a fresh reviewer only after completed headless work"
-    description: "Start from headless_review_starts_once_with_a_fresh_session. In the headless path start a fresh session, context, transport and executor with reviewer budgets, a separate -review- journal, model metadata and review_start. Build the bounded rubric prompt from original task and implementation answer as untrusted data; omit the transcript and report skip reasons. Do not add fix authority or verdict handling."
-    context: "The review is advisory and must not reuse implementation-session state."
-    purpose: "Run an independent second pass only for eligible runs."
-    expected_outcome: "headless_review_starts_once_with_a_fresh_session passes without broader sandbox grants."
+  - id: "skott-review-tools-implement-code"
+    title: "Withhold write tools from assess-only reviewers"
+    description: "Start from headless_review_withholds_write_tools_without_opt_in. Filter write_file and edit_file for assess-only mode in both advertised tools and execution; opted-in fixes retain the standard set and existing authorization. No new grants or reporting work. White-box verification: Start at tests/headless_cli.rs. Capture the advertised reviewer tools for the default and explicitly enabled apply_fixes modes. Do not make writes, change sandbox policy, or inspect report output."
+    context: "Review policy may narrow capabilities but never widen the sandbox."
+    purpose: "Separate assessment from authorized fixes."
+    expected_outcome: "headless_review_withholds_write_tools_without_opt_in passes. All approved component tests pass."
     kind: implementation
-    status: pending
-    depends_on:
-      - "skott-review-lifecycle-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
-    regression_tests:
-      - "headless_review_starts_once_with_a_fresh_session"
-    timestamps:
-      created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "skott-review-tools-write-tests"
-    title: "Write one regression for read-only reviewer tool exposure"
-    description: "Start at tests/headless_cli.rs. Capture the advertised reviewer tools for the default and explicitly enabled apply_fixes modes. Do not make writes, change sandbox policy, or inspect report output."
-    context: "Use the fresh-session fake transport."
-    purpose: "Pin opt-in fix capability without granting additional authority."
-    expected_outcome: "headless_review_withholds_write_tools_without_opt_in fails until the explicit tool boundary is implemented."
-    kind: test
     status: pending
     depends_on:
       - "skott-review-lifecycle-implement-code"
@@ -3968,33 +3969,13 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "skott-review-tools-implement-code"
-    title: "Withhold write tools from assess-only reviewers"
-    description: "Start from headless_review_withholds_write_tools_without_opt_in. Filter write_file and edit_file for assess-only mode in both advertised tools and execution; opted-in fixes retain the standard set and existing authorization. No new grants or reporting work."
-    context: "Review policy may narrow capabilities but never widen the sandbox."
-    purpose: "Separate assessment from authorized fixes."
-    expected_outcome: "headless_review_withholds_write_tools_without_opt_in passes."
+  - id: "skott-review-outcome-implement-code"
+    title: "Publish the bounded advisory result using the selected failure policy"
+    description: "Start from headless_review_reports_advisory_outcome. Parse the bounded fenced JSON verdict, findings, fixes_applied and tests_passing; publish review_summary and plain output. Preserve the implementation disposition under warn; fail only after reporting under fail. No authorization, compliance evidence, or persistent state. White-box verification: Start at tests/headless_cli.rs. Use an injected valid, malformed and failed reviewer response. Assert bounded report fields in NDJSON, implementation answer before assessment in plain output, malformed report_parsed false, and exit behavior for on_failure warn versus fail. No session routing, new tools, or persistent state."
+    context: "An invalid advisory payload may be reported as unparsed; distinguish it from a failed review execution."
+    purpose: "Keep implementation and advisory dispositions understandable and separate."
+    expected_outcome: "headless_review_reports_advisory_outcome passes; the headless and TUI suites remain green. All approved component tests pass."
     kind: implementation
-    status: pending
-    depends_on:
-      - "skott-review-tools-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
-    regression_tests:
-      - "headless_review_withholds_write_tools_without_opt_in"
-    timestamps:
-      created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "skott-review-outcome-write-tests"
-    title: "Write one regression for advisory reviewer outcome reporting"
-    description: "Start at tests/headless_cli.rs. Use an injected valid, malformed and failed reviewer response. Assert bounded report fields in NDJSON, implementation answer before assessment in plain output, malformed report_parsed false, and exit behavior for on_failure warn versus fail. No session routing, new tools, or persistent state."
-    context: "Use the existing fresh-session and policy fixtures."
-    purpose: "Pin the observable headless review result and failure disposition."
-    expected_outcome: "headless_review_reports_advisory_outcome fails before report handling exists."
-    kind: test
     status: pending
     depends_on:
       - "skott-review-tools-implement-code"
@@ -4008,23 +3989,86 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "skott-review-outcome-implement-code"
-    title: "Publish the bounded advisory result using the selected failure policy"
-    description: "Start from headless_review_reports_advisory_outcome. Parse the bounded fenced JSON verdict, findings, fixes_applied and tests_passing; publish review_summary and plain output. Preserve the implementation disposition under warn; fail only after reporting under fail. No authorization, compliance evidence, or persistent state."
-    context: "An invalid advisory payload may be reported as unparsed; distinguish it from a failed review execution."
-    purpose: "Keep implementation and advisory dispositions understandable and separate."
-    expected_outcome: "headless_review_reports_advisory_outcome passes; the headless and TUI suites remain green."
-    kind: implementation
+  - id: "skott-review-write-tests"
+    title: "Public contract: skott review"
+    description: "Add a case named contract_skott_review to the external test suite. Using only the public interface and deterministic fixtures, verify that public headless inputs select the explicit reviewer, configured reviewer, then the implementation model in that order. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_skott_review runs and passes with the approved component suite."
+    kind: contract-test
     status: pending
     depends_on:
-      - "skott-review-outcome-write-tests"
+      - "skott-review-outcome-implement-code"
+    requirements:
+      - "CONTRACT.md#Independent-review-extension"
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "contract_skott_review"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "skott-review-lifecycle-write-tests"
+    title: "Public contract: skott review lifecycle"
+    description: "Add a case named contract_skott_review_lifecycle to the external test suite. Using only the public interface and deterministic fixtures, verify that public output reports one independent review after success, with no review on unsuccessful implementation. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_skott_review_lifecycle runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "skott-review-write-tests"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
     regression_tests:
-      - "headless_review_reports_advisory_outcome"
+      - "contract_skott_review_lifecycle"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-tools-write-tests"
+    title: "Public contract: skott review tools"
+    description: "Add a case named contract_skott_review_tools to the external test suite. Using only the public interface and deterministic fixtures, verify that assess-only review cannot write the workspace, while explicitly approved fixes retain normal authorization. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_skott_review_tools runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "skott-review-lifecycle-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "contract_skott_review_tools"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-review-outcome-write-tests"
+    title: "Public contract: skott review outcome"
+    description: "Add a case named contract_skott_review_outcome to the external test suite. Using only the public interface and deterministic fixtures, verify that public plain and NDJSON output distinguish a successful assessment from malformed output and obey the documented failure policy. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_skott_review_outcome runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "skott-review-tools-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-REVIEW"
+    regression_tests:
+      - "contract_skott_review_outcome"
+    timestamps:
+      created_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-11-29T14:53:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4037,7 +4081,7 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "skott-review-outcome-implement-code"
+      - "skott-review-outcome-write-tests"
     requirements:
       - "CONTRACT.md#Security-and-authority"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"

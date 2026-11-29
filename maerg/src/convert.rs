@@ -553,35 +553,37 @@ component:
     stale_since: null
     causes: []
 tasks:
-  - id: review-existing-tests
-    title: Review existing test coverage
-    description: Review the existing project tests and add coverage for the accepted component contract.
+  - id: align-existing-implementation
+    title: Align implementation with approved component intent
+    description: Make only the implementation changes needed to meet approved intent and add passing white-box tests.
     context: {context}
-    purpose: Establish test evidence before implementation changes.
-    expected_outcome: Accepted contract behavior is covered by executable tests.
-    kind: test
+    purpose: Preserve existing work while making the component contract explicit.
+    expected_outcome: The implementation satisfies the approved intent and its tests pass.
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - TODO.md#ONB-01
+      - REQUIREMENTS.md#Functional-requirements
     timestamps:
       created_at: {generated_at}
       updated_at: {generated_at}
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: align-existing-implementation
-    title: Align implementation with approved component intent
-    description: Make only the implementation changes needed to meet the approved requirements, contract, and design.
+  - id: verify-existing-contract-tests
+    title: Independently verify the public contract
+    description: After the operator places the adopted component below the project root and registers its external kvist-contract target, add adopted_component_honors_public_contract using only the published interface.
     context: {context}
-    purpose: Preserve existing work while making the component contract explicit.
-    expected_outcome: The implementation satisfies the approved intent documents and tests.
-    kind: implementation
+    purpose: Check approved consumer behavior independently of implementation choices.
+    expected_outcome: The named public test and the complete approved suite pass.
+    kind: contract-test
     status: pending
     depends_on:
-      - review-existing-tests
+      - align-existing-implementation
     requirements:
-      - TODO.md#ONB-01
+      - REQUIREMENTS.md#Functional-requirements
+    regression_tests:
+      - adopted_component_honors_public_contract
     timestamps:
       created_at: {generated_at}
       updated_at: {generated_at}
@@ -597,9 +599,9 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - align-existing-implementation
+      - verify-existing-contract-tests
     requirements:
-      - TODO.md#ONB-01
+      - REQUIREMENTS.md#Functional-requirements
     timestamps:
       created_at: {generated_at}
       updated_at: {generated_at}
@@ -617,7 +619,7 @@ tasks:
     depends_on:
       - audit-existing-boundaries
     requirements:
-      - TODO.md#ONB-01
+      - REQUIREMENTS.md#Functional-requirements
     timestamps:
       created_at: {generated_at}
       updated_at: {generated_at}
@@ -875,6 +877,16 @@ mod tests {
         let manifest = test_manifest("pkg", "1.0", "desc");
         let (req, con, des) = draft_documents(&manifest);
         let todos = draft_todos(&manifest, &req, &con, &des).unwrap();
+        let queue = crate::task_queue::parse(&todos).unwrap();
+        assert_eq!(
+            queue.tasks.iter().map(|task| task.kind).collect::<Vec<_>>(),
+            [
+                crate::task_queue::TaskKind::Implementation,
+                crate::task_queue::TaskKind::ContractTest,
+                crate::task_queue::TaskKind::SecurityAudit,
+                crate::task_queue::TaskKind::ComplianceReview,
+            ],
+        );
         let expected_ts = deterministic_timestamp(&manifest);
         assert!(todos.contains(&expected_ts));
         assert!(!todos.contains("2026-08-28T13:03:02Z")); // old fixed timestamp

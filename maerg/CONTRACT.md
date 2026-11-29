@@ -538,14 +538,14 @@ the change. Explicit single-task implementation finalization is unchanged.
 Checkpoint Git/signing subprocesses have a five-minute per-command deadline
 and honor cancellation; stalled signing stops clearly without replaying tasks
 or bypassing signing policy.
-An item is the common task-ID prefix before a lifecycle suffix (`write-tests`,
-`implement-code`, `security-audit`, `compliance-review`); the bare four suffixes
-form one item. Nested implementation prefixes belong to their enclosing test
-item. An implementation task whose ID equals the item prefix also belongs.
+An item is the common task-ID prefix before a lifecycle suffix (`implement-code`,
+`contract-tests`, `security-audit`, `compliance-review`); the bare suffixes
+form one item. Existing task IDs are stable and may retain their original
+suffix. An implementation task whose ID equals the item prefix also belongs.
 Completed historical work is not regrouped or recommitted. Items may contain
-a full lifecycle, test/implementation tasks, or follow-up reviews; component-wide
+a full lifecycle, incremental implementation or tests, or follow-up reviews; component-wide
 lifecycle ordering still applies. Automatic item commits wait for every task
-of that item, and implementation verification must pass before execution completion.
+of that item, and approved component verification must pass before any task completes.
 Ambiguous/non-lifecycle IDs require correction or a non-item commit policy.
 Checkpoints are local, unaccepted work, never pushes or intent acceptance.
 When continuing independent work or adopting changed definitions would make
@@ -854,12 +854,17 @@ but does not run it, change existing task dispositions, certify it, or commit it
 the native Rust/Serde JSON format. A work item supplies a unique kebab-case
 stem, title, context, purpose, requirement references, optional prerequisite
 task IDs, and a description and expected evidence for each lifecycle phase.
-Rust work items MAY supply `regression_tests`, up to 16 exact, unique libtest
-case names. The approved Cargo pipeline must observe those and only those
-failures in the test phase, and the same cases passing in implementation.
-Without that field, existing execution semantics are unchanged.
-The host adds the four standard ID suffixes, ties each phase to its predecessor,
-and owns all lifecycle metadata. Optional `document_edits` use the existing
+Rust work items supply `regression_tests`, up to 16 exact, unique libtest
+case names, for the `contract_tests` phase. The approved Cargo pipeline must
+observe each named case passing; unrelated failures also block completion.
+The host adds `implement-code`, `contract-tests`, `security-audit`, and
+`compliance-review` in that order, ties each phase to its predecessor, and owns
+all lifecycle metadata. Implementation includes white-box tests. Contract
+tests are authored independently under `tests/<project-relative component path>/`.
+Each component owns only the immediate files at that path. Subdirectories
+mirror descendant component paths. The external lane requires a container
+project root, not a component or Cargo package with its own local `tests/`.
+Optional `document_edits` use the existing
 exact excerpt format for local intent. New locators resolve only in local
 requirements/contract/design, the root contract, or the immediate parent
 contract; at least one local requirement reference is required. Planning is

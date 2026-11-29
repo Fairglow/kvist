@@ -113,10 +113,14 @@ pub(super) fn authorize(
     intent: &ToolIntent,
     obj: &Map<String, Value>,
     budget: &mut Budget,
+    flat: bool,
 ) -> Result<ReadRecord, String> {
     budget.started.get_or_insert_with(Instant::now);
-    let (_, path) =
-        super::resolve_safe_read_path(root, &super::string_arg(obj, "path", false)?, true)?;
+    let (resolved, path) =
+        super::resolve_safe_read_path(root, &super::string_arg(obj, "path", false)?, true, flat)?;
+    let relative = resolved
+        .strip_prefix(root)
+        .map_err(|error| error.to_string())?;
     let mut scan = Search {
         budget,
         query: obj
@@ -127,7 +131,7 @@ pub(super) fn authorize(
         matches: Vec::new(),
         skipped: 0,
     };
-    let partial = match scan.walk_scope(root, &path) {
+    let partial = match scan.walk_scope(root, relative, &path, flat) {
         Ok(()) if scan.skipped == 0 => None,
         Ok(()) => Some("some entries were outside the searchable file scope"),
         Err(Stop::Bound(reason)) => Some(reason),
@@ -184,27 +188,34 @@ fn child(parent: &File, name: &OsStr) -> io::Result<File> {
 }
 
 impl Search<'_> {
-    fn walk_scope(&mut self, root: &Path, path: &str) -> Result<(), Stop> {
+    fn walk_scope(
+        &mut self,
+        root: &Path,
+        relative: &Path,
+        path: &str,
+        flat: bool,
+    ) -> Result<(), Stop> {
         self.budget.check()?;
         let mut node = File::from(
             open(root, FLAGS | OFlag::O_DIRECTORY, Mode::empty()).map_err(io::Error::from)?,
         );
         let mut depth = 0;
-        if path != "." {
-            for name in path.split('/') {
-                self.budget.check()?;
-                let next = child(&node, OsStr::new(name))?;
-                node = next;
-                depth += 1;
-            }
+        for name in relative.components() {
+            self.budget.check()?;
+            let next = child(&node, name.as_os_str())?;
+            node = next;
+            depth += 1;
         }
-        self.walk(&node, path, depth)
+        self.walk(&node, path, depth, flat)
     }
 
-    fn walk(&mut self, node: &File, path: &str, depth: usize) -> Result<(), Stop> {
+    fn walk(&mut self, node: &File, path: &str, depth: usize, flat: bool) -> Result<(), Stop> {
         self.budget.check()?;
         let meta = node.metadata()?;
         if meta.is_dir() {
+            if flat && depth != 0 {
+                return Ok(());
+            }
             if depth == MAX_DESTINATION_DEPTH {
                 self.skipped += 1;
                 return Ok(());
@@ -234,7 +245,7 @@ impl Search<'_> {
                 } else {
                     format!("{path}/{name}")
                 };
-                self.walk(&opened, &relative, depth + 1)?;
+                self.walk(&opened, &relative, depth + 1, flat)?;
             }
         } else if !meta.is_file() {
             self.skipped += 1;
@@ -327,6 +338,7 @@ mod tests {
                 &intent,
                 intent.arguments.as_object().unwrap(),
                 budget,
+                false,
             )
             .unwrap()
             .content

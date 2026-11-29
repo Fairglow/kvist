@@ -84,7 +84,11 @@ fn transition_matrix_covers_every_pair_reason_and_dependency_gate_without_refusa
                     }
                     let needs_reason =
                         matches!(to, TaskStatus::Blocked | TaskStatus::AwaitingDecision);
+                    let needs_unapproved_verification = *from == TaskStatus::InProgress
+                        && *to == TaskStatus::Completed
+                        && reason.is_none();
                     let expected = EDGES[from_index][to_index]
+                        && !needs_unapproved_verification
                         && (*to != TaskStatus::InProgress || dependencies_complete)
                         && if needs_reason {
                             reason.is_some_and(|value| !value.trim().is_empty())
@@ -100,6 +104,9 @@ fn transition_matrix_covers_every_pair_reason_and_dependency_gate_without_refusa
                         ));
                     }
                     if !output.status.success() {
+                        if needs_unapproved_verification {
+                            assert!(output_text(&output).contains("unapproved execution policy"));
+                        }
                         assert_eq!(fs::read(queue_path(project.path())).unwrap(), before);
                         assert!(!journal_path(project.path()).exists());
                         continue;

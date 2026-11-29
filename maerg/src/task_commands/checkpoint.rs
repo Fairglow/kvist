@@ -38,6 +38,7 @@ const ROOTS: [&str; 5] = [
 const MAX_PATH: usize = 4096;
 const MAX_GIT_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_INDEX: u64 = 64 * 1024 * 1024;
+const CONTRACT_SCOPE: &str = "@contract";
 type Entries = BTreeMap<String, GitEntry>;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -174,6 +175,14 @@ fn component_name(context: &TaskContext) -> Result<String> {
 }
 
 impl Snapshot {
+    fn suite_path(&self) -> Result<Option<PathBuf>> {
+        crate::contract_tests::relative(Path::new(&self.component))
+    }
+
+    fn owns(&self, path: &str) -> Result<bool> {
+        Ok(owned(path) || (contract_file(path).is_some() && self.suite_path()?.is_some()))
+    }
+
     fn validate(&self, context: &TaskContext) -> Result<()> {
         reject(
             self.component != component_name(context)? || self.entries.len() > MAX_SCOPE_ENTRIES,
@@ -182,7 +191,7 @@ impl Snapshot {
         let mut bytes = 0u64;
         for (path, state) in &self.entries {
             reject(
-                !owned(path)
+                !self.owns(path)?
                     || path.split('/').count() > MAX_SCOPE_DEPTH
                     || !valid_mode(state.mode)
                     || state.size > MAX_SCOPE_FILE_BYTES
@@ -206,14 +215,28 @@ impl Snapshot {
     }
 
     fn repo_path(&self, local: &str) -> String {
-        if self.component.is_empty() {
+        if let Some(file) = contract_file(local) {
+            format!("tests/{}/{file}", self.component)
+        } else if self.component.is_empty() {
             local.to_owned()
         } else {
             format!("{}/{local}", self.component)
         }
     }
 
-    fn local_path<'a>(&self, repo: &'a str) -> Result<&'a str> {
+    fn local_path(&self, repo: &str) -> Result<String> {
+        if let Some(suite) = self.suite_path()?
+            && crate::contract_tests::immediate_file(&suite, Path::new(repo))
+            && let Ok(file) = Path::new(repo).strip_prefix(&suite)
+            && let Some(file) = file.to_str()
+        {
+            let local = format!("{CONTRACT_SCOPE}/{file}");
+            reject(
+                !self.owns(&local)?,
+                "invalid public-contract checkpoint path",
+            )?;
+            return Ok(local);
+        }
         let path = if self.component.is_empty() {
             repo
         } else {
@@ -225,8 +248,13 @@ impl Snapshot {
             !owned(path),
             "Git returned a path outside exact checkpoint ownership",
         )?;
-        Ok(path)
+        Ok(path.to_owned())
     }
+}
+
+fn contract_file(path: &str) -> Option<&str> {
+    let (scope, file) = path.split_once('/')?;
+    (scope == CONTRACT_SCOPE && valid_relative(path, false) && !file.contains('/')).then_some(file)
 }
 
 // Open every untrusted path component relative to an already-open directory.
@@ -308,6 +336,18 @@ pub(super) fn capture(context: &TaskContext) -> Result<Snapshot> {
             walk(file, root, &mut snapshot, &mut budget)?;
         }
     }
+    if let Some(suite) = snapshot.suite_path()? {
+        let suite = suite
+            .to_str()
+            .ok_or_else(|| fail("contract suite path is not UTF-8"))?;
+        if let Some(file) = open_relative(&open_dir(&context.project_dir)?, suite)? {
+            reject(
+                !io(file.metadata())?.is_dir(),
+                "contract suite must be a directory",
+            )?;
+            walk(file, CONTRACT_SCOPE, &mut snapshot, &mut budget)?;
+        }
+    }
     snapshot.validate(context)?;
     Ok(snapshot)
 }
@@ -344,11 +384,17 @@ fn walk(
         children.sort();
         for child in children {
             if let Some(child_file) = open_child(&file, &child)? {
+                if path == CONTRACT_SCOPE && io(child_file.metadata())?.is_dir() {
+                    continue;
+                }
                 walk(child_file, &format!("{path}/{child}"), snapshot, budget)?;
             }
         }
     } else {
-        reject(!owned(path), "checkpoint scope root must be a directory")?;
+        reject(
+            !snapshot.owns(path)?,
+            "checkpoint scope root must be a directory",
+        )?;
         let (entry, _) = state(&mut file)?;
         budget.charge(Path::new(path), entry.size as usize)?;
         snapshot.entries.insert(path.to_owned(), entry);
@@ -368,8 +414,23 @@ fn open_relative(root: &File, path: &str) -> Result<Option<File>> {
 }
 
 fn read_local(context: &TaskContext, path: &str) -> Result<(FileState, Vec<u8>)> {
-    reject(!owned(path), "invalid owned checkpoint path")?;
-    let mut file = open_relative(&open_dir(&context.component_dir)?, path)?
+    let resolved;
+    let (root, path) = if let Some(file) = contract_file(path) {
+        let suite = crate::contract_tests::relative_to_project(
+            &context.project_dir,
+            &context.component_dir,
+        )?
+        .ok_or_else(|| fail("component has no public-contract checkpoint scope"))?;
+        resolved = suite.join(file);
+        let path = resolved
+            .to_str()
+            .ok_or_else(|| fail("contract suite path is not UTF-8"))?;
+        (&context.project_dir, path)
+    } else {
+        reject(!owned(path), "invalid owned checkpoint path")?;
+        (&context.component_dir, path)
+    };
+    let mut file = open_relative(&open_dir(root)?, path)?
         .ok_or_else(|| fail("checkpoint path disappeared"))?;
     state(&mut file)
 }
@@ -444,10 +505,14 @@ fn entries(
     } else {
         vec!["ls-files", "--stage", "-z", "--"]
     };
-    let paths: Vec<_> = ROOTS
+    let mut paths: Vec<_> = ROOTS
         .iter()
         .map(|root| format!(":(top,literal){}", snapshot.repo_path(root)))
         .collect();
+    let suite = snapshot.suite_path()?;
+    if let Some(suite) = &suite {
+        paths.push(format!(":(top,literal){}", suite.display()));
+    }
     args.extend(paths.iter().map(String::as_str));
     let output = git(context, index, &args, &[], MAX_GIT_OUTPUT)?;
     let mut result = BTreeMap::new();
@@ -458,6 +523,12 @@ fn entries(
         let (header, path) = record
             .split_once('\t')
             .ok_or_else(|| fail("malformed Git entry"))?;
+        if suite.as_ref().is_some_and(|suite| {
+            let path = Path::new(path);
+            path.starts_with(suite) && !crate::contract_tests::immediate_file(suite, path)
+        }) {
+            continue;
+        }
         let fields: Vec<_> = header.split(' ').collect();
         let (mode, oid) = match (fields.as_slice(), revision.is_some()) {
             ([mode, "blob", oid], true) | ([mode, oid, "0"], false) => (*mode, *oid),
@@ -474,7 +545,7 @@ fn entries(
             mode,
             oid: oid.to_owned(),
         };
-        let duplicate = result.insert(local.to_owned(), entry).is_some();
+        let duplicate = result.insert(local, entry).is_some();
         reject(
             !valid_mode(mode)
                 || !valid_oid(oid)
@@ -884,9 +955,9 @@ impl PreparedCommit {
         let mut material = 0u64;
         for (path, change) in &self.changes {
             material = material.saturating_add(path.len() as u64);
-            if !owned(path) {
+            if !self.after.owns(path)? {
                 return Err(fail(format!(
-                    "changed path `{path}` is outside checkpoint ownership (src/, tests/, TODOS.yaml, IMPL.md, .kvist/continuous-reviews/); the run wrote a file the component does not own"
+                    "changed path `{path}` is outside checkpoint ownership (src/, tests/, external suite, TODOS.yaml, IMPL.md, .kvist/continuous-reviews/); the run wrote a file the component does not own"
                 )));
             }
             if path.split('/').count() > MAX_SCOPE_DEPTH {
@@ -1227,10 +1298,10 @@ fn verify_prepared(
             std::str::from_utf8(path).map_err(|_| fail("commit contains a non-UTF-8 path"))?;
         let local = prepared.after.local_path(path)?;
         actual.insert(
-            local.to_owned(),
+            local.clone(),
             Change {
-                before: baseline.get(local).cloned(),
-                after: post.get(local).cloned(),
+                before: baseline.get(&local).cloned(),
+                after: post.get(&local).cloned(),
             },
         );
     }

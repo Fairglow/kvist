@@ -127,16 +127,13 @@ impl Refocus {
 pub(super) fn effect_revision(
     component: &std::path::Path,
     effect: &crate::authoring::CheckedIntent,
+    policy: &crate::authoring::BrokerPolicy,
 ) -> Result<Option<String>> {
-    let path = crate::authoring::normalize_destination(
-        component,
-        &effect.destination,
-        &crate::authoring::BrokerPolicy::default(),
-    )
-    .map_err(|reason| crate::KvistError::AuthoringEffectFailed {
-        call_id: effect.call_id.clone(),
-        reason,
-    })?;
+    let path = crate::authoring::normalize_destination(component, &effect.destination, policy)
+        .map_err(|reason| crate::KvistError::AuthoringEffectFailed {
+            call_id: effect.call_id.clone(),
+            reason,
+        })?;
     crate::authoring::apply::verify_no_follow_ancestors(
         component,
         path.parent().map(std::path::Path::to_path_buf),
@@ -355,15 +352,22 @@ mod tests {
         let dir = tempfile::tempdir_in(".").expect("workspace");
         fs::create_dir(dir.path().join("src")).expect("source");
         let effect = effect();
-        assert_eq!(effect_revision(dir.path(), &effect).expect("absent"), None);
+        let policy = crate::authoring::BrokerPolicy::default();
+        assert_eq!(
+            effect_revision(dir.path(), &effect, &policy).expect("absent"),
+            None
+        );
         fs::write(dir.path().join("src/file.rs"), "// initial\n").expect("file");
-        let before = effect_revision(dir.path(), &effect).expect("before");
+        let before = effect_revision(dir.path(), &effect, &policy).expect("before");
         assert_eq!(
             before,
-            effect_revision(dir.path(), &effect).expect("unchanged")
+            effect_revision(dir.path(), &effect, &policy).expect("unchanged")
         );
         fs::write(dir.path().join("src/file.rs"), "// changed\n").expect("change");
-        assert_ne!(before, effect_revision(dir.path(), &effect).expect("after"));
+        assert_ne!(
+            before,
+            effect_revision(dir.path(), &effect, &policy).expect("after")
+        );
     }
 
     #[test]
@@ -376,7 +380,7 @@ mod tests {
             dir.path().join("src"),
         )
         .expect("link");
-        assert!(effect_revision(dir.path(), &effect()).is_err());
+        assert!(effect_revision(dir.path(), &effect(), &Default::default()).is_err());
     }
 
     #[test]
@@ -388,6 +392,6 @@ mod tests {
             vec![b'x'; crate::authoring::MAX_CONTENT_BYTES + 1],
         )
         .expect("oversize");
-        assert!(effect_revision(dir.path(), &effect()).is_err());
+        assert!(effect_revision(dir.path(), &effect(), &Default::default()).is_err());
     }
 }

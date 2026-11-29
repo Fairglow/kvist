@@ -108,7 +108,7 @@ configuration or native-cache copy is involved. Return no config descriptor
 for absent/empty aliases. Scratch conflict checks still precede mutation.
 
 This explicit native-mode increment uses the human-approved local advisory
-exception. Focused failing tests precede code; security/compliance and IMPL
+exception. Focused verification accompanies the code; security/compliance and IMPL
 derivation are left to independent contexts, with no acceptance claim.
 
 ### Bounded package transport increment
@@ -150,7 +150,7 @@ worker's response. The 2026-11-08 repair uses the scoped advisory exception.
 
 Scoped intent and the four ordered transport task definitions use the explicit
 human-approved advisory exception; no acceptance/review receipt is emitted.
-Focused real-socket tests precede code. Independent contexts will observe and
+Focused real-socket tests cover the transport. Independent contexts will observe and
 review implementation; this implementer does not write IMPL or certify compliance.
 
 Before probe/enforcement work (and CLI request input), inspect the fixed
@@ -358,7 +358,8 @@ reauthorizes redirects, and enforces process and resource limits under
 ADR 0004.
 
 Native Cargo verification validates the optional serial retry environment as
-an exact pair in the existing closed allowlist. It admits no arbitrary Cargo
+an exact pair in the existing closed allowlist. The named `kvist-contract`
+integration target has a fixed offline test command. It admits no arbitrary Cargo
 arguments or environment and excludes acquisition, metadata and export mode.
 
 ## Verification strategy

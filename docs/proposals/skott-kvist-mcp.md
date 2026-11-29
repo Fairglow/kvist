@@ -388,7 +388,7 @@ an integration does not exist.
 | --- | --- | --- |
 | Start or adopt | Initialize or inspect a project; interview about goals and constraints; prepare onboarding or reverse-discovery drafts without claiming to reconstruct original intent. | Maerg initialization/import; human decides whether drafts become intent. |
 | Design and plan | Draft vision, architecture, root constraints, components and local artifacts; map dependencies; review deltas in Blad; shape material changes through Forma. | Exact human project/component acceptance. Implement missing project-level acceptance capabilities before claiming this path is covered. |
-| Implement and verify | Inspect ordered work, approve execution policy, start tests and implementation, follow runs, discuss and resolve pauses through Sovra, and recover failed attempts. | Maerg queues and promotion, Galla enforcement, independent security and compliance evidence; checkpoints are not acceptance. |
+| Implement and verify | Inspect ordered work, approve execution policy, implement with white-box tests, run independent public-contract tests, follow runs, discuss and resolve pauses through Sovra, and recover failed attempts. | Maerg queues and promotion, Galla enforcement, independent security and compliance evidence; checkpoints are not acceptance. |
 | Release and deploy | Assemble a release candidate from accepted work, prepare and inspect CI/release/deployment plans, approve an explicit operation, observe results, and inspect rollback or recovery. | First guide external/manual actions and import their evidence. Automated publication/deployment is a later typed integration, not an unrestricted command tool or a capability of today's MCP pilot. |
 | Operate and maintain | Inspect incidents and supplied operational evidence, propose patches or deprecation in Forma, prioritize and resolve work, verify fixes, and plan rollback or component retirement. | Preserve acceptance and evidence lineage; emergency workflows do not bypass recovery, reviewer independence, or explicit authority. |
 
@@ -404,7 +404,7 @@ credential, network or daemon is needed for core use.
 
 For example, “Support unattended upgrades” starts as a Forma discussion.
 The operator reviews the affected contracts in Blad, accepts the proposal's
-direction, and separately confirms the intent and test-first delivery plan.
+direction, and separately confirms the intent and implementation-first delivery plan.
 If verification uncovers an incompatible format, Sovra can compare migration
 options while unrelated work continues. The operator confirms the exact
 resolution, then reviews independent evidence and separately approves the

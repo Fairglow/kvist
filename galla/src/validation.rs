@@ -975,7 +975,8 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
         .as_ref()
         .is_some_and(|cache| cache.native.is_some());
     let args = request.argv.iter().skip(1).map(String::as_str);
-    let test = args.clone().eq(["test", "--offline", "--locked"]);
+    let test = args.clone().eq(["test", "--offline", "--locked"])
+        || (native && args.clone().eq(crate::protocol::CARGO_CONTRACT_TEST_ARGS));
     let quality = native
         && (args.clone().eq(["fmt", "--check"])
             || args.clone().eq([

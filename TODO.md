@@ -144,8 +144,8 @@ meet the perimeter requirement.
 
 - Review the migration in `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, and the
   affected component contracts before changing runtime or protocol behavior.
-  Schedule test, implementation, security audit, and compliance review in
-  the owning component queues once the migration has an approved contract.
+  Schedule implementation with passing white-box tests, independent public-
+  contract tests, security audit, and compliance review in the owning queues.
 - Maerg and other callers keep networked dependency and model operations
   outside the effect sandbox, with explicit host authorization and no
   agent-accessible host command or automatic fallback. Preserve locked

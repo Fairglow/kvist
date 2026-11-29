@@ -15,7 +15,8 @@ fn draft(reference: &str) -> Value {
             "context":"The current task listing has no explicit empty-state fixture.",
             "purpose":"Help operators know why there is no ready work.",
             "requirements":[reference],
-            "write_tests":stage,
+            "regression_tests":["empty_queue_output"],
+            "contract_tests":stage,
             "implement_code":stage,
             "security_audit":stage,
             "compliance_review":stage
@@ -24,6 +25,7 @@ fn draft(reference: &str) -> Value {
 }
 
 fn stage(fixture: &Fixture, body: Value) -> Result<super::super::super::Output> {
+    fs::write(fixture.project.path().join("Cargo.lock"), "version = 4\n").unwrap();
     let file = fixture.project.path().join("idea.json");
     fs::write(&file, body.to_string()).unwrap();
     super::super::super::planning::stage(
@@ -48,7 +50,7 @@ fn fresh_queue_plans_require_exact_approval_and_schedule_only() {
     assert_eq!(fs::read_to_string(&path).unwrap(), before_text);
     assert_eq!(staged.actions.len(), 1);
     assert!(staged.message.contains("kvist decision . do "));
-    assert!(staged.message.contains("empty-queue-output-write-tests"));
+    assert!(staged.message.contains("empty-queue-output-contract-tests"));
     assert!(apply(fixture.project.path(), Path::new("."), id, "wrong").is_err());
     let plan = load_plan(fixture.project.path(), Path::new("."), id).unwrap();
     assert_eq!(plan.input.files["TODOS.yaml"], before_text);
@@ -70,8 +72,8 @@ fn fresh_queue_plans_require_exact_approval_and_schedule_only() {
             .map(|task| task.id.as_str())
             .collect::<Vec<_>>(),
         [
-            "empty-queue-output-write-tests",
             "empty-queue-output-implement-code",
+            "empty-queue-output-contract-tests",
             "empty-queue-output-security-audit",
             "empty-queue-output-compliance-review",
         ]
@@ -97,7 +99,7 @@ fn standalone_preflight_rejects_unknown_references_and_model_owned_state() {
         assert!(stage(&fixture, draft(reference)).is_err(), "{reference}");
     }
     let mut invalid = draft("REQUIREMENTS.md#Functional-requirements");
-    invalid["items"][0]["write_tests"]["status"] = json!("completed");
+    invalid["items"][0]["contract_tests"]["status"] = json!("completed");
     assert!(stage(&fixture, invalid).is_err());
     assert_eq!(fixture.input().queue.tasks.len(), 4);
 }
@@ -164,6 +166,7 @@ fn large_realistic_queue_can_stage_and_apply_without_exceeding_input_bounds() {
 #[test]
 fn idea_is_reviewed_after_local_intent_edits_are_materialized() {
     let fixture = Fixture::new();
+    fs::write(fixture.project.path().join("Cargo.lock"), "version = 4\n").unwrap();
     let before = fixture.input();
     let mut body = draft("REQUIREMENTS.md#REQ-EMPTY-QUEUE");
     body["document_edits"] = json!([{
@@ -195,7 +198,7 @@ fn idea_is_reviewed_after_local_intent_edits_are_materialized() {
                         body["rationale"].as_str().unwrap()
                     );
                     assert!(files["REQUIREMENTS.md"].contains("### REQ-EMPTY-QUEUE"));
-                    assert!(files["TASK_PROJECTION"].contains("empty-queue-output-write-tests"));
+                    assert!(files["TASK_PROJECTION"].contains("empty-queue-output-contract-tests"));
                     Ok("Advisory: the scope is testable.".to_owned())
                 }
                 _ => panic!("unexpected phase {phase}"),

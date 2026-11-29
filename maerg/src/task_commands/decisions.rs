@@ -616,12 +616,13 @@ fn prepare(
         "documents":{"REQUIREMENTS.md":"optional complete changed text", "CONTRACT.md":"optional complete changed text", "DESIGN.md":"optional complete changed text"},
         "document_edits":[{"path":"DESIGN.md","before":"exact unique excerpt from the supplied document","after":"replacement text"}],
         "tasks":[
-            {"action":"add","task":{"id":"new-write-tests","title":"write_tests: ...","description":"...","context":"...","purpose":"...","expected_outcome":"...","kind":"test","depends_on":[],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
+            {"action":"add","task":{"id":"fix-implement-code","title":"Implement the fix with white-box tests","description":"...","context":"...","purpose":"...","expected_outcome":"All approved component tests pass.","kind":"implementation","depends_on":[],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
+            {"action":"add","task":{"id":"fix-contract-tests","title":"Verify the public contract","description":"...","context":"...","purpose":"...","expected_outcome":"The public cases run and pass.","kind":"contract-test","depends_on":["fix-implement-code"],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
             {"action":"update","task":"same complete authored fields for an existing eligible task"},
             {"action":"retire","id":"uncompleted-task","reason":"explicit withdrawal reason"}
         ],
         "disposition":"resolve or withdraw; exactly one word, not both",
-        "notes":"Do not include this `notes` key in your actual draft. Keep `documents: {}` and `document_edits: []` when no documents change. Each `{\"action\":\"add\",\"task\":{...}}` item in `tasks` closes with exactly TWO braces `}}`, never `}}}`. Added tasks are inserted BEFORE the paused task as its prerequisites, so a new `-write-tests` task MUST use `\"depends_on\": []` (never the paused task ID). Do not `update` downstream tasks that already depend on the paused task."
+        "notes":"Do not include this `notes` key in your actual draft. Keep `documents: {}` and `document_edits: []` when no documents change. Each `{\"action\":\"add\",\"task\":{...}}` item in `tasks` closes with exactly TWO braces `}}`, never `}}}`. Added tasks precede the paused task, which must never be their prerequisite. Order implementation with white-box tests before independent public tests. Do not update downstream tasks that already depend on the paused task."
     });
     let draft: Draft = if let Some(path) = import {
         let bytes = bounded_read(path)?;

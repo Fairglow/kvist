@@ -485,6 +485,9 @@ pub enum Command {
         /// Read-only staged intent file to apply.
         #[arg(long, value_name = "INTENT_FILE")]
         intent_file: PathBuf,
+        /// Restrict effects to immediate files in the contract suite.
+        #[arg(long)]
+        flat_suite: bool,
     },
 }
 
@@ -1052,9 +1055,10 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     if let Command::AuthoringApply {
         component,
         intent_file,
+        flat_suite,
     } = &command
     {
-        return crate::authoring::apply::apply_intent(component, intent_file)
+        return crate::authoring::apply::apply_scoped_intent(component, intent_file, *flat_suite)
             .map(CommandOutput::message);
     }
     let command = normalize_task_positionals(command)?;
@@ -1741,7 +1745,8 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::AuthoringApply {
                 component,
                 intent_file,
-            } => crate::authoring::apply::apply_intent(&component, &intent_file)
+                flat_suite,
+            } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
                 .map(CommandOutput::message),
         }
     } else {
@@ -2352,7 +2357,8 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::AuthoringApply {
                 component,
                 intent_file,
-            } => crate::authoring::apply::apply_intent(&component, &intent_file)
+                flat_suite,
+            } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
                 .map(CommandOutput::message),
         }
     }

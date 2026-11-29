@@ -46,9 +46,9 @@ proposing or implementing a feature. Preserve these non-negotiable principles:
    `CONTRACT.md`; and private structure, algorithms, state transitions, edge
    cases, and recovery in `DESIGN.md`. Reference optional native schemas from
    `CONTRACT.md` with exact paths and dialect/version.
-4. Make `TODOS.yaml` atomic, ordered, and traceable to requirements. Each
-   component queue must include `write_tests`, `implement_code`,
-   `security_audit`, and `compliance_review`, in that order.
+4. Make `TODOS.yaml` atomic, ordered, and traceable to requirements. New work
+   proceeds through implementation with white-box tests, independent public
+   contract tests, security audit, and compliance review, in that order.
 5. When the planned advisory-review mechanism exists, request and record review
    for the exact local `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, and
    canonical task-definition projection before acceptance, or record the
@@ -59,9 +59,11 @@ proposing or implementing a feature. Preserve these non-negotiable principles:
    surface exists, apply its review opportunity to controlled project intent
    such as vision, architecture, root contract, ADRs, and referenced native
    schemas.
-6. Write failing tests from the approved intent before production code. Update
-   tests, affected intent documents, and task state together only when a
-   deliberate change is approved.
+6. Implement against approved intent and deliver passing white-box tests with
+   it. Independently author public-contract tests outside the component without
+   access to its source. If an assertion finds a discrepancy, schedule a
+   development follow-up and keep acceptance blocked until the approved suites
+   pass. Change intent or test expectations only after explicit arbitration.
 7. After implementation, derive `IMPL.md` from source and test evidence in a
    clean-slate context that excludes all intent documents, the queue, prior
    record, architecture/root intent, prior reviews, chat history, and Git

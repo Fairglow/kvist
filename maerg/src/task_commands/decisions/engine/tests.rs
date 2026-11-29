@@ -394,7 +394,7 @@ fn additions_form_a_full_lifecycle_before_the_resumed_task() {
 fn lifecycle_and_unknown_dependency_edits_fail_native_validation() {
     let fixture = Fixture::new();
     for (kind, dependencies) in [
-        (TaskKind::Implementation, Vec::new()),
+        (TaskKind::ContractTest, Vec::new()),
         (TaskKind::Test, vec!["unknown-task".to_owned()]),
     ] {
         let mut draft = fixture.draft();

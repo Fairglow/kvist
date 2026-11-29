@@ -447,8 +447,9 @@ any host loopback or general egress path.
 
 ## Acceptance and traceability
 
-The local queue orders protocol tests, implementation, security audit, and
-independent compliance review. Protocol-boundary tests verify strict accepted
+New delivery orders implementation with passing local tests, independent
+public-contract tests, security audit, and independent compliance review.
+Protocol-boundary tests verify strict accepted
 shape, canonical serialization, malformed, oversized, unknown, and legacy
 rejection, and fail-closed unavailability. Acquisition-boundary tests verify
 the canonical crates.io, additional-registry, and immutable Git source policy,

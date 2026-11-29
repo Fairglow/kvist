@@ -1,0 +1,222 @@
+use super::*;
+
+pub(super) const HELD: &str = "contract-assertion-failed";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hold {
+    suite_digest: String,
+    existing_tasks: BTreeSet<String>,
+}
+
+pub(super) fn retain(
+    context: &TaskContext,
+    journal: &Path,
+    task: &Task,
+    attempt_id: &str,
+    queue: &TaskQueue,
+) -> Result<()> {
+    let hold = Hold {
+        suite_digest: contract_suite_digest(context)?,
+        existing_tasks: queue.tasks.iter().map(|task| task.id.clone()).collect(),
+    };
+    append_json_attempt(
+        journal,
+        &serde_json::json!({
+            "schema_version": 1,
+            "phase": HELD,
+            "task_id": task.id,
+            "attempt_id": attempt_id,
+            "hold": hold,
+        }),
+        "retain failed public-contract assertions",
+    )
+}
+
+pub(super) fn ready_for_reverification(
+    context: &TaskContext,
+    task: &Task,
+    queue: &TaskQueue,
+) -> Result<bool> {
+    if task.kind != TaskKind::ContractTest {
+        return Ok(false);
+    }
+    for other in queue.tasks.iter().filter(|other| {
+        other.id != task.id
+            && other.kind == TaskKind::ContractTest
+            && other.status != TaskStatus::Completed
+    }) {
+        let path = existing_attempt_path(&context.component_dir, &other.id);
+        if read_attempt_journal(&path)?
+            .events
+            .iter()
+            .any(|event| event["phase"] == HELD)
+        {
+            return Err(journal_error(
+                &path,
+                &format!(
+                    "resolve failed public-contract task `{}` before editing its retained suite",
+                    other.id
+                ),
+            ));
+        }
+    }
+    let path = existing_attempt_path(&context.component_dir, &task.id);
+    let journal = read_attempt_journal(&path)?;
+    let Some(event) = journal
+        .events
+        .iter()
+        .rev()
+        .find(|event| event["phase"] == HELD)
+    else {
+        return Ok(false);
+    };
+    let hold: Hold = serde_json::from_value(event["hold"].clone()).map_err(|source| {
+        journal_error(
+            &path,
+            &format!("malformed contract verification hold: {source}"),
+        )
+    })?;
+    if event["task_id"] != task.id || contract_suite_digest(context)? != hold.suite_digest {
+        return Err(journal_error(
+            &path,
+            "restore the exact retained public-contract tests before retrying",
+        ));
+    }
+    if !queue.tasks.iter().any(|development| {
+        development.kind == TaskKind::Implementation
+            && development.status == TaskStatus::Completed
+            && !hold.existing_tasks.contains(&development.id)
+            && development
+                .requirements
+                .iter()
+                .any(|clause| task.requirements.contains(clause))
+    }) {
+        return Err(journal_error(
+            &path,
+            "schedule and complete a separate implementation task linked to the failed contract requirement before retrying",
+        ));
+    }
+    Ok(true)
+}
+
+pub(super) fn record_verification(
+    context: &TaskContext,
+    task: &Task,
+    queue: &TaskQueue,
+    result: &VerificationResult,
+    scopes: &Value,
+) -> Result<String> {
+    let path = attempt_path(&context.component_dir, &task.id)?;
+    let attempt = next_attempt_id(&path)?;
+    if result.tests_failed {
+        retain(context, &path, task, &attempt, queue)?;
+    }
+    append_json_attempt(
+        &path,
+        &serde_json::json!({
+            "schema_version": ATTEMPT_SCHEMA_VERSION,
+            "phase": "verification-finished",
+            "task_id": task.id,
+            "attempt_id": attempt,
+            "result": if result.success { "success" } else { "failure" },
+            "command": result.command,
+            "exit_code": result.exit_code,
+            "regression_tests": task.regression_tests,
+            "expected_test_result": "green",
+            "source_scopes": scopes,
+        }),
+        "record public-contract verification without agent execution",
+    )?;
+    Ok(attempt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: &str, kind: TaskKind, status: TaskStatus) -> Task {
+        let now = Timestamp::now().unwrap();
+        Task {
+            id: id.into(),
+            title: id.into(),
+            description: String::new(),
+            context: String::new(),
+            purpose: String::new(),
+            expected_outcome: String::new(),
+            regression_tests: vec!["exposes_promised_behavior".into()],
+            kind,
+            status,
+            depends_on: Vec::new(),
+            requirements: vec!["REQUIREMENTS.md#REQ-PUBLIC".into()],
+            timestamps: crate::task_queue::TaskTimestamps {
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                completed_at: (status == TaskStatus::Completed).then_some(now),
+                recovered: false,
+            },
+            blocked_reason: None,
+            recovery_state: None,
+            acceptance_id: None,
+            disposition: None,
+        }
+    }
+
+    #[test]
+    fn failed_contract_needs_new_linked_development_and_the_same_assertions() {
+        let project = tempfile::tempdir().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: PathBuf::from("."),
+        };
+        let mut queue = read_queue(&context.component_dir).unwrap();
+        let contract = task(
+            "public-contract",
+            TaskKind::ContractTest,
+            TaskStatus::Blocked,
+        );
+        queue.tasks.push(contract.clone());
+        queue.tasks.push(task(
+            "existing-development",
+            TaskKind::Implementation,
+            TaskStatus::Completed,
+        ));
+        let tests = project.path().join("tests/src");
+        fs::create_dir_all(&tests).unwrap();
+        let entry = tests.join("contract.rs");
+        fs::write(&entry, b"retained assertions").unwrap();
+        let path = attempt_path(&context.component_dir, &contract.id).unwrap();
+        retain(&context, &path, &contract, "attempt-0001", &queue).unwrap();
+        let journal = read_attempt_journal(&path).unwrap();
+        assess_attempt_journal(&path, journal, &contract.id, b"unused").unwrap();
+        assert!(ready_for_reverification(&context, &contract, &queue).is_err());
+
+        let mut development = task(
+            "new-development",
+            TaskKind::Implementation,
+            TaskStatus::Pending,
+        );
+        queue.tasks.push(development.clone());
+        assert!(ready_for_reverification(&context, &contract, &queue).is_err());
+        development.status = TaskStatus::Completed;
+        *queue.tasks.last_mut().unwrap() = development;
+        assert!(ready_for_reverification(&context, &contract, &queue).unwrap());
+
+        fs::create_dir(tests.join("child")).unwrap();
+        fs::write(tests.join("child/contract.rs"), b"child assertions").unwrap();
+        assert!(ready_for_reverification(&context, &contract, &queue).unwrap());
+
+        fs::write(&entry, b"weakened assertions").unwrap();
+        assert!(
+            ready_for_reverification(&context, &contract, &queue)
+                .unwrap_err()
+                .to_string()
+                .contains("restore the exact retained")
+        );
+        fs::write(&entry, b"retained assertions").unwrap();
+        retain(&context, &path, &contract, "attempt-0002", &queue).unwrap();
+        assert!(ready_for_reverification(&context, &contract, &queue).is_err());
+    }
+}

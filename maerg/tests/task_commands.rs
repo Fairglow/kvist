@@ -2997,6 +2997,13 @@ fn workspace_task_run_continues_after_verification_repairs_stop() {
     }
 }
 
+#[cfg(target_os = "linux")]
+const ONLY_DURING_IMPLEMENTATION: &str = r#"awk '
+  $1 == "-" && $2 == "id:" { task=$3; gsub(/"/, "", task) }
+  task == "one-implement-code" && $1 == "status:" && $2 == "in-progress" { found=1 }
+  END { exit !found }
+' src/TODOS.yaml || exit 0"#;
+
 #[test]
 #[cfg(target_os = "linux")]
 fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
@@ -3048,6 +3055,7 @@ fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
         let runner = fake_galla_path(&project);
         let fixture = format!(
             r#"  *'fixture-truncated-repair'*)
+    {ONLY_DURING_IMPLEMENTATION}
     if {recovers} && [ -f repair-verification-seen ]; then exit 0; fi
     : > repair-verification-seen
     i=0
@@ -3671,29 +3679,26 @@ fn assert_workspace_run_isolates_verification_failure(
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let config = project.path().join("kvist.toml");
     let original_config = fs::read_to_string(&config).unwrap();
-    let command = if let Some((_, rounds)) = repair_stop {
-        let runner = fake_galla_path(&project);
-        let original = fs::read_to_string(&runner).unwrap();
-        let output = if rounds == 1 {
-            "printf 'fixture verification failure\\n'"
-        } else {
+    let runner = fake_galla_path(&project);
+    let original = fs::read_to_string(&runner).unwrap();
+    let failure = match repair_stop {
+        Some((_, rounds)) if rounds > 1 => {
             "printf 'x\\n' >> verification-count; wc -l < verification-count"
-        };
-        fs::write(
-            runner,
-            original.replacen(
-                "  *'verification-secret'*)",
-                &format!(
-                    "  *'fixture-repair-stop'*) {output}; exit 1 ;;\n  *'verification-secret'*)"
-                ),
-                1,
-            ),
-        )
-        .unwrap();
-        "/usr/bin/echo fixture-repair-stop"
-    } else {
-        "/usr/bin/bash -c false"
+        }
+        _ => "printf 'fixture verification failure\\n'",
     };
+    let script = format!(
+        r#"  *'fixture-repair-stop'*)
+    {ONLY_DURING_IMPLEMENTATION}
+    {failure}; exit 1 ;;
+  *'verification-secret'*)"#
+    );
+    fs::write(
+        runner,
+        original.replacen("  *'verification-secret'*)", &script, 1),
+    )
+    .unwrap();
+    let command = "/usr/bin/echo fixture-repair-stop";
     fs::write(
         &config,
         original_config.replacen(
@@ -8244,16 +8249,28 @@ fn resilience_repair_cancellation_stops_without_another_verification() {
         time::{Duration, Instant},
     };
     let (project, _gateway) = resilience_repair_fixture("cancelled");
-    let child = Command::new(env!("CARGO_BIN_EXE_kvist"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args(["task", "run", ".", "implement-code"])
         .current_dir(project.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("run");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !project.path().join("repair-started").exists() {
-        assert!(Instant::now() < deadline, "repair did not start");
+        let exited = child.try_wait().expect("check run status").is_some();
+        if exited || Instant::now() >= deadline {
+            if !exited {
+                child.kill().expect("stop timed-out fixture");
+            }
+            let output = child.wait_with_output().expect("collect failed fixture");
+            fs::remove_file(fake_galla_path(&project)).expect("clean runner");
+            panic!(
+                "repair did not start ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     nix::sys::signal::kill(

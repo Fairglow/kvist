@@ -1082,13 +1082,13 @@ component:
     stale_since: null
     causes: []
 tasks:
-  - id: write-tests
-    title: Write queue tests
-    description: Define executable coverage for the queue contract.
+  - id: implement-code
+    title: Implement queue validation and white-box tests
+    description: Implement validation and verify its local error paths.
     context: The queue will control future task execution.
     purpose: Prevent execution from relying on unvalidated workflow data.
     expected_outcome: Valid and invalid queue behavior is covered by tests.
-    kind: test
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
@@ -1145,7 +1145,7 @@ non-canonical dependency/reference lists are rejected.
 | `context`                 | Trimmed, nonblank background up to 4,096 Unicode scalar values                      | Explains the triggering condition and lets an owner decide whether the task is still relevant after a change.                                                                                  |
 | `purpose`                 | Trimmed, nonblank value/risk statement up to 4,096 Unicode scalar values            | Explains why the task is useful. It prevents work with no architectural or user value from being treated as required.                                                                          |
 | `expected_outcome`        | Trimmed, nonblank observable completion condition up to 4,096 Unicode scalar values | Gives the executor and reviewers a concrete completion assertion and later compliance evidence.                                                                                                |
-| `kind`                    | `test`, `implementation`, `security-audit`, or `compliance-review`                  | Declares the lifecycle trust boundary. Non-test tasks must transitively depend on the preceding lifecycle kind, so implementation cannot precede tests and an implementer cannot self-certify. |
+| `kind`                    | `implementation`, `test`, `contract-test`, `security-audit`, or `compliance-review` | `test` is a component-local test task. `contract-test` follows implementation and is authored from public intent outside the component. Reviews remain independent. |
 | `status`                  | `pending`, `in-progress`, `blocked`, or `completed`                                 | Is the authoritative workflow state used by later ready-task selection and status views.                                                                                                       |
 | `depends_on`              | Lexically sorted, duplicate-free list of earlier task IDs                           | Defines the component-local DAG. A task becomes ready only after every listed task is completed. Declared task order is the deterministic tie-breaker.                                         |
 | `requirements`            | Lexically sorted, duplicate-free `SOURCE#LOCATOR` strings                           | Links the task to exact requirements, contract guarantees, root constraints, roadmap items, or runbook obligations. Review and execution retain these references as evidence.                  |
@@ -1167,8 +1167,9 @@ overwriting history.
 Dependencies are local to one queue, must refer to earlier declared tasks, and
 must form a directed acyclic graph. In the first queue format, a deliverable is its explicit
 transitive dependency chain; there is no implicit feature-grouping field. The
-required lifecycle is expressed in that chain as test, implementation, security
-audit, then compliance review. Requirement references and explicit dependency
+delivery lifecycle is implementation with white-box tests, independent public
+contract tests, security audit, then compliance review. Every task requires a
+passing approved test run. Requirement references and explicit dependency
 edges make the chain's scope reviewable while still allowing several small
 tasks within a component.
 

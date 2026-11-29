@@ -518,6 +518,50 @@ pub fn sha256_file(path: &Path) -> String {
     sha256_bytes(&fs::read(path).expect("read digest input"))
 }
 
+pub fn verification_scopes(project: &Path) -> Value {
+    fn tree(path: &Path) -> String {
+        let mut bytes = Vec::new();
+        let kind = if path.is_file() {
+            let content = fs::read(path).unwrap();
+            bytes.extend_from_slice(&(content.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(&content);
+            "file"
+        } else if path.is_dir() {
+            let mut entries: Vec<_> = fs::read_dir(path).unwrap().map(Result::unwrap).collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            bytes.extend_from_slice(&(entries.len() as u64).to_be_bytes());
+            for entry in entries {
+                let name = entry.file_name();
+                let name = name.to_str().unwrap();
+                let digest = tree(&entry.path());
+                for field in [name, &digest] {
+                    bytes.extend_from_slice(&(field.len() as u64).to_be_bytes());
+                    bytes.extend_from_slice(field.as_bytes());
+                }
+            }
+            "directory"
+        } else {
+            assert!(!path.exists());
+            "absent"
+        };
+        let mut material = b"kvist.scope-tree.v1\0".to_vec();
+        material.extend_from_slice(&(kind.len() as u64).to_be_bytes());
+        material.extend_from_slice(kind.as_bytes());
+        material.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        material.extend_from_slice(&bytes);
+        sha256_bytes(&material)
+    }
+
+    json!({
+        "src": tree(&project.join("maerg/src")),
+        "tests": tree(&project.join("maerg/tests")),
+        "contract_tests": tree(&project.join("tests/maerg")),
+        "manifest": tree(&project.join("maerg/Cargo.toml")),
+        "lockfile": tree(&project.join("Cargo.lock")),
+        "build_script": tree(&project.join("maerg/build.rs")),
+    })
+}
+
 fn write_artifact_template(directory: &Path, template_path: &str) {
     let template = maerg::artifacts::root_artifacts()
         .iter()
@@ -947,7 +991,9 @@ pub fn write_finalizable_attempt(project: &Path, verification_success: bool) {
             "attempt_id": ATTEMPT_ID,
             "task_id": TASK_ID,
             "phase": "verification-finished",
-            "result": if verification_success { "success" } else { "failure" }
+            "result": if verification_success { "success" } else { "failure" },
+            "exit_code": if verification_success { 0 } else { 1 },
+            "source_scopes": verification_scopes(project)
         }),
         json!({
             "schema_version": 1,

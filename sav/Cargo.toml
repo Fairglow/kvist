@@ -11,6 +11,10 @@ repository = "https://github.com/Fairglow/kvist"
 [features]
 default = []
 
+[[test]]
+name = "kvist-contract"
+path = "../tests/sav/contract.rs"
+
 [lib]
 name = "sav"
 

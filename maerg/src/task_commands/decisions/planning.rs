@@ -25,8 +25,8 @@ pub(super) struct WorkItem {
     depends_on: Vec<String>,
     #[serde(default)]
     regression_tests: Vec<String>,
-    write_tests: Phase,
     implement_code: Phase,
+    contract_tests: Phase,
     security_audit: Phase,
     compliance_review: Phase,
 }
@@ -90,11 +90,11 @@ pub(super) fn stage_with(
             .collect::<Vec<_>>();
         let phase = serde_json::json!({
             "description":"One observable behavior, one starting file or fixture, and explicit non-goals",
-            "expected_outcome":"One exact regression name for test/implementation, or one concrete review deliverable"
+            "expected_outcome":"Passing component tests, named public cases, or one concrete review deliverable, as appropriate to the phase"
         });
         let brief = serde_json::json!({
             "human_request":guidance,
-            "drafting_guidance":"Propose separate dependency-ordered items when outcomes can be tested independently. For Rust use one exact libtest regression for each test/implementation pair when practical. Do not rewrite or retire existing tasks.",
+            "drafting_guidance":"Implement with white-box tests first. The next phase independently tests the public contract in the external suite without reading component source. Name exact public Rust libtest cases and expect them to pass. Do not rewrite or retire existing tasks.",
             "draft_schema":{
                 "schema_version":1,
                 "rationale":"Why this work is needed and what is deliberately excluded",
@@ -102,8 +102,9 @@ pub(super) fn stage_with(
                 "items":[{
                     "id":"a-new-kebab-case-stem", "title":"One bounded outcome",
                     "context":"Short task-specific starting facts, constraints and prerequisites; link to exact clauses instead of copying documents", "purpose":"Why the outcome matters",
-                    "requirements":["REQUIREMENTS.md#REQ-ID"], "depends_on":[], "regression_tests":[],
-                    "write_tests":phase, "implement_code":phase,
+                    "requirements":["REQUIREMENTS.md#REQ-ID"], "depends_on":[],
+                    "regression_tests":["public_case_runs_and_passes"],
+                    "implement_code":phase, "contract_tests":phase,
                     "security_audit":phase, "compliance_review":phase
                 }]
             }
@@ -323,9 +324,9 @@ pub(super) fn definitions(
             }
         }
         let mut dependencies = item.depends_on;
-        if !item.regression_tests.is_empty() && !is_rust_verification(&context.project_dir) {
+        if item.regression_tests.is_empty() || !is_rust_verification(&context.project_dir) {
             return Err(decision_error(
-                "named regression evidence is currently supported only for Rust components",
+                "public-contract work requires exact test names and the approved Rust verification pipeline",
             ));
         }
         if let Some(id) = dependencies.iter().find(|id| !ids.contains(*id)) {
@@ -335,12 +336,17 @@ pub(super) fn definitions(
             )));
         }
         for (suffix, label, kind, phase) in [
-            ("write-tests", "Tests", TaskKind::Test, item.write_tests),
             (
                 "implement-code",
-                "Implementation",
+                "Implementation and white-box tests",
                 TaskKind::Implementation,
                 item.implement_code,
+            ),
+            (
+                "contract-tests",
+                "Public contract tests",
+                TaskKind::ContractTest,
+                item.contract_tests,
             ),
             (
                 "security-audit",
@@ -368,7 +374,7 @@ pub(super) fn definitions(
                 context: item.context.clone(),
                 purpose: item.purpose.clone(),
                 expected_outcome: phase.expected_outcome,
-                regression_tests: (matches!(kind, TaskKind::Test | TaskKind::Implementation)
+                regression_tests: (kind == TaskKind::ContractTest
                     && !item.regression_tests.is_empty())
                 .then(|| item.regression_tests.clone()),
                 kind,

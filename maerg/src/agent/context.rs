@@ -360,6 +360,7 @@ fn selected_task(
     for (index, earlier) in task
         .depends_on
         .iter()
+        .filter(|_| task.kind != crate::task_queue::TaskKind::ContractTest)
         .take(8)
         .enumerate()
         .filter_map(|(index, id)| {
@@ -423,13 +424,14 @@ fn selected_task(
             "expected_outcome":task.expected_outcome,"kind":task.kind,
             "depends_on":task.depends_on,"requirements":task.requirements,
             "regression_tests":task.regression_tests,
-            "expected_test_result":if task.regression_tests.is_empty() { None } else if task.kind == crate::task_queue::TaskKind::Test { Some("red") } else { Some("green") },
+            "expected_test_result":"green",
         },
         "reference_lines":links,
         "prerequisites":prerequisites,
     });
     Ok(TaskBrief {
         definition,
-        requires_net_edit: !task.regression_tests.is_empty(),
+        requires_net_edit: !task.regression_tests.is_empty()
+            || task.kind == crate::task_queue::TaskKind::ContractTest,
     })
 }

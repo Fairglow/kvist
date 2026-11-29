@@ -1189,7 +1189,7 @@ pub fn execute_with_timeout(
     options: ExecutionOptions,
     expected_runner: &RunnerIdentity,
 ) -> Result<ExecutionResult> {
-    execute_with_timeout_inner(config, request, options, expected_runner, None)
+    execute_with_timeout_inner(config, request, options, expected_runner, None, None)
 }
 
 /// Executes an approved effect with an explicit run-owner cancellation token.
@@ -1207,6 +1207,33 @@ pub fn execute_with_cancellation(
         options,
         expected_runner,
         Some(cancellation),
+        None,
+    )
+}
+
+pub(crate) fn execute_contract_test_effect(
+    config: &SandboxConfig,
+    request: ExecutionRequest<'_>,
+    options: ExecutionOptions,
+    expected_runner: &RunnerIdentity,
+    cancellation: &sav::CancellationToken,
+    suite: &Path,
+) -> Result<ExecutionResult> {
+    if request.phase != ExecutionPhase::Authoring
+        || crate::contract_tests::required(request.project_root, request.component_dir)? != suite
+    {
+        return Err(invalid_request_input(
+            config,
+            "invalid public-contract authoring scope",
+        ));
+    }
+    execute_with_timeout_inner(
+        config,
+        request,
+        options,
+        expected_runner,
+        Some(cancellation),
+        Some(suite),
     )
 }
 
@@ -1216,6 +1243,7 @@ fn execute_with_timeout_inner(
     options: ExecutionOptions,
     expected_runner: &RunnerIdentity,
     cancellation: Option<&sav::CancellationToken>,
+    suite: Option<&Path>,
 ) -> Result<ExecutionResult> {
     if cancellation.is_some_and(sav::CancellationToken::is_cancelled) {
         return Err(KvistError::Sav(sav::Error::Cancelled));
@@ -1233,7 +1261,7 @@ fn execute_with_timeout_inner(
         &request.environment,
     )?;
     // Retain the staging owner until the supervised runner has returned.
-    let rust = if request.phase == ExecutionPhase::Authoring {
+    let rust = if request.phase == ExecutionPhase::Authoring && suite.is_none() {
         match fs::symlink_metadata(request.component_dir.join("Cargo.toml")) {
             Ok(metadata) if metadata.is_file() && !metadata.is_symlink() => {
                 Some(rust_environment::RustEnvironment::prepare(
@@ -1313,7 +1341,22 @@ fn execute_with_timeout_inner(
     let mut grants = Vec::with_capacity(request.read_only_mounts.len() + 8);
     match request.phase {
         ExecutionPhase::Authoring => {
-            append_authoring_grants(config, request.component_dir, &mut grants)?;
+            if let Some(suite) = suite {
+                let source = canonical_source_str(
+                    config,
+                    suite,
+                    "resolve external public-contract test directory",
+                )?;
+                grants.push(SandboxGrant {
+                    identity: digest_label(format!("kvist-authoring-root:{source}").as_bytes()),
+                    source,
+                    destination: "/workspace/component/tests".into(),
+                    access: "read-write",
+                    purpose: "authoring",
+                });
+            } else {
+                append_authoring_grants(config, request.component_dir, &mut grants)?;
+            }
         }
         ExecutionPhase::Verification => {
             let component_source = canonical_source_str(
@@ -2431,8 +2474,9 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
     output_limit: usize,
     parallelism: &mut CargoParallelism,
     cancellation: Option<&sav::CancellationToken>,
+    contract_tests: bool,
     check_retry: impl Fn() -> Result<()>,
-    mut record: impl FnMut(&str, &ExecutionResult, bool) -> Result<T>,
+    mut record: impl FnMut(&str, &ExecutionResult, bool) -> Result<(T, bool)>,
 ) -> Result<T> {
     with_offline_cargo_workspace(
         config,
@@ -2473,7 +2517,11 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     let evidence = record(
                         &command,
                         &result,
-                        matches!(stage, native_cargo::OfflineCommand::Test),
+                        matches!(
+                            (contract_tests, stage),
+                            (false, native_cargo::OfflineCommand::Test)
+                                | (true, native_cargo::OfflineCommand::ContractTest)
+                        ),
                     )?;
                     if *parallelism == CargoParallelism::Normal && result.process_limit_exceeded() {
                         check_retry()?;
@@ -2485,11 +2533,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         );
                         continue;
                     }
-                    let passed = !result.cancelled
-                        && !result.timed_out
-                        && !result.output_limit_exceeded
-                        && result.output.status.success();
-                    return Ok((evidence, passed));
+                    return Ok(evidence);
                 }
             };
             for stage in native_cargo::OfflineCommand::PRE_TEST_CHECKS {
@@ -2499,7 +2543,21 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                 }
                 reset_cargo_home_mountpoint(request.scratch_host_dir)?;
             }
-            verify(native_cargo::OfflineCommand::Test).map(|(evidence, _)| evidence)
+            if !contract_tests {
+                return verify(native_cargo::OfflineCommand::Test).map(|(evidence, _)| evidence);
+            }
+            let (contract_evidence, passed) = verify(native_cargo::OfflineCommand::ContractTest)?;
+            if !passed {
+                return Ok(contract_evidence);
+            }
+            // Still require the complete suite; a named check cannot stand in for it.
+            reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+            let (full_evidence, passed) = verify(native_cargo::OfflineCommand::Test)?;
+            Ok(if passed {
+                contract_evidence
+            } else {
+                full_evidence
+            })
         },
     )
 }

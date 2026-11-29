@@ -49,9 +49,9 @@ documents or queue. Keep the task-specific `context` to a few sentences and
 put clause locators in `requirements`; the agent can look up the full clauses
 as needed. The task brief and initial instructions share an 8 KiB budget.
 
-Use the four phases for distinct outcomes: **tests** demonstrate the starting
-behavior or named regression; **implementation** satisfies the requirement
-and rechecks the regression; **audit** records scoped independent findings
+Use the four phases for distinct outcomes: **implementation** delivers the
+behavior with passing white-box tests; **public-contract tests** independently
+exercise the published interface; **audit** records scoped independent findings
 and gaps; **compliance review** compares observed behavior and verification
 evidence against intent without source access. A completed report is not
 a clean verdict or acceptance. Discrepancies requiring arbitration should
@@ -66,7 +66,7 @@ Protected native authoring sees line hints in its selected intent files and a
 bounded summary of direct prerequisites. A retained verification observation is
 historical, not a fresh pass or a human acceptance decision.
 
-For each test/implementation pair, name **one observable behavior, one starting
+For each implementation and contract-test pair, name **one observable behavior, one starting
 file or fixture, one exact regression, and explicit non-goals**. Make the smallest
 authorized edit that proves or delivers the behavior, then cite the changed file
 in `report_result`. Read-only investigation, identical writes, and reverted edits
@@ -77,11 +77,32 @@ Search counts directory entries as it visits them (no pre-scan), shares a 10,000
 entry, 8 MiB, and cooperative two-second budget per tool turn, and labels partial
 results. It does not expose a shell or invoke `grep` or `rg`.
 
+Rust components register an unconditional Cargo integration target named
+`kvist-contract`. Its entry is `tests/<component path>/contract.rs` from the
+project root. Mirror the actual project-relative component path, including any
+namespace directories. For example, `sav/` registers
+`path = "../tests/sav/contract.rs"` in `[[test]]`; `sav/session/` uses
+`../../tests/sav/session/contract.rs`. Keep each suite's own files directly in
+its directory; subdirectories belong to descendants, not to the parent suite.
+The project-root `tests/` is reserved for this layout in projects using the
+external lane. A project-root component or Cargo package needs to move below
+the project root before opting in, so ordinary root-package tests cannot
+overlap external suites.
+
+The author sees its own flat suite as `tests/` and the public intent, not
+descendant suites or the component tree. Use downstream crate imports, not `#[path]`, `include!`, or
+component-private fixtures. Cargo still mounts read-only build inputs while
+compiling and running the target; it does not provide a source-free test runtime.
+If a contract assertion fails, retain it and schedule a new implementation task
+linked to the same requirement. That task must pass both suites without changing
+the public tests. Once it completes, reopen with
+`kvist task transition COMPONENT TASK_ID pending`, then run
+`kvist task run COMPONENT TASK_ID`; Kvist reverifies the unchanged suite without
+calling the author. The external authoring lane currently requires Rust.
+
 Use the planner to **draft** splits, not to rewrite queued work automatically.
-Keep existing task IDs, history, and open requirements traceable. Pair each red
-test with the implementation that makes it green before introducing another red
-test in the same verification scope. Review the dependency changes and approve
-the exact plan. If work has already paused, revise it through the decision
+Keep existing task IDs, history, and open requirements traceable. Review the
+dependency changes and approve the exact plan. If work has already paused, revise it through the decision
 workflow; if a retained run no longer matches approved definitions, use
 [run recovery](recovery.md) rather than editing its ledger.
 
@@ -106,14 +127,14 @@ save this as `draft.json`:
     "context": "The status command currently uses one message for both cases.",
     "purpose": "Let an operator tell whether action is required.",
     "requirements": ["REQUIREMENTS.md#REQ-EMPTY-QUEUE"],
-    "regression_tests": ["tests::empty_queue_has_distinct_message"],
-    "write_tests": {
-      "description": "Add the named renderer test. Do not change production code.",
-      "expected_outcome": "The named case fails on the old renderer; the blocked fixture still passes."
-    },
+    "regression_tests": ["empty_queue_has_distinct_message"],
     "implement_code": {
-      "description": "Change the empty-state renderer, leaving blocked-state output unchanged.",
-      "expected_outcome": "The named case passes and the blocked fixture is unchanged."
+      "description": "Change the empty-state renderer and add white-box coverage for the formatting branch.",
+      "expected_outcome": "All component tests pass and blocked-state output is unchanged."
+    },
+    "contract_tests": {
+      "description": "Exercise public status output from empty and blocked queues in the external suite.",
+      "expected_outcome": "The named public case runs and passes with the approved component suite."
     },
     "security_audit": {
       "description": "Review handling of queue-derived text in the two status branches.",
@@ -134,13 +155,12 @@ validates new locators in the materialized candidate; supported locators
 are Markdown headings or visible `REQ-ID:`-style labels. It does not infer a
 clause from an example in a code block or accept an ambiguous heading.
 
-`regression_tests` is optional and Rust-specific. Name exact, unique libtest
-cases (not shell commands, wildcards, or doctest labels). The host runs the
-same approved quality pipeline: the test phase requires precisely those
-failures, and implementation requires those cases to pass. Compilation,
-infrastructure, timeout, cancellation, and excess-output failures don't
-count. If another failing case masks the result, resolve or isolate that
-failure instead of accepting it as the intended regression.
+For public-contract tasks `regression_tests` is required. Name exact, unique
+libtest cases (not shell commands, wildcards, or doctest labels). The host
+requires the named cases to run and pass in the external target and the
+complete approved component suite to pass. Compilation and infrastructure
+errors, timeouts, cancellation, skipped cases and truncated output cannot
+satisfy the gate.
 
 ## Ownership and practices
 
@@ -149,7 +169,8 @@ propose a decision when blocked. **Kvist** owns scheduling, status, timestamps,
 verification records and recovery. **Humans** approve the exact plan and
 accept, block, or reset supervised implementation attempts using
 `kvist task finalize COMPONENT TASK_ID ATTEMPT_ID`. A manual `task transition`
-asserts a queue state; it isn't a substitute for evidence-bound acceptance.
+to `completed` runs approved verification; it isn't a substitute for
+evidence-bound acceptance of a supervised attempt.
 
 The checklist draws on [INVEST](https://agilealliance.org/glossary/invest/) for
 small testable work, [Given/When/Then](https://cucumber.io/docs/gherkin/reference/)

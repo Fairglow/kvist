@@ -122,7 +122,7 @@ pub struct Task {
     pub purpose: String,
     /// Observable completion condition.
     pub expected_outcome: String,
-    /// Exact Rust libtest cases expected red in test tasks and green in implementation.
+    /// Exact Rust libtest cases which must run and pass.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regression_tests: Vec<String>,
     /// Lifecycle role controlling execution and review ordering.
@@ -184,10 +184,12 @@ pub enum RecoveryStateKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskKind {
-    /// Creates or updates executable verification before behavior changes.
+    /// Creates or updates passing component-local verification.
     Test,
-    /// Changes the component to meet its specified outcome.
+    /// Changes the component to meet its specified outcome, with white-box tests.
     Implementation,
+    /// Independently tests the public contract from outside the component.
+    ContractTest,
     /// Independently examines security-relevant boundaries and invariants.
     SecurityAudit,
     /// Performs the clean-slate and source-blind compliance lifecycle.
@@ -949,7 +951,10 @@ pub(crate) fn validate_task(
     }
     if task.regression_tests.len() > 16
         || !task.regression_tests.is_empty()
-            && !matches!(task.kind, TaskKind::Test | TaskKind::Implementation)
+            && !matches!(
+                task.kind,
+                TaskKind::Test | TaskKind::Implementation | TaskKind::ContractTest
+            )
         || task
             .regression_tests
             .iter()
@@ -957,6 +962,14 @@ pub(crate) fn validate_task(
     {
         return Err(TaskQueueError::invalid(format!(
             "task `{}` may name at most 16 exact Rust regression test cases on authoring phases only",
+            task.id
+        )));
+    }
+    if task.kind == TaskKind::ContractTest
+        && (task.regression_tests.is_empty() || task.requirements.is_empty())
+    {
+        return Err(TaskQueueError::invalid(format!(
+            "public-contract task `{}` must name exact passing tests and link to a requirement",
             task.id
         )));
     }
@@ -1113,8 +1126,8 @@ fn validate_lifecycle_dependencies(
     positions: &BTreeMap<&str, usize>,
 ) -> std::result::Result<(), TaskQueueError> {
     let required_predecessor = match task.kind {
-        TaskKind::Test => return Ok(()),
-        TaskKind::Implementation => TaskKind::Test,
+        TaskKind::Test | TaskKind::Implementation => return Ok(()),
+        TaskKind::ContractTest => TaskKind::Implementation,
         TaskKind::SecurityAudit => TaskKind::Implementation,
         TaskKind::ComplianceReview => TaskKind::SecurityAudit,
     };
@@ -1247,6 +1260,7 @@ fn task_kind_name(kind: TaskKind) -> &'static str {
     match kind {
         TaskKind::Test => "test",
         TaskKind::Implementation => "implementation",
+        TaskKind::ContractTest => "contract-test",
         TaskKind::SecurityAudit => "security-audit",
         TaskKind::ComplianceReview => "compliance-review",
     }

@@ -11,7 +11,8 @@ const LEDGER_VERSION: u32 = 1;
 const MAX_LEDGER_BYTES: u64 = 192 * 1024 * 1024;
 const LEDGER_PATH: &str = ".kvist/continuous.json";
 const REVIEW_PATH: &str = ".kvist/continuous-reviews";
-const SUFFIXES: [&str; 4] = [
+const SUFFIXES: [&str; 5] = [
+    "contract-tests",
     "write-tests",
     "implement-code",
     "security-audit",
@@ -938,24 +939,25 @@ pub(super) fn item_groups(tasks: &[Task]) -> Result<BTreeMap<String, Vec<String>
         .collect::<BTreeSet<_>>();
     let test_stems = tasks
         .iter()
-        .filter(|task| task.kind == TaskKind::Test)
+        .filter(|task| matches!(task.kind, TaskKind::Test | TaskKind::ContractTest))
         .filter_map(|task| item_stem(&task.id))
         .collect::<BTreeSet<_>>();
     let mut groups = BTreeMap::<String, Vec<String>>::new();
     for task in tasks {
-        let enclosing_test = if task.kind == TaskKind::Implementation {
-            test_stems
-                .iter()
-                .filter(|stem| {
-                    !stem.is_empty()
-                        && (task.id.as_str() == stem.as_str()
-                            || task.id.starts_with(&format!("{stem}-")))
-                })
-                .max_by_key(|stem| stem.len())
-                .cloned()
-        } else {
-            None
-        };
+        let enclosing_test =
+            if matches!(task.kind, TaskKind::Implementation | TaskKind::ContractTest) {
+                test_stems
+                    .iter()
+                    .filter(|stem| {
+                        !stem.is_empty()
+                            && (task.id.as_str() == stem.as_str()
+                                || task.id.starts_with(&format!("{stem}-")))
+                    })
+                    .max_by_key(|stem| stem.len())
+                    .cloned()
+            } else {
+                None
+            };
         let stem = enclosing_test.or_else(|| item_stem(&task.id)).or_else(|| {
             stems
                 .iter()
@@ -972,7 +974,7 @@ pub(super) fn item_groups(tasks: &[Task]) -> Result<BTreeMap<String, Vec<String>
         }
         let stem = stem.ok_or_else(|| KvistError::TaskRunFailed {
             task_id: task.id.clone(),
-            reason: "cannot infer a complete lifecycle item; use a shared ID prefix ending in write-tests, implement-code, security-audit, compliance-review, or set task_run.commit to task/component/manual and reapprove policy".into(),
+            reason: "cannot infer a complete lifecycle item; use a shared ID prefix ending in implement-code, contract-tests, security-audit, compliance-review, or set task_run.commit to task/component/manual and reapprove policy".into(),
         })?;
         groups.entry(stem).or_default().push(task.id.clone());
     }
@@ -1037,6 +1039,11 @@ fn effect_digest(context: &TaskContext) -> Result<String> {
     let mut hashes = Vec::new();
     for path in ["src", "tests", "IMPL.md", REVIEW_PATH] {
         hashes.push((path, digest_path_tree(&context.component_dir.join(path))?));
+    }
+    if let Some(suite) = crate::contract_tests::root(&context.project_dir, &context.component_dir)?
+        && crate::contract_tests::metadata(&suite)?.is_some()
+    {
+        hashes.push(("contract_tests", digest_scope(&suite, true)?));
     }
     serde_json::to_vec(&hashes)
         .map(|bytes| digest(&bytes))
@@ -1514,6 +1521,10 @@ fn source_snapshot(context: &TaskContext) -> Result<SourceSnapshot> {
         (context.component_dir.join("src"), 0),
         (context.component_dir.join("tests"), 0),
     ];
+    let suite = crate::contract_tests::root(&context.project_dir, &context.component_dir)?;
+    if let Some(suite) = &suite {
+        pending.push((suite.clone(), 0));
+    }
     let mut identities = BTreeMap::new();
     let mut files = BTreeMap::new();
     while let Some((path, depth)) = pending.pop() {
@@ -1535,7 +1546,7 @@ fn source_snapshot(context: &TaskContext) -> Result<SourceSnapshot> {
             ));
         }
         if metadata.is_dir() {
-            let entries = read_scope_entries(&path, &mut budget)?;
+            let entries = scope_entries(&path, &mut budget, suite.as_ref() == Some(&path))?;
             if entries.iter().any(|(name, _)| {
                 matches!(
                     name.as_str(),
@@ -1567,7 +1578,15 @@ fn source_snapshot(context: &TaskContext) -> Result<SourceSnapshot> {
                 continue;
             }
             let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
-            let relative = path.strip_prefix(&context.component_dir).map_err(|err| {
+            let root = if suite
+                .as_ref()
+                .is_some_and(|suite| crate::contract_tests::immediate_file(suite, &path))
+            {
+                &context.project_dir
+            } else {
+                &context.component_dir
+            };
+            let relative = path.strip_prefix(root).map_err(|err| {
                 review_evidence_error(format!("resolve component-relative review source: {err}"))
             })?;
             let relative = relative
