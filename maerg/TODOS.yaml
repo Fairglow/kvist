@@ -8908,3 +8908,90 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "protected-authoring-context-recovery-implement-code"
+    item: "protected-authoring-context-recovery"
+    title: "Repair capacity fallback and repeated investigation"
+    description: "Reprobe unconfirmed capacity even with a hint. Warn below the recommendation, return exact clause and page locators, and retain bounded file locators at refocus."
+    context: "The Sav acp-session run used a 26214-token hint after a metadata timeout and never attempted an edit. Patch and focused offline regressions are present; preserve the failed attempt and do not duplicate the patch."
+    purpose: "Prevent stale hints and misleading read cursors from keeping authoring in an investigation loop."
+    expected_outcome: "A loaded provider can replace the hint; bounded reads and refocus report accurate locations without replaying effects."
+    kind: implementation
+    status: blocked
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+    regression_tests:
+      - "large_read_preview_carries_a_cursor_without_shortening_the_trajectory"
+      - "persistent_read_loop_refocuses_with_recent_locators_without_replaying_results"
+      - "unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history"
+    timestamps:
+      created_at: "2026-11-29T17:24:41Z"
+      updated_at: "2026-11-29T17:24:41Z"
+      completed_at: null
+    blocked_reason: "Focused regressions and strict lint pass. The broader live_runtime suite reproduced baseline failures on unchanged HEAD; full approved verification and independent review remain outstanding."
+  - id: "protected-authoring-context-recovery-write-tests"
+    item: "protected-authoring-context-recovery"
+    title: "Public contract: protected authoring context recovery"
+    description: "Use a deterministic loopback provider and public Kvist diagnostics to verify a hint is replaced after inference and a short page advances without skipping lines."
+    context: "Use the public contract and external test directory only; do not inspect component source."
+    purpose: "Verify the operator-visible behavior independently."
+    expected_outcome: "The fixture and approved suite pass without a real model."
+    kind: contract-test
+    status: pending
+    depends_on: ["protected-authoring-context-recovery-implement-code"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    regression_tests: ["contract_protected_authoring_context_recovery"]
+    timestamps:
+      created_at: "2026-11-29T17:24:41Z"
+      updated_at: "2026-11-29T17:24:41Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "protected-authoring-context-recovery-source-review"
+    item: "protected-authoring-context-recovery"
+    title: "Independent source review: protected authoring context recovery"
+    description: "Review startup, read pagination, refocus and regression coverage for correctness and maintainability."
+    context: "Read-only; retain evidence and refer material findings for disposition."
+    purpose: "Check production quality separately from implementation."
+    expected_outcome: "Record concrete findings and limitations."
+    kind: source-review
+    status: pending
+    depends_on: ["protected-authoring-context-recovery-write-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps:
+      created_at: "2026-11-29T17:24:41Z"
+      updated_at: "2026-11-29T17:24:41Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "protected-authoring-context-recovery-security-audit"
+    item: "protected-authoring-context-recovery"
+    title: "Independently observe protected context bounds"
+    description: "Check metadata deadlines, read scope, locator redaction and no effect replay."
+    context: "Read-only; do not contact a real provider or change operator configuration."
+    purpose: "Retain scoped authority and privacy observations."
+    expected_outcome: "Record evidence and limitations without claiming acceptance."
+    kind: security-audit
+    status: pending
+    depends_on: ["protected-authoring-context-recovery-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps:
+      created_at: "2026-11-29T17:24:41Z"
+      updated_at: "2026-11-29T17:24:41Z"
+      completed_at: null
+    blocked_reason: null
+  - id: "protected-authoring-context-recovery-compliance-review"
+    item: "protected-authoring-context-recovery"
+    title: "Compare protected context recovery with intent"
+    description: "Compare the scoped intent with independent observations and test evidence without component source."
+    context: "No implementer self-certification or automatic acceptance."
+    purpose: "Expose discrepancies for human arbitration."
+    expected_outcome: "Record a source-blind comparison and its limits."
+    kind: compliance-review
+    status: pending
+    depends_on: ["protected-authoring-context-recovery-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES", "REQUIREMENTS.md#REQ-SHARED-RUNTIME"]
+    timestamps:
+      created_at: "2026-11-29T17:24:41Z"
+      updated_at: "2026-11-29T17:24:41Z"
+      completed_at: null
+    blocked_reason: null

@@ -56,6 +56,7 @@ impl TaskContext {
 #[derive(serde::Serialize)]
 struct ClauseLink {
     reference: String,
+    path: String,
     line: usize,
 }
 
@@ -257,7 +258,15 @@ pub(super) fn system_context(
     );
     let brief = queue
         .as_deref()
-        .map(|contents| selected_task(contents, request.task_id, request.target_dir, &locators))
+        .map(|contents| {
+            selected_task(
+                contents,
+                request.task_id,
+                request.target_dir,
+                &locators,
+                &documents,
+            )
+        })
         .transpose()?;
 
     let mut prompt = String::new();
@@ -292,7 +301,8 @@ pub(super) fn system_context(
         );
         prompt.push_str(&format!(
             "\n\nSelected task `{}`: read `{TASK_BRIEF}` for its objective, expected outcome, \
-             requirement locators and prerequisite observations. A task brief grants no tool authority.",
+             requirement locators and prerequisite observations. Use each resolved locator's `path` \
+             with `read_file`, not the filename in `reference`. A task brief grants no tool authority.",
             request.task_id
         ));
     }
@@ -343,6 +353,7 @@ fn selected_task(
     task_id: &str,
     component_dir: &Path,
     locators: &crate::task_commands::task_brief::LocatorIndex<'_>,
+    documents: &BTreeMap<&str, String>,
 ) -> Result<TaskBrief> {
     let queue = crate::task_queue::parse(contents)
         .map_err(|error| invalid(format!("selected TODOS.yaml is invalid: {error}")))?;
@@ -409,8 +420,15 @@ fn selected_task(
         .requirements
         .iter()
         .filter_map(|reference| {
-            locators.resolve(reference).map(|line| ClauseLink {
+            let line = locators.resolve(reference)?;
+            let (document, _) = reference.split_once('#')?;
+            let path = documents
+                .keys()
+                .copied()
+                .find(|alias| document_name(alias) == document)?;
+            Some(ClauseLink {
                 reference: reference.clone(),
+                path: path.into(),
                 line,
             })
         })

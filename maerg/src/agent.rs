@@ -604,7 +604,7 @@ fn run_stream_attempt<T: ModelTransport>(
 
 fn parse_read_line_range(content: &str) -> Option<(usize, usize)> {
     let first_line = content.lines().next()?;
-    let (_, after) = first_line.split_once("(showing lines ")?;
+    let (_, after) = first_line.rsplit_once(" (showing lines ")?;
     let (range_part, _) = after.split_once(" of ")?;
     let (from_str, to_str) = range_part.split_once("..=")?;
     Some((from_str.parse().ok()?, to_str.parse().ok()?))
@@ -1745,7 +1745,8 @@ fn execute_agent_inner(
             &live,
             &redactions,
         )?;
-        let mut post_load_probe_pending = context.capacity_source() == "provisional";
+        let mut post_load_probe_pending =
+            choice.native.is_some() && context.capacity_source() != "provider";
         let remaining = budget.model_deadline(cancellation)?;
         let request_deadline = choice.native.as_ref().map_or(remaining, |native| {
             remaining.min(Duration::from_secs(native.deadline_secs))
@@ -1778,7 +1779,6 @@ fn execute_agent_inner(
         let mut last_action_label = "init".to_owned();
         let mut progress_since_rollover = true;
         let mut focus = progress::Focus::new(Instant::now());
-        let mut last_tool_feedback = None;
         let mut last_file_rejection = None;
         let mut budget_feedback: Option<String> = None;
         let mut blocker_corrected = false;
@@ -1852,9 +1852,14 @@ fn execute_agent_inner(
                 progress_since_rollover = true;
                 focus.reset(Instant::now());
             }
-            let feedback = last_tool_feedback.take();
             if let Some(action) = focus.at_boundary(Instant::now()) {
-                action.apply(&live, &mut conversation, execution_prompt, &redactions)?;
+                action.apply(
+                    &focus,
+                    &live,
+                    &mut conversation,
+                    execution_prompt,
+                    &redactions,
+                )?;
                 if action == progress::Refocus::Exhausted {
                     return Ok(Some(TurnFailure {
                         reason: format!(
@@ -1868,9 +1873,6 @@ fn execute_agent_inner(
                     }));
                 }
                 if action != progress::Refocus::Nudge {
-                    if let Some(feedback) = feedback {
-                        conversation.push_user(feedback);
-                    }
                     if let Some(notice) = budget_feedback.as_ref() {
                         conversation.push_user(notice.clone());
                     }
@@ -2231,7 +2233,7 @@ fn execute_agent_inner(
             }
             sav::runtime::validate_turn(&turn)?;
             if post_load_probe_pending
-                && context.capacity_source() == "provisional"
+                && context.capacity_source() != "provider"
                 && !turn.tool_intents.is_empty()
                 && let Some(native) = choice.native.as_ref()
             {
@@ -2679,7 +2681,18 @@ fn execute_agent_inner(
                     progress_since_rollover = true;
                     *accepted_generation = sav::loop_detection::StreamLoopDetector::default();
                 }
-                let redacted_content = redact_bounded(&read.content, &redactions, 65536);
+                let mut redacted_content = redact_bounded(&read.content, &redactions, 65536);
+                if read.tool == "read_file" && is_real_file_read {
+                    if raw.arguments.get("search").is_none() {
+                        redacted_content =
+                            tool_budget::read_preview(redacted_content, read_page_bytes);
+                    }
+                    focus.note_read(
+                        &read.path,
+                        parse_read_line_range(&redacted_content),
+                        &redactions,
+                    );
+                }
                 conversation.record_tool_result_with_limit(
                     &read.call_id,
                     &read.tool,
@@ -2721,13 +2734,13 @@ fn execute_agent_inner(
                     continue;
                 }
                 focus.note_recurrence();
-                last_tool_feedback = Some(progress::steer(
+                progress::steer(
                     &report,
                     tool_interventions,
                     &live,
                     &mut conversation,
                     &redactions,
-                )?);
+                )?;
                 last_action_label = "tool steering".into();
                 continue;
             }
@@ -2944,13 +2957,13 @@ fn execute_agent_inner(
                     continue;
                 }
                 focus.note_recurrence();
-                last_tool_feedback = Some(progress::steer(
+                progress::steer(
                     &report,
                     tool_interventions,
                     &live,
                     &mut conversation,
                     &redactions,
-                )?);
+                )?;
                 last_action_label = "tool steering".into();
                 continue;
             }

@@ -387,18 +387,21 @@ plus unsupported-route statuses 404/405/501; only these and absent capacity can
 select fallback operation. Propagate malformed input, cancellation, expired
 task time and required-recording failures. Estimate the initial complete
 canonical request with its output cap before choosing the provisional working
-budget and preserve a bounded 8192-token history allowance. Reject provisional input/reserve/headroom totals
+budget with a 65,536-token floor and a bounded 8192-token history allowance.
+Reject provisional input/reserve/headroom totals
 above 1048576 rather than silently losing headroom at the ceiling; ordinary
 preflight still rejects irreducible overflow for known limits. Record provenance
 and warnings before inference, and announce inference separately with estimated
 input/reserve and remaining approved time. No capacity throughput or prefill-time
 prediction is inferred from context-window metadata.
 
-On the first valid response with tool intents, refresh a still-provisional
+On the first valid response with tool intents, refresh any still-unconfirmed
 window once using Sav's same-model refresh under the startup time bound. Do so
 before sizing tool results or dispatching calls. Reuse the existing conversation
 and accounting; record the probe and outcome, and update the live budget
-presentation. Do not start a new metadata request for a terminal plain answer
+presentation. Warn on effective native budgets below 65,536 tokens with the
+budget provenance; never substitute the recommendation for a hint or report.
+Do not start a new metadata request for a terminal plain answer
 or after the optional post-load probe is spent. The existing provider-overflow
 recovery remains independent. No capacity is cached across attempts.
 
@@ -923,7 +926,11 @@ reject tool-free completion without a net edit. Give one correction before
 recording a task-local blocker; this does not change decision, review or
 verification-repair authority. The refocus tracker also counts its fresh
 contexts until a confirmed file change or new operator guidance; exhaust the
-allowance with a reconciled task-local stop rather than another restart. Use a typed
+allowance with a reconciled task-local stop rather than another restart. Carry
+at most six distinct recently read file locators across a refocus restart, using
+the delivered numbered range when available and no file contents, tool
+proposals, or host journal paths. A locator is a breadcrumb, not proof of
+current file contents. Use a typed
 transient model error after retry exhaustion to defer the task through the
 same durable pending disposition as context exhaustion. Record focused
 correction and withhold the entire rejected proposal group before deciding
@@ -933,7 +940,12 @@ Reads execute within a bounded read scope: the whole current project plus
 approved dependency source, constrained by per-file, per-turn, and directory-depth
 limits. Reads are logged to the per-run trajectory with the run's redaction
 values applied, so intermediate investigation is inspectable without being
-persisted as an effect. Only brokered write effects are applied by the maerg
+persisted as an effect. Size redacted numbered pages for the model using
+complete lines and JSON-encoded byte costs, reserving room for tool status and
+continuation. Keep the original broker result for the trajectory. Resolve
+authored clause names against selected snapshots and provide the matching read
+alias in the task brief, including exact root/parent mount paths.
+Only brokered write effects are applied by the maerg
 inside the effect sandbox against a read-only staged-intent mount; the host never
 writes component source or test files directly. Confirmed effects are persisted,
 preserving durable, inspectable state over in-chat reasoning.

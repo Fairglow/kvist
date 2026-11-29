@@ -213,7 +213,7 @@ persistent errors, cancellation and recording failures remain errors.
 
 When capacity is unknown, a configured limit is only a local hint. Without a
 hint, the local working budget is
-`max(32768, estimated_initial_request + response_reserve + 8192)`, capped at
+`max(65536, estimated_initial_request + response_reserve + 8192)`, capped at
 1,048,576 tokens. The reserve is explicitly configured or 8192. This is a
 provisional compaction budget, not a claim about the server's context window;
 the server may reject it explicitly. Confirmed rejection starts a fresh
@@ -221,12 +221,16 @@ model conversation within the same protected attempt; the predecessor's
 generation boundary is recorded in the private run journal. If estimated initial input, reserve and
 8192-token history headroom exceed that ceiling, startup fails explicitly
 instead of silently reducing headroom or truncating input.
-After the first valid tool turn, a still-provisional budget gets one post-load
-probe of the same selected model under the same time bounds, before dispatch.
+After the first valid tool turn, any unconfirmed budget (including a configured
+hint) gets one post-load probe of the same selected model under the same time
+bounds, before dispatch.
 A provider result updates the live context and automatic output reserve for the
 continuing attempt without clearing history. If metadata is still unavailable,
-the task retains its provisional budget. Known capacity retains the configured
-reserve or `min(8192, max(1, context/4))`. Diagnostics identify configured,
+the task retains its configured or provisional budget. When a provider-confirmed
+or configured budget below 65,536 tokens takes effect at startup or post-load,
+Kvist warns and records the source and recommendation, without changing the
+value or blocking inference solely because of its size. Known capacity retains
+the configured reserve or `min(8192, max(1, context/4))`. Diagnostics identify configured,
 provider or provisional budget provenance, estimated initial input, reserve and
 remaining wall time. Neither discovery nor fallback changes approved limits.
 For an embedded task, the Kvist harness line identifies the selected task and
@@ -880,6 +884,10 @@ for additions; changes to paused work continue through `decision plan`.
 Tool-batch budget feedback reports the estimated input, output reserve and
 context bound before dispatch. The model can narrow the batch or reissue one
 that fits after a bounded fresh-context handoff; old calls are never replayed.
+A numbered `read_file` page shortened for a model request reports the complete
+lines actually delivered and the next line, independently of the full retained
+observation. `TASK_BRIEF.json` resolved requirement locators identify both the
+authored reference and the exact `read_file` path and one-based line.
 A context deferral leaves the task pending and skips it for the current pass.
 Use `report_result` alone with a nonempty summary and evidence entries
 (`path`, `observation`). Each entry must name a file changed by a confirmed
@@ -891,7 +899,8 @@ authoring task declares named regressions, a tool-free summary can reach
 verification only after a confirmed net file change. Tasks without named
 regressions retain their existing tool-free verification path.
 After two refocus-driven fresh contexts without a confirmed edit or new
-operator guidance, the next refocus trigger blocks only that task.
+operator guidance, the next refocus trigger blocks only that task. Refocus
+handoffs name recent file reads without restoring old tool calls or results.
 An exhausted transient model outage defers only the affected task when its
 effect state is reconciled. A rejected proposal or unsubstantiated blocker
 first receives bounded same-attempt correction, not an immediate run stop.

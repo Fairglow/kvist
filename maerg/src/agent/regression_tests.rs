@@ -544,7 +544,7 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
             "description":format!("description {id}"),
             "context":if id == "selected" { "exact selected context".into() } else { "unrelated history ".repeat(200).trim().to_owned() },
             "purpose":"fixture purpose", "expected_outcome":"fixture result",
-            "requirements":["REQUIREMENTS.md#REQ-FIXTURE"], "depends_on":previous,
+            "requirements":["REQUIREMENTS.md#REQ-FIXTURE", "ROOT_CONTRACT.md#Root-rules"], "depends_on":previous,
             "status":"pending",
             "timestamps":{"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","completed_at":null},
             "blocked_reason":null
@@ -562,11 +562,17 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
         ),
     )
     .unwrap();
+    let root_contract = dir.path().join("ROOT_CONTRACT.md");
+    fs::write(&root_contract, "# Project\n\n## Root rules\n\nRoot text.\n").unwrap();
+    let root_alias = "/workspace/context/ROOT_CONTRACT.md";
+    let mounts = [sandbox::ReadOnlyMount::file(root_contract, root_alias)];
     let selected = [
         PathBuf::from("/workspace/component/TODOS.yaml"),
         PathBuf::from("/workspace/component/REQUIREMENTS.md"),
+        PathBuf::from(root_alias),
     ];
     request.context_paths = &selected;
+    request.read_only_mounts = &mounts;
     request.task_id = "selected";
     let prepared = context::system_context(&request, "private model preference").unwrap();
     let system = &prepared.system;
@@ -578,6 +584,14 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     assert!(brief.contains("exact selected context"));
     assert!(brief.contains("REQUIREMENTS.md#REQ-FIXTURE"));
     assert!(!brief.contains("The linked clause"));
+    let definition: serde_json::Value = serde_json::from_str(brief).unwrap();
+    assert_eq!(
+        definition["reference_lines"],
+        serde_json::json!([
+            {"reference":"REQUIREMENTS.md#REQ-FIXTURE","path":"REQUIREMENTS.md","line":1},
+            {"reference":"ROOT_CONTRACT.md#Root-rules","path":root_alias,"line":3}
+        ])
+    );
     assert!(!system.contains("large unrelated intent"));
     assert!(!system.contains("unrelated history"));
     assert!(!system.contains("requirements_revision"));

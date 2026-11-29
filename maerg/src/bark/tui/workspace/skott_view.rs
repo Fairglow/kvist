@@ -314,7 +314,7 @@ impl TaskView {
                     self.app.push_event(Event::Note(notice.to_owned()));
                 }
             }
-            "tool_recovery" | "task_refocus" => {
+            "tool_recovery" | "task_refocus" | "capacity_below_recommended" => {
                 let notice = data["notice"].as_str()?;
                 self.app.push_event(Event::Note(notice.to_owned()));
             }

@@ -93,19 +93,25 @@ an unsupported metadata route or a transient failure produces a warning and a
 authorization failures and cancellation still stop explicitly. Inference retains
 its own retries; optional metadata consumes none of those generation attempts.
 
-Unknown capacity uses a **provisional local working budget**, not an inferred
-server limit: the larger of 32768 and estimated initial input plus output reserve
-plus 8192 tokens of history headroom, capped at 1048576. A native profile's output
-reserve is configured or 8192. Explicit command-endpoint profiles retain their
+Unknown capacity with no configured hint uses a **provisional local working
+budget**, not an inferred server limit: the larger of 65536 and estimated
+initial input plus output reserve plus 8192 tokens of history headroom, capped
+at 1048576. The provisional output reserve is configured or 8192. Explicit
+command-endpoint profiles retain their
 existing 8192-token local context and 1024-token output reserve without a probe.
 If estimated initial input, reserve and headroom exceed the provisional ceiling,
 startup fails explicitly rather than silently dropping headroom or input.
-When the first valid model response requests tools and the budget is still
-provisional, Kvist probes the same model once more within the same time bound.
+When the first valid model response requests tools and capacity is still
+unconfirmed, Kvist probes the same model once more within the same time bound,
+even if startup used a configured hint.
 Confirmed capacity updates the current conversation and live display; an
-unavailable probe leaves the provisional budget in place. The run journal
+unavailable probe leaves the fallback in place. The run journal
 records the result as `capacity_refresh`. Kvist does not reuse capacity from
-another attempt.
+another attempt. For native protected authoring, Kvist warns below 65,536
+tokens and identifies whether the value came from the provider or the selected
+registry. This is a recommendation, not an override or a hard minimum: fix an
+incorrect hint in the selected registry, or use a larger serving window or
+another model if the provider actually reports a smaller window.
 The provider can reject a request exceeding its actual window. Set the shared
 profile's `context_limit` to the actual per-request serving window for predictable
 compaction; context size does not measure throughput or predict prefill duration.

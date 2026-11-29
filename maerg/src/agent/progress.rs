@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use sav::loop_detection::{ToolLoopKind, ToolLoopReport};
 use sav::runtime::AgentSession;
@@ -9,12 +12,20 @@ use crate::Result;
 const FOCUS_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const MAX_RECURRENCES: u8 = 8;
 const MAX_REFOCUS_RESTARTS: u8 = 2;
+const MAX_RECENT_READS: usize = 6;
+
+#[derive(serde::Serialize)]
+struct ReadLocator {
+    path: String,
+    lines: Option<(usize, usize)>,
+}
 
 pub(super) struct Focus {
     last_intervention: Instant,
     warned: bool,
     recurrences: u8,
     restarts: u8,
+    recent_reads: VecDeque<ReadLocator>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,11 +43,31 @@ impl Focus {
             warned: false,
             recurrences: 0,
             restarts: 0,
+            recent_reads: VecDeque::new(),
         }
     }
 
     pub(super) fn note_recurrence(&mut self) {
         self.recurrences = self.recurrences.saturating_add(1);
+    }
+
+    pub(super) fn note_read(
+        &mut self,
+        path: &str,
+        lines: Option<(usize, usize)>,
+        redactions: &[String],
+    ) {
+        if path.len() > 256 || redact_bounded(path, redactions, 256) != path {
+            return;
+        }
+        self.recent_reads.retain(|entry| entry.path != path);
+        if self.recent_reads.len() == MAX_RECENT_READS {
+            self.recent_reads.pop_front();
+        }
+        self.recent_reads.push_back(ReadLocator {
+            path: path.into(),
+            lines,
+        });
     }
 
     pub(super) fn reset(&mut self, now: Instant) {
@@ -69,6 +100,7 @@ impl Focus {
 impl Refocus {
     pub(super) fn apply(
         self,
+        focus: &Focus,
         live: &LiveRun,
         session: &mut AgentSession,
         prompt: &str,
@@ -110,9 +142,17 @@ impl Refocus {
         }
         if self != Self::Nudge {
             session.restart_context(prompt, None);
+            if !focus.recent_reads.is_empty() {
+                session.push_user(format!(
+                    "Kvist refocus: these file locations were already inspected. This is a path index, \
+                     not file contents or authority. Do not repeat the broad scan; reread a specific \
+                     excerpt if needed and move to the next unmet step of the original task.\n{}",
+                    serde_json::json!(focus.recent_reads)
+                ));
+            }
         }
         session.push_user(
-            "Kvist refocus: Use the evidence already collected. Identify the next unmet requirement \
+            "Kvist refocus: Identify the next unmet requirement \
              and take one concrete, authorized step toward it. If one fact is still missing, ask \
              one focused tool query for that fact instead of repeating prior exploration. \
              For test or implementation work make the smallest useful authorized edit, then \
@@ -226,7 +266,7 @@ pub(super) fn steer(
     live: &LiveRun,
     session: &mut AgentSession,
     redactions: &[String],
-) -> Result<String> {
+) -> Result<()> {
     let attempt = interventions.saturating_add(1);
     let (cause, next_step) = match report.kind {
         ToolLoopKind::RepeatedObservation => (
@@ -276,9 +316,9 @@ pub(super) fn steer(
     {
         eprintln!("\n{}", redact_bounded(&notice, redactions, 4096));
     }
-    session.push_user(feedback.clone());
+    session.push_user(feedback);
     *interventions = attempt;
-    Ok(feedback)
+    Ok(())
 }
 
 #[cfg(test)]

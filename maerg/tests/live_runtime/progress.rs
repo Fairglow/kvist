@@ -173,7 +173,7 @@ fn scripted_loop(
 }
 
 #[test]
-fn persistent_read_loop_refocuses_with_recent_evidence_and_then_finishes() {
+fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
     fs::create_dir(dir.path().join("src")).expect("src");
     fs::write(dir.path().join("src/page.rs"), "// retained observation\n").expect("page");
@@ -190,7 +190,17 @@ fn persistent_read_loop_refocuses_with_recent_evidence_and_then_finishes() {
                 .join("\n");
             if text.contains("Continue the same task from a fresh context") {
                 assert!(text.contains("finish the required implementation"));
-                assert!(text.contains("retained observation"));
+                let locators = text
+                    .lines()
+                    .find(|line| line.starts_with("[{"))
+                    .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .expect("recent refocus locators");
+                assert_eq!(
+                    locators,
+                    serde_json::json!([{"path":"src/page.rs","lines":[1,1]}])
+                );
+                assert!(!text.contains("retained observation"));
+                assert!(!text.contains("Use the result already in context"));
                 assert!(!messages.iter().any(|m| m["role"] == "tool"));
                 let trajectory = fs::read_dir(&runs)
                     .expect("run evidence")

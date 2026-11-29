@@ -254,10 +254,12 @@ or post-load metadata probe MUST take at most one second and one tenth of the
 remaining task budget. Missing/unsupported metadata and transient availability
 failures MUST produce visible, recorded diagnostics and permit inference using
 the configured hint or a bounded provisional working budget, not an asserted
-model capacity. A continuing protected task on a provisional budget MUST take
-one opportunity to discover the now-loaded model's capacity after successful
-inference. Cancellation, malformed metadata, invalid configuration and recording
-failures MUST still fail.
+model capacity. A continuing protected task without confirmed capacity MUST
+take one opportunity to discover the now-loaded model's capacity after successful
+inference, even when a hint is configured. The runtime MUST visibly distinguish
+below-recommendation capacity from an unknown window; it MUST NOT inflate a
+configured or confirmed capacity to the recommendation. Cancellation, malformed
+metadata, invalid configuration and recording failures MUST still fail.
 The provisional budget MUST fit the complete initial request plus its output
 reserve and history headroom, without dropping approved intent or increasing
 approved wall/token/effect authority. Confirmed provider context rejection MUST
@@ -270,6 +272,7 @@ capacity discovery from inference and report estimated request size.
 Protected test and implementation tasks MUST start with references to the
 selected task brief and approved artifact snapshots, not their contents.
 The exact authored brief and clause locators MUST be available on demand.
+Resolved locators MUST identify the exact path accepted by the read tool.
 Initial message text, including JSON escaping,
 MUST fit an 8 KiB budget or fail with actionable guidance before inference; tool
 schemas are accounted for separately. Exact clauses MUST remain available
@@ -888,7 +891,9 @@ Protected authoring MUST reject tool batches that cannot fit in a follow-up
 request without dispatching them. Feedback MUST distinguish narrowing a
 proposal from reissuing it after a bounded fresh-context handoff. Fit paged
 observations within the model's available budget without truncating durable
-evidence or expanding approved limits. A reconciled task that still cannot
+evidence or expanding approved limits. A shortened numbered file page MUST
+identify the actual delivered range and its continuation, not the range in the
+durable record. A reconciled task that still cannot
 fit MUST be deferred, not completed or treated as a human decision.
 
 The agent MUST be offered a structured `report_result` with a summary and
@@ -896,8 +901,10 @@ specific file evidence changed by a confirmed authoring effect in the
 current run. Initial test and implementation attempts that declare named
 regressions MUST NOT reach verification on prose alone without a confirmed
 net file change; give focused feedback before blocking. Reading a file, writing identical bytes, or reverting
-every edit is not evidence of work. Repeated no-progress refocus MUST terminate
-with a task-local blocker instead of restarting indefinitely. Independent
+every edit is not evidence of work. Refocus in a fresh conversation MUST retain
+bounded file locators without copying prior tool results or replaying effects.
+Repeated no-progress refocus MUST terminate with a task-local blocker instead
+of restarting indefinitely. Independent
 audits and reviews MUST leave a timestamped, attempt-bound
 report persisted by the host, without acquiring authoring authority. Invalid
 submissions receive correction feedback. A report asks the host to verify;

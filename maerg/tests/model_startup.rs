@@ -217,7 +217,7 @@ fn missing_unsupported_or_transient_capacity_does_not_prevent_inference() {
             .unwrap();
         assert_eq!(budget["data"]["source"], "provisional");
         assert_eq!(budget["data"]["serving_capacity_known"], false);
-        assert_eq!(budget["data"]["context_limit"], 32768);
+        assert_eq!(budget["data"]["context_limit"], 65_536);
     }
 }
 
@@ -255,23 +255,29 @@ fn quiet_capacity_probe_cannot_consume_the_whole_task_budget() {
 }
 
 #[test]
-fn provisional_capacity_is_reprobed_once_after_inference_without_losing_history() {
-    for (loaded_capacity, expected_limit, expected_reserve, source) in [
-        (Some(16384), 16384, 4096, "provider"),
-        (None, 32768, 8192, "provisional"),
+fn unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history() {
+    for (hint, loaded_capacity, expected_limit, expected_reserve, source) in [
+        (None, Some(16_384), 16_384, 4096, "provider"),
+        (None, None, 65_536, 8192, "provisional"),
+        (None, Some(65_536), 65_536, 8192, "provider"),
+        (Some(26_214), Some(262_144), 262_144, 8192, "provider"),
+        (Some(26_214), None, 26_214, 6553, "configuration"),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let selected = profile(format!("http://{}", listener.local_addr().unwrap()), None);
+        let selected = profile(format!("http://{}", listener.local_addr().unwrap()), hint);
         let provider = thread::spawn(move || {
-            let (mut stream, header, _) = request(&listener);
+            let (mut startup_probe, header, _) = request(&listener);
             assert!(header.starts_with("GET /models "));
-            reply(&mut stream, 503, "{}");
+            if hint.is_none() {
+                reply(&mut startup_probe, 503, "{}");
+            }
 
             let (mut stream, header, body) = request(&listener);
+            drop(startup_probe);
             assert!(header.starts_with("POST "));
             let first: Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(first["max_tokens"], 8192);
+            assert_eq!(first["max_tokens"], hint.map_or(8192, |limit| limit / 4));
             tool(&mut stream, "first-list", "list_files", json!({}));
 
             let (mut stream, header, _) = request(&listener);
@@ -314,9 +320,26 @@ fn provisional_capacity_is_reprobed_once_after_inference_without_losing_history(
             .collect::<Vec<_>>();
         assert_eq!(refreshes.len(), 1);
         let refreshed = &refreshes[0]["data"];
-        assert_eq!(refreshed["previous_context_limit"], 32768);
+        assert_eq!(refreshed["previous_context_limit"], hint.unwrap_or(65_536));
         assert_eq!(refreshed["context_limit"], expected_limit);
         assert_eq!(refreshed["source"], source);
+        let warnings: Vec<_> = records
+            .iter()
+            .filter(|event| event["type"] == "capacity_below_recommended")
+            .map(|event| &event["data"])
+            .collect();
+        let expected_warning = hint
+            .map(|limit| (limit, "configuration"))
+            .or_else(|| loaded_capacity.map(|limit| (limit, "provider")))
+            .filter(|(limit, _)| *limit < 65_536);
+        if let Some((limit, source)) = expected_warning {
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0]["context_limit"], limit);
+            assert_eq!(warnings[0]["source"], source);
+            assert_eq!(warnings[0]["recommended_minimum"], 65_536);
+        } else {
+            assert!(warnings.is_empty());
+        }
     }
 }
 
@@ -367,6 +390,12 @@ fn provider_capacity_wins_over_the_configured_hint() {
         assert_eq!(budget["data"]["context_limit"], 4096);
         assert_eq!(budget["data"]["source"], "provider");
         assert_eq!(budget["data"]["serving_capacity_known"], true);
+        let warning = records
+            .iter()
+            .find(|event| event["type"] == "capacity_below_recommended")
+            .unwrap();
+        assert_eq!(warning["data"]["source"], "provider");
+        assert_eq!(warning["data"]["context_limit"], 4096);
     }
 }
 
@@ -549,8 +578,99 @@ fn provisional_budget_keeps_large_approved_artifacts_available_on_demand() {
         .iter()
         .find(|event| event["type"] == "model_budget")
         .unwrap();
-    assert_eq!(budget["data"]["context_limit"], 32768);
+    assert_eq!(budget["data"]["context_limit"], 65_536);
     assert_eq!(budget["data"]["serving_capacity_known"], false);
+}
+
+#[test]
+fn large_read_preview_carries_a_cursor_without_shortening_the_trajectory() {
+    let directory = tempfile::tempdir().unwrap();
+    let text = (1..=200)
+        .map(|line| format!("line {line}: {}\n", "\"\\".repeat(80)))
+        .collect::<String>();
+    fs::write(directory.path().join("REQUIREMENTS.md"), text).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let selected = profile(format!("http://{}", listener.local_addr().unwrap()), None);
+    let provider = thread::spawn(move || {
+        let (mut probe, header, _) = request(&listener);
+        assert!(header.starts_with("GET /models "));
+        reply(
+            &mut probe,
+            200,
+            r#"{"data":[{"id":"fixture","meta":{"n_ctx":8192}}]}"#,
+        );
+        drop(probe);
+        let (mut stream, header, _) = request(&listener);
+        assert!(header.starts_with("POST "));
+        tool(
+            &mut stream,
+            "first-page",
+            "read_file",
+            json!({"path":"REQUIREMENTS.md","start_line":1}),
+        );
+        drop(stream);
+        let mut next = 1;
+        for id in ["first-page", "second-page"] {
+            let (mut stream, header, bytes) = request(&listener);
+            assert!(header.starts_with("POST "));
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            let preview = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["tool_call_id"] == id)
+                .and_then(|message| message["content"].as_str())
+                .unwrap();
+            assert!(!preview.contains("output truncated"));
+            let numbers: Vec<usize> = preview
+                .lines()
+                .filter_map(|line| line.split_once('\t')?.0.trim().parse().ok())
+                .collect();
+            let last = *numbers.last().unwrap();
+            assert!(last < 200);
+            assert_eq!(numbers, (next..=last).collect::<Vec<_>>());
+            assert!(preview.contains(&format!("showing lines {next}..={last} of 200")));
+            next = last + 1;
+            assert!(preview.contains(&format!("start_line={next}")));
+            if id == "second-page" {
+                answer(&mut stream);
+            } else {
+                tool(
+                    &mut stream,
+                    "second-page",
+                    "read_file",
+                    json!({"path":"REQUIREMENTS.md","start_line":next}),
+                );
+            }
+        }
+    });
+    assert!(
+        execute(
+            directory.path(),
+            &selected,
+            &["/workspace/component/REQUIREMENTS.md".into()]
+        )
+        .unwrap()
+        .success
+    );
+    provider.join().unwrap();
+    let path = fs::read_dir(directory.path().join(".kvist/runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with(".trajectory.jsonl"))
+        .unwrap();
+    let trajectory = fs::read_to_string(path).unwrap();
+    let first_observation = trajectory
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|event| event["event"] == "tool_result" && event["tool"] == "read_file")
+        .unwrap();
+    assert!(
+        first_observation["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("line 200:")
+    );
 }
 
 #[test]
