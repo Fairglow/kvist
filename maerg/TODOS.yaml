@@ -13,14 +13,14 @@ tasks:
   - id: "gren-write-tests"
     title: "write_tests: show only awaiting decisions in the project inbox"
     description: "Start at tests/tui_workspace.rs. Add one synthetic two-component fixture containing awaiting-decision and blocked tasks. Check that the ordinary workspace exposes a stable ordered list of only the awaiting decisions. No real model, retained .kvist journal reads, approval, or background viewer."
-    context: "Use fresh fixture artifacts and an injected terminal; the current workspace has Split, not Gren."
+    context: "Use fresh fixture artifacts and an injected terminal; the current workspace has Split, not the planned Sovra decision view."
     purpose: "Pin the read-only, project-wide inbox before implementing detail or actions."
     expected_outcome: "gren_inbox_projects_only_awaiting_decisions compiles and fails at the inbox row assertion on the current workspace; the fixture queues remain byte-identical."
     kind: test
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
     regression_tests:
       - "gren_inbox_projects_only_awaiting_decisions"
     timestamps:
@@ -41,7 +41,7 @@ tasks:
     depends_on:
       - "gren-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
     regression_tests:
       - "gren_inbox_projects_only_awaiting_decisions"
     timestamps:
@@ -61,7 +61,7 @@ tasks:
     depends_on:
       - "gren-projection-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
     regression_tests:
       - "gren_reader_keeps_inbox_selection"
     timestamps:
@@ -81,8 +81,8 @@ tasks:
     depends_on:
       - "gren-reader-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-INBOX"
-      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
     regression_tests:
       - "gren_reader_keeps_inbox_selection"
     timestamps:
@@ -102,7 +102,7 @@ tasks:
     depends_on:
       - "gren-reader-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
     regression_tests:
       - "gren_apply_does_not_start_tasks"
     timestamps:
@@ -116,14 +116,14 @@ tasks:
     description: "Start at tests/tui_workspace.rs with gren_apply_does_not_start_tasks. Exercise an exact apply-only confirmation, including Esc and stale or partial results. Reuse native guards, then refresh after the durable result. No dismissal, background run reconciliation or discussion."
     context: "Option selection is advisory until the operator approves the exact frozen plan."
     purpose: "Remove command and token handling without conflating review, approval or execution."
-    expected_outcome: "A prepared plan can be reviewed and applied offline in Gren with no copied tokens. Prerequisites and resumed work appear in the ordinary queue without runner or commit calls. Stale and partial results are not success."
+    expected_outcome: "A prepared plan can be reviewed and applied offline in Sovra with no copied tokens. Prerequisites and resumed work appear in the ordinary queue without runner or commit calls. Stale and partial results are not success."
     kind: implementation
     status: pending
     depends_on:
       - "gren-apply-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
-      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
     regression_tests:
       - "gren_apply_does_not_start_tasks"
     timestamps:
@@ -143,7 +143,7 @@ tasks:
     depends_on:
       - "gren-apply-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
     regression_tests:
       - "gren_dismiss_returns_only_selected_task_to_pending"
     timestamps:
@@ -163,7 +163,7 @@ tasks:
     depends_on:
       - "gren-dismiss-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
     regression_tests:
       - "gren_dismiss_returns_only_selected_task_to_pending"
     timestamps:
@@ -184,7 +184,7 @@ tasks:
       - "gren-apply-implement-code"
       - "gren-dismiss-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
     regression_tests:
       - "gren_reconciles_exact_deferred_approval"
     timestamps:
@@ -204,9 +204,9 @@ tasks:
     depends_on:
       - "gren-concurrency-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
-      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-GREN-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
     regression_tests:
       - "gren_reconciles_exact_deferred_approval"
     timestamps:
@@ -226,7 +226,7 @@ tasks:
     depends_on:
       - "gren-concurrency-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
     regression_tests:
       - "gren_discussion_drops_replies_for_old_decisions"
     timestamps:
@@ -246,9 +246,9 @@ tasks:
     depends_on:
       - "gren-discuss-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-GREN-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
     regression_tests:
       - "gren_discussion_drops_replies_for_old_decisions"
     timestamps:
@@ -258,18 +258,18 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-workspace-write-tests"
-    title: "write_tests: enter Gren without stopping an active run"
-    description: "Start at tests/tui_workspace.rs. Exercise F3/F6 during a fake run and assert the workspace leads to Gren with a concise Kvist notice. Do not alter explicit CLI inspection, transcripts or recovery diagnostics."
+    title: "write_tests: enter Sovra without stopping an active run"
+    description: "Start at tests/tui_workspace.rs. Exercise F3/F6 during a fake run and assert the workspace leads to Sovra with a concise Kvist notice. Do not alter explicit CLI inspection, transcripts or recovery diagnostics."
     context: "Keep Split until this cutover is implemented."
     purpose: "Pin live workspace discovery without losing durable evidence."
-    expected_outcome: "gren_is_reachable_during_a_run fails until the shortcuts and notice route to Gren."
+    expected_outcome: "gren_is_reachable_during_a_run fails until the shortcuts and notice route to Sovra."
     kind: test
     status: pending
     depends_on:
       - "gren-concurrency-implement-code"
       - "gren-discuss-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
     regression_tests:
       - "gren_is_reachable_during_a_run"
     timestamps:
@@ -279,18 +279,18 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-workspace-implement-code"
-    title: "implement_code: switch the workspace from Split to Gren and simplify notices"
+    title: "implement_code: switch the workspace from Split to Sovra and simplify notices"
     description: "Start at tests/tui_workspace.rs with gren_is_reachable_during_a_run. Verify F3 and F6, then replace Split and shorten ordinary decision notices; update workspace help. Do not change explicit CLI inspection, durable evidence, old transcripts or recovery diagnostics."
     context: "The current workspace views and detailed Kvist decision presentation stay available until cutover."
-    purpose: "Make live decision making discoverable without duplicating Gren's content or losing noninteractive inspection."
-    expected_outcome: "The complete inbox flow is reachable from both workspace views during a run. New ordinary Kvist notices omit choices and background only after Gren can show them; explicit CLI inspection, durable evidence, old transcripts and recovery diagnostics are unchanged."
+    purpose: "Make live decision making discoverable without duplicating Sovra's content or losing noninteractive inspection."
+    expected_outcome: "The complete inbox flow is reachable from both workspace views during a run. New ordinary Kvist notices omit choices and background only after Sovra can show them; explicit CLI inspection, durable evidence, old transcripts and recovery diagnostics are unchanged."
     kind: implementation
     status: pending
     depends_on:
       - "gren-workspace-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-INBOX"
-      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
     regression_tests:
       - "gren_is_reachable_during_a_run"
     timestamps:
@@ -300,9 +300,9 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-security-audit"
-    title: "security_audit: assess Gren's terminal, advisory and durable write boundaries"
+    title: "security_audit: assess Sovra's terminal, advisory and durable write boundaries"
     description: "Independently examine artifact and terminal handling, exact approval binding, dismissal provenance, restart recovery, action routing and the tool-free discussion adapter."
-    context: "Decision content is untrusted; keeping Gren active during runs must not grant writes into a live component."
+    context: "Decision content is untrusted; keeping Sovra active during runs must not grant writes into a live component."
     purpose: "Find gaps between displayed intent, human authorization and actual effects before acceptance."
     expected_outcome: "Record findings and coverage gaps for human arbitration, citing evidence for untrusted input, misleading approvals, concurrency, and absence of execution authority."
     kind: security-audit
@@ -310,11 +310,11 @@ tasks:
     depends_on:
       - "gren-workspace-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
-      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-GREN-READER"
-      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
       updated_at: "2026-11-26T08:24:16Z"
@@ -322,7 +322,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "gren-compliance-review"
-    title: "compliance_review: compare independently observed Gren behavior with approved intent"
+    title: "compliance_review: compare independently observed Sovra behavior with approved intent"
     description: "Have a clean-slate observer derive IMPL.md from source and test evidence. Separately compare the record, terminal walkthrough and tests with approved intent without access to source."
     context: "Implementation evidence and human acceptance are separate from implementation success."
     purpose: "Verify the delivered workflow against approved clauses without self-certification."
@@ -332,12 +332,12 @@ tasks:
     depends_on:
       - "gren-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-GREN-ACTIONS"
-      - "REQUIREMENTS.md#REQ-GREN-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-GREN-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-GREN-INBOX"
-      - "REQUIREMENTS.md#REQ-GREN-READER"
-      - "REQUIREMENTS.md#REQ-GREN-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
+      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
+      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
+      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
+      - "REQUIREMENTS.md#REQ-SOVRA-READER"
+      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
     timestamps:
       created_at: "2026-11-26T08:24:16Z"
       updated_at: "2026-11-26T08:24:16Z"

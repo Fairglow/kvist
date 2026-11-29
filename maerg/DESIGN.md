@@ -1471,9 +1471,11 @@ Skott's interaction conventions without adding a dependency on its internals.
 Quit routes through one idle/active-confirmation action for menu and Ctrl+Q.
 All keyboard hints/help derive from one local binding description.
 
-#### Gren decision workspace
+#### Sovra decision workspace
 
-Gren is a private Bark view. Maerg retains queue, decision, lock and
+In this design Sovra is a private Bark view. The
+[Krona-facing proposal](../docs/proposals/decision-engine.md) is not part of
+this design. Maerg retains queue, decision, lock and
 scheduling authority. Blad renders the background; a separate instance of
 Skott's conversation UI handles decision advice, not ordinary workspace
 tools or active-task steering. Do not start a second terminal session or add
@@ -1508,7 +1510,7 @@ Keep discovery and decision work off the task subprocess pump and the draw
 loop. Use bounded workers and route replies by operation ID and decision
 revision. Keep the model request separate from inspection and action
 dispatch so a slow answer cannot hold up an approval in another component.
-Show a lightweight running-task indicator in Gren without feeding run output
+Show a lightweight running-task indicator in Sovra without feeding run output
 into it. F4/F5 can always show the active run again. While a request is
 pending, allow navigation; the discussion's cancel path cannot send a task
 interrupt or steering message. Task stdin, task cancellation, and escalation
@@ -1542,9 +1544,9 @@ exact plan and input digests, with continuation disabled. For dismissal
 bind a short reason and optional note to the target pause and reuse the
 audited guarded transition to pending; retain the original evidence. Neither
 action goes through generic command input, weakens recovery fences, or
-starts a task. Reflection of later scheduler activity is not a Gren action.
+starts a task. Reflection of later scheduler activity is not a Sovra action.
 
-Treat contention as component-local; do not gate Gren actions on the TUI's
+Treat contention as component-local; do not gate Sovra actions on the TUI's
 global `running` flag. A continuous run owns its component lock across tasks,
 so don't assume the lock is free between tasks. If the target is safe and
 unlocked, apply directly. If a live operation owns it, atomically retain the
@@ -1580,7 +1582,7 @@ discussion inputs change. Report provider contention, failure, cancellation
 and retention limits without blocking local work.
 
 Keep the current Split entry and normal decision content during development.
-The final cutover makes Gren the menu/F6 destination, includes it in F3 and
+The final cutover makes Sovra the menu/F6 destination, includes it in F3 and
 changes the ordinary Kvist decision display together. Use a typed host
 decision signal for a concise count/link rather than text-matching agent
 output. Keep detailed headless inspection, retained evidence, old transcript

@@ -1311,8 +1311,8 @@ state and MUST NOT be treated as compliance evidence.
 ### REQ-SETTINGS-MENU
 
 The workspace MUST offer Kvist-only and Skott-only views in its menu at all
-times. Retain the split view until the Gren cutover defined by
-`REQ-GREN-WORKSPACE`. Switching MUST NOT cancel work, discard either input
+times. Retain the split view until the Sovra cutover defined by
+`REQ-SOVRA-WORKSPACE`. Switching MUST NOT cancel work, discard either input
 draft, or change execution authority. The independent Skott pane MUST use
 the standalone prompt editor, transcript rendering and model statistics,
 and MUST accept sandboxed work when Kvist is not running a task, including
@@ -1406,20 +1406,20 @@ verified stale queue index entry with its already-published acceptance.
 It MUST refuse ambiguous staging, dirty checkpoint worktrees, and retained
 runs. It MUST NOT modify other index entries, the worktree, or Git history.
 
-### REQ-GREN-WORKSPACE
+### REQ-SOVRA-WORKSPACE
 
 The workspace MUST make a focused decision inbox available from its View
-menu and a keyboard shortcut while idle and while work runs. Gren MUST
+menu and a keyboard shortcut while idle and while work runs. Sovra MUST
 replace Split only once browsing, choices, background, advisory discussion,
 schedule-only resolution, dismissal, and live-run handling are ready. Until
 then, the existing views and decision presentation MUST remain unchanged.
 After cutover the ordinary Kvist view MUST announce waiting decisions and
-where to open Gren without displaying their choices or rationale. Explicit
+where to open Sovra without displaying their choices or rationale. Explicit
 headless decision inspection and existing durable evidence MUST remain
 available. Switching MUST NOT pause or cancel work or change component focus
 or drafts.
 
-### REQ-GREN-INBOX
+### REQ-SOVRA-INBOX
 
 The operator MUST be able to find every task awaiting decision across the
 project, distinguish an empty list from incomplete inspection, and select a
@@ -1428,7 +1428,7 @@ The inbox MUST remain responsive during a run, display newly published
 decisions, and retain selection by task identity as rows change. Inspection
 MUST NOT invoke inference or modify workflow state.
 
-### REQ-GREN-READER
+### REQ-SOVRA-READER
 
 The operator MUST be able to compare actions and consequences, distinguish
 advisory recommendations from confirmed facts, and open the retained decision
@@ -1437,18 +1437,18 @@ readable and missing or historical evidence clearly labeled. Returning from
 background or discussion MUST preserve the decision under consideration.
 Terminal input and rendered evidence MUST NOT authorize an action.
 
-### REQ-GREN-ACTIONS
+### REQ-SOVRA-ACTIONS
 
-An operator MUST be able to approve a reviewed, exact choice in Gren without
+An operator MUST be able to approve a reviewed, exact choice in Sovra without
 copying tokens or starting work. Approval MUST use normal Kvist scheduling and
 must not bypass intent review or execution policy. The operator MUST also be
 able to explicitly dismiss an unnecessary decision and return only its task
 to pending without changing dependencies, completing or withdrawing work, or
 losing the reason and prior evidence. Leaving a screen MUST NOT act on a
 decision. A successful action MUST return to the inbox without automatically
-opening another decision or leaving Gren.
+opening another decision or leaving Sovra.
 
-### REQ-GREN-CONCURRENT
+### REQ-SOVRA-CONCURRENT
 
 Unrelated running work MUST NOT prevent reading, discussing, approving or
 dismissing a decision. A lock on the target MUST NOT prevent recording an
@@ -1460,10 +1460,10 @@ still apply. Changed input MUST require fresh human review; interruption
 MUST NOT imply completion or allow replay of uncertain effects. The UI
 MUST keep the background run and advisory request controls separate.
 
-### REQ-GREN-DISCUSSION
+### REQ-SOVRA-DISCUSSION
 
 The operator MUST be able to ask a decision-scoped agent for clarification
-in a Skott view without pausing work or leaving Gren. Requests MUST be
+in a Skott view without pausing work or leaving Sovra. Requests MUST be
 explicit, bounded, and tool-free, and replies MUST be advisory and bound to
 the decision they were requested for. Model or provider failure MUST NOT
 disable local browsing or approval of an otherwise valid prepared plan.

@@ -4,6 +4,9 @@ This document is the authoritative design for the Kvist command-line surface.
 It explains the core ideas behind the commands, how they fit together into one
 workflow, and the rules that keep the interface simple, predictable, and
 self-explanatory. Implementation in `maerg/` MUST follow this document.
+The [proposed Krona-era grammar](#proposed-krona-era-cli-and-bark-scope)
+is a future change; the command forms in the rest of this document remain
+the current reference.
 
 ## 1. Goal
 
@@ -560,3 +563,75 @@ all commands`. Failure (not in a project) → print the top-level help
   guidance only.
 - No aliases: if two commands would be convenient, the answer is better
   context resolution, not a second verb.
+
+## Proposed Krona-era CLI and Bark scope
+
+**Status:** Proposed with [Krona](proposals/skott-kvist-mcp.md), not current
+command syntax. Keep CLI effects and report contracts independently
+testable. Migrate the parser, completion, diagnostics, printed commands and
+examples together when the new grammar is accepted.
+
+- Use `-c`, `--component COMPONENT` and `-t`, `--task TASK_ID` where a
+  command targets a component or task. Accept order-independent selectors
+  before, between or after command words until `--`, with validation
+  against the final command; do not silently ignore unsupported flags.
+  Keep actual payloads such as a plan ID, reason, attempt, or component
+  creation path separate from target selectors. Audit existing short and
+  long options for collisions, notably `import --component` (a source
+  selector, not local focus); give conflicting options a distinct meaning
+  and spelling in the accepted grammar. Support ordinary quoting and
+  `--option=value`; never rewrite a pasted command or parse tokens beyond
+  `--` as selectors.
+- Resolve component scope from **explicit flag → Bark focus (in Bark
+  only) → enclosing component in the current project**, where the operation
+  admits contextual selection. Otherwise use the documented project scope
+  for project-wide reads, or report a missing target. `.` explicitly means
+  the root component when one exists. A task ID belongs to one component;
+  never search sideways for a match or let a task selector override an
+  explicit component. Commands that need deliberate target identity can
+  require an explicit selector on the noninteractive path.
+- In **Bark**, `cd COMPONENT` sets visible component focus; a dedicated
+  `cd` with no argument returns to project focus. An explicit `-c` overrides
+  that focus for one command and does not change it. Remove editable scope
+  prefill; hand the resolved selectors to the same typed parser/dispatcher
+  and show the effective scope for completion and previews. Defer sticky
+  task selection: a disappeared or completed task is a poor invisible
+  default for a write. Offer completion and history for `-t`; a command
+  expecting one task must not guess when it is omitted.
+- Keep `--component` singular. Allow repeated `--task` only on commands
+  explicitly designed for a task set, starting with read-only inspection;
+  prefer repeated flags to comma splitting. Require one resolved component
+  for a set, reject duplicate, ambiguous or unknown IDs before dispatch,
+  and use the command's documented queue/dependency order, not flag order.
+  Keep single-task commands strict; no batch mutation or implicit fan-out
+  until its own exact approval, partial-failure and recovery rules exist.
+- For component-wide work, a resolved component with no task means the
+  command's documented component-wide operation. If `task run` has no
+  resolved component or task, require deliberate project-wide selection
+  (proposed `--all-components`); don't widen a run when context is missing.
+  An explicit `--all-components` overrides contextual defaults but
+  conflicts with an explicit `-c` or `-t`. Present the resolved scope before
+  protected or broad effects. Noninteractive commands still use explicit
+  arguments and existing exact approval mechanisms, not interactive prompts.
+
+Example target forms (after the change):
+
+```text
+kvist -c maerg task run -t inbox-tests
+kvist task run --component maerg
+kvist task run --all-components
+kvist task log -c maerg -t inbox-tests
+```
+
+In Bark, after `cd maerg`, `task run -t inbox-tests` targets the same
+component as the first example. Bare `kvist` at a terminal opens Krona;
+`kvist shell` explicitly opens Bark. Explicit commands and redirected
+invocations retain finite output. Linux shell completion and Bark use the
+same grammar and scope rules.
+
+Before delivery, cover all accepted flag positions, aliases for the long
+and short forms, `--`, paths with spaces and command names, missing values,
+repeated/conflicting selectors, CWD and Bark precedence, overrides that
+leave focus unchanged, project-wide guards, and non-TTY output. Verify the
+chosen normalized grammar through both shell completion and generated
+next-step commands, not just parser unit tests.

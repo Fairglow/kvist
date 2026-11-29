@@ -1399,7 +1399,7 @@ footer stays available during execution for interactive answers; Ctrl+C
 requests cancellation, not rollback or replay. PageUp/PageDown and mouse wheel
 browse output without editing input; Ctrl+Home/End reach history ends.
 
-Until the [Gren cutover](#gren-decision-workspace), the Workspace **View**
+Until the [Sovra cutover](#sovra-decision-workspace), the Workspace **View**
 menu selects **Kvist only**, **Skott only**, or **Split: Kvist + Skott**,
 including while work runs. F3 cycles views; F4/F5 select Kvist/Skott, and F6
 switches input focus in split view. A narrow terminal stacks the panes.
@@ -1431,18 +1431,22 @@ Persisted settings, including appearance and component shortcuts, cannot change
 while an owned command is active. Read-only inspection and transcript navigation
 remain available.
 
-### Gren decision workspace
+### Sovra decision workspace
 
-At cutover, **Decisions (Gren)** replaces Split in the Workspace View menu
-and in the F3 cycle. F6 opens Gren while idle or while work runs, including
+This section records the existing Bark plan. The
+[Sovra proposal](../docs/proposals/decision-engine.md) would move the
+interactive experience to Krona; that change is not part of this contract.
+
+At cutover, **Decisions (Sovra)** replaces Split in the Workspace View menu
+and in the F3 cycle. F6 opens Sovra while idle or while work runs, including
 from Skott. F4/F5 keep selecting the existing full-screen views. Entering
-Gren does not change the workspace's component focus or either prompt draft.
-The ordinary Kvist status and new decision notices then point to Gren and
+Sovra does not change the workspace's component focus or either prompt draft.
+The ordinary Kvist status and new decision notices then point to Sovra and
 show the count when known. They do not duplicate the choices or background;
 existing transcripts, failure/recovery information and explicit CLI inspection
 retain their behavior.
 
-Gren opens a project-wide inbox of tasks in `awaiting-decision`, by component
+Sovra opens a project-wide inbox of tasks in `awaiting-decision`, by component
 path and queue order. It distinguishes an empty inbox, an empty filter result,
 and incomplete inspection. Enter opens the focused decision. The choices view
 shows the question, consequence and recommendation when available, with
@@ -1460,7 +1464,7 @@ action that records a reason and returns exactly that pause to `pending`
 without retiring or completing the task. No other task or intent changes on
 dismissal. Withdrawal stays in the existing explicit command path.
 
-If execution owns the target component, Gren can record either exact approved
+If execution owns the target component, Sovra can record either exact approved
 action for later application. **Approval queued** means the decision remains
 open, not that its task is runnable. Maerg attempts those actions when the
 target becomes available while the workspace is open, and checks retained
@@ -1470,7 +1474,7 @@ with durable evidence; **Needs review** means current inputs no longer match,
 or a recovery fence needs attention. A target that changed never inherits a
 previous approval. If there is no exact plan to approve yet, the operator
 can save a preferred direction during the run, but it does not schedule
-anything. No Gren action directly starts, restarts or stops a task run.
+anything. No Sovra action directly starts, restarts or stops a task run.
 An existing run may pick up newly ready work through its normal scheduler.
 An applied or queued action returns to the inbox; queued decisions are still
 inspectable there, and the next open decision is highlighted when possible.
@@ -1480,7 +1484,7 @@ In the embedded Skott discussion, only explicit send contacts the configured
 decision-support model. Questions and replies are scoped to a decision
 revision. The discussion cannot steer the running task, access workspace
 tools, or approve any action. Cancellation there targets only the advisory
-request. On unavailable evidence, configuration or provider capacity, Gren
+request. On unavailable evidence, configuration or provider capacity, Sovra
 explains the limitation and leaves the decision accessible.
 
 ### Workspace transcripts

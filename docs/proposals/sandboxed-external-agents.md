@@ -11,7 +11,8 @@ the queued implementation. The full Skott path has not shipped.
 | [Sav](../../sav/TODOS.yaml) | `acp-session-write-tests` starts fake-stdio turn coverage, followed by the session backend, fail-closed handling and cleanup handoff, and independent review. |
 | [Skott](../../skott/TODOS.yaml) | `external-session-write-tests` starts the offline launch plan. Relay policy, session ownership and presentation, and independent review follow. |
 
-Gren can proceed independently. Start Sav before Skott's real wiring:
+[Sovra](decision-engine.md) can proceed independently. Start Sav before
+Skott's real wiring:
 Skott's launch-plan and relay fixtures can proceed without Sav's new API,
 but `external-session-owner-implement-code` needs the supported Sav API and
 the versioned Galla runner in its approved build inputs. Kvist queues cannot

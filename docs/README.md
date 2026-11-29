@@ -21,7 +21,6 @@ posture, and the agent runtime analysis.
 | [Logging and Observability Guide](logging.md) | How Kvist logs and why: the two audiences (human operators and the runtime), levels, and what is recorded. |
 | [Sandbox Toolchains and Vendoring](sandbox-toolchains-and-vendoring.md) | How toolchains and their dependencies are mounted into the sandbox, how they are discovered and used, and how to add or change vendored dependencies per toolchain. |
 | [Offline dependencies](offline-dependencies.md) | Native caches, necessary installation artifacts, incremental preparation and offline limitations for every supported package manager. |
-| [Gren decision inbox](gren.md) | The planned workspace view for making decisions while Kvist continues independent work. |
 
 ## Agent runtime
 
@@ -69,4 +68,6 @@ they describe intended work and its rationale.
 | [First-class Markdown transcripts](proposals/agent-runner-markdown-transcripts.md) | Markdown for message content, versioned YAML for session structure, and one shared semantic transcript viewer for live and historical output. |
 | [Prompt Steering, History, and Queueing Plan](proposals/prompt-steering-and-history-plan.md) | Steering an active task, session history, and prompt queueing. |
 | [Sandboxed external agents: Copilot first](proposals/sandboxed-external-agents.md) | How to run Copilot's local effects inside Galla, with model access mediated separately; alternatives, constraints, and delivery estimates. |
-| [Kvist in Skott: a conversational workspace over MCP](proposals/skott-kvist-mcp.md) | An opt-in alternative to Bark with structured Kvist tools, operator-only approvals, and independent session and run lifecycles. |
+| [Krona: Kvist's conversational workspace](proposals/skott-kvist-mcp.md) | The proposed primary interface: Skott-based conversation, Blad and Skott tabs, setup, operator-only approvals, and whole-project workflows. |
+| [Sovra: decisions that unblock work](proposals/decision-engine.md) | Decision discovery, discussion, exact resolution, and reconciled approvals without interrupting unrelated work. |
+| [Forma: proposal lifecycle and new-work intake](proposals/proposal-lifecycle.md) | Review material changes, approve direction, and separately approve exact intent and queue changes, including retirement of obsolete work. |
