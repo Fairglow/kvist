@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::agent::review::ReviewEvidence;
-use crate::task_commands::task_brief::{LocatorIndex, clause_excerpt};
+use crate::task_commands::task_brief::LocatorIndex;
 
 pub(super) struct Scope {
     hints: String,
@@ -156,7 +156,7 @@ impl Scope {
 
     pub(super) fn comparison(
         &self,
-        files: BTreeMap<String, String>,
+        mut files: BTreeMap<String, String>,
         task: &Task,
         observed: &str,
     ) -> ReviewEvidence {
@@ -173,17 +173,11 @@ impl Scope {
             .take(8)
         {
             let resolved = index.resolve(reference);
-            let excerpt = resolved.and_then(|start| {
+            let location = resolved.and_then(|start| {
                 let (name, _) = reference.split_once('#')?;
-                let contents = &files[name];
-                let excerpt = clause_excerpt(contents, start, 16, 1536);
-                Some(
-                    serde_json::json!({"reference":reference,"path":name,"start_line":start,
-                    "end_line":excerpt.as_ref().map(|(end, _)| end),
-                    "excerpt":excerpt.map(|(_, text)| text)}),
-                )
+                Some(serde_json::json!({"reference":reference,"path":name,"start_line":start}))
             });
-            evidence.add("linked_clauses", excerpt.unwrap_or_else(|| {
+            evidence.add("linked_clauses", location.unwrap_or_else(|| {
                 serde_json::json!({"reference":reference,"error":"no unique intent locator found"})
             }));
         }
@@ -193,12 +187,11 @@ impl Scope {
                 serde_json::json!({"path":path,"lines":contents.lines().count()}),
             );
         }
-        let mut summary = observed.to_owned();
-        truncate_utf8(&mut summary, 2048);
         evidence.add(
             "observation",
-            serde_json::json!({"summary":summary,"excerpt":summary.len() < observed.len()}),
+            serde_json::json!({"path":"OBSERVATION.md","purpose":"source-only observations, not intent or a compliance verdict"}),
         );
+        files.insert("OBSERVATION.md".into(), observed.to_owned());
         self.add_verification(&mut evidence);
         evidence.with_files(files)
     }

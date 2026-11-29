@@ -1252,14 +1252,16 @@ pub(super) fn execute_review(
             digest: source_digest,
             files,
         } = source_snapshot(context)?;
-        let source = scope.source(files);
+        let mut source = scope.source(files);
         let (observed, mut report) = if task.kind == TaskKind::SecurityAudit {
+            source.add("component_path", serde_json::json!(context.component_path));
             (
                 None,
-                session.request_review("source-only-security", &source, Some(task))?,
+                session.request_review("source-only-security", &mut source, Some(task))?,
             )
         } else {
-            let mut observed = session.request_review("source-only-observation", &source, None)?;
+            let mut observed =
+                session.request_review("source-only-observation", &mut source, None)?;
             observed.redact_for_evidence("source-only-observation", &redactions)?;
             checked_directory(&context.component_dir.join(".kvist"))?;
             checked_directory(&context.component_dir.join(REVIEW_PATH))?;
@@ -1341,8 +1343,10 @@ pub(super) fn execute_review(
                     })?,
                 );
             }
-            let evidence = scope.comparison(intent, task, &observed.report);
-            let report = session.request_review("independent-comparison", &evidence, Some(task))?;
+            let mut evidence = scope.comparison(intent, task, &observed.report);
+            evidence.add("component_path", serde_json::json!(context.component_path));
+            let report =
+                session.request_review("independent-comparison", &mut evidence, Some(task))?;
             (Some(observed), report)
         };
         let phase = if observed.is_some() {

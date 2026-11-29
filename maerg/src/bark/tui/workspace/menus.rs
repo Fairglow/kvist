@@ -406,7 +406,7 @@ impl Workspace {
             self.open_menu(Page::Root)?;
             self.quit_return = None;
             if cancel {
-                self.prompt_file.take();
+                self.authored_prompt.take();
                 self.pending_page = None;
                 self.append("\n\nOperation cancelled.\n")?;
             }
@@ -473,7 +473,7 @@ impl Workspace {
                     }
                 }
                 KeyCode::Esc | KeyCode::Char('n' | 'N') => {
-                    self.prompt_file.take();
+                    self.authored_prompt.take();
                     self.pending_page = None;
                     self.back();
                     self.append("\n\nOperation cancelled.\n")?;

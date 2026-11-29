@@ -806,14 +806,7 @@ fn turn_summary(segment: &[&ModelMessage]) -> String {
                 line.push_str("asked:");
                 line.push_str(&truncate(text, 160));
             }
-            ModelMessage::Assistant { text, tool_intents } => {
-                if line.trim().is_empty() && text.trim().is_empty() {
-                    // Nothing yet.
-                } else if line.trim().is_empty() {
-                    line.push_str(&truncate(text, 120));
-                } else {
-                    line.push_str(&truncate(text, 80));
-                }
+            ModelMessage::Assistant { tool_intents, .. } => {
                 for intent in tool_intents {
                     line.push_str(&format!(" ran {}(=)", intent.name));
                     if let Some(path) = intent
@@ -826,13 +819,9 @@ fn turn_summary(segment: &[&ModelMessage]) -> String {
                             serde_json::Value::String(truncate(path, 4096))
                         ));
                     }
-                    match serde_json::to_string(&intent.arguments) {
-                        Ok(json) => line.push_str(&truncate(&json, 100)),
-                        Err(_) => line.push_str(" [arguments could not be serialized]"),
-                    }
                 }
             }
-            ModelMessage::ToolResult { content, .. } => {
+            ModelMessage::ToolResult { name, content, .. } if name == "read_file" => {
                 let reference = serde_json::from_str::<serde_json::Value>(
                     content
                         .split_once('\n')
@@ -840,17 +829,23 @@ fn turn_summary(segment: &[&ModelMessage]) -> String {
                 )
                 .ok();
                 if let Some(reference) = &reference {
-                    for field in ["path", "offset", "next_offset", "total_bytes", "sha256"] {
-                        if let Some(value) = reference.get(field) {
+                    for field in ["offset", "next_offset", "total_bytes"] {
+                        if let Some(value) =
+                            reference.get(field).and_then(serde_json::Value::as_u64)
+                        {
                             line.push_str(&format!(" {field}={value}"));
                         }
                     }
-                }
-                let preview = truncate(content, 160);
-                if preview.is_empty() {
-                    line.push_str(" ->");
-                } else {
-                    line.push_str(&format!(" -> {}", preview));
+                    if let Some(digest) = reference
+                        .get("sha256")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|value| {
+                            let hex = value.strip_prefix("sha256:").unwrap_or(value);
+                            hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        })
+                    {
+                        line.push_str(&format!(" sha256={digest}"));
+                    }
                 }
             }
             _ => {}
@@ -967,7 +962,9 @@ mod tests {
         let (condensed, compaction) = manager.compact(&msgs, 4);
         assert_eq!(compaction.compacted_turns, 1);
         assert!(manager.summary().contains("first task"));
-        assert!(manager.summary().contains("first output"));
+        assert!(manager.summary().contains("ran shell"));
+        assert!(!manager.summary().contains("first output"));
+        assert!(!manager.summary().contains("doing first"));
         assert!(matches!(condensed[0], ModelMessage::System(_)));
         let joined = condensed
             .iter()

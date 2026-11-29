@@ -219,11 +219,14 @@ External registry profiles instead use literal `arguments`: `{prompt}`,
 `"{context_files}"` argument expands into separate path arguments. Inserted
 values are never interpreted as more placeholders or shell syntax.
 
+`sav run --context PATH` names an artifact in the prompt without attaching
+it. Omit `{context_files}` from command templates and external profile
+arguments when using `--context`; let a tool-capable agent read the path.
+
 | Placeholder | Description |
 | :--- | :--- |
-| `{prompt}` | The raw, unescaped prompt text supplied by the user or file. |
+| `{prompt}` | The raw, unescaped operator-authored prompt text. |
 | `{prompt_json}` | The prompt safely encoded as a JSON string literal (including quotes and escapes), suitable for embedding into JSON payloads. |
-| `{context}` | One or more context file paths supplied via repeated `--context <PATH>` arguments. |
 | `{target_directory}` | The target working directory where the agent should operate (defaults to `.`). |
 | `{reasoning_effort}` | Reasoning effort level (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). |
 

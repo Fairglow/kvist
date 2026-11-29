@@ -268,8 +268,8 @@ without confirmed changes or after eight repeated-tool interventions, Kvist
 opens a fresh model context in the same attempt. A confirmed change or
 delivered operator guidance resets the interval and the intervention count.
 The time-based heuristic applies to read-only work too; it is not a judgment
-that the investigation failed. The original task, latest operator guidance and
-bounded recent tool observations carry forward; completed effects, history,
+that the investigation failed. The original task and latest operator guidance
+carry forward, not prior tool results; completed effects, retained history,
 budgets and tool-loop tracking remain intact. No call is replayed. A redacted
 notice is presented live and recorded. An explicitly approved budget still
 stops on exhaustion.
@@ -328,18 +328,20 @@ logs, streaming and opt-in cancellation. They explicitly reject `guide` without
 injecting or recording its text, because guidance would violate their
 clean-slate context boundaries. Ctrl-C cooperatively cancels quiet inference.
 
-The native authoring request starts with a compact brief, not complete
-artifacts. `TODOS.yaml` is strictly validated in full. Its authored task fields,
+The native authoring request starts with a task identifier and artifact paths.
+`TODOS.yaml` is strictly validated in full. Its authored task fields,
 including regression selectors, are kept exact; `context` records the curated
 task-specific starting facts and `requirements` the explicit clause links.
-Resolved links may carry exact, bounded previews; a preview is not the whole
-clause. No unrelated tasks or queue lifecycle history are sent; bounded direct
-prerequisite observations may be included and are not current verification.
+The task definition and direct prerequisite observations are accessible at
+`TASK_BRIEF.json`. Initial instructions name it and the available paths;
+neither authored prose nor linked clause text is inserted. The brief excludes
+unrelated tasks and queue lifecycle history. A prerequisite observation is not
+current verification.
 Startup reports the initial message-text budget (8 KiB including JSON escaping;
-tool schemas and request framing separate). Overlong authored content fails with
-guidance instead of truncating the task. This does not change independent review
-inputs. Supplemental verification-repair diagnostics remain subject to their
-existing bounds, not the new-task brief budget.
+tool schemas and request framing separate). Overlong instructions fail with
+guidance instead of being truncated. Repair instructions identify the failure
+and expose bounded, redacted output via `read_file` at
+`VERIFICATION_DIAGNOSTICS.txt`; output is not copied into the repair prompt.
 
 Use `read_file` with a line range or literal search for the full selected local
 documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `IMPL.md`) or the exact
@@ -670,7 +672,7 @@ never pause the task or automatically carry forward to the final result.
 Audits and comparisons receive a focused task brief. Initial review evidence
 is capped at 8 KiB, independent of model capacity: source phases get a
 task-prioritized path map and bounded prerequisite verification metadata;
-comparisons get excerpts of linked clauses and a bounded observed/test
+comparisons get links to clauses and a bounded observed/test
 summary. No initial request includes whole files or raw test output.
 The host can fulfill up to two rounds of exact-path literal or line-range requests from
 the current review snapshot, without giving the model tools or write
@@ -757,10 +759,14 @@ Subcommands follow the component:
   accepted intent revisions and decision disposition, then optionally resume
   normal component execution.
 
-Inspection/manual plans require no model. Agent operations use local intent,
-selected task and bounded queue graph, retained decision evidence/discussion,
-root constraints and immediate parent contract; never peer implementations or
-independent review conversation. Inputs/options/plans/reports live under
+Inspection and manual plan preparation require no model; advisory review of a
+manual draft still runs unless explicitly excepted. Agent operations start
+with the current question or objective and a map of relevant snapshot paths,
+not artifact bodies. The model may request up to two batches of three literal
+or line-range excerpts from scoped local intent, the selected task and queue,
+retained evidence and discussion, and the root and immediate parent contracts.
+Peer implementations and independent review conversations stay out of scope.
+Inputs/options/plans/reports live under
 `.kvist/decisions/` as versioned JSON plus Markdown. No choice is scraped from
 Markdown. Choosing prepares work; only exact plan approval authorizes changes.
 Fresh planner output contains complete changed local intent documents and typed
@@ -770,13 +776,14 @@ No source or arbitrary filesystem writes are allowed by decision application.
 
 Plans have per-input-file 1 MiB and aggregate 8 MiB bounds, with up to 4 MiB
 for retained transaction JSON containing both before and after snapshots.
-Discussion and model frames
-are additionally bounded by configured context/output budgets, with no silent
-history truncation. A discussion has at most 32 exchanges and 256 KiB; a model
+Model frames have a 32 KiB initial metadata limit and are additionally bounded
+by configured context/output budgets. Each excerpt is limited to 40 lines and
+2 KiB of escaped text, with limits or unavailable evidence surfaced explicitly.
+Discussion history is retained, not pushed into the model frame or silently
+truncated. A discussion has at most 32 exchanges and 256 KiB; a model
 support report has at most 65,536 bytes, including after redaction. Input, source, approval or evidence drift refuses application.
-Configured serving context limits are enforced. Without one, complete decision
-input is bounded locally to 8 MiB with an explicit unknown-capacity notice, not
-rejected using an invented 32K server limit; the provider can still refuse it.
+Configured serving context limits are enforced. Without one, local frame and
+excerpt limits still apply and the provider can refuse the request.
 Pending checkpoints and unresolved attempts remain protected. A persisted
 decision transaction fences all ordinary task/acceptance/repair writers until
 the identical approved apply finishes. Partial writes retain before/after bytes
@@ -888,8 +895,8 @@ Protected streaming uses Sav's `StreamLoopDetector` and transport
 `RepetitiveGeneration` report. Repetitive generation has two autonomous
 corrections across authoring and repair, with no reset on guidance, progress or
 compaction. The first correction steers in context; the second starts a fresh
-conversation for the same attempt and carries forward the original task,
-latest operator guidance and bounded recent tool observations. Generation
+conversation for the same attempt and carries forward the original task and
+latest operator guidance, not prior tool results. Generation
 recovery discards incomplete proposals and cancels only the model operation.
 Repetition after the fresh-context correction may terminate as stalled, never
 as completion or a human decision.
@@ -1144,9 +1151,11 @@ Component-validation JSON keeps structural `valid` separate from readiness
 proposal using a native profile from the shared project/user registry, independent
 of `kvist.toml`. PATH must be outside managed artifacts and workflow/VCS storage,
 with real existing directory parents; an existing file is never overwritten.
-Only deterministic failures or data-discarding salvage qualify. Each inference
-contains one target and its local intent bundle, nearest parent contract and root
-contract, never peer internals, and has no tools or workspace executor. There are
+Only deterministic failures or data-discarding salvage qualify. Each target
+starts with a path map, not file bodies. The model may request up to two
+batches of three bounded excerpts from the target, local intent, nearest
+parent contract and root contract. No peer internals, execution tools or live
+filesystem access are available. There are
 at most eight targets, 64 KiB per target, 256 KiB per context, 256 KiB per response,
 8192 output tokens and a shared 120-second inference deadline. Configured context
 capacity is honored; absent capacity uses an explicit provisional 32768-token

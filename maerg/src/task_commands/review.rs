@@ -1,13 +1,13 @@
 //! Advisory review and local receipts for exact component intent bundles.
 
 use super::*;
+use crate::agent::review::ReviewEvidence;
 use decisions::review_storage as store;
 use hmac::{KeyInit, Mac};
 use subtle::ConstantTimeEq;
 
 const LOCAL: [&str; 3] = ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"];
 const MAX_REPORT_BYTES: usize = 64 * 1024;
-const MAX_REVIEW_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize)]
 struct TaskProjection<'a> {
@@ -24,8 +24,12 @@ struct TaskProjection<'a> {
     regression_tests: &'a [String],
 }
 
-pub(super) fn task_projection(queue: &TaskQueue) -> Result<String> {
-    let tasks = queue
+fn task_projection(queue: &TaskQueue) -> Result<String> {
+    serde_json::to_string(&projected_tasks(queue)).map_err(json_error)
+}
+
+fn projected_tasks(queue: &TaskQueue) -> Vec<TaskProjection<'_>> {
+    queue
         .tasks
         .iter()
         .map(|task| TaskProjection {
@@ -40,8 +44,11 @@ pub(super) fn task_projection(queue: &TaskQueue) -> Result<String> {
             requirements: &task.requirements,
             regression_tests: &task.regression_tests,
         })
-        .collect::<Vec<_>>();
-    serde_json::to_string(&tasks).map_err(json_error)
+        .collect()
+}
+
+pub(super) fn readable_task_projection(queue: &TaskQueue) -> Result<String> {
+    serde_json::to_string_pretty(&projected_tasks(queue)).map_err(json_error)
 }
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -121,18 +128,19 @@ pub(crate) fn review_intent(
     context: &TaskContext,
     config: &crate::config::ProjectConfig,
 ) -> Result<(PathBuf, String)> {
-    let docs = current_documents(context, config)?;
+    let mut docs = current_documents(context, config)?;
     let bundle = identity(context, &docs);
-    let evidence = serde_json::to_string(&serde_json::json!({
+    let projection =
+        serde_json::from_str::<serde_json::Value>(&docs["TASK_PROJECTION"]).map_err(json_error)?;
+    let readable = serde_json::to_string_pretty(&projection).map_err(json_error)?;
+    docs.insert("TASK_PROJECTION".to_owned(), readable);
+    let evidence = ReviewEvidence::new(docs);
+    let brief = serde_json::json!({
         "schema_version":1,
         "review_type":"component-intent",
         "component_path":context.component_path,
-        "documents":docs,
         "note":"Advisory only. Review intent clarity and coverage, not implementation or compliance."
-    })).map_err(json_error)?;
-    if evidence.len() > MAX_REVIEW_BYTES {
-        return Err(fail("intent review exceeds the 8 MiB context bound"));
-    }
+    });
     let redactions = evidence_redactions(config);
     let profile = config.agent.execution_role(crate::config::Role::Architect);
     let mut session = crate::agent::review::ReviewSession::decision(
@@ -141,7 +149,7 @@ pub(crate) fn review_intent(
         "component-intent-review",
         redactions.clone(),
     )?;
-    let result = session.request("decision-intent-review", evidence);
+    let result = session.request_advisory("decision-intent-review", brief, &evidence);
     session.finish(
         if result.is_ok() {
             "completed"
@@ -150,7 +158,10 @@ pub(crate) fn review_intent(
         },
         result.as_ref().err(),
     )?;
-    let report = redact_bounded(result?.report, &redactions, MAX_REPORT_BYTES);
+    let notice = "\n\nScope: This advisory review used a bounded, on-demand snapshot. \
+                  The receipt binds the entire bundle; it is not evidence that every clause was read.";
+    let report =
+        redact_bounded(result?.report, &redactions, MAX_REPORT_BYTES - notice.len()) + notice;
     let at = clock()?;
     let lock = TaskLock::for_context(context, "component-review", &at)?;
     let result = (|| {

@@ -204,6 +204,7 @@ mod tests {
         let mut queue = crate::task_queue::parse(include_str!("../../../../TODOS.yaml")).unwrap();
         queue.tasks.truncate(1);
         queue.tasks[0].status = TaskStatus::Pending;
+        queue.tasks[0].blocked_reason = None;
         queue.tasks[0].timestamps.completed_at = None;
         let write_queue = |path: &Path, queue: &crate::task_queue::TaskQueue| {
             std::fs::write(

@@ -136,7 +136,8 @@ struct ModelArguments {
     #[arg(value_name = "PROMPT", conflicts_with_all = ["file", "editor"])]
     prompt: Option<String>,
 
-    #[arg(short, long, value_name = "PROMPT_FILE", conflicts_with_all = ["prompt", "editor"])]
+    /// Read operator-authored text from stdin (`-`); files are not attached.
+    #[arg(short, long, value_name = "-", conflicts_with_all = ["prompt", "editor"])]
     file: Option<PathBuf>,
 
     #[arg(long, conflicts_with_all = ["prompt", "file"])]
@@ -251,7 +252,8 @@ struct RunArguments {
     #[arg(value_name = "PROMPT", conflicts_with_all = ["file", "editor"])]
     prompt: Option<String>,
 
-    #[arg(short, long, value_name = "PROMPT_FILE", conflicts_with_all = ["prompt", "editor"])]
+    /// Read operator-authored text from stdin (`-`); files are not attached.
+    #[arg(short, long, value_name = "-", conflicts_with_all = ["prompt", "editor"])]
     file: Option<PathBuf>,
 
     #[arg(long, conflicts_with_all = ["prompt", "file"])]
@@ -276,6 +278,7 @@ struct RunArguments {
     #[arg(long, value_name = "PATH")]
     registry: Option<PathBuf>,
 
+    /// Mention this artifact path without reading or attaching it.
     #[arg(long = "context", value_name = "PATH")]
     context_paths: Vec<PathBuf>,
 
@@ -663,7 +666,7 @@ fn run(arguments: RunArguments) -> sav::Result<()> {
     if !arguments.allow_host_execution {
         return Err(Error::HostExecutionNotAcknowledged);
     }
-    let prompt = resolve_prompt(
+    let mut prompt = resolve_prompt(
         arguments.prompt,
         arguments.file.as_deref(),
         arguments.editor,
@@ -690,6 +693,39 @@ fn run(arguments: RunArguments) -> sav::Result<()> {
                 });
             }
         };
+    if !arguments.context_paths.is_empty() {
+        if command_template
+            .as_ref()
+            .is_some_and(|command| command.contains("{context_files}"))
+            || external.as_ref().is_some_and(|agent| {
+                agent
+                    .arguments
+                    .iter()
+                    .any(|arg| arg.contains("{context_files}"))
+            })
+        {
+            return Err(Error::InvalidPromptInput {
+                reason: "remove the {context_files} attachment argument; --context now names artifacts in the prompt without attaching them".into(),
+            });
+        }
+        let paths = arguments
+            .context_paths
+            .iter()
+            .map(|path| {
+                path.to_str().ok_or_else(|| Error::InvalidPromptInput {
+                    reason: "--context paths must be UTF-8".into(),
+                })
+            })
+            .collect::<sav::Result<Vec<_>>>()?;
+        prompt.push_str("\n\nRelevant artifact paths (read on demand when needed): ");
+        prompt.push_str(&serde_json::json!(paths).to_string());
+        if prompt.len() as u64 > sav::MAX_PROMPT_BYTES {
+            return Err(Error::InvalidPromptInput {
+                reason: "prompt and artifact references exceed the 1048576-byte prompt limit"
+                    .into(),
+            });
+        }
+    }
     let max_retries = if external.is_some() {
         if arguments.max_retries.is_some_and(|retries| retries > 0) {
             return Err(Error::InvalidPolicy {
@@ -717,7 +753,7 @@ fn run(arguments: RunArguments) -> sav::Result<()> {
         if let Some(agent) = &external {
             return agent.command_spec(
                 &prompt,
-                &arguments.context_paths,
+                &[],
                 &arguments.working_directory,
                 reasoning_effort,
             );
@@ -729,7 +765,7 @@ fn run(arguments: RunArguments) -> sav::Result<()> {
                     reason: "command or external profile required".into(),
                 })?,
             &prompt,
-            &arguments.context_paths,
+            &[],
             &arguments.working_directory,
             reasoning_effort,
         )?;

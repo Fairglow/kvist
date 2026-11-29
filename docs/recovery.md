@@ -1,5 +1,19 @@
 # Artifact recovery
 
+## Stale component intent
+
+Start with `kvist status COMPONENT`. If the requirements, contract, design, or
+declared context changed intentionally, review the final diff and run
+`kvist component review COMPONENT`. The architect starts with artifact
+references and can request scoped excerpts. The receipt binds the entire
+bundle, not the set of excerpts read. Inspect the advisory report, then run
+`kvist component accept COMPONENT --review-ack RECEIPT_ID` to accept that
+exact intent. If opting out of review for this bundle, record a deliberate
+`--review-exception REASON` instead. Neither operation accepts implementation.
+
+Check status again. Intent acceptance does not reconcile a stale run baseline
+or an unresolved attempt; follow the separate recovery diagnostic.
+
 ## Retained continuous runs
 
 When status reports a changed task plan or a retained checkpoint, start with
@@ -247,9 +261,12 @@ stale, with synthetic unknown-history metadata and no completion/acceptance
 authority. AI cannot certify or silently apply its own proposal.
 
 Inference is limited to eight targets, 64 KiB per target, 256 KiB per local context
-and response, 8192 output tokens, and a shared 120-second deadline. Only local
-intent, the nearest parent contract and root contract accompany each target;
-peer implementations are excluded. Explicit native capacity is honored; absent
+and response, 8192 output tokens, and a shared 120-second deadline. The initial
+request names the target and relevant artifacts without embedding them. It can
+retrieve bounded excerpts of the frozen target, local intent, nearest parent
+contract and root contract, never peer implementations. If the model cannot
+recover enough authored data within those limits, use manual or deterministic
+recovery. Explicit native capacity is honored; absent
 capacity uses a provisional 32768-token bound without serving-capacity discovery.
 Malformed/incomplete output, unsupported schemas, active/fenced execution and
 exceeded bounds fail explicitly. Reset or clean slate remain the backed-up

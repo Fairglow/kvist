@@ -623,8 +623,9 @@ results, never splitting a pending call/result group. Autonomous iterations
 under a single user goal can compact independently. It preserves all system
 messages, the latest user goal and the newest complete group, retaining more
 recent groups when they fit. The rolling summary is bounded and explicitly
-lossy/non-authoritative. If the immutable/current material cannot fit, request
-and summary remain unchanged and sending fails.
+lossy/non-authoritative. It retains user goals and tool references, not file
+contents from read results or assistant prose. If the immutable/current
+material cannot fit, request and summary remain unchanged and sending fails.
 
 Compaction affects only model context. The optional private transcript records
 bounded diagnostic text, including provider reasoning, and may contain secrets.
@@ -1121,7 +1122,7 @@ only narrow the sandbox grant.
 Reuse Sav's same-run rollover in the worker and batch paths. Rotate only the
 record owned by this run, never select a predecessor by directory age. Keep
 forward progress possible without logs by supplying the original task and
-bounded observations in the handoff. The standalone App owns the Skott stats
+operator guidance, without copying prior tool results. The standalone App owns the Skott stats
 format used by both terminal hosts.
 
 Startup resolves the selected default or override directory through one

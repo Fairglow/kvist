@@ -4321,51 +4321,18 @@ pub fn commit_accepted(project_dir: &Path, acceptance_id: &str, is_json: bool) -
     }
 }
 
-const DEFAULT_RUST_TEMPLATE: &str = r#"Task Details:
-- ID: {id}
-- Title: {title}
-- Role/Kind: {kind}
-- Description: {description}
-- Context: {context}
-- Purpose: {purpose}
-- Expected Outcome: {expected_outcome}
-
-Language: Rust Best Known Methods (BKMs):
+const RUST_GUIDANCE: &str = r#"Language: Rust:
 - Code Style: Ensure code is perfectly formatted according to `rustfmt` conventions.
 - Error Handling: Avoid generic errors. Use idiomatic `Result<T, E>` and `Option<T>` types. Avoid `unwrap()` and `expect()` in production code.
 - Visibility: Keep struct fields, modules, and functions private unless they are explicitly part of the public contract.
 - Tests: Write unit tests in a `mod tests` block with `#[cfg(test)]`. Use doctests `/// ```rust` for public library items.
 "#;
 
-const DEFAULT_PYTHON_TEMPLATE: &str = r#"Task Details:
-- ID: {id}
-- Title: {title}
-- Role/Kind: {kind}
-- Description: {description}
-- Context: {context}
-- Purpose: {purpose}
-- Expected Outcome: {expected_outcome}
-
-Language: Python Best Known Methods (BKMs):
+const PYTHON_GUIDANCE: &str = r#"Language: Python:
 - PEP 8: Follow PEP 8 style guide strictly (proper spacing, naming conventions).
 - Type Annotations: Use explicit type hints (PEP 484) on all function signatures and complex variables.
 - Data Structures: Use standard Python dataclasses, typed dictionaries, or Pydantic models for structured data.
 - Tests: Write unit/integration tests using `unittest` or `pytest` suites.
-"#;
-
-const DEFAULT_GENERIC_TEMPLATE: &str = r#"Task Details:
-- ID: {id}
-- Title: {title}
-- Role/Kind: {kind}
-- Description: {description}
-- Context: {context}
-- Purpose: {purpose}
-- Expected Outcome: {expected_outcome}
-
-Instructions:
-You are the developer agent tasked with executing the task above.
-Satisfy REQUIREMENTS.md and CONTRACT.md using the approved DESIGN.md.
-Fulfill all task requirements.
 "#;
 
 const ATTEMPT_SCHEMA_VERSION: u32 = 1;
@@ -4460,30 +4427,6 @@ struct RecoveredAttempt {
     authentication_tag: String,
 }
 
-fn ensure_default_templates(component_dir: &Path) -> Result<()> {
-    let templates_dir = component_dir.join(".kvist").join("templates");
-    if !templates_dir.exists() {
-        let _ = fs::create_dir_all(&templates_dir);
-    }
-
-    let rust_path = templates_dir.join("developer_rust.txt");
-    if !rust_path.exists() {
-        let _ = fs::write(&rust_path, DEFAULT_RUST_TEMPLATE);
-    }
-
-    let python_path = templates_dir.join("developer_python.txt");
-    if !python_path.exists() {
-        let _ = fs::write(&python_path, DEFAULT_PYTHON_TEMPLATE);
-    }
-
-    let generic_path = templates_dir.join("developer_generic.txt");
-    if !generic_path.exists() {
-        let _ = fs::write(&generic_path, DEFAULT_GENERIC_TEMPLATE);
-    }
-
-    Ok(())
-}
-
 fn detect_language(component_dir: &Path) -> &'static str {
     if component_dir.join("Cargo.toml").exists() {
         return "rust";
@@ -4535,50 +4478,18 @@ fn detect_language(component_dir: &Path) -> &'static str {
     "generic"
 }
 
-fn load_and_interpolate_template(
-    component_dir: &Path,
-    lang: &str,
-    task: &crate::task_queue::Task,
-    write_scope: &[AttemptWriteScope],
-) -> Result<String> {
-    let _ = ensure_default_templates(component_dir);
-
-    let local_path = component_dir
-        .join(".kvist")
-        .join("templates")
-        .join(format!("developer_{lang}.txt"));
-
-    let global_path = std::env::var_os("HOME").map(PathBuf::from).map(|home| {
-        home.join(".config")
-            .join("kvist")
-            .join("templates")
-            .join(format!("developer_{lang}.txt"))
+fn authoring_prompt(component: &Path, lang: &str, write_scope: &[AttemptWriteScope]) -> String {
+    let mut prompt = format!(
+        "Selected component `{}`. Execute the selected task according to the approved intent.\n",
+        component.display(),
+    );
+    prompt.push_str(match lang {
+        "rust" => RUST_GUIDANCE,
+        "python" => PYTHON_GUIDANCE,
+        _ => "",
     });
-
-    let template_content = if local_path.is_file() {
-        fs::read_to_string(&local_path).unwrap_or_default()
-    } else if let Some(global_template) = global_path.as_ref().filter(|p| p.is_file()) {
-        fs::read_to_string(global_template).unwrap_or_default()
-    } else {
-        match lang {
-            "rust" => DEFAULT_RUST_TEMPLATE.to_owned(),
-            "python" => DEFAULT_PYTHON_TEMPLATE.to_owned(),
-            _ => DEFAULT_GENERIC_TEMPLATE.to_owned(),
-        }
-    };
-
-    let kind_str = format!("{:?}", task.kind);
-    let mut prompt = template_content
-        .replace("{id}", &task.id)
-        .replace("{title}", &task.title)
-        .replace("{kind}", &kind_str)
-        .replace("{description}", &task.description)
-        .replace("{context}", &task.context)
-        .replace("{purpose}", &task.purpose)
-        .replace("{expected_outcome}", &task.expected_outcome);
-
     prompt.push_str(&authoring_scope_directive(write_scope));
-    Ok(prompt)
+    prompt
 }
 
 /// A prompt directive naming the component-relative directories the model may
@@ -5406,7 +5317,8 @@ fn execute_task_under_lock(
             String::new()
         } else {
             let lang = detect_language(&context.component_dir);
-            load_and_interpolate_template(&context.component_dir, lang, task, &write_scope)?
+            context_files.extend(crate::agent::guidance_path(&context.component_dir, lang)?);
+            authoring_prompt(&context.component_path, lang, &write_scope)
         };
         let mut sequence = if review {
             None
@@ -5610,11 +5522,9 @@ fn execute_task_under_lock(
                             "{prompt}\n\n## Verification environment recovery\n\
                              {verification_cause}\n\
                              {}\n\
-                             Inspect the relevant failing tests below and make any focused changes. \
-                             Then submit `report_result` alone with file evidence so Kvist can verify again.\n\n\
-                             {}",
+                             Inspect the relevant failing tests using the verification diagnostics and make any focused changes. \
+                             Then submit `report_result` alone with file evidence so Kvist can verify again.",
                             repair::NESTING_RECOVERY_ACTION,
-                            repair::failure_details(&verify_res, &redactions),
                         )
                     } else {
                         let recurring = history.recurring(&verify_res, &pre_digests);
@@ -5643,9 +5553,8 @@ fn execute_task_under_lock(
                         repair_round += 1;
                         sequence.repairs_started = repair_round;
                         eprintln!(
-                            "Verification failed (repair round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS}); feeding failure diagnostics back to the agent to investigate and fix..."
+                            "Verification failed (repair round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS}); making diagnostics available for focused repair..."
                         );
-                        let details = repair::failure_details(&verify_res, &redactions);
                         let runtime_context = if serial {
                             repair::resource_guidance(true)
                         } else {
@@ -5655,11 +5564,10 @@ fn execute_task_under_lock(
                             "{prompt}\n\n## Verification Failure (Repair Round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS})\n\
                          `{}` failed with exit code {:?}.\n\
                          {runtime_context}\n\
-                         Inspect the compiler or test failure output below, use `read_file` with `search` (e.g. `{{\"path\": \"src/...\", \"search\": \"fn ...\"}}`) \
+                         Inspect the verification diagnostics, then use `read_file` with `search` (e.g. `{{\"path\": \"src/...\", \"search\": \"fn ...\"}}`) \
                          or `start_line`/`end_line` to jump directly to the relevant code in `src/` or `tests/`, \
                          fix the root cause using `edit_file` or `write_file`, then submit `report_result` alone \
-                         with file evidence so Kvist can re-run verification.\n\n\
-                         {details}",
+                         with file evidence so Kvist can re-run verification.",
                             verify_res.command, verify_res.exit_code
                         )
                     };
@@ -5680,7 +5588,10 @@ fn execute_task_under_lock(
                             role,
                             policy_identity: &policy_identity,
                         },
-                        Some(&repair_prompt),
+                        Some(crate::agent::VerificationRepair {
+                            prompt: &repair_prompt,
+                            diagnostics: &repair::failure_details(&verify_res, &redactions),
+                        }),
                         allow_control,
                         sequence,
                     );

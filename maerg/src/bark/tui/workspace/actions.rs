@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 use super::super::{process::Running, storage::Transcript};
@@ -448,16 +448,13 @@ impl Workspace {
         std::mem::forget(guard);
         terminal.clear()?;
         let prompt = edited.map_err(io::Error::other)?;
-        let mut file = tempfile::NamedTempFile::new()?;
-        file.write_all(prompt.as_bytes())?;
-        file.flush()?;
         let mut arguments = arguments;
-        arguments.extend(["--file".into(), file.path().display().to_string()]);
-        self.prompt_file = Some(file);
+        arguments.extend(["--file".into(), "-".into()]);
         self.append(&presentation::document(
             "Authored prompt",
             &presentation::fence(&prompt, "markdown"),
         ))?;
+        self.authored_prompt = Some(prompt);
         self.overlay = Some(Overlay::Confirm {
             prompt: "submit authored prompt".into(),
             arguments,
@@ -486,7 +483,12 @@ impl Workspace {
         self.streams = std::array::from_fn(|_| {
             super::super::process::Stream::with_redactions(self.redactions.clone())
         });
-        self.running = Some(Running::spawn_with_feed(&self.project, &arguments, feed)?);
+        self.running = Some(Running::spawn_with_feed(
+            &self.project,
+            &arguments,
+            feed,
+            self.authored_prompt.take(),
+        )?);
         self.notice =
             "Running; Ctrl+C cancels. Input answers the command (answers are not retained).".into();
         Ok(())

@@ -1,6 +1,7 @@
 //! Human-directed, staged decisions; only exact approved plans change intent.
 
 use super::*;
+use crate::agent::review::ReviewEvidence;
 
 mod engine;
 pub(crate) mod planning;
@@ -427,11 +428,11 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
             .join(DIRECTORY)
             .join(format!("{name}.json")),
     )?;
-    let mut evidence = intent_evidence(&context, &input)?;
-    evidence["human_request"] =
+    let (mut brief, files) = intent_evidence(&context, &input)?;
+    brief["human_request"] =
         serde_json::json!("Prepare substantive options for this decision; do not apply them.");
     let task = input.paused()?;
-    let report = ask(&context, &task.id, "decision-options", &evidence)?;
+    let report = ask(&context, &task.id, "decision-options", brief, files)?;
     let alternatives: Alternatives = strict_parse(&report)?;
     validate_alternatives(&alternatives)?;
     let catalog = Catalog {
@@ -500,10 +501,9 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
             "discussion reached 32 exchanges; prepare a plan or preserve this discussion and create a new decision revision. No history was truncated",
         ));
     }
-    let mut evidence = intent_evidence(&context, &input)?;
-    evidence["conversation"] = serde_json::to_value(&conversation.exchanges).map_err(json_error)?;
-    evidence["human_request"] = serde_json::json!(message);
-    let answer = ask(&context, &task.id, "decision-discussion", &evidence)?;
+    let (mut brief, files) = intent_evidence(&context, &input)?;
+    brief["human_request"] = serde_json::json!(message);
+    let answer = ask(&context, &task.id, "decision-discussion", brief, files)?;
     conversation.exchanges.push(Exchange {
         question: message.to_owned(),
         answer,
@@ -566,7 +566,8 @@ fn prepare(
             Err(error)
         }
     })?;
-    let mut evidence = intent_evidence(&context, &input)?;
+    let (mut brief, mut files) = intent_evidence(&context, &input)?;
+    brief["human_request"] = serde_json::json!(selection.guidance);
     if let Some(id) = &selection.option {
         let path = context
             .component_dir
@@ -603,10 +604,13 @@ fn prepare(
             "Selected substantive option:\n{chosen}\n\nAdditional human guidance:\n{}",
             selection.guidance
         );
-        evidence["selected_choice"] = serde_json::to_value(option).map_err(json_error)?;
+        brief["selected_option_id"] = serde_json::json!(option.id);
+        files.insert(
+            "SELECTED_OPTION.json".into(),
+            serde_json::to_string_pretty(option).map_err(json_error)?,
+        );
     }
-    evidence["human_request"] = serde_json::json!(selection.guidance);
-    evidence["draft_schema"] = serde_json::json!({
+    brief["draft_schema"] = serde_json::json!({
         "schema_version":1,
         "rationale":"Explain the complete authorized effects and assumptions",
         "documents":{"REQUIREMENTS.md":"optional complete changed text", "CONTRACT.md":"optional complete changed text", "DESIGN.md":"optional complete changed text"},
@@ -628,7 +632,13 @@ fn prepare(
                 "planning requires --option, --guidance, or --import; no choice was inferred",
             ));
         }
-        strict_parse(&ask(&context, &task.id, "decision-plan", &evidence)?)?
+        strict_parse(&ask(
+            &context,
+            &task.id,
+            "decision-plan",
+            brief.clone(),
+            files.clone(),
+        )?)?
     };
     let review = match review_exception {
         Some(reason) => {
@@ -639,13 +649,33 @@ fn prepare(
             }
         }
         None => {
-            evidence
+            brief
                 .as_object_mut()
                 .ok_or_else(|| decision_error("invalid intent evidence"))?
                 .remove("draft_schema");
-            evidence["proposed_draft"] = serde_json::to_value(&draft).map_err(json_error)?;
+            let mut view = serde_json::to_value(&draft).map_err(json_error)?;
+            view["documents"] = serde_json::to_value(
+                draft
+                    .documents
+                    .keys()
+                    .map(|name| format!("candidate/{name}"))
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(json_error)?;
+            files.insert(
+                "PROPOSED_DRAFT.json".into(),
+                serde_json::to_string_pretty(&view).map_err(json_error)?,
+            );
+            for (name, text) in &draft.documents {
+                if matches!(
+                    name.as_str(),
+                    "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md"
+                ) {
+                    files.insert(format!("candidate/{name}"), text.clone());
+                }
+            }
             IntentReview {
-                report: ask(&context, &task.id, "decision-intent-review", &evidence)?,
+                report: ask(&context, &task.id, "decision-intent-review", brief, files)?,
                 exception: false,
             }
         }
@@ -669,24 +699,12 @@ fn prepare(
     })
 }
 
-fn intent_evidence(context: &TaskContext, input: &Capture) -> Result<serde_json::Value> {
+fn intent_evidence(
+    context: &TaskContext,
+    input: &Capture,
+) -> Result<(serde_json::Value, BTreeMap<String, String>)> {
     let task = input.paused()?;
-    let mut documents = input.files.clone();
-    documents.remove("TODOS.yaml");
-    documents.insert(
-        "ROOT_CONTRACT.md".into(),
-        bounded_read(&context.project_dir.join("ROOT_CONTRACT.md"))?,
-    );
-    if let Some(parent) = &input.queue.component.parent_contract {
-        let configuration = crate::config::load(&context.project_dir)?;
-        let root = context.project_dir.join(&configuration.component_root);
-        let (directory, _) = discovery::find_parent_component(&root, &context.component_path)?
-            .ok_or_else(|| decision_error("declared parent contract has no immediate ancestor"))?;
-        documents.insert(
-            format!("PARENT_CONTRACT.md ({})", parent.path),
-            bounded_read(&directory.join("CONTRACT.md"))?,
-        );
-    }
+    let mut documents = planning::allowed_documents(context, input, &input.files)?;
     let mut retained = BTreeMap::new();
     let mut total = documents.values().map(String::len).sum::<usize>();
     let mut entries = 0;
@@ -771,25 +789,52 @@ fn intent_evidence(context: &TaskContext, input: &Capture) -> Result<serde_json:
             "discussion input has a mismatched decision identity",
         ));
     }
-    let evidence = serde_json::json!({
-        "schema_version":1,"decision":task,"local_and_allowed_context":documents,
-        "queue_graph":tasks,"retained_advisory_evidence":retained,
-        "conversation":conversation.map(|conversation| conversation.exchanges),
-        "boundary":"Proposal/discussion only; never read peer implementations or claim source/compliance approval.",
-    });
-    if encode(&evidence)?.len() > MAX_TOTAL {
+    if !retained.is_empty() {
+        let index = retained.keys().cloned().collect::<Vec<_>>().join("\n");
+        documents.append(&mut retained);
+        documents.insert("EVIDENCE_INDEX".into(), index);
+    }
+    if let Some(conversation) = conversation {
+        use std::fmt::Write as _;
+        let mut discussion = String::new();
+        for exchange in conversation.exchanges {
+            writeln!(
+                discussion,
+                "## Question\n{}\n\n## Advisory answer\n{}\n",
+                exchange.question, exchange.answer
+            )
+            .map_err(|error| decision_error(&error.to_string()))?;
+        }
+        documents.insert("DISCUSSION.md".into(), discussion);
+    }
+    documents.insert(
+        "TASK_GRAPH.json".into(),
+        serde_json::to_string_pretty(&tasks).map_err(json_error)?,
+    );
+    documents.insert(
+        "PAUSED_TASK.json".into(),
+        serde_json::to_string_pretty(task).map_err(json_error)?,
+    );
+    if documents.values().map(String::len).sum::<usize>() > MAX_TOTAL {
         return Err(decision_error(
-            "decision evidence exceeds 8 MiB; no input was truncated",
+            "decision evidence snapshot exceeds 8 MiB; no input was truncated",
         ));
     }
-    Ok(evidence)
+    Ok((
+        serde_json::json!({
+            "schema_version":1,"task_id":task.id,"component":context.component_path,
+            "boundary":"Proposal/discussion only; do not claim source or compliance approval.",
+        }),
+        documents,
+    ))
 }
 
 fn ask(
     context: &TaskContext,
     task_id: &str,
     phase: &'static str,
-    evidence: &serde_json::Value,
+    brief: serde_json::Value,
+    files: BTreeMap<String, String>,
 ) -> Result<String> {
     let configuration = crate::config::load(&context.project_dir)?;
     let redactions = evidence_redactions(&configuration);
@@ -802,7 +847,7 @@ fn ask(
         task_id,
         redactions,
     )?;
-    let outcome = encode(evidence).and_then(|evidence| session.request(phase, evidence));
+    let outcome = session.request_advisory(phase, brief, &ReviewEvidence::new(files));
     session.finish(
         if outcome.is_ok() {
             "completed"

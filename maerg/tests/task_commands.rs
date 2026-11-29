@@ -213,18 +213,6 @@ impl MockGateway {
         )
     }
 
-    /// Spawns a gateway that echoes the request's user-message content back as a
-    /// text response, so a test can observe the rendered prompt the maerg sent.
-    fn spawn_echo_prompt(delay: std::time::Duration) -> Self {
-        Self::serve(
-            move |request| {
-                let prompt = extract_user_content(request).unwrap_or_default();
-                gateway_text_body(&prompt)
-            },
-            delay,
-        )
-    }
-
     fn serve(
         respond: impl Fn(&[u8]) -> String + Send + 'static,
         delay: std::time::Duration,
@@ -2423,9 +2411,9 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
     let gateway = MockGateway::serve(
         |request| {
             let body = String::from_utf8_lossy(request);
-            if body.contains("fixture-block-current") {
+            if body.contains("Selected component `src`") && body.contains("`one-implement-code`") {
                 gateway_text_body("KVIST_TASK_BLOCKED: The required fixture is unavailable.")
-            } else if body.contains("fixture-future-work") {
+            } else if body.contains("`two-write-tests`") {
                 gateway_text_body(
                     "All tests are in place. Enabling native mode still requires a later review.",
                 )
@@ -2441,8 +2429,6 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
     let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut queue = read();
     queue.tasks.truncate(5);
-    queue.tasks[1].description = "fixture-block-current".into();
-    queue.tasks[4].description = "fixture-future-work".into();
     queue.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let git = Command::new("git")
@@ -2508,7 +2494,10 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
         let gateway = MockGateway::serve(
             move |body| {
                 let body: serde_json::Value = serde_json::from_slice(body).unwrap();
-                if !body.to_string().contains("fixture-malformed-read") || !body["tools"].is_array()
+                let serialized = body.to_string();
+                if !serialized.contains("Selected component `src`")
+                    || !serialized.contains("`one-implement-code`")
+                    || !body["tools"].is_array()
                 {
                     return gateway_text_body(
                         r#"{"report":"Fixture evidence.","decision_required":false}"#,
@@ -2519,7 +2508,7 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
                 let calls = match (recovers, requests.len()) {
                     (true, 2) => serde_json::json!([
                         {"id":"corrected","type":"function","function":{
-                            "name":"read_file","arguments":"{\"path\":\"TODOS.yaml\",\"start_line\":1,\"end_line\":2}"
+                            "name":"read_file","arguments":"{\"path\":\"TASK_BRIEF.json\",\"start_line\":1,\"end_line\":2}"
                         }}
                     ]),
                     (true, 3) => return gateway_text_body("Done inspecting the fixture."),
@@ -2546,7 +2535,6 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
         let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut queue = read();
         queue.tasks.truncate(5);
-        queue.tasks[1].description = "fixture-malformed-read".into();
         queue.tasks[4].depends_on.clear();
         fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
         let commit = Command::new("git")
@@ -2660,7 +2648,7 @@ fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
     let gateway = MockGateway::serve(
         |body| {
             let body = String::from_utf8_lossy(body);
-            if !body.contains("fixture-budget-and-report") {
+            if !body.contains("`one-implement-code`") {
                 return gateway_text_body(
                     r#"{"report":"Fixture evidence.","decision_required":false}"#,
                 );
@@ -2739,7 +2727,6 @@ fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     queue.tasks[0].status = maerg::task_queue::TaskStatus::Completed;
     queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
-    queue.tasks[1].description = "fixture-budget-and-report".into();
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let evidence = project.path().join("src/tests/result-evidence.txt");
     fs::create_dir_all(evidence.parent().unwrap()).unwrap();
@@ -2782,7 +2769,7 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
     let count = proposals.clone();
     let gateway = MockGateway::serve(
         move |body| {
-            if !String::from_utf8_lossy(body).contains("fixture-deferrable-context") {
+            if !String::from_utf8_lossy(body).contains("`one-write-tests`") {
                 return gateway_text_body("Independent work complete.");
             }
             if count.fetch_add(1, Ordering::Relaxed) >= 6 {
@@ -2808,7 +2795,6 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
     let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut tasks = read();
     tasks.tasks.truncate(5);
-    tasks.tasks[0].description = "fixture-deferrable-context".into();
     tasks.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
     let commit = Command::new("git")
@@ -2840,14 +2826,15 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn workspace_authoring_defers_local_preflight_without_sending_the_request() {
+fn workspace_authoring_does_not_preload_large_task_prose_during_preflight() {
     let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let requested = seen.clone();
     let gateway = MockGateway::serve(
         move |body| {
-            if String::from_utf8_lossy(body).contains("fixture-infeasible-initial-context") {
+            let body = String::from_utf8_lossy(body);
+            assert!(!body.contains("fixture-large-task-prose"));
+            if body.contains("`one-write-tests`") {
                 requested.store(true, std::sync::atomic::Ordering::Relaxed);
-                return gateway_text_body("Unexpected request beyond the local context bound.");
             }
             gateway_text_body("Independent work complete.")
         },
@@ -2858,7 +2845,7 @@ fn workspace_authoring_defers_local_preflight_without_sending_the_request() {
     let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut tasks = read();
     tasks.tasks.truncate(5);
-    tasks.tasks[0].description = format!("fixture-infeasible-initial-context {}", "x".repeat(1500));
+    tasks.tasks[0].description = format!("fixture-large-task-prose {}", "x".repeat(1500));
     tasks.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
 
@@ -2874,30 +2861,14 @@ fn workspace_authoring_defers_local_preflight_without_sending_the_request() {
     let approval = run_kvist(&project, &["task", "approve-policy"]);
     assert!(approval.status.success(), "{approval:?}");
 
-    let output = run_kvist(&project, &["task", "run"]);
+    let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains("Deferred until a later run (see task logs): one-write-tests"),
-        "{output:?}"
-    );
     let tasks = read();
     assert_eq!(
         tasks.tasks[0].status,
-        maerg::task_queue::TaskStatus::Pending
-    );
-    assert_eq!(
-        tasks.tasks[4].status,
         maerg::task_queue::TaskStatus::Completed
     );
-    let attempts = fs::read_to_string(
-        project
-            .path()
-            .join("src/.kvist-attempts/one-write-tests.jsonl"),
-    )
-    .unwrap();
-    assert!(attempts.contains("Context recovery allowance exhausted"));
-    assert!(!seen.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(seen.load(std::sync::atomic::Ordering::Relaxed));
 }
 
 #[test]
@@ -2907,7 +2878,7 @@ fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
     for uncertain in [false, true] {
         let gateway = MockGateway::serve(
             move |body| {
-                if !String::from_utf8_lossy(body).contains("fixture-isolated-outcome") {
+                if !String::from_utf8_lossy(body).contains("`one-write-tests`") {
                     return gateway_text_body("Independent work complete.");
                 }
                 let name = if uncertain {
@@ -2933,7 +2904,6 @@ fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
         let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut tasks = read();
         tasks.tasks.truncate(5);
-        tasks.tasks[0].description = "fixture-isolated-outcome".into();
         tasks.tasks[4].depends_on.clear();
         fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
 
@@ -2972,7 +2942,7 @@ fn workspace_authoring_defers_transient_transport_exhaustion() {
             if request.starts_with(b"GET ") {
                 return (404, "{}".into());
             }
-            if String::from_utf8_lossy(request).contains("fixture-temporary-provider-outage") {
+            if String::from_utf8_lossy(request).contains("`one-write-tests`") {
                 return (503, "{}".into());
             }
             (200, gateway_text_body("Independent work complete."))
@@ -2984,7 +2954,6 @@ fn workspace_authoring_defers_transient_transport_exhaustion() {
     let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut tasks = read();
     tasks.tasks.truncate(5);
-    tasks.tasks[0].description = "fixture-temporary-provider-outage".into();
     tasks.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
     let output = run_kvist(&project, &["task", "run"]);
@@ -3045,10 +3014,17 @@ fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
                 let body = String::from_utf8_lossy(request);
                 if body.contains("fixture-truncated-repair") && body.contains("Repair Round") {
                     if body.contains("previous generation hit the provider's output-token limit") {
+                        assert!(!body.contains("FINAL ASSERTION"), "{body}");
                         seen.fetch_add(1, Ordering::SeqCst);
                         if recovers {
                             return gateway_text_body("Focused repair complete.");
                         }
+                    } else if body.contains("call-diagnostics") {
+                        assert!(body.contains("FINAL ASSERTION: fixture failed"), "{body}");
+                    } else {
+                        assert!(body.contains("VERIFICATION_DIAGNOSTICS.txt"), "{body}");
+                        assert!(!body.contains("FINAL ASSERTION"), "{body}");
+                        return r#"{"model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"call-diagnostics","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"VERIFICATION_DIAGNOSTICS.txt\",\"search\":\"FINAL ASSERTION\"}"}}]}}]}"#.to_owned();
                     }
                     return GATEWAY_WRITE_FILE_BODY.replace(
                         "\"finish_reason\":\"tool_calls\"",
@@ -3183,7 +3159,9 @@ fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
                     let mut response = gateway_stream_body(&[
                         r#"{"report":"Fixture evidence.","decision_required":false}"#,
                     ]);
-                    if body.contains("fixture-grammar-failure") {
+                    if body.contains("Selected component `src`")
+                        && body.contains("`one-implement-code`")
+                    {
                         captured
                             .lock()
                             .unwrap()
@@ -3218,7 +3196,6 @@ fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
         let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut queue = read();
         queue.tasks.truncate(5);
-        queue.tasks[1].description = "fixture-grammar-failure".into();
         queue.tasks[4].depends_on.clear();
         fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
         let commit = Command::new("git")
@@ -3347,7 +3324,11 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
         let gateway = MockGateway::serve(
             move |request| {
                 let body = String::from_utf8_lossy(request);
-                if body.contains("independent-comparison") && body.contains("fixture-review-length")
+                if body.contains("independent-comparison")
+                    && extract_user_content(request).is_some_and(|user| {
+                        user.contains(r#""component_path":["src"]"#)
+                            && user.contains("`one-compliance-review`")
+                    })
                 {
                     let request: serde_json::Value = serde_json::from_slice(request).unwrap();
                     *captured.lock().unwrap() = Some(
@@ -3369,7 +3350,6 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
         let mut queue = read();
         queue.tasks.truncate(7);
         queue.tasks[4].depends_on.clear();
-        queue.tasks[3].description = "fixture-review-length: compare retained evidence".into();
         let review_id = queue.tasks[3].id.clone();
         queue.tasks[6].depends_on.insert(0, review_id);
         fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
@@ -3467,7 +3447,12 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     let gateway = MockGateway::serve(
         move |request| {
             let body = String::from_utf8_lossy(request);
-            if body.contains("source-only-security") && body.contains("stall-fixture-marker") {
+            if body.contains("source-only-security")
+                && extract_user_content(request).is_some_and(|user| {
+                    user.contains(r#""component_path":["src"]"#)
+                        && user.contains("`one-security-audit`")
+                })
+            {
                 let count = seen.fetch_add(1, Ordering::SeqCst);
                 requests
                     .lock()
@@ -3497,7 +3482,6 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     let path = project.path().join("src/TODOS.yaml");
     let mut tasks = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     tasks.tasks.truncate(5);
-    tasks.tasks[2].description = "stall-fixture-marker: inspect fixture evidence".into();
     tasks.tasks[4].depends_on.clear();
     fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
 
@@ -4125,6 +4109,11 @@ fn continuous_review_only_pauses_for_a_scoped_final_choice() {
                         "REQUIREMENTS.md#Unrelated",
                     );
             }
+            if request.contains("independent-comparison") && !user.contains("requested_excerpts") {
+                return gateway_text_body(
+                    r#"{"report":"Need review scope and observations.","decision_required":false,"evidence_requests":[{"path":"REVIEW_TASK.json","start_line":1,"end_line":12},{"path":"OBSERVATION.md","start_line":1,"end_line":2}]}"#,
+                );
+            }
             let decision =
                 request.contains("independent-comparison") && user.contains("two-scope-marker");
             gateway_review_body("Final comparison retained its findings.", decision)
@@ -4191,6 +4180,17 @@ fn continuous_review_only_pauses_for_a_scoped_final_choice() {
         assert!(lookup.contains("not available in this review phase"));
         assert!(!lookup.contains("Define the task-command contract"));
         assert!(!lookup.contains("Selected review task"));
+    }
+    let comparisons = frames
+        .iter()
+        .filter(|(request, _)| request.contains("independent-comparison"))
+        .map(|(_, user)| user.as_str())
+        .collect::<Vec<_>>();
+    for [initial, lookup] in comparisons.as_chunks::<2>().0 {
+        assert!(initial.contains("REVIEW_TASK.json") && initial.contains("OBSERVATION.md"));
+        assert!(!initial.contains("The observer found missing execution evidence."));
+        assert!(!initial.contains("two-scope-marker"));
+        assert!(lookup.contains("The observer found missing execution evidence."));
     }
     assert_eq!(
         queue.tasks[7].status,
@@ -4392,6 +4392,14 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
             if !body.is_empty() {
                 observed.lock().unwrap().push(text.to_string());
             }
+            if text.contains("Phase `decision-discussion`")
+                && text.contains("Why preserve the guarantee?")
+                && !text.contains("requested_excerpts")
+            {
+                return gateway_text_body(
+                    r#"{"report":"Need the prior exchange.","decision_required":false,"evidence_requests":[{"path":"DISCUSSION.md","start_line":1,"end_line":8}]}"#,
+                );
+            }
             let report = if text.contains("Phase `decision-options`") {
                 serde_json::json!({
                     "summary":"Investigate, preserve or withdraw this work.",
@@ -4484,12 +4492,17 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
         .iter()
         .filter(|request| request.contains("Phase `decision-discussion`"))
         .collect::<Vec<_>>();
-    assert_eq!(discussion.len(), 2);
-    assert!(
-        discussion[1].contains("Explain option-4"),
-        "history must reach follow-up"
-    );
-    assert!(discussion[1].contains("Advisory answer"));
+    assert_eq!(discussion.len(), 3);
+    assert!(discussion[1].contains("DISCUSSION.md"));
+    assert!(!discussion[1].contains("Explain option-4"));
+    assert!(discussion[2].contains("Explain option-4"));
+    assert!(discussion[2].contains("Advisory answer"));
+    let planning = requests
+        .iter()
+        .find(|request| request.contains("Phase `decision-plan`"))
+        .unwrap();
+    assert!(planning.contains("SELECTED_OPTION.json") && planning.contains("option-4"));
+    assert!(!planning.contains("Approach 4"));
     assert!(
         requests
             .iter()
@@ -4505,7 +4518,7 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn decision_unknown_capacity_keeps_large_intent_instead_of_asserting_32k_limit() {
+fn decision_options_requests_excerpts_without_sending_large_intent() {
     let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = requests.clone();
     let gateway = MockGateway::serve(
@@ -4515,6 +4528,11 @@ fn decision_unknown_capacity_keeps_large_intent_instead_of_asserting_32k_limit()
                     .lock()
                     .unwrap()
                     .push(String::from_utf8_lossy(body).to_string());
+            }
+            if !String::from_utf8_lossy(body).contains("requested_excerpts") {
+                return gateway_text_body(
+                    r#"{"report":"Need the relevant design.","decision_required":false,"evidence_requests":[{"path":"DESIGN.md","query":"large-intent-end"}]}"#,
+                );
             }
             let options = serde_json::json!({"summary":"Investigate conservatively.","options":[{
             "id":"investigate","title":"Investigation","consequences":"Preserves the guarantees.",
@@ -4540,38 +4558,115 @@ fn decision_unknown_capacity_keeps_large_intent_instead_of_asserting_32k_limit()
         "bounded-context-evidence\n".repeat(8000)
     );
     fs::write(&design_path, &design).unwrap();
+    let registry = project.path().join("providers.toml");
+    let content = fs::read_to_string(&registry).unwrap();
+    fs::write(&registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
     let output = run_kvist(&project, &["decision", ".", "options"]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("capacity is unconfigured"));
-    let request_store = requests.clone();
     let requests = requests.lock().unwrap();
-    let request = requests
-        .iter()
-        .find(|request| request.contains("Phase `decision-options`"))
-        .unwrap();
-    assert!(request.len() > 180_000);
-    assert!(request.contains("large-intent-start") && request.contains("large-intent-end"));
-    assert!(!request.contains("source-only-observation"));
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].len() < 12 * 1024 && requests[0].contains("DESIGN.md"));
+    assert!(!requests[0].contains("large-intent-start"));
+    assert!(!requests[0].contains("bounded-context-evidence"));
+    assert!(requests[1].contains("requested_excerpts"));
+    assert!(requests[1].contains("large-intent-end"));
+    assert!(!requests[1].contains("large-intent-start"));
     assert_eq!(fs::read(&queue_path).unwrap(), before);
     assert_eq!(fs::read_to_string(&design_path).unwrap(), design);
-    let request_count = requests.len();
-    drop(requests);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn component_intent_review_pages_snapshots_and_binds_unread_changes() {
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = requests.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let body = String::from_utf8_lossy(body);
+            if !body.is_empty() {
+                observed.lock().unwrap().push(body.to_string());
+            }
+            if body.contains("requested_excerpts") {
+                gateway_text_body(
+                    r#"{"report":"Reviewed one relevant design clause.","decision_required":false}"#,
+                )
+            } else {
+                gateway_text_body(
+                    r#"{"report":"Need the scoped clause.","decision_required":false,"evidence_requests":[{"path":"DESIGN.md","query":"REVIEWED_CLAUSE"},{"path":"src/lib.rs","start_line":1,"end_line":2}]}"#,
+                )
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
     let registry = project.path().join("providers.toml");
     let content = fs::read_to_string(&registry).unwrap();
-    fs::write(&registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
-    let output = run_kvist(&project, &["decision", ".", "options"]);
-    assert!(!output.status.success());
+    fs::write(registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
+    let design_path = project.path().join("src/DESIGN.md");
+    let design = format!(
+        "{}\n{}\nREVIEWED_CLAUSE\n\nThe host preserves the original.\n",
+        fs::read_to_string(&design_path).unwrap(),
+        "UNREAD_ARTIFACT_BODY\n".repeat(9000),
+    );
+    fs::write(&design_path, &design).unwrap();
+    let output = run_kvist(&project, &["--json", "component", "review", "."]);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("selected model capacity"),
+        output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(request_store.lock().unwrap().len(), request_count);
-    assert_eq!(fs::read(&queue_path).unwrap(), before);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].len() < 12 * 1024 && requests[0].contains("TASK_PROJECTION"));
+    assert!(!requests[0].contains("UNREAD_ARTIFACT_BODY"));
+    assert!(!requests[0].contains("observed_marker"));
+    assert!(requests[1].contains("The host preserves the original."));
+    assert!(requests[1].contains("not available in this review phase"));
+    drop(requests);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipt = result["receipt_id"].as_str().unwrap();
+    fs::write(
+        design_path,
+        design.replacen("UNREAD_ARTIFACT_BODY", "CHANGED_UNREAD_BODY", 1),
+    )
+    .unwrap();
+    let output = run_kvist(
+        &project,
+        &["component", "accept", ".", "--review-ack", receipt],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("does not authenticate the current intent bundle"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn component_intent_review_requires_a_final_report_after_lookups() {
+    let gateway = MockGateway::serve(
+        |_| {
+            gateway_text_body(
+                r#"{"report":"Need more evidence.","decision_required":false,"evidence_requests":[{"path":"DESIGN.md","start_line":1,"end_line":2}]}"#,
+            )
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let output = run_kvist(&project, &["component", "review", "."]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("after the lookup limit"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!project.path().join("src/.kvist/reviews").exists());
 }
 
 #[test]
@@ -4767,6 +4862,11 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
                 }]})
                 .to_string()
             } else if text.contains("Phase `decision-plan`") {
+                if !text.contains("requested_excerpts") {
+                    return gateway_text_body(
+                        r#"{"report":"Need the exact selected option.","decision_required":false,"evidence_requests":[{"path":"SELECTED_OPTION.json","start_line":1,"end_line":10}]}"#,
+                    );
+                }
                 serde_json::json!({"schema_version":1,"rationale":"Prepare the explicitly selected investigation.",
                 "documents":{},"tasks":[],"disposition":"resolve"}).to_string()
             } else {
@@ -4848,13 +4948,18 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
         before,
         "choosing never applies unseen effects"
     );
-    assert!(
-        seen.lock()
-            .unwrap()
+    {
+        let seen = seen.lock().unwrap();
+        let planning: Vec<_> = seen
             .iter()
-            .any(|text| text.contains("Phase `decision-plan`")
-                && text.contains("Investigation revision 1"))
-    );
+            .filter(|text| text.contains("Phase `decision-plan`"))
+            .collect();
+        assert_eq!(planning.len(), 2);
+        assert!(planning[0].contains("SELECTED_OPTION.json"));
+        assert!(!planning[0].contains("Investigation revision 1"));
+        assert!(planning[1].contains("Investigation revision 1"));
+        assert!(!planning[1].contains("Investigation revision 0"));
+    }
     let registry = project.path().join("src/.kvist/decisions/shortcuts.json");
     let original = fs::read_to_string(&registry).unwrap();
     let mut changed: serde_json::Value = serde_json::from_str(&original).unwrap();
@@ -6213,6 +6318,11 @@ fn bulk_retry_resets_unfinished_tasks_without_rolling_back_files() {
     assert!(!refused.status.success(), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("one-compliance-review"));
     assert_eq!(fs::read_to_string(&path).unwrap(), fenced);
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "pub fn operator_draft() {}\n",
+        "the fenced refusal must not roll back the unrelated operator draft"
+    );
     queue.tasks[3].recovery_state = None;
     queue.tasks[1].blocked_reason = Some("changed".into());
     let changed = save_queue(&queue);
@@ -6271,7 +6381,7 @@ fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
     let gateway = MockGateway::serve(
         move |request| {
             if block_initially.load(Ordering::Relaxed)
-                && String::from_utf8_lossy(request).contains("fixture-retry-authoring")
+                && String::from_utf8_lossy(request).contains("`one-write-tests`")
             {
                 gateway_text_body("KVIST_TASK_BLOCKED: The fixture is initially blocked.")
             } else {
@@ -6294,7 +6404,6 @@ fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
     let read = || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
     let mut queue = read();
     queue.tasks.truncate(4);
-    queue.tasks[0].description = "fixture-retry-authoring".into();
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     git(&["commit", "--quiet", "-am", "Prepare retry fixture"]);
 
@@ -8464,7 +8573,7 @@ command_template = "my-special-security-agent-cmd {{prompt}}"
 
 #[test]
 #[cfg(target_os = "linux")]
-fn test_language_specific_prompt_templates() {
+fn language_specific_guidance_is_available_only_when_the_agent_reads_it() {
     use std::os::unix::fs::PermissionsExt;
 
     let project = tempfile::TempDir::new().expect("create temp dir");
@@ -8489,10 +8598,21 @@ fi
     fs::set_permissions(&runner, fs::Permissions::from_mode(0o755))
         .expect("make runner executable");
 
-    // The brokered turn runs on the host against a loopback gateway. The mock
-    // echoes the rendered prompt back as the model response, so the durable
-    // log reveals which language-specific template was interpolated.
-    let gateway = MockGateway::spawn_echo_prompt(std::time::Duration::ZERO);
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = requests.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request = String::from_utf8_lossy(body);
+            if request.contains("\"messages\"") {
+                received.lock().unwrap().push(request.to_string());
+            }
+            if !request.contains("\"tool_call_id\"") {
+                return r#"{"model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"guidance","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"AUTHORING_GUIDANCE.txt\",\"start_line\":1,\"end_line\":1}"}},{"id":"task","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"TASK_BRIEF.json\",\"start_line\":1,\"end_line\":40}"}}]}}]}"#.into();
+            }
+            gateway_text_body("Authoring fixture finished.")
+        },
+        std::time::Duration::ZERO,
+    );
 
     // Write customized kvist.toml
     let config_content = format!(
@@ -8606,23 +8726,12 @@ tasks:
         String::from_utf8_lossy(&run_task.stderr)
     );
 
-    // Load the task log to verify the custom BKM template prompt was used!
-    let logs_dir = project.path().join("src").join(".kvist").join("logs");
-    let log_entries = fs::read_dir(logs_dir).expect("read logs dir");
-    let mut log_content = String::new();
-    for entry in log_entries.flatten() {
-        let content = fs::read_to_string(entry.path()).expect("read log file");
-        if content.contains("CUSTOM_RUST_BKM") {
-            log_content = content;
-            break;
-        }
-    }
-
-    assert!(
-        log_content.contains("CUSTOM_RUST_BKM: write-test-fixtures - Write some fixtures"),
-        "prompt did not match custom BKM: {}",
-        log_content
-    );
+    let requests = requests.lock().unwrap();
+    assert!(requests[0].contains("AUTHORING_GUIDANCE.txt"));
+    assert!(!requests[0].contains("CUSTOM_RUST_BKM"));
+    assert!(!requests[0].contains("Write some fixtures"));
+    assert!(requests[1].contains("CUSTOM_RUST_BKM: {id} - {title}"));
+    assert!(requests[1].contains("Write some fixtures"));
 }
 
 #[test]

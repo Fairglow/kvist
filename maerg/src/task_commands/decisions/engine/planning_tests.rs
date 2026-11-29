@@ -178,27 +178,24 @@ fn idea_is_reviewed_after_local_intent_edits_are_materialized() {
         Some("Distinguish empty queues"),
         None,
         None,
-        |_, _, phase, evidence| {
+        |_, _, phase, brief, files| {
             calls.push(phase);
-            assert!(!evidence.to_string().contains("pub fn retained"));
+            assert!(!files.contains_key("src/lib.rs"));
             match phase {
                 "decision-queue-plan" => {
-                    assert_eq!(evidence["human_request"], "Distinguish empty queues");
+                    assert_eq!(brief["human_request"], "Distinguish empty queues");
+                    assert!(files.contains_key("TASK_GRAPH.json"));
                     Ok(body.to_string())
                 }
                 "decision-intent-review" => {
-                    assert!(
-                        evidence["materialized_candidate"]["REQUIREMENTS.md"]
-                            .as_str()
-                            .unwrap()
-                            .contains("### REQ-EMPTY-QUEUE")
+                    assert!(!brief.to_string().contains("### REQ-EMPTY-QUEUE"));
+                    assert!(brief.get("rationale").is_none());
+                    assert_eq!(
+                        files["PROPOSED_RATIONALE.md"],
+                        body["rationale"].as_str().unwrap()
                     );
-                    assert!(
-                        evidence["materialized_candidate"]["TASK_PROJECTION"]
-                            .as_str()
-                            .unwrap()
-                            .contains("empty-queue-output-write-tests")
-                    );
+                    assert!(files["REQUIREMENTS.md"].contains("### REQ-EMPTY-QUEUE"));
+                    assert!(files["TASK_PROJECTION"].contains("empty-queue-output-write-tests"));
                     Ok("Advisory: the scope is testable.".to_owned())
                 }
                 _ => panic!("unexpected phase {phase}"),

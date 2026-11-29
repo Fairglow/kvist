@@ -67,7 +67,10 @@ fn broken_queue(project: &Path) -> String {
     text
 }
 
-fn server(project: &Path, text: String) -> thread::JoinHandle<Value> {
+fn server<const N: usize>(
+    project: &Path,
+    responses: [String; N],
+) -> thread::JoinHandle<Vec<Value>> {
     let listener = TcpListener::bind("127.0.0.1:0").expect("local model");
     listener.set_nonblocking(true).expect("bounded listener");
     let address = listener.local_addr().expect("address");
@@ -80,65 +83,72 @@ fn server(project: &Path, text: String) -> thread::JoinHandle<Value> {
     )
     .expect("native profile");
     thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let (mut socket, _) = loop {
-            match listener.accept() {
-                Ok(connection) => break connection,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "repair never called the model");
-                    thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("accept model request: {error}"),
+        responses
+            .into_iter()
+            .map(|text| exchange(&listener, text))
+            .collect()
+    })
+}
+
+fn exchange(listener: &TcpListener, text: String) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut socket, _) = loop {
+        match listener.accept() {
+            Ok(connection) => break connection,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "repair never called the model");
+                thread::sleep(Duration::from_millis(5));
             }
-        };
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("timeout");
-        let mut bytes = Vec::new();
-        let (header_end, length) = loop {
-            let mut chunk = [0; 4096];
-            let count = socket.read(&mut chunk).expect("request bytes");
-            assert_ne!(count, 0, "request ended before headers");
-            bytes.extend_from_slice(&chunk[..count]);
-            assert!(bytes.len() <= 512 * 1024);
-            if let Some(position) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
-                let headers = String::from_utf8_lossy(&bytes[..position]);
-                assert!(
-                    headers.starts_with("POST /v1/chat/completions "),
-                    "{headers}"
-                );
-                let length = headers
-                    .lines()
-                    .find_map(|line| {
-                        let (key, value) = line.split_once(':')?;
-                        key.eq_ignore_ascii_case("content-length")
-                            .then(|| value.trim().parse::<usize>().expect("length"))
-                    })
-                    .expect("content length");
-                break (position + 4, length);
-            }
-        };
-        while bytes.len() < header_end + length {
-            let mut chunk = [0; 4096];
-            let count = socket.read(&mut chunk).expect("request body");
-            assert_ne!(count, 0);
-            bytes.extend_from_slice(&chunk[..count]);
-            assert!(bytes.len() <= 512 * 1024);
+            Err(error) => panic!("accept model request: {error}"),
         }
-        let request =
-            serde_json::from_slice(&bytes[header_end..header_end + length]).expect("JSON request");
-        let response = json!({
+    };
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let mut bytes = Vec::new();
+    let (header_end, length) = loop {
+        let mut chunk = [0; 4096];
+        let count = socket.read(&mut chunk).expect("request bytes");
+        assert_ne!(count, 0, "request ended before headers");
+        bytes.extend_from_slice(&chunk[..count]);
+        assert!(bytes.len() <= 512 * 1024);
+        if let Some(position) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&bytes[..position]);
+            assert!(
+                headers.starts_with("POST /v1/chat/completions "),
+                "{headers}"
+            );
+            let length = headers
+                .lines()
+                .find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().expect("length"))
+                })
+                .expect("content length");
+            break (position + 4, length);
+        }
+    };
+    while bytes.len() < header_end + length {
+        let mut chunk = [0; 4096];
+        let count = socket.read(&mut chunk).expect("request body");
+        assert_ne!(count, 0);
+        bytes.extend_from_slice(&chunk[..count]);
+        assert!(bytes.len() <= 512 * 1024);
+    }
+    let request =
+        serde_json::from_slice(&bytes[header_end..header_end + length]).expect("JSON request");
+    let response = json!({
             "id": "repair-fixture", "object": "chat.completion", "model": "fixture-model",
             "choices": [{"index": 0, "message": {"role":"assistant", "content":text}, "finish_reason":"stop"}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
         }).to_string();
-        write!(
+    write!(
             socket,
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
             response.len()
         ).expect("model response");
-        request
-    })
+    request
 }
 
 fn stage(project: &Path, directory: &Path) -> (PathBuf, String) {
@@ -147,7 +157,17 @@ fn stage(project: &Path, directory: &Path) -> (PathBuf, String) {
         .replace("context: \"\"", "context: Proposed recovered context.")
         .replace("recovery_state: null", "recovery_state: null\n    acceptance_id: fabricated-acceptance\n    disposition: accept");
     let response = json!({"contents": candidate, "explanation": "Restore the missing context as a reviewable draft."}).to_string();
-    let model = server(project, response);
+    let model = server(
+        project,
+        [
+            json!({"evidence_requests":[
+                {"path":"src/TODOS.yaml","query":"Preserve useful work"},
+                {"path":"src/lib.rs","start_line":1,"end_line":2}
+            ]})
+            .to_string(),
+            response,
+        ],
+    );
     let proposal = directory.join("proposal.json");
     let (ok, report) = run(
         project,
@@ -158,21 +178,21 @@ fn stage(project: &Path, directory: &Path) -> (PathBuf, String) {
             proposal.to_str().expect("path"),
         ],
     );
-    let request = model.join().expect("model");
+    let requests = model.join().expect("model");
     assert!(!ok, "staging must not report applied recovery: {report}");
     assert!(proposal.is_file(), "{report}");
     assert!(
-        request
+        requests[0]
             .get("tools")
             .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
-        "{request}"
+        "{requests:?}"
     );
-    assert!(request.to_string().contains("Preserve useful work"));
-    assert!(
-        !request
-            .to_string()
-            .contains("PEER_IMPLEMENTATION_MUST_NOT_ENTER_CONTEXT")
-    );
+    let initial = requests[0].to_string();
+    assert!(initial.contains("src/TODOS.yaml") && !initial.contains("Preserve useful work"));
+    let excerpt = requests[1].to_string();
+    assert!(excerpt.contains("Preserve useful work"));
+    assert!(excerpt.contains("not available in this review phase"));
+    assert!(!excerpt.contains("PEER_IMPLEMENTATION_MUST_NOT_ENTER_CONTEXT"));
     assert_eq!(
         fs::read_to_string(project.join("src/TODOS.yaml")).expect("original"),
         original
@@ -270,7 +290,7 @@ fn malformed_ai_output_is_not_staged_and_dry_run_never_invokes_or_writes() {
     let original = broken_queue(project.path());
     let output = TempDir::new().expect("proposal storage");
     let proposal = output.path().join("bad.json");
-    let model = server(project.path(), "not a JSON proposal".to_owned());
+    let model = server(project.path(), ["not a JSON proposal".to_owned()]);
     let (ok, report) = run(
         project.path(),
         &[
@@ -430,10 +450,10 @@ fn ai_eligibility_detects_identity_loss_but_not_action_words_in_authored_text() 
     fs::write(project.path().join("src/TODOS.yaml"), &source).expect("conflicting identities");
     let output = TempDir::new().expect("proposal storage");
     let path = output.path().join("duplicates.json");
-    let model = server(project.path(), json!({
+    let model = server(project.path(), [json!({
         "contents": &original,
         "explanation": "Propose one identity for human arbitration; both originals remain backed up."
-    }).to_string());
+    }).to_string()]);
     let (_, report) = run(
         project.path(),
         &["--ai", "repair", "--proposal", path.to_str().expect("path")],

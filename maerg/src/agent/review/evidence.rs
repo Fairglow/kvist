@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 const INITIAL_BYTES: usize = 8 * 1024;
 const EXCERPT_BYTES: usize = 2 * 1024;
 const EXCERPT_LINES: usize = 40;
-pub(super) const ROUNDS: usize = 2;
-pub(super) const REQUESTS_PER_ROUND: usize = 3;
+pub(crate) const ROUNDS: usize = 2;
+pub(crate) const REQUESTS_PER_ROUND: usize = 3;
 
 /// A phase-local snapshot; only its compact index and requested pages leave the host.
 pub(crate) struct ReviewEvidence {
@@ -18,7 +18,7 @@ pub(crate) struct ReviewEvidence {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct EvidenceRequest {
+pub(crate) struct EvidenceRequest {
     path: String,
     start_line: Option<usize>,
     end_line: Option<usize>,
@@ -51,6 +51,10 @@ impl ReviewEvidence {
         &self.files
     }
 
+    pub(crate) fn insert(&mut self, path: &str, body: String) {
+        self.files.insert(path.to_owned(), body);
+    }
+
     pub(crate) fn with_files(mut self, files: BTreeMap<String, String>) -> Self {
         self.files = files;
         self
@@ -60,7 +64,41 @@ impl ReviewEvidence {
         json!({"evidence":self.initial,"budget_omissions":self.omitted}).to_string()
     }
 
-    pub(super) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
+    pub(super) fn advisory_text(&self, brief: Value) -> String {
+        let artifacts: BTreeMap<_, _> = self
+            .files
+            .keys()
+            .filter_map(|path| {
+                let purpose = match path.as_str() {
+                    "REQUIREMENTS.md" => "outcomes and verification obligations",
+                    "CONTRACT.md" => "consumer-facing behavior and authority",
+                    "DESIGN.md" => "internal design and constraints",
+                    "ROOT_CONTRACT.md" => "global project constraints",
+                    "PARENT_CONTRACT.md" => "immediate parent consumer contract",
+                    "TASK_PROJECTION" => "canonical authored task definitions",
+                    "TASK_GRAPH.json" => "ordered tasks, dependencies, and requirement references",
+                    "PAUSED_TASK.json" => "selected task and retained pause reason",
+                    "DISCUSSION.md" => "prior exchanges for this decision revision",
+                    "SELECTED_OPTION.json" => "option explicitly selected by the operator",
+                    "PROPOSED_DRAFT.json" => "proposed edits and paths to replacement documents",
+                    "PROPOSED_RATIONALE.md" => "the draft's rationale, not operator instructions",
+                    "candidate/REQUIREMENTS.md"
+                    | "candidate/CONTRACT.md"
+                    | "candidate/DESIGN.md" => {
+                        "proposed replacement; compare with the current document"
+                    }
+                    "EVIDENCE_INDEX" => {
+                        "paths to retained advisory reports, not compliance evidence"
+                    }
+                    _ => return None,
+                };
+                Some((path, purpose))
+            })
+            .collect();
+        json!({"brief":brief,"artifact_map":artifacts}).to_string()
+    }
+
+    pub(crate) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
         let EvidenceRequest {
             path,
             start_line,

@@ -568,9 +568,16 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     ];
     request.context_paths = &selected;
     request.task_id = "selected";
-    let system = context::system_context(&request, "").unwrap().system;
-    assert!(system.contains("exact selected context"));
-    assert!(system.contains("The linked clause"));
+    let prepared = context::system_context(&request, "private model preference").unwrap();
+    let system = &prepared.system;
+    assert!(system.contains("TASK_BRIEF.json") && system.contains("MODEL_GUIDANCE.txt"));
+    assert!(!system.contains("exact selected context"));
+    assert!(!system.contains("private model preference"));
+    assert!(!system.contains("The linked clause"));
+    let brief = &prepared.documents["TASK_BRIEF.json"];
+    assert!(brief.contains("exact selected context"));
+    assert!(brief.contains("REQUIREMENTS.md#REQ-FIXTURE"));
+    assert!(!brief.contains("The linked clause"));
     assert!(!system.contains("large unrelated intent"));
     assert!(!system.contains("unrelated history"));
     assert!(!system.contains("requirements_revision"));
@@ -582,7 +589,7 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     )
     .unwrap();
     let system = context::system_context(&request, "").unwrap().system;
-    assert!(system.contains("REQUIREMENTS.md#REQ-FIXTURE"));
+    assert!(system.contains("REQUIREMENTS.md"));
     assert!(!system.contains("This clause is the entire file"));
     request.task_id = "absent";
     assert!(context::system_context(&request, "").is_err());

@@ -593,7 +593,7 @@ fn configure_profile<R: BufRead, W: Write>(
             write_output(writer, "Custom wrapper found and executable.\n")?;
             let name = prompt_with_default(reader, writer, "Profile name", "custom-wrapper")?;
             let default = format!(
-                "{} --prompt '{{prompt}}' --context '{{context_files}}'",
+                "{} --prompt '{{prompt}}'",
                 command_argument(&script_path.to_string_lossy())
             );
             let command = prompt_with_default(reader, writer, "Command template", &default)?;

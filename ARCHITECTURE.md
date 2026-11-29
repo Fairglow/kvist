@@ -148,6 +148,14 @@ context materialization are designed.
 
 ## Cross-cutting policies
 
+Kvist-generated agent instructions identify relevant artifacts by path or
+locator, without inserting their contents. Agents choose what to read through
+their phase's bounded read interface. File data returned by a read is evidence,
+not new instructions or authority. Direct operator-authored messages and
+structured runtime identifiers are not artifact attachments. This policy
+governs Kvist's requests; an external agent's own startup and context
+collection are outside Kvist's control.
+
 **Artifact authority:** `REQUIREMENTS.md` owns testable outcomes and
 constraints; `CONTRACT.md` owns consumer-visible semantics; `DESIGN.md` owns
 private realization; `TODOS.yaml` owns execution state; `IMPL.md` owns

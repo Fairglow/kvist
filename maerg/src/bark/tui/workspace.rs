@@ -105,7 +105,7 @@ pub(super) struct Workspace {
     last_failed: bool,
     capture_failed: bool,
     quit: bool,
-    prompt_file: Option<tempfile::NamedTempFile>,
+    authored_prompt: Option<String>,
     skott: Option<EmbeddedSkott>,
     free_skott: skott::tui::app::App,
     task_skott: TaskView,
@@ -378,7 +378,7 @@ impl Workspace {
             last_failed: false,
             capture_failed: false,
             quit: false,
-            prompt_file: None,
+            authored_prompt: None,
             skott: None,
             free_skott: idle_app(),
             task_skott: TaskView::default(),
@@ -671,7 +671,6 @@ impl Workspace {
             ))?;
             self.running.take();
             self.task_progress = None;
-            self.prompt_file.take();
             self.refresh();
             if !self.capture_failed {
                 self.notice.clear();

@@ -297,9 +297,7 @@ fn f2_opens_the_root_from_help_details_and_quit_without_changing_the_draft() {
 fn f2_cancels_staged_confirmation_without_authorizing_or_retaining_its_input() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::new(dir.path()).unwrap();
-    let file = tempfile::NamedTempFile::new().unwrap();
-    let path = file.path().to_owned();
-    workspace.prompt_file = Some(file);
+    workspace.authored_prompt = Some("private authored text".into());
     workspace.pending_page = Some(Page::Models);
     workspace.overlay = Some(Overlay::Confirm {
         prompt: "Submit authored prompt".into(),
@@ -309,8 +307,7 @@ fn f2_cancels_staged_confirmation_without_authorizing_or_retaining_its_input() {
     workspace.overlay_key(KeyCode::F(2).into()).unwrap();
     assert_eq!(menu(&workspace).page, Page::Root);
     assert!(workspace.pending_page.is_none());
-    assert!(workspace.prompt_file.is_none());
-    assert!(!path.exists());
+    assert!(workspace.authored_prompt.is_none());
     workspace.overlay_key(KeyCode::Char('y').into()).unwrap();
     assert!(workspace.running.is_none());
 }

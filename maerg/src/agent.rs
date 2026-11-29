@@ -17,6 +17,7 @@ use redaction::StreamRedactor;
 mod accounting;
 mod cancellation;
 mod context;
+pub(crate) use context::guidance_path;
 mod failure;
 mod generation;
 mod history;
@@ -309,7 +310,6 @@ pub fn get_effective_command_with_options(
 ) -> Result<(String, Vec<String>)> {
     let ModelChoice {
         command: selected_command,
-        system_prompt,
         is_none,
         ..
     } = select_model_choice(profile, role, model_override)?;
@@ -317,11 +317,6 @@ pub fn get_effective_command_with_options(
     if is_none {
         return split_raw_command(&selected_command);
     }
-
-    let prompt = match system_prompt {
-        Some(sys) if !sys.is_empty() => format!("{sys}\n\n{prompt}"),
-        _ => prompt.to_owned(),
-    };
 
     let effort = match reasoning_effort {
         Some(explicit) => Some(explicit),
@@ -340,7 +335,7 @@ pub fn get_effective_command_with_options(
 
     sav::render_command_with_reasoning_effort(
         &selected_command,
-        &prompt,
+        prompt,
         context_paths,
         target_dir,
         effort,
@@ -1519,6 +1514,11 @@ pub fn execute_agent_controlled(
     )
 }
 
+pub(crate) struct VerificationRepair<'a> {
+    pub(crate) prompt: &'a str,
+    pub(crate) diagnostics: &'a str,
+}
+
 /// Continues the original protected authoring allowance during verification repair.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_agent_in_sequence(
@@ -1527,7 +1527,7 @@ pub(crate) fn execute_agent_in_sequence(
     expected_runner: Option<&crate::sandbox::RunnerIdentity>,
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
-    repair_prompt: Option<&str>,
+    repair: Option<VerificationRepair<'_>>,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
@@ -1539,7 +1539,7 @@ pub(crate) fn execute_agent_in_sequence(
         expected_runner,
         probe,
         request,
-        repair_prompt,
+        repair,
         &sav::runtime::ControlMailbox::default(),
         &cancellation,
         allow_control,
@@ -1554,13 +1554,15 @@ fn execute_agent_inner(
     expected_runner: Option<&crate::sandbox::RunnerIdentity>,
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
-    repair_prompt: Option<&str>,
+    repair: Option<VerificationRepair<'_>>,
     controls: &sav::runtime::ControlMailbox,
     cancellation: &CancellationToken,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
-    let execution_prompt = repair_prompt.unwrap_or(request.prompt);
+    let execution_prompt = repair
+        .as_ref()
+        .map_or(request.prompt, |repair| repair.prompt);
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
     let choice = select_model_choice(profile, request.role, None)?;
@@ -1660,10 +1662,13 @@ fn execute_agent_inner(
         } else {
             None
         };
-        let task_context = context::system_context(
+        let mut task_context = context::system_context(
             &request,
             choice.system_prompt.as_deref().unwrap_or_default(),
         )?;
+        if let Some(repair) = &repair {
+            task_context.add_verification_diagnostics(repair)?;
+        }
         live.record(
             &serde_json::json!({"type":"task_context_prepared","data":{
                 "message_bytes":task_context.message_bytes,
@@ -2059,7 +2064,7 @@ fn execute_agent_inner(
                     }
                     conversation.push_user(notice);
                     conversation.push_user(format!(
-                        "Predecessor: protected run {session_id}, generations through {generations}. The private operator journal at {} contains ordered JSONL model attempts, broker decisions and tool outcomes; it is not a sandbox input. Use the retained observations and approved workspace tools to reconcile prior work.",
+                        "Predecessor: protected run {session_id}, generations through {generations}. The private operator journal at {} contains ordered JSONL model attempts, broker decisions and tool outcomes; it is not a sandbox input. Use approved workspace tools to reconcile prior work.",
                         redact_bounded(&live_path.display().to_string(), &redactions, 4096),
                     ));
                     context.clear_history();
@@ -2745,9 +2750,7 @@ fn execute_agent_inner(
                         halt_scheduling: false,
                     }));
                 }
-                if repair_prompt.is_none()
-                    && task_context.requires_net_edit
-                    && report_evidence.is_empty()
+                if repair.is_none() && task_context.requires_net_edit && report_evidence.is_empty()
                 {
                     if !no_edit_corrected {
                         no_edit_corrected = true;

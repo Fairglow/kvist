@@ -12,7 +12,8 @@ use crate::{Error, Result, split_raw_command};
 /// Maximum prompt size accepted from every source.
 pub const MAX_PROMPT_BYTES: u64 = 1024 * 1024;
 
-/// Resolves one prompt from a value, file, editor, or standard input.
+/// Resolves operator-authored text from a value, private editor buffer, or
+/// standard input. Existing paths are not consumed as instructions.
 pub fn resolve_prompt(
     prompt: Option<String>,
     file: Option<&Path>,
@@ -31,7 +32,9 @@ pub fn resolve_prompt(
         if path == Path::new("-") {
             return read_standard_input();
         }
-        return read_file(path);
+        return Err(Error::InvalidPromptInput {
+            reason: "--file accepts only `-` for stdin; name an artifact in the prompt and let a tool-capable agent read it on demand".into(),
+        });
     }
     if use_editor {
         return edit_prompt();

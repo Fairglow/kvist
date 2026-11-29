@@ -286,8 +286,8 @@ On Sav's typed llama-server grammar-stack failure, discard any provisional
 stream output before considering recovery; do not retry the same request.
 Use one shared correction slot, with a separate one-use guard in the sequence
 owner so verification repairs cannot repeat the grammar recovery. Keep the
-same model, tool policy, latest operator guidance and bounded prior observations
-in the fresh handoff. Preserve cumulative charging and confirmed effects.
+same model, tool policy and latest operator guidance in the fresh handoff.
+Do not copy prior tool results. Preserve cumulative charging and confirmed effects.
 An evidence write failure, cancellation, timeout or unresolved effects must
 not be reclassified as an isolated provider failure. Operational attention
 briefs show recovery commands for their scope; decision briefs alone show
@@ -302,9 +302,11 @@ Build and validate the selected local context before probing metadata. Parse
 the entire bounded queue with the existing strict parser, select the exact task
 ID and serialize its authored fields as quoted data. Keep raw-file byte accounting
 and descriptor-relative no-follow validation before projection. Snapshot the
-selected documents once, reuse existing Markdown locators, and attach short
-whole-line previews in task link order only when the escaped message budget
-allows. Keep links even when unresolved or when previews don't fit. Do not rank
+selected documents once and reuse existing Markdown locators. Expose the
+projected task and prerequisite observations as `TASK_BRIEF.json`, and
+configured preferences as `AUTHORING_GUIDANCE.txt` or `MODEL_GUIDANCE.txt`.
+Initial instructions name those paths and describe their purpose; no artifact
+text is inserted. Keep unresolved links. Do not rank
 by guessed relevance or invoke another model. Exact artifact aliases resolve
 only in `read_file` using the existing search and page formatter; they cannot be
 used to list, edit, or resolve arbitrary mounted paths. Missing tasks and
@@ -621,7 +623,7 @@ preemptive whole-task watchdog for arbitrary synchronous work.
 At safe boundaries, a separate progress clock tracks confirmed changes and
 previous interventions. A first time-based intervention injects focused
 guidance; sustained stagnation or repeated tool recovery rolls over the
-conversation using the bounded recent-observation handoff, without resetting
+conversation using the original goal and latest guidance, without resetting
 the tool tracker or accounting. A confirmed change or delivered human guidance
 restarts this soft clock. The scan budget counts entries before collecting or
 sorting them, including excluded or special entries; elapsed time is checked
@@ -870,7 +872,7 @@ Preflight the follow-up tool group against the actual context limit with
 bounded result envelopes, before broker dispatch. Use short observation pages
 when headroom is low. If the required group still does not fit, discard the
 unexecuted proposal, use a bounded fresh handoff with the original goal,
-guidance and recent observations, and let the model propose a new call.
+and guidance, and let the model propose a new call.
 Exhaustion returns a durable pending disposition and a per-pass exclusion.
 The continuous loop revalidates the attempt journal before continuing; it
 never publishes an unfinished item's effects as another item's checkpoint.
@@ -1904,8 +1906,8 @@ Keep the source/test inventory local for revision checks. Prioritize paths
 named in the task or its prerequisites, then paths matching its subject and
 confirmed prerequisite changes. Source-only observation receives only paths
 and prerequisite verification metadata, not authored task text. Resolve exact
-local or inherited intent locators to bounded clause excerpts for comparison;
-offer the other allowed intent paths by name. Verification metadata comes
+local or inherited intent locators to line numbers for comparison. Clause text
+and observations are available only on demand. Verification metadata comes
 from the selected dependency chain and excludes raw output. Cap serialized
 initial evidence at 8 KiB regardless of model capacity. Each model request
 is fresh and carries the initial map plus only the bounded excerpts fetched
@@ -2096,6 +2098,12 @@ intent review sees proposed intent, not source; an explicit per-plan exception
 permits local/manual operation. Approval acknowledges review opportunity, not
 agreement with findings. Model calls reuse native transport, redaction, budgets,
 diagnostics and cancellation but never reuse independent compliance contexts.
+The host retains allowed documents and derived projections; the initial
+advisory frame names these snapshots and why they are relevant, without
+embedding their bodies. Reuse scoped literal/range lookups with bounded
+rounds, pages and configured capacity checks. Treat returned excerpts as
+quoted evidence, not instructions. Component-review receipt identity still
+binds the complete canonical inputs, not merely the excerpts requested.
 Reject/new direction changes planning guidance; it does not dispose task history.
 Optional continuation happens only after successful apply and lock release, by
 the existing continuous scheduler under its existing execution policy.
@@ -2262,11 +2270,14 @@ the proposal revalidates target eligibility, structure, authority downgrades and
 captured inputs. Its exact bytes/path become approval inputs and are rechecked
 under the ordinary operation locks; inference never occurs during application.
 The registry is loaded directly rather than requiring project configuration.
-Only a pinned native local transport is used, without tools, subprocess agents,
-capacity probes or retrying model effects. One target per request isolates peer
-components. Enforce eight targets, 64 KiB targets, 256 KiB context/response bounds,
-8192 output tokens, configured/provisional 32768-token capacity and a shared
-120-second deadline. AI queues pass deterministic salvage and strict validation,
+Only a pinned native local transport is used, without execution tools,
+subprocess agents, capacity probes or retrying model effects. Each target has a
+distinct frozen snapshot, named but not embedded in the initial request. The
+model can request bounded excerpts as in advisory review. Only a final
+validated replacement can be staged. Enforce eight targets, 64 KiB per target,
+256 KiB context/response bounds, 8192 output tokens per request,
+configured/provisional 32768-token capacity, and a 120-second deadline shared
+across all requests and targets. AI queues pass deterministic salvage and strict validation,
 then all retained tasks become blocked unknown-history drafts; Markdown receives
 an active review blocker. Unsupported versions, evidence fences, malformed or
 incomplete model output and stale inputs fail before managed mutation. Staging

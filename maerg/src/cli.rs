@@ -365,7 +365,8 @@ pub enum Command {
         #[arg(value_name = "PROMPT", conflicts_with_all = ["file", "editor"])]
         prompt: Option<String>,
         /// Read the prompt from a UTF-8 file; use `-` for standard input.
-        #[arg(short, long, value_name = "PROMPT_FILE", conflicts_with_all = ["prompt", "editor"])]
+        /// Read operator-authored text from stdin (`-`); files are not attached.
+        #[arg(short, long, value_name = "-", conflicts_with_all = ["prompt", "editor"])]
         file: Option<PathBuf>,
         /// Author the prompt in VISUAL, EDITOR, or vi.
         #[arg(long, conflicts_with_all = ["prompt", "file"])]

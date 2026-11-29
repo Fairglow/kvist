@@ -10,8 +10,6 @@ use std::{
 
 use tempfile::TempDir;
 
-use maerg::prompt_input::MAX_PROMPT_BYTES;
-
 fn configured_project() -> TempDir {
     let project = TempDir::new().expect("create project");
     fs::write(
@@ -65,13 +63,9 @@ fn prompt_headless_delegates_to_skott() {
     let project = configured_project();
     let log = project.path().join("stub-args.txt");
     let stub = install_stub_skott(project.path(), &log);
-    let prompt_path = project.path().join("prompt.md");
-    fs::write(&prompt_path, "Prompt loaded from a file").expect("write prompt");
-    let prompt_path = prompt_path.to_string_lossy().into_owned();
-
     let output = run_kvist_in(
         project.path(),
-        &["prompt", "--file", &prompt_path],
+        &["prompt", "Read prompt.md when relevant"],
         Some(&stub),
     );
 
@@ -90,7 +84,7 @@ fn prompt_headless_delegates_to_skott() {
             "capture",
             "--effort",
             "xhigh",
-            "Prompt loaded from a file"
+            "Read prompt.md when relevant"
         ]
     );
     assert!(
@@ -344,26 +338,28 @@ fn prompt_rejects_conflicting_explicit_sources() {
 }
 
 #[test]
-fn prompt_rejects_oversized_files_before_agent_execution() {
+fn prompt_rejects_existing_file_as_instructions_before_agent_execution() {
     let project = configured_project();
     let prompt_path = project.path().join("prompt.md");
-    fs::write(&prompt_path, vec![b'x'; MAX_PROMPT_BYTES as usize + 1])
-        .expect("write oversized prompt");
+    fs::write(&prompt_path, "DO_NOT_PRELOAD_THIS_FILE").expect("write prompt file");
+    let log = project.path().join("stub-args.txt");
+    let stub = install_stub_skott(project.path(), &log);
 
     let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .current_dir(project.path())
         .args(["prompt", "--file"])
         .arg(&prompt_path)
-        .env_remove("KVIST_SKOTT")
+        .env("KVIST_SKOTT", stub)
         .output()
-        .expect("run oversized prompt command");
+        .expect("attempt file prompt");
 
     assert!(!output.status.success());
     assert!(
         String::from_utf8(output.stderr)
             .expect("UTF-8 error")
-            .contains("exceeds the 1048576-byte limit")
+            .contains("let a tool-capable agent read it on demand")
     );
+    assert!(!log.exists());
 }
 
 #[test]
@@ -386,6 +382,6 @@ fn prompt_rejects_linked_files_before_agent_execution() {
     assert!(
         String::from_utf8(output.stderr)
             .expect("UTF-8 error")
-            .contains("regular non-link file")
+            .contains("let a tool-capable agent read it on demand")
     );
 }

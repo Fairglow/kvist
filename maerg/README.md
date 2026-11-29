@@ -283,8 +283,9 @@ no shell is started. For normal models, `{prompt}` and
 complete escaped JSON string value, and an argument containing
 `{context_files}` is emitted once for each declared context path. Shell
 operators, redirections, and pipelines are not supported.
-`system_prompt`, when nonempty, is prefixed to the task prompt with a blank
-line; it is not passed as a provider-specific system-message option.
+Protected authoring makes a nonempty `system_prompt` available through
+`read_file` as `MODEL_GUIDANCE.txt`. Optional language-specific guidance is
+available as `AUTHORING_GUIDANCE.txt`. Neither is prefixed to the prompt.
 
 Selecting the model whose **entry name** is `none` takes a separate raw path:
 its command is only split into a program and whitespace-delimited arguments.
@@ -298,12 +299,13 @@ list, command, or prompt requires a fresh approval before `task run`.
 
 ### Custom prompts and model setup
 
-`kvist prompt` accepts prompt text as a positional argument, from a regular
-UTF-8 file with `--file PATH`, or from standard input:
+`kvist prompt` accepts operator-authored text as a positional argument, from
+standard input, or from the editor. Name existing files rather than passing
+them as prompt material:
 
 ```bash
 kvist prompt "Review this component contract"
-kvist prompt --file review-prompt.md
+kvist prompt "Read CONTRACT.md and explain the acceptance rules"
 printf '%s\n' "Review this component contract" | kvist prompt
 ```
 
@@ -330,8 +332,8 @@ provided by the independently usable `sav` workspace package:
 ```bash
 cargo run --locked -p kvist-sav --bin sav -- run \
   --allow-host-execution \
-  --command "local-agent --prompt '{prompt}' {context_files}" \
-  --file review-prompt.md
+  --command "local-agent --prompt '{prompt}'" \
+  'Read CONTRACT.md if relevant'
 ```
 
 Create a reusable provider profile interactively, then use it by name:
@@ -353,7 +355,7 @@ cargo run --locked -p kvist-sav --bin sav -- model \
   --endpoint http://127.0.0.1:11434 \
   --model qwen3-coder \
   --stream \
-  --file prompt.md
+  "Explain Rust's ownership model"
 
 cargo run --locked -p kvist-sav --bin sav -- model \
   --provider llama-server \
@@ -373,7 +375,7 @@ cargo run --locked -p kvist-sav --bin sav -- model \
   --endpoint http://127.0.0.1:11434 \
   --model qwen3-coder \
   --output-schema '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}' \
-  --file prompt.md
+  "Explain Rust's ownership model"
 ```
 
 Provider-native schema enforcement is a generation constraint; callers still

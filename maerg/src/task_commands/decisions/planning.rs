@@ -55,7 +55,13 @@ pub(super) fn stage_with(
     idea: Option<&str>,
     import: Option<&Path>,
     exception: Option<&str>,
-    mut model: impl FnMut(&TaskContext, &str, &'static str, &Value) -> Result<String>,
+    mut model: impl FnMut(
+        &TaskContext,
+        &str,
+        &'static str,
+        Value,
+        BTreeMap<String, String>,
+    ) -> Result<String>,
 ) -> Result<Output> {
     let guidance = match (idea, import) {
         (Some(text), None) => {
@@ -74,18 +80,21 @@ pub(super) fn stage_with(
     let draft: QueueDraft = if let Some(path) = import {
         strict_parse(&bounded_read(path)?)?
     } else {
-        let queue = input.queue.tasks.iter().map(|task| {
-            serde_json::json!({"id":task.id, "title":task.title, "requirements":task.requirements})
-        }).collect::<Vec<_>>();
+        let queue = input
+            .queue
+            .tasks
+            .iter()
+            .map(|task| {
+                serde_json::json!({"id":task.id, "title":task.title, "requirements":task.requirements})
+            })
+            .collect::<Vec<_>>();
         let phase = serde_json::json!({
             "description":"One observable behavior, one starting file or fixture, and explicit non-goals",
             "expected_outcome":"One exact regression name for test/implementation, or one concrete review deliverable"
         });
-        let evidence = serde_json::json!({
+        let brief = serde_json::json!({
             "human_request":guidance,
             "drafting_guidance":"Propose separate dependency-ordered items when outcomes can be tested independently. For Rust use one exact libtest regression for each test/implementation pair when practical. Do not rewrite or retire existing tasks.",
-            "allowed_intent":documents,
-            "existing_tasks":queue,
             "draft_schema":{
                 "schema_version":1,
                 "rationale":"Why this work is needed and what is deliberately excluded",
@@ -99,11 +108,17 @@ pub(super) fn stage_with(
                 }]
             }
         });
+        let mut files = documents.clone();
+        files.insert(
+            "TASK_GRAPH.json".to_owned(),
+            serde_json::to_string_pretty(&queue).map_err(json_error)?,
+        );
         strict_parse(&model(
             &context,
             "task-planning",
             "decision-queue-plan",
-            &evidence,
+            brief,
+            files,
         )?)?
     };
     if draft.schema_version != 1 || !(1..=16).contains(&draft.items.len()) {
@@ -129,18 +144,23 @@ pub(super) fn stage_with(
             .map_err(|error| decision_error(&error.to_string()))?;
         documents.insert(
             "TASK_PROJECTION".to_owned(),
-            super::super::review::task_projection(&queue)?,
+            super::super::review::readable_task_projection(&queue)?,
         );
-        let evidence = serde_json::json!({
-            "human_request":guidance, "rationale":changes.rationale, "materialized_candidate":documents,
-            "note":"Review actionable scope, resolved clauses, expected evidence and ordering; never certify compliance."
+        documents.insert(
+            "PROPOSED_RATIONALE.md".to_owned(),
+            changes.rationale.clone(),
+        );
+        let brief = serde_json::json!({
+            "human_request":guidance,
+            "note":"The listed local intent and task projection are the materialized candidate. Review actionable scope, resolved clauses, expected evidence and ordering; never certify compliance."
         });
         IntentReview {
             report: model(
                 &context,
                 "task-planning-review",
                 "decision-intent-review",
-                &evidence,
+                brief,
+                documents,
             )?,
             exception: false,
         }
@@ -206,7 +226,7 @@ pub(crate) fn apply(
     })
 }
 
-fn allowed_documents(
+pub(super) fn allowed_documents(
     context: &TaskContext,
     input: &Capture,
     files: &BTreeMap<String, String>,

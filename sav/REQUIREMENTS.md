@@ -53,7 +53,7 @@ all capitals.
 ## Purpose and scope
 
 `sav` provides a reusable Linux-first Rust library and standalone CLI
-for bounded prompt acquisition, provider profile management, shell-free command
+for bounded operator-authored prompt acquisition, provider profile management, shell-free command
 rendering, process supervision, local model transport, and the
 provider-neutral native agent runtime.
 

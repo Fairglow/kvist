@@ -314,7 +314,7 @@ fn canonical_profile_store_takes_precedence_over_legacy_store() {
 }
 
 #[test]
-fn standalone_cli_runs_a_prompt_from_a_file() {
+fn standalone_cli_does_not_read_an_existing_file_as_a_prompt() {
     let workspace = TempDir::new().expect("workspace");
     let prompt = workspace.path().join("prompt.md");
     fs::write(&prompt, "standalone prompt").expect("write prompt");
@@ -332,12 +332,44 @@ fn standalone_cli_runs_a_prompt_from_a_file() {
         .output()
         .expect("run standalone CLI");
 
-    assert!(output.status.success());
+    assert!(!output.status.success());
     assert!(
-        String::from_utf8(output.stdout)
-            .expect("UTF-8 stdout")
-            .contains("standalone prompt")
+        String::from_utf8(output.stderr)
+            .expect("UTF-8 stderr")
+            .contains("let a tool-capable agent read it on demand")
     );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn standalone_context_paths_are_prompt_references_not_attachments() {
+    let workspace = TempDir::new().expect("workspace");
+    fs::write(workspace.path().join("notes.md"), "PRIVATE_FILE_BODY").unwrap();
+    let run = |template| {
+        Command::new(env!("CARGO_BIN_EXE_sav"))
+            .current_dir(workspace.path())
+            .args([
+                "run",
+                "--allow-host-execution",
+                "--json",
+                "--command",
+                template,
+                "--context",
+                "notes.md",
+                "Consider the notes",
+            ])
+            .output()
+            .unwrap()
+    };
+    let written = run("/bin/echo '{prompt}'");
+    assert!(written.status.success(), "{written:?}");
+    let json: serde_json::Value = serde_json::from_slice(&written.stdout).unwrap();
+    let prompt = json["content"].as_str().unwrap();
+    assert!(prompt.contains("read on demand") && prompt.contains("notes.md"));
+    assert!(!prompt.contains("PRIVATE_FILE_BODY"));
+    let attachment = run("/bin/echo '{prompt}' {context_files}");
+    assert!(!attachment.status.success());
+    assert!(String::from_utf8_lossy(&attachment.stderr).contains("remove the {context_files}"));
 }
 
 #[test]

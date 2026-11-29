@@ -267,9 +267,10 @@ Task context MUST include only the selected task's authored queue definition,
 not unrelated tasks or queue lifecycle evidence; the complete queue MUST still
 be validated and bounded before projection. Startup diagnostics MUST distinguish
 capacity discovery from inference and report estimated request size.
-Protected test and implementation tasks MUST start with their exact authored
-brief, bounded previews of explicitly linked clauses, and a lookup path to the
-rest of the selected artifacts. Initial message text, including JSON escaping,
+Protected test and implementation tasks MUST start with references to the
+selected task brief and approved artifact snapshots, not their contents.
+The exact authored brief and clause locators MUST be available on demand.
+Initial message text, including JSON escaping,
 MUST fit an 8 KiB budget or fail with actionable guidance before inference; tool
 schemas are accounted for separately. Exact clauses MUST remain available
 through bounded read-only tools without expanding scope. Review evidence bundles
@@ -1536,6 +1537,15 @@ existing shell-free, bounded, explicitly approved or acknowledged agent
 execution path. Review context MUST be limited to the local intent set and
 canonical task projection, `ROOT_CONTRACT.md`, and the immediate parent
 `CONTRACT.md`; peer and parent internals MUST be excluded.
+
+Advisory intent review, decision support, and task planning MUST start with
+scope, the human question or review objective, and references to relevant
+artifacts, not inline artifact bodies or full task projections. Models MUST
+be able to request bounded, read-only excerpts of the exact scoped snapshot.
+Evidence and context limits MUST be visible; an advisory report MUST NOT
+imply that every artifact or clause was examined.
+Optional AI repair MUST also start with artifact references and use bounded
+reads of the frozen repair inputs; it MUST NOT embed artifact bodies up front.
 
 Kvist MUST mint receipts from bounded execution evidence rather than accepting
 model-generated receipts. Versioned receipts and redacted reports MUST be

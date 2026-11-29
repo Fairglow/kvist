@@ -406,12 +406,10 @@ impl ModelTransport for OverflowTransport {
                 Ok(turn)
             }
             1 => {
-                assert!(
-                    request
-                        .messages
-                        .iter()
-                        .any(|message| matches!(message, ModelMessage::ToolResult { .. }))
-                );
+                assert!(request.messages.iter().any(
+                    |message| matches!(message, ModelMessage::ToolResult { content, .. }
+                            if content.contains("test observation unavailable"))
+                ));
                 Err(crate::Error::ModelContextExceeded)
             }
             2 => {
@@ -420,10 +418,8 @@ impl ModelTransport for OverflowTransport {
                 else {
                     panic!("rollover must remove prior calls and results from model history");
                 };
-                assert!(
-                    handoff.contains("original task")
-                        && handoff.contains("Recent tool observations")
-                );
+                assert!(handoff.contains("original task"));
+                assert!(!handoff.contains("test observation unavailable"));
                 if self.reject_successor {
                     return Err(crate::Error::ModelContextExceeded);
                 }

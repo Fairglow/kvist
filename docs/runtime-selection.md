@@ -115,15 +115,14 @@ Protected test and implementation tasks start with an 8 KiB escaped
 message-text budget; provider tool schemas and protocol framing are separate.
 Write `context` in `TODOS.yaml` as a short set of task-specific facts and add
 exact intent locators to `requirements`. The host validates the full queue
-but emits only the selected definition, bounded prerequisite observations,
-small previews of linked clauses and a read-only document map. The model can
-look up full clauses by line range or literal search. Large documents alone
-no longer enlarge the initial prompt. Oversized authored text fails before
-inference rather than being silently shortened.
+but initial instructions name only the selected task and the read-only
+document map. The model can read `TASK_BRIEF.json` for the selected definition,
+prerequisite observations, and clause locators. It can look up clauses by line
+range or literal search. Artifact size does not enlarge the initial prompt.
 
-Independent reviews also start small: a source or test path map, or excerpts
-of linked intent for a source-blind comparison, with concise verification
-metadata. They can ask for literal matches or exact line ranges in up to two
+Independent reviews also start small: a source or test path map, or links to
+intent and observations for a source-blind comparison, with concise
+verification metadata. They can ask for literal matches or exact line ranges in up to two
 bounded follow-ups.
 Larger model windows do not increase the initial evidence budget. Name the
 first file or fixture in the task and cite exact requirement locators to make

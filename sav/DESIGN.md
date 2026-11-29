@@ -336,7 +336,7 @@ effects. Shutdown stops acceptance and removes the ephemeral capability.
 | ------------------ | --------------------------------------------------------------------------------------------- |
 | `model`            | Canonical messages, turns, tool intent, capability and error types                            |
 | `command`          | Shell-free parsing, placeholders, and per-attempt command specs                               |
-| `prompt`           | Positional, file, standard-input, terminal, and editor acquisition                            |
+| `prompt`           | Positional, standard-input, terminal, and private editor-buffer acquisition                     |
 | `profile`          | Strict bounded profile parsing and formatting-preserving persistence                          |
 | `setup`            | Provider selection, probes, model/executable collection, qualification                        |
 | `catalog`          | Bounded HTTP, ACP, and fallback provider-model discovery                                      |

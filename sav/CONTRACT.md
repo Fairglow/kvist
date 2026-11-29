@@ -51,8 +51,8 @@ steering/replay capabilities are disclosed rather than emulated.
 
 `ModelContextExceeded` is not retryable against the same request. Native hosts
 can opt into rollover: a fresh conversation keeps the original task and
-bounded recent observations, and may link its exact predecessor. It does not
-create a new task allowance. `ModelTurn` reports optional provider timings.
+latest operator guidance, and may link its exact predecessor. It does not
+copy tool results or create a new task allowance. `ModelTurn` reports optional provider timings.
 Progress distinguishes observed context from an estimate of the next request.
 
 ### Operational diagnostics and stopping causes
@@ -445,8 +445,8 @@ The standalone `sav` CLI provides:
 - `registry [--registry PATH] [--profile NAME]` for filesystem-only JSON inspection;
 - `models --provider PROVIDER [--endpoint URL] [--executable PATH]
 [--allow-host-discovery] [--json]` for bounded provider-model discovery;
-- `run` for supervised provider command execution from positional, file,
-  editor, or redirected prompt input, with named profile selection,
+- `run` for supervised provider command execution from positional, editor,
+  or standard input, with named profile selection,
   `--reasoning-effort`, and optional `--json` output; and
 - `model` for text-only unary or streaming local model requests, with explicit
   provider/model selection or `--profile NAME [--registry PATH]`, an optional `--output-schema` JSON Schema,
@@ -456,6 +456,11 @@ The standalone `sav` CLI provides:
 `--allow-host-execution`. `model` exposes no tools and performs no host process
 execution. Multiple case-sensitive profiles from different providers and
 models MAY coexist in one configuration and are selected per `run` invocation.
+`--file -` accepts explicit operator input on stdin; `--file PATH` is
+rejected rather than embedding a file. Name artifacts in the prompt for a
+tool-capable agent to read. A text-only model cannot resolve artifact paths.
+`run --context PATH` includes only the named path as a prompt reference; it
+does not pass the path as a provider attachment argument.
 
 Typed external-agent profiles always use zero process retries; an explicit
 positive `--max-retries` is rejected before spawning. Raw `--command` retains
