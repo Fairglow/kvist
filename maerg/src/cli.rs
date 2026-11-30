@@ -2674,10 +2674,6 @@ fn resolve_role_config<'a>(
     Ok(profile)
 }
 
-/// The autonomous turn cap the maerg grants when a user opts into multi-turn
-/// host execution via `kvist prompt --allow-host-execution --multi-turn`. It
-/// mirrors the sandbox's own default cap: sandboxed interactive work is
-/// multi-turn by default, while host work is single-turn unless this opts in.
 const HOST_AUTONOMOUS_CAP: u32 = 50;
 
 /// Launch the standalone `skott` shell for an interactive, sandboxed
@@ -2723,16 +2719,12 @@ fn delegate_interactive_prompt(
         .stderr(std::process::Stdio::inherit())
         .current_dir(&current_dir);
     command.args(["--model", model, "--effort", effort.as_str()]);
-    // Bypassing the Bubblewrap sandbox runs the agent with host privileges, so it
-    // is single-turn by default; --multi-turn lifts that cap only in the
-    // elevated (host) case, where sandboxed multi-turn is already the default.
     if allow_host_execution {
-        command.arg("--allow-host-execution");
-        if multi_turn {
-            command
-                .arg("--host-turns")
-                .arg(HOST_AUTONOMOUS_CAP.to_string());
-        }
+        let turns = if multi_turn { HOST_AUTONOMOUS_CAP } else { 1 };
+        command
+            .arg("--allow-host-execution")
+            .arg("--max-turns")
+            .arg(turns.to_string());
     }
     // The prompt is positional; skott prefills and auto-starts it.
     command.arg(prompt);
@@ -2756,7 +2748,7 @@ fn delegate_interactive_prompt(
 /// inherited by the caller, stderr carries diagnostics, and the child's exit
 /// status is surfaced.
 ///
-/// Headless execution is sandbox-only by skott contract, so
+/// Maerg chooses sandbox-only headless execution, so
 /// `--allow-host-execution` is rejected here; the host-execution opt-out
 /// remains an interactive escape hatch only.
 fn run_headless_prompt(

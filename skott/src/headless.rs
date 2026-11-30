@@ -113,13 +113,7 @@ fn log_scope(log_dir: &Path, workdir: &Path) -> Result<PathBuf> {
 }
 
 pub(crate) fn control_log_directory(log_dir: Option<&Path>, workdir: &Path) -> Result<PathBuf> {
-    let directory = log_scope(
-        &match log_dir {
-            Some(path) => path.to_owned(),
-            None => state_directory()?,
-        },
-        workdir,
-    )?;
+    let directory = workspace_state_directory(log_dir, workdir)?;
     let mut ancestor = directory.as_path();
     while !ancestor.exists() {
         ancestor = ancestor.parent().ok_or_else(|| Error::Control {
@@ -134,7 +128,17 @@ pub(crate) fn control_log_directory(log_dir: Option<&Path>, workdir: &Path) -> R
     Ok(directory)
 }
 
-/// Executes one prompt with mandatory private recording and sandbox-only tools.
+pub(crate) fn workspace_state_directory(log_dir: Option<&Path>, workdir: &Path) -> Result<PathBuf> {
+    log_scope(
+        &match log_dir {
+            Some(path) => path.to_owned(),
+            None => state_directory()?,
+        },
+        workdir,
+    )
+}
+
+/// Executes one prompt with mandatory private recording and explicit execution scope.
 ///
 /// JSON writes ordered version-one NDJSON; plain mode writes only a successful
 /// final answer. Startup failures use diagnostics rather than success events.
@@ -150,15 +154,15 @@ pub fn run_with_controls(
     json_output: bool,
     allow_control: bool,
 ) -> Result<RunSummary> {
-    if overrides.allow_host_execution
-        || overrides.host_turns.is_some()
+    if (allow_control && overrides.allow_host_execution)
         || overrides.no_logs
         || overrides.max_turns == Some(0)
+        || overrides.max_results == Some(0)
     {
         return Err(Error::Config {
             path: None,
             reason:
-                "headless execution forbids host execution, disabled recording and zero turn limits"
+                "headless execution requires recording, positive limits and sandboxed private controls"
                     .into(),
         });
     }
@@ -172,6 +176,51 @@ pub fn run_with_controls(
             path: None,
             reason: "prompt must be nonblank and at most 64 KiB".into(),
         });
+    }
+    if let Some((id, profile)) = config.acp_selection(overrides.model.as_deref()) {
+        if allow_control {
+            return Err(Error::Control {
+                reason: "ACP does not support the native guidance socket; cancel with Ctrl-C"
+                    .into(),
+            });
+        }
+        let agent = crate::confined_external::Agent::new(id, profile, &config, &overrides)?;
+        let sink = OutputSink {
+            output: Mutex::new(Output {
+                writer: std::io::stdout(),
+                sequence: 0,
+            }),
+            json: json_output,
+        };
+        if json_output {
+            sink.emit(&json!({"type":"run_start","data":{
+                "model":id,"execution_scope":if overrides.allow_host_execution {
+                    "host_unconfined"
+                } else { "sandboxed_workspace" }, "canonical_evidence":false,
+            }}))?;
+        }
+        if overrides.allow_host_execution {
+            eprintln!("HOST UNCONFINED: agent runs with host privileges");
+        }
+        sav::install_handler();
+        let result = agent.run(prompt, &CancellationToken::new(), &sink);
+        let summary = match &result {
+            Ok(summary) => summary.clone(),
+            Err(error) => RunSummary {
+                failure: Some(error.describe()),
+                stop_reason: Some(crate::session::StopReason::Failed),
+                ..RunSummary::default()
+            },
+        };
+        if let Some(message) = &summary.answer {
+            sink.send(Event::Finished {
+                message: message.clone(),
+            })?;
+        } else if let Some(reason) = &summary.failure {
+            sink.send(Event::Failed(reason.clone()))?;
+        }
+        present_summary(&sink, &summary)?;
+        return result;
     }
     let workdir = crate::config::resolve_working_directory(
         overrides
@@ -262,16 +311,40 @@ pub fn run_with_controls(
         budgets.response_source
     );
     let transport = model.transport()?;
-    let registry = ToolRegistry::resolve_for_workspace(
-        config.tool_policy.clone(),
-        &config.tool_profiles,
-        &crate::toolchain::HostProbe,
-        overrides.profile,
-        &workdir,
-    )?;
+    let host = overrides.allow_host_execution;
+    let registry = if host {
+        ToolRegistry::resolve(
+            config.tool_policy.clone(),
+            &config.tool_profiles,
+            &crate::toolchain::HostProbe,
+            overrides.profile,
+        )?
+    } else {
+        ToolRegistry::resolve_for_workspace(
+            config.tool_policy.clone(),
+            &config.tool_profiles,
+            &crate::toolchain::HostProbe,
+            overrides.profile,
+            &workdir,
+        )?
+    };
     let resource_notes = registry.diagnostics().to_vec();
     let definitions = registry.tool_definitions();
-    let executor = SandboxExecutor::new(registry, config.sandbox.clone(), workdir.clone());
+    let scope = if host {
+        eprintln!("HOST UNCONFINED: tools run with host privileges");
+        crate::session_log::ExecutionScope::HostUnconfined
+    } else {
+        crate::session_log::ExecutionScope::SandboxedWorkspace
+    };
+    let executor: std::sync::Arc<dyn crate::session::ToolExecutor> = if host {
+        std::sync::Arc::new(crate::host::HostExecutor::new(registry, workdir.clone()))
+    } else {
+        std::sync::Arc::new(SandboxExecutor::new(
+            registry,
+            config.sandbox.clone(),
+            workdir.clone(),
+        ))
+    };
     let mut log = SessionTranscript::open(&logs, format!("skott-{}", model.id), Some(&model.id))
         .map_err(|source| {
             io_error(
@@ -281,7 +354,7 @@ pub fn run_with_controls(
             )
         })?
         .with_metadata(crate::session_log::SessionMetadata {
-            execution_scope: crate::session_log::ExecutionScope::SandboxedWorkspace,
+            execution_scope: scope,
             working_directory: workdir.clone(),
             write_root: config.tool_policy.write_root.clone(),
             policy_identity: config.tool_policy.identity(),
@@ -296,7 +369,11 @@ pub fn run_with_controls(
         model.clone(),
         overrides.effort.unwrap_or(config.default_thinking_effort),
         definitions,
-        crate::run::system_prompt(&config.tool_policy.write_root),
+        if host {
+            crate::run::host_system_prompt(&config.tool_policy.write_root, &workdir)
+        } else {
+            crate::run::system_prompt(&config.tool_policy.write_root)
+        },
     );
     for note in &resource_notes {
         crate::session::Recorder::notice(&mut log, note)?;
@@ -314,7 +391,7 @@ pub fn run_with_controls(
     };
     if json_output {
         sink.emit(&json!({"type":"run_start", "data":{
-            "execution_scope":"sandboxed_workspace", "canonical_evidence":false,
+            "execution_scope":scope, "canonical_evidence":false,
             "working_directory":workdir, "policy_identity":config.tool_policy.identity(),
             "model":model.id, "context_limit":context.limit_tokens(),
             "context_source":budgets.context_source,
@@ -382,8 +459,13 @@ pub fn run_with_controls(
             summary
         }
     };
-    if json_output {
-        let mut value = serde_json::to_value(&summary).map_err(|error| Error::Recording {
+    present_summary(&sink, &summary)?;
+    result
+}
+
+fn present_summary(sink: &OutputSink, summary: &RunSummary) -> Result<()> {
+    if sink.json {
+        let mut value = serde_json::to_value(summary).map_err(|error| Error::Recording {
             reason: error.to_string(),
         })?;
         value["disposition"] = json!(summary.disposition());
@@ -395,5 +477,5 @@ pub fn run_with_controls(
         stdout.write_all(crate::error::terminal_text(answer).as_bytes())?;
         stdout.flush()?;
     }
-    result
+    Ok(())
 }

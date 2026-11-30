@@ -1737,17 +1737,15 @@ retired `program`, `arguments`, `mounts`, or `context_files` fields. The
 independently installed runner strictly parses and validates this request and
 rejects the retired shape. Bubblewrap enforcement remains fail-closed;
 there is no fallback to a legacy request or host execution.
-The maerg builds fallible typed mediated-acquisition and offline-verification
-plans with distinct canonical UTF-8 host sources and fixed sandbox
-destinations. Native acquisition is exactly `cargo fetch --locked`, with
-incremental writable selected registry/Git data, private administrative home,
-isolated manifest/lock snapshot and separate scratch. Lock identities are
-rechecked before the small receipt is published; no default generation copy
-or promotion occurs. Native verification is exactly
+Maerg rejects network acquisition in a configured Galla sandbox, even for
+approved sources. It neither launches the sandbox for that fetch nor falls back
+to host acquisition. An operator must separately provision missing native data.
+Maerg builds typed offline-verification plans with canonical UTF-8 host
+sources and fixed sandbox destinations. Native verification is exactly
 `cargo test --offline --locked` with denied network, read-only selected data and
 separate private administrative/target scratch. Native admission uses the exact
-offline/locked metadata operation. Strict acquisition configuration controls
-package-source authority; protected model-requested acquisition remains refused.
+offline/locked metadata operation. Protected model-requested acquisition
+remains refused.
 
 Language support is declared per language with executable evidence. Rust is
 first-class for verification: `kvist task verify` routes Rust projects

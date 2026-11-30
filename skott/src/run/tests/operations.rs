@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn result_cap_counts_only_completed_answers_and_leaves_later_tasks_unstarted() {
+    let controls = ControlMailbox::default();
+    for prompt in ["failed", "cancelled", "blank", "completed", "must not run"] {
+        controls.submit(prompt).unwrap();
+    }
+    let budget = Arc::new(ResultBudget::new(1));
+    let (handle, events, prompts) = start_worker(
+        false,
+        controls,
+        Some(budget.clone()),
+        |sink, _, controls, lifetime, shutdown| {
+            while let Some(prompt) = wait_for_prompt(controls, lifetime, shutdown, sink) {
+                let event = match prompt.as_str() {
+                    "failed" => Event::Failed(prompt),
+                    "cancelled" => Event::PromptEnd {
+                        exhausted: false,
+                        cancelled: true,
+                        reason: crate::session::StopReason::Cancelled,
+                    },
+                    "blank" => Event::Finished {
+                        message: " ".into(),
+                    },
+                    _ => Event::Finished { message: prompt },
+                };
+                sink.send(event).unwrap();
+                controls.end_run().unwrap();
+            }
+        },
+    )
+    .unwrap();
+    let observed: Vec<_> = (0..4)
+        .map(|_| events.recv_timeout(Duration::from_secs(2)).unwrap())
+        .collect();
+    assert!(
+        matches!(observed.as_slice(), [Event::Failed(_), Event::PromptEnd { .. },
+        Event::Finished { message: blank }, Event::Finished { message: result }]
+        if blank.trim().is_empty() && result == "completed")
+    );
+    assert!(budget.exhausted().unwrap());
+    assert_eq!(budget.take_final().unwrap().as_deref(), Some("completed"));
+    assert!(matches!(
+        events.recv_timeout(Duration::from_secs(2)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    drop((prompts, handle));
+}
+
+#[test]
 fn control_capability_presentation_rejects_unprintable_paths_before_filesystem_access() {
     use std::os::unix::ffi::OsStrExt;
     let workdir = std::path::Path::new(".");
@@ -115,6 +163,7 @@ fn phase4_exactly_128_full_slots_return_typed_cancelled_not_silent_success() {
         shutdown: Arc::new(AtomicBool::new(false)),
         cancellation,
         terminal: terminal.clone(),
+        result_budget: None,
     };
     let started = std::time::Instant::now();
     assert!(matches!(

@@ -181,7 +181,6 @@ pub fn run_profile(
         return Err(Error::NotInteractive{reason:"external-agent host execution requires an interactive terminal; headless/protected execution is not supported".into()});
     }
     if overrides.no_logs
-        || overrides.host_turns.is_some()
         || overrides.max_turns.is_some()
         || overrides.context_limit.is_some()
         || overrides.response_reserve.is_some()

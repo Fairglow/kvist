@@ -331,6 +331,52 @@ fn visible_text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn terminal_result_limit_prints_answer_after_restoring_the_terminal() {
+    let provider = Provider::blocked("/v1/chat/completions");
+    let mut tui = Tui::start_options_with_flags(
+        &provider,
+        Some("a"),
+        false,
+        false,
+        false,
+        &["--max-results", "1", "finish one task"],
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut released = false;
+    loop {
+        let mut bytes = [0; 32768];
+        match tui.master.read(&mut bytes) {
+            Ok(count) => tui.output.extend_from_slice(&bytes[..count]),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == Some(nix::libc::EIO) => {}
+            Err(error) => panic!("terminal read: {error}"),
+        }
+        while let Ok((path, _)) = provider.requests.try_recv() {
+            if path == "/v1/chat/completions" {
+                assert!(!released, "unexpected extra model request");
+                provider.release.send(()).unwrap();
+                released = true;
+            }
+        }
+        if let Some(status) = tui.child.try_wait().unwrap()
+            && let Some((_, restored)) =
+                String::from_utf8_lossy(&tui.output).rsplit_once("\x1b[?1049l")
+            && restored.contains("answer-ready")
+        {
+            assert!(status.success());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "terminal did not restore and print the final result: {}",
+            String::from_utf8_lossy(&tui.output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
 fn terminal_output_matches_input_across_interleaved_redraws() {
     let prompt = "typed-before-discovery";
     let mut output = Vec::new();

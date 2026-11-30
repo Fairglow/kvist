@@ -209,6 +209,76 @@ fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
 }
 
 #[test]
+fn named_acp_only_config_selects_the_same_profile_without_falling_back_to_host() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("workspace");
+    let logs = root.path().join("logs");
+    fs::create_dir(&work).unwrap();
+    fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+    let script = root.path().join("fixture.sh");
+    fs::write(&script, r#"
+IFS= read -r line && case "$line" in *'"initialize"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}'
+IFS= read -r line && case "$line" in *'"session/new"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+IFS= read -r line && case "$line" in *'"session/prompt"'*) ;; *) exit 1 ;; esac
+printf 'host effect' > effect
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture done"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+"#).unwrap();
+    let executable = std::path::Path::new("/usr/bin/sh").canonicalize().unwrap();
+    let digest = galla::probe::file_sha256(&executable).unwrap();
+    let config = root.path().join("skott.toml");
+    fs::write(&config, format!(
+        "schema_version = 1\ndefault_provider = 'llama-server'\n\
+         [sandbox]\nrunner = {runner:?}\nbackend = '/usr/bin/bwrap'\n\
+         [external_acp.fixture]\nexecutable = {executable:?}\nsha256 = {digest:?}\narguments = [{script:?}]\n",
+        runner = root.path().join("missing-galla")
+    )).unwrap();
+    let run = |flags: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_skott"))
+            .args(["--headless", "--json", "--config"])
+            .arg(&config)
+            .arg("--cwd")
+            .arg(&work)
+            .arg("--log-dir")
+            .arg(&logs)
+            .args(["--max-results", "1", "--max-run-secs", "5"])
+            .args(flags)
+            .arg("fixture task")
+            .output()
+            .unwrap()
+    };
+    let confined = run(&["--model", "fixture"]);
+    assert!(!confined.status.success());
+    assert!(
+        !work.join("effect").exists(),
+        "failed confinement ran the host payload"
+    );
+
+    for flags in [
+        &["--allow-host-execution", "--model", "fixture"][..],
+        &["--allow-host-execution"],
+    ] {
+        let host = run(flags);
+        assert!(
+            host.status.success(),
+            "{}",
+            String::from_utf8_lossy(&host.stderr)
+        );
+        let output = String::from_utf8(host.stdout).unwrap();
+        assert!(
+            output.contains("host_unconfined") && output.contains("fixture done"),
+            "{output}"
+        );
+        assert_eq!(
+            fs::read_to_string(work.join("effect")).unwrap(),
+            "host effect"
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires installed Copilot and Galla executables on an outer Linux host"]
 fn confined_copilot_edits_and_cancels_with_local_inference() {
     use std::{
@@ -238,17 +308,26 @@ fn confined_copilot_edits_and_cancels_with_local_inference() {
             format!(
                 "schema_version = 1\ndefault_provider = \"llama-server\"\n\
                  [[models]]\nid = \"local\"\nprovider = \"llama-server\"\nmodel = \"fixture\"\n\
-                 base_url = \"http://{}\"\n[sandbox]\nrunner = {runner:?}\nbackend = \"/usr/bin/bwrap\"\n",
+                 base_url = \"http://{}\"\n[sandbox]\nrunner = {runner:?}\nbackend = \"/usr/bin/bwrap\"\n\
+                 [external_acp.copilot]\nexecutable = {runtime:?}\nsha256 = {digest:?}\ninference_model = \"local\"\n\
+                 arguments = [\"--acp\", \"--disable-builtin-mcps\", \"--disable-client-telemetry\", \"--allow-tool=write\"]\n",
                 listener.local_addr().unwrap()
             ),
         )
         .unwrap();
     let start = || {
         Command::new(env!("CARGO_BIN_EXE_skott"))
-            .args(["--sandboxed-copilot", "--headless", "--json", "--config"])
+            .args(["--headless", "--json", "--config"])
             .arg(&config)
-            .args(["--copilot-runtime", &runtime, "--copilot-sha256", &digest])
-            .args(["--model", "local", "--max-run-secs", "20", "--cwd"])
+            .args([
+                "--model",
+                "copilot",
+                "--max-results",
+                "1",
+                "--max-run-secs",
+                "20",
+                "--cwd",
+            ])
             .arg(&work)
             .arg("--log-dir")
             .arg(&logs)
@@ -368,18 +447,16 @@ fn confined_copilot_edits_and_cancels_with_local_inference() {
         String::from_utf8_lossy(&result.stderr)
     );
     let events = String::from_utf8(result.stdout).unwrap();
-    assert!(events.contains("acp_output"));
-    assert!(events.contains("acp_tool_call"));
-    assert!(events.contains("end_turn"));
+    assert!(events.contains("run_summary"));
+    assert!(events.contains("Private fixture reply"));
     assert_eq!(
         fs::read_to_string(work.join("result.txt")).unwrap(),
         "Private fixture edit\n"
     );
     let journal =
         fs::read_to_string(fs::read_dir(&logs).unwrap().next().unwrap().unwrap().path()).unwrap();
-    for record in [events, journal] {
-        assert!(!record.contains("Private fixture"));
-    }
+    assert!(!journal.contains("Private fixture"));
+    assert!(journal.contains("acp_tool_call"));
     let mut child = start();
     let (socket, _) = receive(&mut child);
     nix::sys::signal::kill(

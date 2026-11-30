@@ -185,42 +185,6 @@ fn run() -> skott::Result<ExitCode> {
 
     let config = Config::load_with_registry(&config_path, cli.registry.as_deref())?;
 
-    if cli.sandboxed_copilot {
-        let (Some(workspace), Some(runtime), Some(digest), Some(model), Some(logs), Some(prompt)) = (
-            cli.cwd.as_deref(),
-            cli.copilot_runtime.as_deref(),
-            cli.copilot_sha256.as_deref(),
-            cli.model.as_deref(),
-            cli.log_dir.as_deref(),
-            cli.prompt.as_deref(),
-        ) else {
-            return Err(Error::Config {
-                path: None,
-                reason: "missing explicit confined Copilot inputs".into(),
-            });
-        };
-        let reason = skott::confined_external::run(skott::confined_external::Request {
-            config: &config,
-            workspace,
-            runtime,
-            digest,
-            model,
-            logs,
-            prompt,
-            timeout_seconds: cli.max_run_secs.unwrap_or(900),
-            json: cli.json,
-        })?;
-        use sav::acp::AcpStopReason;
-        if !cli.json {
-            println!("{reason:?}");
-        }
-        return Ok(ExitCode::from(match reason {
-            AcpStopReason::EndTurn => 0,
-            AcpStopReason::Cancelled => 130,
-            _ => 1,
-        }));
-    }
-
     let effort = match &cli.effort {
         Some(value) => Some(
             skott::parse_effort(value).map_err(|_| Error::InvalidEffort {
@@ -264,7 +228,7 @@ fn run() -> skott::Result<ExitCode> {
         no_logs: cli.no_logs,
         config_path: Some(config_path.clone()),
         allow_host_execution: cli.allow_host_execution,
-        host_turns: cli.host_turns,
+        max_results: cli.max_results,
         max_turns: cli.max_turns,
         prompt: cli.prompt.clone(),
         limits: RunLimits {
@@ -289,9 +253,6 @@ fn run() -> skott::Result<ExitCode> {
             &config.working_directory,
             cli.headless,
         );
-    }
-    if config.models.is_empty() {
-        return Err(Error::Config{path:None,reason:"only external-agent profiles are configured; use --model NAME --allow-host-execution \"PROMPT\" in a terminal".into()});
     }
     if cli.headless {
         let summary =
@@ -319,7 +280,7 @@ fn list_models(
         Config::load_with_registry(config_path, registry).map_err(|error| error.describe())?;
 
     println!("configured models:");
-    if config.models.is_empty() {
+    if config.models.is_empty() && config.external_acp.is_empty() {
         println!("  (none)");
     } else {
         for model in &config.models {
@@ -338,6 +299,13 @@ fn list_models(
             );
         }
     }
+    for (id, profile) in &config.external_acp {
+        println!(
+            "  {:<12} external-acp {}",
+            skott::error::terminal_text(id),
+            skott::error::terminal_text(&profile.executable.to_string_lossy())
+        );
+    }
     for profile in config.shared_profiles.values() {
         if let sav::registry::Backend::ExternalAgent(agent) = &profile.profile.backend {
             println!(
@@ -349,9 +317,15 @@ fn list_models(
             );
         }
     }
-    let default_label = match config.default_model() {
-        Some(model) => format!("{} ({}'s default model)", model.id, config.default_provider),
-        None => format!(
+    let sole_acp = config
+        .external_acp
+        .keys()
+        .next()
+        .filter(|_| config.models.is_empty() && config.external_acp.len() == 1);
+    let default_label = match (config.default_model(), sole_acp) {
+        (Some(model), _) => format!("{} ({}'s default model)", model.id, config.default_provider),
+        (None, Some(id)) => format!("{id} (sole ACP profile)"),
+        (None, None) => format!(
             "(none — {} has no is_default model)",
             config.default_provider
         ),

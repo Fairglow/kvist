@@ -20,7 +20,6 @@ pub mod source;
 pub(crate) mod system_layout;
 mod terminal;
 pub mod transport;
-use transport::start as start_network_guard_proxy;
 #[cfg(test)]
 mod transport_tests;
 
@@ -226,6 +225,19 @@ pub fn run_session(
     shutdown: Option<std::fs::File>,
     relay: Option<i32>,
 ) -> ExitCode {
+    use std::os::unix::fs::FileTypeExt;
+
+    match std::fs::metadata("/proc/self/fd/0") {
+        Ok(metadata) if metadata.file_type().is_fifo() => {}
+        Ok(_) => {
+            eprintln!("galla: ACP stdin must be a pipe, never a socket");
+            return ExitCode::from(2);
+        }
+        Err(error) => {
+            eprintln!("galla: cannot open ACP stdin: {error}");
+            return ExitCode::from(2);
+        }
+    }
     if launch.session.ipc.is_some() != relay.is_some()
         || launch.phase != Phase::Authoring
         || launch.network.mode != NetworkMode::Deny
@@ -291,6 +303,10 @@ fn write_session_output(output: &mut std::fs::File, mut bytes: &[u8]) -> std::io
 }
 
 fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
+    if request.network.mode != NetworkMode::Deny || !request.network.allowed_sources.is_empty() {
+        eprintln!("galla: cross-boundary networking is forbidden in every mode");
+        return ExitCode::from(3);
+    }
     let interactive = matches!(io, IoMode::Terminal);
     let session = matches!(io, IoMode::Session { .. });
     if let Err(reason) = crate::context::require_host() {
@@ -334,9 +350,8 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
     bwrap_args.push("--unshare-pid".to_owned());
     bwrap_args.push("--unshare-uts".to_owned());
     bwrap_args.push("--unshare-cgroup-try".to_owned());
-    if request.network.mode == NetworkMode::Deny {
-        bwrap_args.push("--unshare-net".to_owned());
-    }
+    bwrap_args.push("--unshare-net".to_owned());
+    bwrap_args.push("--disable-userns".to_owned());
 
     // 3. Setup sessions and parent lifecycle bindings
     bwrap_args.push("--new-session".to_owned());
@@ -347,67 +362,20 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
     bwrap_args.push("/proc".to_owned());
     bwrap_args.push("--dev".to_owned());
     bwrap_args.push("/dev".to_owned());
-    bwrap_args.push("--size".to_owned());
-    bwrap_args.push(request.resources.max_scratch_bytes.to_string());
-    bwrap_args.push("--tmpfs".to_owned());
-    bwrap_args.push("/tmp".to_owned());
-    bwrap_args.push("--size".to_owned());
-    bwrap_args.push(request.resources.max_scratch_bytes.to_string());
-    bwrap_args.push("--tmpfs".to_owned());
-    bwrap_args.push("/run".to_owned());
+    for directory in crate::private_network::SOCKET_DIRECTORIES {
+        bwrap_args.extend([
+            "--size".into(),
+            request.resources.max_scratch_bytes.to_string(),
+            "--tmpfs".into(),
+            directory.into(),
+        ]);
+    }
 
     // 5. Mount standard host system layout
     if let Err(error) = system_layout::add_host_system_layout(&mut bwrap_args) {
         eprintln!("galla: {error}");
         return ExitCode::from(3);
     }
-
-    // 6. Mount DNS/host mappings if network is enabled
-    let _proxy_guard = if request.network.mode == NetworkMode::PackageSources {
-        for path in [
-            "/etc/resolv.conf",
-            "/etc/hosts",
-            "/etc/ssl",
-            "/etc/pki",
-            "/etc/ca-certificates",
-        ] {
-            if Path::new(path).exists() {
-                bwrap_args.push("--ro-bind-try".to_owned());
-                bwrap_args.push(path.to_owned());
-                bwrap_args.push(path.to_owned());
-            }
-        }
-        match start_network_guard_proxy(&request.network.allowed_sources) {
-            Ok(guard) => {
-                let proxy_url = format!("http://127.0.0.1:{}", guard.port());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("http_proxy".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("HTTP_PROXY".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("https_proxy".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("HTTPS_PROXY".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("all_proxy".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("ALL_PROXY".to_owned());
-                bwrap_args.push(proxy_url);
-                Some(guard)
-            }
-            Err(error) => {
-                eprintln!("galla: required package-source proxy unavailable: {error}");
-                return ExitCode::from(3);
-            }
-        }
-    } else {
-        None
-    };
 
     // 7. Establish the required directory layout for all grant destinations
     let mut directories_to_create = std::collections::BTreeSet::new();
@@ -559,13 +527,6 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
         .map(str::to_owned),
     );
 
-    // 9. Map explicitly requested environment variables
-    for (name, value) in &request.environment {
-        bwrap_args.push("--setenv".to_owned());
-        bwrap_args.push(name.clone());
-        bwrap_args.push(value.clone());
-    }
-
     // 10. Bind the exact canonicalized working directory
     bwrap_args.push("--chdir".to_owned());
     bwrap_args.push(request.working_directory.clone());
@@ -575,35 +536,30 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
         IoMode::Session { relay, .. } => *relay,
         _ => None,
     };
-    let _relay_helper = if let Some(fd) = relay {
-        use crate::session_relay::{HELPER, HELPER_ARGUMENT};
-        let helper = std::fs::File::open("/proc/self/exe").and_then(|helper| {
-            nix::fcntl::fcntl(
-                &helper,
-                nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::empty()),
-            )?;
-            Ok(helper)
-        });
-        let helper = match helper {
-            Ok(helper) => helper,
-            Err(error) => {
-                eprintln!("galla: cannot stage private relay: {error}");
-                return ExitCode::from(3);
-            }
-        };
-        bwrap_args.extend([
-            "--ro-bind-fd".to_owned(),
-            helper.as_raw_fd().to_string(),
-            HELPER.into(),
-            "--".into(),
-            HELPER.into(),
-            HELPER_ARGUMENT.into(),
-            fd.to_string(),
-        ]);
-        Some(helper)
-    } else {
-        None
+    use crate::private_network::{ARGUMENT, HELPER};
+    let helper = match std::fs::File::open("/proc/self/exe") {
+        Ok(helper) => helper,
+        Err(error) => {
+            eprintln!("galla: cannot stage private network isolation: {error}");
+            return ExitCode::from(3);
+        }
     };
+    bwrap_args.extend([
+        "--ro-bind-fd".into(),
+        helper.as_raw_fd().to_string(),
+        HELPER.into(),
+        "--".into(),
+        HELPER.into(),
+        ARGUMENT.into(),
+    ]);
+    // Load the confinement helper with an empty environment; loader settings
+    // in the request only apply to the confined payload.
+    for (name, value) in &request.environment {
+        bwrap_args.extend(["--env".into(), name.clone(), value.clone()]);
+    }
+    if let Some(fd) = relay {
+        bwrap_args.extend([crate::session_relay::HELPER_ARGUMENT.into(), fd.to_string()]);
+    }
     if interactive {
         if !Path::new(terminal::SETSID).is_file() {
             eprintln!(
@@ -612,7 +568,7 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
             );
             return ExitCode::from(3);
         }
-        bwrap_args.extend(["--", terminal::SETSID, "--ctty", "--wait", "--"].map(str::to_owned));
+        bwrap_args.extend([terminal::SETSID, "--ctty", "--wait", "--"].map(str::to_owned));
     }
     for arg in &request.argv {
         bwrap_args.push(arg.clone());
@@ -648,7 +604,17 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
         (None, None)
     };
     let mut child_cmd = Command::new(&bwrap_path);
-    child_cmd.args(&bwrap_args);
+    child_cmd.env_clear().args(&bwrap_args);
+    let descriptors = sources
+        .iter()
+        .flatten()
+        .chain(_native_configuration.iter())
+        .chain(_vendor_origin.iter())
+        .map(AsRawFd::as_raw_fd)
+        .chain([helper.as_raw_fd()])
+        .chain(relay)
+        .collect();
+    crate::private_network::retain_descriptors(&mut child_cmd, descriptors);
     let terminal = if interactive {
         match terminal::Terminal::attach(&mut child_cmd) {
             Ok(terminal) => Some(terminal),
@@ -701,7 +667,6 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
         let _ = child.wait();
         return ExitCode::from(3);
     }
-
     if let Some(terminal) = terminal {
         return match terminal.supervise(&mut child, limits) {
             Ok(code) => finish(&request, code),

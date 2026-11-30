@@ -361,21 +361,25 @@ The pre-release API has no compatibility or migration promise.
 
 `skott --headless PROMPT` runs without a terminal. `--json` selects
 NDJSON envelopes `{schema_version: 1, sequence: N, event: ...}` with a final
-run-summary event. Human diagnostics go to stderr. Headless mode rejects
-`--allow-host-execution`, `--host-turns`, and `--no-logs`; it uses exactly the
-same sandboxed loop as the UI, not the maerg's protected task broker.
+run-summary event. Human diagnostics go to stderr. Headless mode requires
+logging and uses the same model selection and execution scope as the UI.
+`--allow-host-execution` bypasses Galla; host mode cannot expose private
+operator controls. Neither path invokes Maerg's protected task broker.
 Neither interface authorizes maerg tasks or creates canonical evidence.
 The workspace remains fully writable; protected task execution must use the
 maerg's narrow broker, never this workspace shell.
 
 `--response-reserve TOKENS` sets the initial generation reserve; absent values
 use per-model configuration or a window-aware default. `--max-run-secs SECONDS`, `--max-run-tokens TOKENS` and `--max-turns N`
-are optional positive limits; sandboxed native runs have no default cutoff.
+are optional positive native limits; neither scope has a default turn cutoff.
 The turn cap counts model requests since the last delivered human guidance;
 wall time and estimated input/reserved-output tokens cover the entire task,
 including retries and steering. Each subsequent idle prompt starts fresh limits.
-`--max-turns` conflicts with host execution; host mode retains its explicit
-`--host-turns` policy. Per-request deadlines and stall protection remain.
+Per-request deadlines and stall protection remain. `--max-results N` is an
+optional positive cap across a Skott invocation: count only completed nonblank
+answers, not intermediate requests, tool results, incomplete runs, failures
+or cancellation. The UI presents the final answer and exits without starting
+queued prompts at the cap. Headless mode still handles at most one prompt.
 The top stats include `compactions N` even at zero and after context utilization
 falls; the count spans tasks in the same conversation and resets with a new
 session. Progress events expose the same count. Log budget metadata uses `null`
@@ -528,6 +532,14 @@ guidance and separately authorized protected-task controls remain supported.
 
 ### Sandboxed external-agent session (proposal `sandboxed-external-agents`)
 
+An ACP external agent is selected with `--model ID` or the normal model
+picker. The project configuration supplies `[external_acp.ID]` with an
+installed executable, literal arguments, and its SHA-256 identity. An
+explicit `--allow-host-execution` selects no sandbox and does not change
+the selection or arguments. `--max-results N` is an optional positive count
+of successful completed answers for the invocation (headless submits one
+prompt). There is no default completed-answer limit.
+
 A separately selected sandboxed external-agent profile is a first-class path,
 distinct from the opaque host runner and the native loop. Skott places the
 Copilot CLI itself, its built-in file tools and every local subprocess, inside
@@ -565,15 +577,17 @@ namespace. One-shot v1 behavior for existing tools is preserved.
 The inference boundary uses a run-private relay on sandbox loopback crossing
 the boundary only via an explicitly granted IPC capability. The broker binds
 one approved upstream and model server-side, constructs its own request, and
-adds credentials only on the host when needed. It allows only
+adds no credentials. It allows only
 `POST /v1/chat/completions`; it rejects arbitrary authorities, redirects,
 payload-supplied authorization headers, and unrelated endpoints. Request and
-response size, concurrency, idle and total time, and observable model
-usage/cost are bounded. Broker lifetime and cancellation are tied to the run.
-The channel is usable by any process in the sandbox, so it carries only
-inference, not arbitrary HTTP, command spawning, or credentials. Default is
-local inference; remote BYOK requires an explicit architecture decision and
-independent opt-in policy.
+response bytes, exchange count, and run time are bounded. The broker serves
+one exchange at a time and requests one completion of at most 4,096 tokens.
+Broker lifetime and cancellation are tied to the run.
+The channel is usable by any process in the sandbox. It carries text, structured
+function definitions/calls/results and completion metadata, not media,
+arbitrary HTTP, host sockets, or credentials supplied by the harness. Text
+and tool data can contain workspace content; the configured inference server
+must be trusted to receive it. Remote inference is not enabled by this profile.
 
 Presentation: Skott exposes the same backend in TUI and headless mode with a
 scope badge and a readable, bounded, redacted host-owned transcript. It does
@@ -589,26 +603,50 @@ acceptance or rollback. Follow-up prompts are supported at turn boundaries;
 there is no persisted Copilot resume. Live steering, resume, token or tool
 limits are exposed only when the selected transport implements them.
 
-#### Initial confined Copilot CLI
+#### Named ACP launcher profiles
 
-```text
-skott --sandboxed-copilot --config CONFIG --model LOCAL_ID \
---copilot-runtime /usr/PATH/TO/COPILOT-ELF --copilot-sha256 sha256:HEX \
---cwd DISPOSABLE_WORKSPACE --log-dir PRIVATE_LOG_DIRECTORY [--headless [--json]] PROMPT
+```toml
+schema_version = 1
+default_provider = "llama-server"
+
+[[models]]
+id = "local-model-id"
+provider = "llama-server"
+model = "local-served-model-name"
+base_url = "http://127.0.0.1:8080"
+
+[external_acp.copilot]
+executable = "/usr/path/to/the/copilot-elf"
+sha256 = "sha256:<64 lowercase hex digits>"
+arguments = ["--acp", "--disable-builtin-mcps", "--disable-client-telemetry", "--allow-tool=write"]
+inference_model = "local-model-id" # existing [[models]] ID; omit to disable the relay
 ```
 
-The configured model must use literal HTTP loopback with an explicit port and
-serve OpenAI Chat Completions locally, not proxy to any other service. Supply
-an owner-private disposable workspace containing only files the agent and
-local model may see or change. Logs go outside it; dotfiles, controlled
+Select `--model copilot` or pick it in the UI. A sole ACP profile with no native
+models is selected automatically. The name must be unique among
+model and shared-profile IDs. `arguments` are literal strings; optional `environment` is a table
+of explicit payload values, not host environment inheritance. Do not configure
+secrets in it. The optional Copilot-compatible `inference_model` needs a
+literal loopback HTTP address and port and uses only Chat Completions.
+`skott --headless --config CONFIG --model copilot --cwd WORKSPACE PROMPT`
+runs the isolated launcher with mandatory private logging. Add
+`--allow-host-execution` only to explicitly run the launcher on the host,
+without starting Galla; a configured inference endpoint is then used directly.
+Host mode can stop the launcher process group but does not contain detached
+host subprocesses.
+
+The inference server must serve the model locally, not proxy to another
+service. Supply an owner-private disposable workspace containing only files
+the agent and local model may see or change. Logs go outside it; dotfiles, controlled
 component artifacts, symlinks, hardlinked files and special files are refused
 at preflight. Existing operator data must not be copied there. Do not mount
 other filesystems inside the workspace or modify it concurrently from the
 host. The installed ELF and its canonical system ancestors must be root-owned
 and not group- or world-writable.
 
-The run is experimental: one prompt, no persisted resume or live follow-ups,
-no host or remote model credentials, and no unconfined fallback. The terminal
+Each ACP prompt starts a fresh process/session. There is no persisted resume,
+native live guidance, or unconfined fallback. The sandboxed launcher does not
+inherit model credentials. The terminal
 command accepts Ctrl-C (exit 130 when cancellation and teardown succeed);
 `end_turn` exits 0; failures are nonzero. Cancellation does not roll back
 edits. Headless JSON emits only redacted observation objects, not arbitrary
@@ -1480,8 +1518,9 @@ Options:
   --response-reserve <TOKENS> Initial output reserve (model config/window-aware otherwise)
   --max-run-secs <SECONDS>    Optional whole-task wall budget (no default cap)
   --max-run-tokens <TOKENS>   Optional cumulative estimated-token budget
-  --max-turns <N>            Optional sandboxed turns without human guidance
-  --headless <PROMPT>         Terminal-free, sandbox-only, required recording
+  --max-turns <N>            Optional native turns without human guidance
+  --max-results <N>          Stop after N completed answers
+  --headless <PROMPT>         Terminal-free, required recording
   --json                     Version-one ordered NDJSON (headless only)
   --no-logs                   Skip the durable session journal and transcript
   --list-models               Print the configured models and exit
@@ -1490,11 +1529,7 @@ Options:
   --force                    Persist failed setup qualification explicitly
       --allow-host-execution  Bypass the Bubblewrap sandbox and run the agent's
                               commands directly on the host. Never the default;
-                              without it the agent is confined to the sandbox and
-                              runs multi-turn.
-      --host-turns <N>        Maximum autonomous turns a single prompt may
-                              drive, only when --allow-host-execution is set
-                              (default 1, range 1..=500).
+                              without it agent effects are confined to Galla.
       --review                Run the independent review phase after a
                               completed headless run (config `[review]`
                               otherwise; off by default)
@@ -1509,13 +1544,9 @@ Options:
 - A positional `PROMPT` starts the session and submits the first prompt; the
   session can continue with further input in the UI.
 - `--list-models` is non-interactive and exits zero.
-- The sandbox is the default execution scope with no default turn ceiling. The
-  `--allow-host-execution` flag opts out of the sandbox: the agent runs with host
-  privileges, so it is single-turn by default to prevent a single prompt from
-  driving an unbounded autonomous loop under those privileges. `--host-turns`
-  raises that cap (restricted to `1..=500`) and is only meaningful with
-  `--allow-host-execution`; a cap outside the range is rejected before the UI
-  starts. `--host-turns` requires `--allow-host-execution`.
+- No execution scope has a default turn ceiling. `--allow-host-execution`
+  grants host privileges; it does not change model selection or the result
+  limit.
 - `--config`, `--model`, `--effort`, `--cwd`, `--profile` override configuration
   and are validated before the UI starts. A `--profile` name is one of
   `generic`, `python`, `rust`, `javascript`, `go`, `c`; selecting an unavailable

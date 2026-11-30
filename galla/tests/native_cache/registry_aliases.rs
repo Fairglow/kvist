@@ -22,7 +22,7 @@ fn source() -> Value {
 }
 
 #[test]
-fn native_registry_aliases_accept_declared_verification_and_exact_acquisition_sources() {
+fn native_registry_aliases_accept_offline_verification_but_not_network_acquisition() {
     let mut verification = metadata_request(true, false);
     verification["cache"]["native"]["registries"] = json!([alias()]);
     validate(&verification).unwrap();
@@ -32,7 +32,12 @@ fn native_registry_aliases_accept_declared_verification_and_exact_acquisition_so
         .unwrap()
         .push(source());
     acquisition["cache"]["native"]["registries"] = json!([alias()]);
-    validate(&acquisition).unwrap();
+    assert!(
+        validate(&acquisition)
+            .unwrap_err()
+            .to_string()
+            .contains("cross-boundary networking is forbidden")
+    );
     for empty in [Value::Null, json!([])] {
         let mut value = metadata_request(false, false);
         value["cache"]["native"]["registries"] = empty;
@@ -61,7 +66,12 @@ fn native_registry_aliases_preserve_git_index_origins_and_closed_protocols() {
         .push(approved);
     acquisition["cache"]["native"]["registries"] =
         verification["cache"]["native"]["registries"].clone();
-    validate(&acquisition).unwrap();
+    assert!(
+        validate(&acquisition)
+            .unwrap_err()
+            .to_string()
+            .contains("cross-boundary networking is forbidden")
+    );
     for protocol in [Value::Null, json!("https"), json!("Git"), json!("sparse")] {
         let mut value = verification.clone();
         value["cache"]["native"]["registries"][0]["protocol"] = protocol;

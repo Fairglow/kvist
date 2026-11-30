@@ -190,12 +190,11 @@ fn native_cargo_serial_retry_requires_the_exact_pair_in_verification_only() {
         assert!(validate(&invalid).is_err(), "{invalid}");
     }
 
-    for mut other in [metadata_request(false, false), request(true, true, false)] {
-        assert!(validate(&other).is_ok());
-        other["environment"]["CARGO_BUILD_JOBS"] = json!("1");
-        other["environment"]["RUST_TEST_THREADS"] = json!("1");
-        assert!(validate(&other).is_err());
-    }
+    let mut metadata = metadata_request(false, false);
+    assert!(validate(&metadata).is_ok());
+    metadata["environment"]["CARGO_BUILD_JOBS"] = json!("1");
+    metadata["environment"]["RUST_TEST_THREADS"] = json!("1");
+    assert!(validate(&metadata).is_err());
 }
 
 #[test]
@@ -883,20 +882,32 @@ fn native_metadata_rejects_other_commands_flags_authority_and_environment() {
 }
 
 #[test]
-fn native_cache_accepts_closed_verification_and_acquisition_with_optional_data() {
+fn native_cache_accepts_offline_verification_but_rejects_network_acquisition_with_optional_data() {
     for acquisition in [false, true] {
         for registry in [false, true] {
             for git in [false, true] {
                 let value = request(acquisition, registry, git);
-                validate(&value).unwrap_or_else(|error| panic!("{error}: {value}"));
                 let mut nulls = value;
+                let check = |value: &Value| {
+                    if acquisition {
+                        assert!(
+                            validate(value)
+                                .unwrap_err()
+                                .to_string()
+                                .contains("cross-boundary networking is forbidden")
+                        );
+                    } else {
+                        validate(value).unwrap();
+                    }
+                };
+                check(&nulls);
                 if !registry {
                     nulls["cache"]["native"]["registry"] = Value::Null;
                 }
                 if !git {
                     nulls["cache"]["native"]["git"] = Value::Null;
                 }
-                validate(&nulls).unwrap();
+                check(&nulls);
             }
         }
     }

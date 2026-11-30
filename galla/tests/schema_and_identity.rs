@@ -208,7 +208,7 @@ fn schema_enumerates_all_accepted_network_modes() {
         .filter_map(Value::as_str)
         .collect::<Vec<_>>();
 
-    let parser_modes = ["deny", "package-sources"];
+    let parser_modes = ["deny"];
 
     for mode in parser_modes {
         assert!(

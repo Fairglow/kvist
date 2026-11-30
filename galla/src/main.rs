@@ -8,8 +8,9 @@
 
 use std::io::{self, IsTerminal, Read};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use galla::probe::{self, ProbeOutcome};
 use galla::protocol::{MAX_REQUEST_BYTES, REQUEST_PROTOCOL};
@@ -78,26 +79,6 @@ fn split_exec_command(
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args();
-    if args.nth(1).as_deref() == Some(galla::session_relay::HELPER_ARGUMENT) {
-        let fd = args
-            .next()
-            .and_then(|fd| fd.parse::<i32>().ok())
-            .filter(|fd| *fd >= 3);
-        if let Some(fd) = fd
-            && PathBuf::from(galla::context::SANDBOX_MARKER).is_dir()
-        {
-            return match galla::session_relay::run(fd, &args.collect::<Vec<_>>()) {
-                Ok(code) => ExitCode::from(code),
-                Err(error) => {
-                    eprintln!("galla: cannot start sandbox inference relay: {error}");
-                    ExitCode::from(3)
-                }
-            };
-        }
-        eprintln!("galla: private relay requires a sandbox and an inherited descriptor");
-        return ExitCode::from(3);
-    }
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let Some(first) = arguments.first() else {
         eprintln!("galla: a protocol mode argument is required");
@@ -107,11 +88,19 @@ fn main() -> ExitCode {
     // The three protocol modes are fixed tokens that take no further
     // arguments. Anything else is a command line for the exec mode.
     match first.as_os_str().to_str() {
+        Some(galla::private_network::ARGUMENT) => match isolated_payload(&arguments[1..]) {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => {
+                eprintln!("galla: cannot start isolated payload: {error}");
+                ExitCode::from(3)
+            }
+        },
         Some(PROBE_ARGUMENT) | Some(REQUEST_ARGUMENT) | Some(SESSION_ARGUMENT) => {
             if arguments.len() > 1 {
                 eprintln!("galla: exactly one protocol mode argument is accepted");
                 return ExitCode::from(2);
             }
+
             match first.as_os_str().to_str() {
                 Some(PROBE_ARGUMENT) => run_probe(),
                 Some(REQUEST_ARGUMENT) => run_request(),
@@ -129,6 +118,49 @@ fn main() -> ExitCode {
             run_exec(command, roots)
         }
     }
+}
+
+fn isolated_payload(arguments: &[std::ffi::OsString]) -> io::Result<u8> {
+    if !PathBuf::from(galla::context::SANDBOX_MARKER).is_dir() {
+        return Err(io::Error::other("isolated payload requires a sandbox"));
+    }
+    galla::private_network::restrict_pathname_sockets().map_err(|error| {
+        io::Error::other(format!(
+            "pathname socket isolation requires Linux Landlock ABI 9: {error}"
+        ))
+    })?;
+    let mut environment = Vec::new();
+    let mut arguments = arguments;
+    while let [flag, name, value, rest @ ..] = arguments
+        && flag == "--env"
+    {
+        environment.push((name, value));
+        arguments = rest;
+    }
+    let (program, argv) = arguments
+        .split_first()
+        .ok_or_else(|| io::Error::other("missing payload"))?;
+    if program == galla::session_relay::HELPER_ARGUMENT {
+        let mut args = argv.iter().map(|arg| {
+            arg.to_str()
+                .ok_or_else(|| io::Error::other("invalid relay argument"))
+        });
+        let fd = args
+            .next()
+            .transpose()?
+            .and_then(|fd| fd.parse::<i32>().ok())
+            .filter(|fd| *fd >= 3)
+            .ok_or_else(|| io::Error::other("missing relay descriptor"))?;
+        let args = args
+            .map(|arg| arg.map(str::to_owned))
+            .collect::<io::Result<Vec<_>>>()?;
+        return galla::session_relay::run(fd, &args, &environment);
+    }
+    Err(Command::new(program)
+        .args(argv)
+        .env_clear()
+        .envs(environment)
+        .exec())
 }
 
 /// Runs the convenience exec mode: `galla <command> <args...>` (or the
@@ -369,7 +401,7 @@ fn run_session() -> ExitCode {
     drop(handle);
 
     match session::parse_and_validate(&buffer) {
-        Ok(launch) => match session_descriptors(descriptor) {
+        Ok(launch) => match session_control(descriptor) {
             Ok((shutdown, relay)) => galla::enforcement::run_session(launch, shutdown, relay),
             Err(error) => {
                 eprintln!("galla: invalid session shutdown descriptor: {error}");
@@ -383,7 +415,7 @@ fn run_session() -> ExitCode {
     }
 }
 
-fn session_descriptors(metadata_fd: i32) -> io::Result<(Option<std::fs::File>, Option<i32>)> {
+fn session_control(metadata_fd: i32) -> io::Result<(Option<std::fs::File>, Option<i32>)> {
     let control = descriptor_from_env("KVIST_SESSION_SHUTDOWN_FD")?;
     let relay = descriptor_from_env("KVIST_SESSION_RELAY_FD")?;
     if [control, relay].contains(&Some(metadata_fd)) || (control.is_some() && control == relay) {

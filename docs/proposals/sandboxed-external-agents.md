@@ -258,8 +258,8 @@ against the fixture and one explicitly approved real-model run. Follow
 implementation with an independent security audit and separate source-only
 observation/source-blind compliance review.
 
-The experimental first slice is `skott --sandboxed-copilot` (see
-[Skott's contract](../../skott/CONTRACT.md#initial-confined-copilot-cli)).
+The experimental first slice is selected as a named ACP profile with
+`skott --model ID` (see [Skott's contract](../../skott/CONTRACT.md#named-acp-launcher-profiles)).
 To qualify an installed Copilot build on an outer Linux host, build Galla and
 run the two targeted fixtures:
 

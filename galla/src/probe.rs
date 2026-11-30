@@ -50,6 +50,8 @@ fn qualify_backend(backend: &Path) -> Result<(), String> {
         format!("cannot locate the system shell for namespace qualification: {error}")
     })?;
     let executable = crate::enforcement::source::pin(&shell)?;
+    let helper = File::open("/proc/self/exe")
+        .map_err(|error| format!("cannot prepare network qualification: {error}"))?;
     let writable_bind = nix::unistd::dup(&directory)
         .map_err(|error| format!("cannot prepare descriptor-bind qualification: {error}"))?;
     for descriptor in [&directory, &executable] {
@@ -62,6 +64,8 @@ fn qualify_backend(backend: &Path) -> Result<(), String> {
     let mut args = [
         "--clearenv",
         "--unshare-all",
+        "--unshare-user",
+        "--disable-userns",
         "--new-session",
         "--die-with-parent",
         "--proc",
@@ -72,15 +76,32 @@ fn qualify_backend(backend: &Path) -> Result<(), String> {
     .map(str::to_owned)
     .to_vec();
     crate::enforcement::system_layout::add_host_system_layout(&mut args)?;
+    use crate::private_network::{ARGUMENT, HELPER};
+    for directory in crate::private_network::SOCKET_DIRECTORIES {
+        args.extend(["--tmpfs".into(), directory.into()]);
+    }
     args.extend([
         "--ro-bind-fd".into(), directory.as_raw_fd().to_string(), "/usr".into(),
         "--ro-bind-fd".into(), executable.as_raw_fd().to_string(), "/probe-command".into(),
         "--bind-fd".into(), writable_bind.as_raw_fd().to_string(), "/probe-source".into(),
         "--remount-ro".into(), "/probe-source".into(),
-        "--cap-drop".into(), "ALL".into(), "--".into(), "/probe-command".into(), "-c".into(),
+        "--dir".into(), crate::context::SANDBOX_MARKER.into(),
+        "--ro-bind-fd".into(), helper.as_raw_fd().to_string(), HELPER.into(),
+        "--cap-drop".into(), "ALL".into(), "--".into(), HELPER.into(), ARGUMENT.into(), "/probe-command".into(), "-c".into(),
         format!("test ! -e /proc/self/fd/{} && test ! -e /proc/self/fd/{} && test ! -e /proc/self/fd/{}", directory.as_raw_fd(), executable.as_raw_fd(), writable_bind.as_raw_fd()),
     ]);
-    let mut child = Command::new(backend)
+    let mut command = Command::new(backend);
+    crate::private_network::retain_descriptors(
+        &mut command,
+        vec![
+            directory.as_raw_fd(),
+            executable.as_raw_fd(),
+            writable_bind.as_raw_fd(),
+            helper.as_raw_fd(),
+        ],
+    );
+    let mut child = command
+        .env_clear()
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -746,12 +746,10 @@ separate and unsupported; explicit operator cache preparation is not fulfillment
 
 An agent MAY request a new or changed dependency mid-task, because the required
 dependency is often only known while implementing. A request carries the crate
-identity and an exact, approved source. When the request matches the configured
-supported package sources and all bounds, the maerg MUST fetch it in the distinct
-dependency-acquisition phase, bind the lockfile before/after identities, promote
-an immutable generation, and allow the agent to continue using it, all without
-human intervention. The request and its outcome MUST be recorded durably as
-evidence.
+identity and an exact source. A protected request MUST NOT launch network
+acquisition from Galla or fall back to a host fetch. Missing dependency data
+requires explicit operator provisioning outside Galla. The request and its
+outcome MUST be recorded durably as evidence.
 
 When a request needs a source, registry, or git revision outside the approved
 policy, it MUST NOT be applied automatically. It is instead surfaced to the human

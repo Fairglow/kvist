@@ -1108,6 +1108,7 @@ fn select_native_metadata(
 }
 
 /// Stage bounded manifests/lock bytes and empty target files, never source contents.
+#[cfg(test)]
 pub(crate) fn stage_acquisition_workspace(
     config: &SandboxConfig,
     project: &Path,

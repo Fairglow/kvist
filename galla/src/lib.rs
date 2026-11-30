@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 //! Independent Linux sandbox enforcement boundary for Kvist.
 //!
 //! This runner strictly parses and validates the redefined version-one
@@ -35,6 +35,8 @@ pub mod context;
 pub mod enforcement;
 pub mod exec;
 pub mod origin;
+#[doc(hidden)]
+pub mod private_network;
 pub mod probe;
 pub mod protocol;
 pub mod session;

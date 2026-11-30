@@ -39,7 +39,7 @@ use crate::{
 
 #[path = "sandbox/cargo_context.rs"]
 mod cargo_context;
-pub(crate) use cargo_context::{stage_acquisition_workspace, stage_native_admission_workspace};
+pub(crate) use cargo_context::stage_native_admission_workspace;
 #[path = "sandbox/native_cargo.rs"]
 mod native_cargo;
 #[path = "sandbox/rust_environment.rs"]

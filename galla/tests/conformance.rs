@@ -1475,10 +1475,14 @@ fn rejects_a_path_entry_selecting_an_unmounted_directory_under_acquisition() {
 // -- Mediated-Cargo acquisition and verification ------------------------------
 
 #[test]
-fn accepts_the_cargo_acquisition_shape() {
+fn rejects_network_acquisition_even_with_valid_registry() {
     let request = cargo_acquisition_request();
-    validation::parse_and_validate(&encode(&request))
-        .expect("cargo acquisition request must parse and validate");
+    let error = validation::parse_and_validate(&encode(&request)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cross-boundary networking is forbidden")
+    );
 }
 
 #[test]
@@ -1522,7 +1526,7 @@ fn rejects_cargo_verification_vendored_mount_not_read_only() {
 }
 
 #[test]
-fn accepts_the_immutable_cargo_git_source() {
+fn rejects_network_acquisition_even_with_pinned_git_source() {
     let mut request = cargo_acquisition_request();
     request["network"]["allowed_sources"] = json!([{
         "kind": "cargo-git",
@@ -1533,8 +1537,12 @@ fn accepts_the_immutable_cargo_git_source() {
             "0123456789abcdef0123456789abcdef01234567"
         )
     }]);
-    validation::parse_and_validate(&encode(&request))
-        .expect("immutable cargo-git source must parse and validate");
+    let error = validation::parse_and_validate(&encode(&request)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cross-boundary networking is forbidden")
+    );
 }
 
 #[test]
@@ -1961,7 +1969,7 @@ fn executable_rejects_legacy_request_with_actionable_diagnostic() {
 }
 
 #[test]
-fn administrative_names_do_not_replace_grant_authority() {
+fn system_admin_names_are_read_only_and_cannot_overlay_the_launch_layout() {
     for administrative in ["/usr/sbin", "/usr/local/sbin"] {
         let mut request = valid_request();
         request["environment"]["PATH"] = json!(format!("/usr/bin:{administrative}"));
@@ -1986,8 +1994,12 @@ fn administrative_names_do_not_replace_grant_authority() {
             "purpose": "context",
             "identity": digest(b"additional")
         }));
-        validation::parse_and_validate(&encode(&request))
-            .expect("explicit read-only grant names do not confer privileges");
+        let error = validation::parse_and_validate(&encode(&request)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("reserved sandbox marker, launcher or system layout")
+        );
     }
     validation::parse_and_validate(&encode(&valid_request()))
         .expect("System self-grants remain valid");
@@ -2143,7 +2155,7 @@ fn schema_mirrors_parser_enumerants_and_required_fields() {
 
     let mut modes = strings(schema.pointer("/$defs/network/properties/mode/enum"));
     modes.sort();
-    assert_eq!(modes, ["deny", "package-sources"]);
+    assert_eq!(modes, ["deny"]);
 
     let mut purposes = strings(schema.pointer("/$defs/grant/properties/purpose/enum"));
     purposes.sort();

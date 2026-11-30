@@ -133,6 +133,7 @@ fn session_round_trip_relay_and_shutdown() {
     let temp = tempfile::tempdir().expect("private disposable workspace");
     let host = std::net::TcpListener::bind("127.0.0.1:0").expect("synthetic host listener");
     let port = host.local_addr().unwrap().port();
+    let unix = std::os::unix::net::UnixListener::bind(temp.path().join("host.sock")).unwrap();
     let script = r#"
 import os, socket, subprocess, sys
 from pathlib import Path
@@ -143,6 +144,7 @@ def request(port, route):
         return peer.makefile('rb').read()
 
 assert not Path('/proc/self/fd/' + sys.argv[2]).exists(), 'payload inherited the relay descriptor'
+assert not Path('/proc/self/fd/' + sys.argv[3]).exists(), 'payload inherited a host socket'
 assert sys.stdin.readline() == 'duplex\n'
 try:
     request(int(sys.argv[1]), '/')
@@ -150,15 +152,48 @@ except OSError:
     pass
 else:
     raise AssertionError('host loopback reachable')
+with socket.socket(socket.AF_UNIX) as peer:
+    try:
+        peer.connect('host.sock')
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('host pathname socket reachable')
+with socket.socket(socket.AF_UNIX) as server:
+    try:
+        server.bind('incoming.sock')
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('socket exposed in a shared mount')
+for family, address in [(socket.AF_UNIX, '/tmp/local.sock'), (socket.AF_INET, ('127.0.0.1', 0))]:
+    with socket.socket(family) as server, socket.socket(family) as client:
+        server.bind(address)
+        server.listen()
+        client.connect(server.getsockname())
+        with server.accept()[0] as peer:
+            peer.sendall(b'x')
+            assert client.recv(1) == b'x'
 assert b'400 Bad Request' in request(27453, '/unexpected')
 assert request(27453, '/v1/chat/completions').endswith(b'hello')
 Path('edited').write_text('inside')
+Path('rename_from').mkdir()
+Path('rename_to').mkdir()
+Path('rename_from/value').write_text('file operations remain available')
+Path('rename_from/value').rename('rename_to/value')
 subprocess.Popen(['/usr/bin/sh','-c','sleep 0.7; touch survivor'], start_new_session=True)
 print('ready', flush=True)
 sys.stdin.readline()
 "#;
     let mut launch = ipc_granted_session_metadata();
-    launch["argv"] = json!(["/usr/bin/python3", "-c", script, port.to_string(), "0"]);
+    launch["argv"] = json!([
+        "/usr/bin/python3",
+        "-c",
+        script,
+        port.to_string(),
+        "0",
+        unix.as_raw_fd().to_string()
+    ]);
     launch["working_directory"] = json!("/workspace");
     launch["environment"]["HOME"] = json!("/tmp");
     launch["resources"]["max_processes"] = json!(128);
@@ -185,7 +220,12 @@ sys.stdin.readline()
     launch["identities"]["mount_plan"] =
         json!(galla::protocol::mount_plan_identity(&parsed.grants));
     metadata.write_all(&encode(&launch)).unwrap();
-    for fd in [metadata.as_fd(), control.as_fd(), relay.as_fd()] {
+    for fd in [
+        metadata.as_fd(),
+        control.as_fd(),
+        relay.as_fd(),
+        unix.as_fd(),
+    ] {
         fcntl(fd, FcntlArg::F_SETFD(FdFlag::empty())).unwrap();
     }
     let mut child = Command::new(env!("CARGO_BIN_EXE_galla"))
@@ -676,6 +716,29 @@ fn executable_session_mode_fails_closed_without_session_metadata() {
         output.stdout.is_empty(),
         "a failed-closed session must emit no payload stdout"
     );
+}
+
+#[test]
+#[ignore = "requires an outer Linux host to exercise session-mode dispatch"]
+fn session_refuses_a_connected_socket_as_acp_stdin() {
+    support::require_outer_host();
+    let mut metadata = tempfile::tempfile().unwrap();
+    metadata
+        .write_all(&encode(&valid_session_metadata()))
+        .unwrap();
+    fcntl(&metadata, FcntlArg::F_SETFD(FdFlag::empty())).unwrap();
+    let (_peer, socket) = UnixStream::pair().unwrap();
+    let socket = std::os::fd::OwnedFd::from(socket);
+    let output = Command::new(env!("CARGO_BIN_EXE_galla"))
+        .arg(SESSION_ARGUMENT)
+        .env_clear()
+        .env("KVIST_SESSION_FD", metadata.as_raw_fd().to_string())
+        .stdin(Stdio::from(socket))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ACP stdin must be a pipe"));
 }
 
 #[test]

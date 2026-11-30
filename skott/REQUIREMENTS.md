@@ -179,6 +179,17 @@ workspace executor as a fallback. Private logs are not canonical evidence.
 
 ## RUN-REQ-EXTERNAL-SESSION
 
+Native and ACP external profiles MUST be selectable through the same model
+selector, terminal UI, and `--headless` entry point. Without explicit
+`--allow-host-execution`, effects MUST remain in Galla, with no host network
+access. An ACP profile MAY declare a bounded, model-message-only relay to a
+specific local inference server. Neither this grant nor sandbox-local
+networking authorizes external network access. Explicit host execution MUST NOT start Galla
+and MUST NOT impose a default turn count. Optional `--max-results` MUST count
+successful completed answers, not model/tool turns, for either profile and
+either execution scope. An incomplete, refused, or cancelled run MUST NOT
+consume the allowance.
+
 Skott MUST support a separately selected sandboxed external-agent profile as a
 first-class path, distinct from the opaque host runner and the native loop.
 It MUST place the Copilot CLI itself, its built-in file tools and every local

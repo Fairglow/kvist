@@ -403,6 +403,8 @@ impl Default for ToolPolicy {
 pub struct Config {
     /// Pinned shared backends, including external agents kept out of `models`.
     pub shared_profiles: BTreeMap<String, sav::registry::ResolvedProfile>,
+    /// Installed, pinned ACP launchers selectable alongside native models.
+    pub external_acp: BTreeMap<String, AcpProfile>,
     /// The configuration schema version.
     pub schema_version: u32,
     /// The working directory the agent operates in.
@@ -447,6 +449,8 @@ struct RawConfig {
     #[serde(default)]
     models: Vec<RawModel>,
     #[serde(default)]
+    external_acp: BTreeMap<String, AcpProfile>,
+    #[serde(default)]
     registry: Option<RegistryConfig>,
     #[serde(default)]
     sandbox: RawSandbox,
@@ -459,6 +463,20 @@ struct RawConfig {
     /// The UI theme name (`dark` by default, `light` for a light terminal).
     #[serde(default)]
     theme: Option<String>,
+}
+
+/// Shell-free ACP process configuration. No host inference bridge is supplied.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcpProfile {
+    pub executable: PathBuf,
+    pub sha256: String,
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+    /// Native model ID for the optional Copilot inference relay.
+    pub inference_model: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -534,7 +552,10 @@ impl Config {
         let mut raw: RawConfig = toml::from_str(&contents).map_err(|error: toml::de::Error| {
             configuration_parse_error(path, &contents, error.span())
         })?;
-        if raw.registry.is_some() || registry_path.is_some() || raw.models.is_empty() {
+        if raw.registry.is_some()
+            || registry_path.is_some()
+            || (raw.models.is_empty() && raw.external_acp.is_empty())
+        {
             let registry = raw.registry.take().unwrap_or_default();
             let base = path.parent().unwrap_or(Path::new("."));
             let cwd = project_directory()
@@ -641,10 +662,10 @@ impl Config {
             });
         }
 
-        if raw.models.is_empty() && raw.shared_profiles.is_empty() {
+        if raw.models.is_empty() && raw.shared_profiles.is_empty() && raw.external_acp.is_empty() {
             return Err(Error::Config {
                 path: Some(path.to_string_lossy().into_owned()),
-                reason: "configure at least one native [[models]] entry or shared profile; run `skott --setup` to create shared profiles, then set default_provider to match".to_owned(),
+                reason: "configure at least one [[models]] entry, named [external_acp.ID] launcher, or shared profile".to_owned(),
             });
         }
 
@@ -671,6 +692,40 @@ impl Config {
                 retry_max_delay_secs: model.retry_max_delay_secs,
                 cadence_timeout_secs: model.cadence_timeout_secs,
             });
+        }
+
+        for (id, agent) in &raw.external_acp {
+            sav::registry::validate_profile_name(id)?;
+            if !seen_ids.insert(id.clone())
+                || raw.shared_profiles.contains_key(id)
+                || !agent.executable.is_absolute()
+                || !agent.sha256.strip_prefix("sha256:").is_some_and(|hex| {
+                    hex.len() == 64
+                        && hex
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
+                || agent.arguments.iter().any(|arg| arg.contains('\0'))
+                || agent.environment.iter().any(|(name, value)| {
+                    let mut bytes = name.bytes();
+                    !bytes
+                        .next()
+                        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+                        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        || value.contains('\0')
+                })
+                || agent
+                    .inference_model
+                    .as_ref()
+                    .is_some_and(|id| !models.iter().any(|model| &model.id == id))
+            {
+                return Err(Error::Config {
+                    path: Some(path.to_string_lossy().into_owned()),
+                    reason: format!(
+                        "external_acp.{id} requires a unique id, absolute executable, lowercase sha256 digest, literal NUL-free arguments, portable environment names and NUL-free values, and an existing inference model if specified"
+                    ),
+                });
+            }
         }
 
         let default_thinking_effort = match &raw.default_thinking_effort {
@@ -753,6 +808,7 @@ impl Config {
 
         Ok(Config {
             shared_profiles: raw.shared_profiles,
+            external_acp: raw.external_acp,
             schema_version: SCHEMA_VERSION,
             working_directory,
             default_provider: raw.default_provider,
@@ -805,6 +861,7 @@ impl Config {
             .collect();
         Ok(Config {
             shared_profiles: BTreeMap::new(),
+            external_acp: BTreeMap::new(),
             schema_version: SCHEMA_VERSION,
             working_directory,
             default_provider,
@@ -825,6 +882,28 @@ impl Config {
     /// Pinned shared native/external identity for explicit frontend dispatch.
     pub fn shared_profile(&self, id: &str) -> Option<&sav::registry::ResolvedProfile> {
         self.shared_profiles.get(id)
+    }
+
+    pub(crate) fn selection_ids(&self) -> impl Iterator<Item = &str> {
+        self.models
+            .iter()
+            .map(|model| model.id.as_str())
+            .chain(self.external_acp.keys().map(String::as_str))
+    }
+
+    pub(crate) fn acp_selection(&self, explicit: Option<&str>) -> Option<(&str, &AcpProfile)> {
+        if let Some(id) = explicit {
+            self.external_acp
+                .get_key_value(id)
+                .map(|(id, profile)| (id.as_str(), profile))
+        } else if self.models.is_empty() && self.external_acp.len() == 1 {
+            self.external_acp
+                .iter()
+                .next()
+                .map(|(id, profile)| (id.as_str(), profile))
+        } else {
+            None
+        }
     }
 
     /// The configured models for the default provider, in configuration order.

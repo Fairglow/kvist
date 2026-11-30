@@ -2,12 +2,29 @@
 
 # Galla Design
 
+## Unconditional network isolation
+
+Always create private user, network and related namespaces, drop capabilities,
+and disable nested user namespaces. Before Bubblewrap exec, mark inherited
+descriptors close-on-exec except the mount sources and any declared inference
+socketpair. Inside the namespace, a pinned Galla helper scopes pathname Unix
+socket resolution with Landlock ABI 9 before applying the request environment
+or starting the payload. This leaves local IPC usable even when a host pathname
+socket is visible through a mount. Limit pathname socket creation to `/tmp`
+and `/run` so a payload cannot publish a socket to the host through a writable
+grant. Preserve cross-directory renames and links within the permissions
+already granted by the mounts. Reserve the helper, dynamic-loader layout
+and sandbox marker against grant/home overlays. Qualify the same helper path in
+the probe and fail closed on missing support. Package-source proxy startup is
+retired; earlier acquisition design below is historical. The ACP-only fixed
+inference socketpair remains separate from the network namespace.
+
 ### Hermetic transport DNS tests
 
 The private transport constructor accepts an address-lookup function so named
 origin, bounded resolver-queue and pinned-address relay tests require no ambient
-`/etc/hosts` or resolver configuration. Production startup always supplies the
-native standard-library lookup; normalization, address bounds, policy checks
+`/etc/hosts` or resolver configuration. This legacy proxy is not launched
+by Galla. Normalization, address bounds, policy checks
 and deadlines remain shared with the fixture path. Testability does not grant
 host configuration or networking to the workspace sandbox.
 

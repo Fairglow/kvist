@@ -17,7 +17,6 @@ use nix::{
     },
 };
 
-pub const HELPER: &str = "/run/galla-session-relay";
 pub const HELPER_ARGUMENT: &str = "--internal-session-relay";
 pub const PORT: u16 = 27453;
 pub const REQUEST_LIMIT: usize = 4 * 1024 * 1024;
@@ -41,7 +40,11 @@ pub fn validate_descriptor(fd: i32) -> io::Result<()> {
 
 /// Run the payload while a sandbox-local listener translates HTTP to the
 /// private, length-prefixed Unix channel. The host still validates each body.
-pub fn run(fd: i32, argv: &[String]) -> io::Result<u8> {
+pub fn run(
+    fd: i32,
+    argv: &[String],
+    environment: &[(&std::ffi::OsString, &std::ffi::OsString)],
+) -> io::Result<u8> {
     validate_descriptor(fd)?;
     // The payload shares our UID but must not inspect or duplicate the broker FD.
     set_dumpable(false)?;
@@ -51,7 +54,8 @@ pub fn run(fd: i32, argv: &[String]) -> io::Result<u8> {
         .map(|arg| CString::new(arg.as_bytes()))
         .collect::<Result<_, _>>()?;
     let program = argv.first().ok_or_else(|| io::Error::other("no payload"))?;
-    let env: Vec<CString> = std::env::vars_os()
+    let env: Vec<CString> = environment
+        .iter()
         .map(|(key, value)| {
             let mut field = key.as_bytes().to_vec();
             field.push(b'=');

@@ -39,9 +39,9 @@ trusted core.
   subprocess output, and imported artifacts are untrusted input.
 - External commands MUST be invoked without a shell and effectful task
   execution requires an independently installed approved enforcement boundary.
-- Network authority MUST be capability-specific. Dependency acquisition MAY
-  reach explicitly approved sources through a bounded acquisition phase;
-  authoring and verification remain network-denied. Dependency acquisition MAY
+- Galla MUST isolate every payload's network from the host and other sandboxes.
+  Private loopback and local IPC inside one sandbox are allowed. There are no
+  acquisition, inference or debug exceptions. Separate approved host acquisition MAY
   incrementally fill approved native dependency stores so sandbox builds and
   tests resolve offline ([ADR 0020](docs/decisions/0020-native-offline-dependency-caches.md)).
   Preparation is language-aware (Rust, Python/`uv`, Node/`npm`/yarn/pnpm,
@@ -80,7 +80,10 @@ Neither child imports Kvist maerg types. The maerg and installed runner
 communicate only through the versioned protocol. The workspace agent uses that
 boundary but does not replace the maerg's narrower protected task broker:
 its selected workspace is writable, its journals are diagnostics, and its
-interactive host opt-out is explicitly unconfined and forbidden headlessly.
+`--allow-host-execution` is an explicit, unconfined opt-out in either UI or
+headless Skott; it is not available for protected task execution. A confined
+ACP session may use an explicitly granted model-message relay, not host
+network access or a generic proxy.
 Provider libraries remain
 behind private adapters. A directory becomes a component candidate when it
 contains any member of the five-artifact set, so missing adjacent artifacts

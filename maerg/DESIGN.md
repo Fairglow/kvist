@@ -553,8 +553,10 @@ the completion timestamp. A repeated commit request does not create another
 commit; existing commit-pending recovery remains separate.
 
 The target dogfooding path splits this into recovery-safe supervised authoring,
-optional mediated dependency acquisition, isolated verification, and explicit
-human finalization. Each phase receives a separately canonicalized grant set.
+explicit operator dependency provisioning, isolated verification, and human
+finalization. Networked acquisition is not a Galla phase and no sandboxed
+attempt falls back to the host. Sandboxed phases receive separately
+canonicalized grant sets.
 
 Rust authoring selects native source-only registry/Git roots and mounts present
 data read-only at `/rust/cargo-registry` and `/rust/cargo-git`, outside writable

@@ -28,8 +28,12 @@ constraint set injected into component work.
   approval.
 - Keep authoring, dependency acquisition, verification, and promotion as
   distinct authority phases. Authoring receives only approved writable paths.
-  Dependency acquisition may reach exact configured package sources and may
-  write only explicitly granted dependency data and isolated workspace state.
+  Galla never permits cross-sandbox networking, including during acquisition.
+  An explicitly declared inference-only IPC capability can carry structured
+  model messages through a fixed host broker. It does not expose host network
+  access, credentials, or arbitrary endpoints.
+  Networked dependency acquisition must be an explicitly authorized host
+  operation, separate from Galla, limited to approved dependency sources and data.
   Shared dependency mechanics reuse native caches and acquire missing locked
   material incrementally (ADR 0020, Rust first; application authority remains
   separate). Rust uses Cargo.lock; Python/uv, Node/npm/yarn/pnpm, Go and
@@ -57,10 +61,10 @@ constraint set injected into component work.
   be necessary, minimally scoped, and justified by documented safety
   invariants, targeted verification, and independent review. Existing
   crate-level unsafe guards must not be broadly relaxed to bypass this rule.
-- Keep model networking and credentials outside the effect sandbox. Initial
-  task execution may use local agents; future remote agents require a
-  host-owned transport and typed tool broker rather than a mounted user home or
-  raw provider credential.
+- Native model transport runs on the host and is not exposed to the effect
+  sandbox. An agent process inside Galla may use sandbox-local services and the
+  explicitly declared inference-only IPC capability above. Never forward host
+  credentials into the sandbox.
 - Support executable agent workflows on Linux only until independently tested
   platform backends exist. Keep operating-system enforcement behind explicit
   interfaces so deferred platforms do not leak conditional behavior through

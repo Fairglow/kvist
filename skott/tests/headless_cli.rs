@@ -43,6 +43,94 @@ fn respond(stream: &mut std::net::TcpStream, status: &str, body: &str) {
 }
 
 #[test]
+fn host_native_run_can_use_a_tool_then_complete_with_one_result() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let config = root.path().join("skott.toml");
+    std::fs::write(&config, format!(
+        "schema_version = 1\ndefault_provider = 'llama-server'\n\
+         [[models]]\nid='native'\nprovider='llama-server'\nbase_url='http://{address}'\nmodel='native'\n\
+         [sandbox]\nrunner='/no-galla-for-host-mode'\nbackend='/no-bwrap-for-host-mode'\n"
+    )).unwrap();
+    let model = std::thread::spawn(move || {
+        let (mut capacity, _) = listener.accept().unwrap();
+        assert_eq!(request(&mut capacity).0, "GET /models HTTP/1.1");
+        respond(
+            &mut capacity,
+            "200 OK",
+            r#"{"data":[{"id":"native","meta":{"n_ctx":32768}}]}"#,
+        );
+        let (mut first, _) = listener.accept().unwrap();
+        assert_eq!(request(&mut first).0, "POST /v1/chat/completions HTTP/1.1");
+        let call = json!({"choices":[{"delta":{"tool_calls":[{
+            "index":0,"id":"tool-1","type":"function",
+            "function":{"name":"shell","arguments":"{\"command\":\"printf host > effect\"}"}
+        }]},"finish_reason":"tool_calls"}]});
+        respond(
+            &mut first,
+            "200 OK",
+            &format!("data: {call}\n\ndata: [DONE]\n\n"),
+        );
+        let (mut second, _) = listener.accept().unwrap();
+        let (path, body) = request(&mut second);
+        assert_eq!(path, "POST /v1/chat/completions HTTP/1.1");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["role"] == "tool")
+        );
+        let answer = json!({"choices":[{"delta":{"content":"finished after the tool"},"finish_reason":"stop"}]});
+        respond(
+            &mut second,
+            "200 OK",
+            &format!("data: {answer}\n\ndata: [DONE]\n\n"),
+        );
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_skott"))
+        .args(["--headless", "--json", "--config"])
+        .arg(&config)
+        .args([
+            "--model",
+            "native",
+            "--profile",
+            "generic",
+            "--allow-host-execution",
+            "--max-results",
+            "1",
+            "--max-run-secs",
+            "10",
+            "--cwd",
+        ])
+        .arg(&work)
+        .arg("--log-dir")
+        .arg(root.path().join("logs"))
+        .arg("Write the effect, then answer.")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    model.join().unwrap();
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.contains("host_unconfined") && output.contains("finished after the tool"),
+        "{output}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("effect")).unwrap(),
+        "host"
+    );
+}
+
+#[test]
 fn confirmed_http_overflow_rotates_the_exact_session_and_only_then_completes() {
     for overflow in [true, false] {
         let root = tempfile::tempdir().unwrap();

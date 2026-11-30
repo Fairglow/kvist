@@ -29,16 +29,17 @@ use sav::ReasoningEffort;
 
 use self::app::{App, KeyAction};
 use self::startup::Job;
-use crate::config::{Config, Model};
+use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::executor::SandboxExecutor;
 use crate::host::HostExecutor;
 use crate::run::{self, start_configured};
-use crate::session::{AgentSession, MAX_TURNS, Recorder, Skott, ToolExecutor};
+use crate::session::{AgentSession, Recorder, Skott, ToolExecutor};
 use crate::session_transcript::SessionTranscript;
 use crate::tools::ToolRegistry;
 
 /// User-selected overrides applied over a loaded configuration.
+#[derive(Clone)]
 pub struct Overrides {
     /// The model id to select for this session.
     pub model: Option<String>,
@@ -65,10 +66,9 @@ pub struct Overrides {
     /// default: the agent is confined to the sandbox, multi-turn, and needs no
     /// acknowledgement.
     pub allow_host_execution: bool,
-    /// The maximum autonomous turns a prompt drives when `allow_host_execution`
-    /// is set. `None` means the safe default (one turn).
-    pub host_turns: Option<u32>,
-    /// Optional sandboxed unattended turn allowance.
+    /// Optional successful result count for this invocation.
+    pub max_results: Option<u32>,
+    /// Optional native unattended turn allowance.
     pub max_turns: Option<u32>,
     /// A prefilled prompt that is auto-started when the session begins.
     pub prompt: Option<String>,
@@ -78,33 +78,6 @@ pub struct Overrides {
     /// `theme` key. `None` falls back to the configured (or default dark)
     /// theme.
     pub theme: Option<Theme>,
-}
-
-/// Resolves the autonomous turn cap for a session and validates it.
-///
-/// Sandboxed execution has no default turn ceiling. Host
-/// execution runs with real privileges, so it is single-turn by default and only
-/// `--host-turns` lifts the cap — and only within `1..=MAX_TURNS`, because an
-/// out-of-range cap would otherwise be a silent no-op. Returns the resolved cap,
-/// or [`Error::HostTurns`] when a host cap was requested outside that range.
-fn resolve_max_turns(allow_host_execution: bool, host_turns: Option<u32>) -> Result<Option<u32>> {
-    if allow_host_execution {
-        match host_turns {
-            Some(turns) if (1..=MAX_TURNS).contains(&turns) => Ok(Some(turns)),
-            Some(turns) => Err(Error::HostTurns {
-                requested: turns,
-                max: MAX_TURNS,
-            }),
-            None => Ok(Some(1)),
-        }
-    } else if host_turns.is_some() {
-        Err(Error::Config {
-            path: None,
-            reason: "host-turn overrides require explicit host execution".into(),
-        })
-    } else {
-        Ok(None)
-    }
 }
 
 /// Runs the interactive UI to completion and returns the process exit code.
@@ -118,17 +91,11 @@ pub fn run_with_controls(
     mut overrides: Overrides,
     allow_control: bool,
 ) -> ExitCode {
-    if overrides.max_turns == Some(0)
-        || (overrides.allow_host_execution && overrides.max_turns.is_some())
-    {
-        eprintln!(
-            "sandboxed turn limits must be positive and cannot override host-execution policy"
-        );
+    if overrides.max_turns == Some(0) || overrides.max_results == Some(0) {
+        eprintln!("turn and result limits must be positive");
         return ExitCode::from(2);
     }
-    if allow_control
-        && (overrides.no_logs || overrides.allow_host_execution || overrides.host_turns.is_some())
-    {
+    if allow_control && (overrides.no_logs || overrides.allow_host_execution) {
         eprintln!("private controls require sandboxed execution and durable private logging");
         return ExitCode::from(2);
     }
@@ -144,9 +111,9 @@ pub fn run_with_controls(
     }
 
     if let Some(id) = overrides.model.as_deref()
-        && config.model(id).is_none()
+        && !config.selection_ids().any(|available| available == id)
     {
-        let available = config.models.iter().map(|model| model.id.clone()).collect();
+        let available = config.selection_ids().map(str::to_owned).collect();
         eprintln!(
             "{}",
             Error::ModelNotFound {
@@ -196,17 +163,12 @@ pub fn run_with_controls(
             .join(crate::session_log::DEFAULT_LOG_DIR)
     });
 
-    // Resolve the autonomous turn cap for this session, validating the host cap.
-    let max_turns = match resolve_max_turns(overrides.allow_host_execution, overrides.host_turns) {
-        Ok(turns) => turns.or(overrides.max_turns),
-        Err(error) => {
-            eprintln!("{}", error.describe());
-            return ExitCode::from(error.exit_code());
-        }
-    };
+    let result_budget = overrides
+        .max_results
+        .map(|n| Arc::new(run::ResultBudget::new(n)));
 
     let (width, height) = size().unwrap_or((100, 30));
-    let model_ids: Vec<String> = config.models.iter().map(|model| model.id.clone()).collect();
+    let model_ids: Vec<String> = config.selection_ids().map(str::to_owned).collect();
     let theme = overrides
         .theme
         .clone()
@@ -247,20 +209,22 @@ pub fn run_with_controls(
             "HOST UNCONFINED: tools run with host privileges".into(),
         ));
     }
-    let discovery = match Discovery::start(
-        config.clone(),
+    let builder = SessionBuilder {
+        config,
         overrides,
         working_directory,
-        max_turns,
+        result_budget,
         allow_control,
-    ) {
+        native_tools: None,
+    };
+    let discovery = match Discovery::start(&builder) {
         Ok(discovery) => discovery,
         Err(error) => {
             eprintln!("{}", error.describe());
             return ExitCode::from(error.exit_code());
         }
     };
-    match ui_loop(app, &config, discovery) {
+    match ui_loop(app, discovery, builder) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{}", error.describe());
@@ -273,14 +237,14 @@ pub fn run_with_controls(
 /// thread. Dropping its owner cancels discovery and joins the bootstrap.
 fn spawn_bootstrap(
     builder: &SessionBuilder,
-    model: &Model,
+    model_id: &str,
     effort: ReasoningEffort,
 ) -> Result<Bootstrap> {
     let builder = builder.clone();
-    let model = model.clone();
-    let model_id = model.id.clone();
+    let model_id = model_id.to_owned();
+    let requested = model_id.clone();
     let job = Job::spawn("agent-bootstrap", move |token| {
-        builder.start(&model, effort, token)
+        builder.start(&requested, effort, token)
     })?;
     Ok(Bootstrap {
         job,
@@ -296,21 +260,28 @@ struct Bootstrap {
 }
 
 struct Discovery {
-    tools: Option<Job<SessionBuilder>>,
     model: Option<Job<crate::config::Select>>,
+    tools: Option<Job<NativeTools>>,
 }
 
 impl Discovery {
-    fn start(
-        config: Config,
-        overrides: Overrides,
-        working_directory: PathBuf,
-        max_turns: Option<u32>,
-        allow_control: bool,
-    ) -> Result<Self> {
-        let model_config = config.clone();
-        let explicit = overrides.model.clone();
+    fn start(builder: &SessionBuilder) -> Result<Self> {
+        let model_config = builder.config.clone();
+        let explicit = builder.overrides.model.clone();
+        let tools = if !model_config.models.is_empty()
+            && model_config.acp_selection(explicit.as_deref()).is_none()
+        {
+            let builder = builder.clone();
+            Some(Job::spawn("toolchain-discovery", move |token| {
+                builder.prepare_native_tools(token)
+            })?)
+        } else {
+            None
+        };
         let model = Job::spawn("model-discovery", move |token| {
+            if let Some((id, _)) = model_config.acp_selection(explicit.as_deref()) {
+                return Ok(crate::config::Select::Explicit(id.into()));
+            }
             let active = if explicit.is_some() {
                 std::collections::BTreeMap::new()
             } else {
@@ -323,66 +294,9 @@ impl Discovery {
                 &active,
             ))
         })?;
-        let tools = Job::spawn("toolchain-discovery", move |token| {
-            let detected = crate::toolchain::detect_project_languages(&working_directory);
-            tracing::debug!(?detected, "project language discovery complete");
-            crate::executor::check_cancelled(token)?;
-            let registry = if overrides.allow_host_execution {
-                ToolRegistry::resolve(
-                    config.tool_policy.clone(),
-                    &config.tool_profiles,
-                    &crate::toolchain::HostProbe,
-                    overrides.profile,
-                )?
-            } else {
-                ToolRegistry::resolve_for_workspace_cancellable(
-                    config.tool_policy.clone(),
-                    &config.tool_profiles,
-                    &crate::toolchain::HostProbe,
-                    overrides.profile,
-                    &working_directory,
-                    token,
-                )?
-            };
-            crate::executor::check_cancelled(token)?;
-            let resource_notes = registry.diagnostics().to_vec();
-            let mut summary_notes = vec![format!("Toolchains: {}", registry.profiles().join(", "))];
-            if let Some(rust) = registry.rust_environment() {
-                summary_notes.push(rust.short_diagnostic());
-            } else if !resource_notes.is_empty() {
-                summary_notes.push("Rust unavailable (auto; not advertised)".into());
-            }
-            let tool_defs = registry.tool_definitions();
-            let executor: Arc<dyn ToolExecutor> = if overrides.allow_host_execution {
-                Arc::new(HostExecutor::new(registry, working_directory.clone()))
-            } else {
-                Arc::new(SandboxExecutor::new(
-                    registry,
-                    config.sandbox.clone(),
-                    working_directory.clone(),
-                ))
-            };
-            Ok(SessionBuilder {
-                resource_notes,
-                summary_notes,
-                config,
-                executor,
-                tool_defs,
-                context_limit: overrides.context_limit,
-                response_reserve: overrides.response_reserve,
-                disable_generation_loop_detection: overrides.disable_generation_loop_detection,
-                log_dir: overrides.log_dir,
-                no_logs: overrides.no_logs,
-                working_directory,
-                max_turns,
-                limits: overrides.limits,
-                allow_host_execution: overrides.allow_host_execution,
-                allow_control,
-            })
-        })?;
         Ok(Self {
-            tools: Some(tools),
             model: Some(model),
+            tools,
         })
     }
 
@@ -420,44 +334,22 @@ fn apply_selection(app: &mut App, selection: crate::config::Select) {
 /// model or the effort starts a fresh worker (the model's conversation context
 /// restarts, which the UI announces). Cloned wholesale into the bootstrap
 /// thread that starts the worker off the UI critical path.
+#[derive(Clone)]
 struct SessionBuilder {
-    resource_notes: Vec<String>,
-    summary_notes: Vec<String>,
     config: Config,
-    executor: Arc<dyn ToolExecutor>,
-    tool_defs: Vec<sav::ToolDefinition>,
-    context_limit: Option<usize>,
-    response_reserve: Option<u32>,
-    disable_generation_loop_detection: bool,
-    log_dir: Option<PathBuf>,
-    no_logs: bool,
+    overrides: Overrides,
     working_directory: PathBuf,
-    max_turns: Option<u32>,
-    limits: crate::session::RunLimits,
-    allow_host_execution: bool,
     allow_control: bool,
+    result_budget: Option<Arc<run::ResultBudget>>,
+    native_tools: Option<NativeTools>,
 }
 
-impl Clone for SessionBuilder {
-    fn clone(&self) -> Self {
-        Self {
-            resource_notes: self.resource_notes.clone(),
-            summary_notes: self.summary_notes.clone(),
-            config: self.config.clone(),
-            executor: Arc::clone(&self.executor),
-            tool_defs: self.tool_defs.clone(),
-            context_limit: self.context_limit,
-            response_reserve: self.response_reserve,
-            disable_generation_loop_detection: self.disable_generation_loop_detection,
-            log_dir: self.log_dir.clone(),
-            no_logs: self.no_logs,
-            working_directory: self.working_directory.clone(),
-            max_turns: self.max_turns,
-            limits: self.limits,
-            allow_host_execution: self.allow_host_execution,
-            allow_control: self.allow_control,
-        }
-    }
+#[derive(Clone)]
+struct NativeTools {
+    executor: Arc<dyn ToolExecutor>,
+    definitions: Vec<sav::ToolDefinition>,
+    resource_notes: Vec<String>,
+    startup_notes: Vec<String>,
 }
 
 /// One live session worker: the model loop thread plus its channels.
@@ -468,26 +360,99 @@ struct Worker {
     handle: run::SessionHandle,
     model_id: String,
     effort: ReasoningEffort,
-    budget_note: String,
+    notes: Vec<String>,
     control_path: Option<PathBuf>,
 }
 
 impl SessionBuilder {
+    fn prepare_native_tools(&self, token: &sav::CancellationToken) -> Result<NativeTools> {
+        let registry = if self.overrides.allow_host_execution {
+            ToolRegistry::resolve(
+                self.config.tool_policy.clone(),
+                &self.config.tool_profiles,
+                &crate::toolchain::HostProbe,
+                self.overrides.profile,
+            )?
+        } else {
+            ToolRegistry::resolve_for_workspace_cancellable(
+                self.config.tool_policy.clone(),
+                &self.config.tool_profiles,
+                &crate::toolchain::HostProbe,
+                self.overrides.profile,
+                &self.working_directory,
+                token,
+            )?
+        };
+        crate::executor::check_cancelled(token)?;
+        let resource_notes = registry.diagnostics().to_vec();
+        let mut startup_notes = vec![format!("Toolchains: {}", registry.profiles().join(", "))];
+        if let Some(rust) = registry.rust_environment() {
+            startup_notes.push(rust.short_diagnostic());
+        } else if !resource_notes.is_empty() {
+            startup_notes.push("Rust unavailable (auto; not advertised)".into());
+        }
+        let definitions = registry.tool_definitions();
+        let executor: Arc<dyn ToolExecutor> = if self.overrides.allow_host_execution {
+            Arc::new(HostExecutor::new(registry, self.working_directory.clone()))
+        } else {
+            Arc::new(SandboxExecutor::new(
+                registry,
+                self.config.sandbox.clone(),
+                self.working_directory.clone(),
+            ))
+        };
+        Ok(NativeTools {
+            executor,
+            definitions,
+            resource_notes,
+            startup_notes,
+        })
+    }
+
     /// Starts a session worker for `model` with `effort`.
     fn start(
         &self,
-        model: &Model,
+        id: &str,
         effort: ReasoningEffort,
         token: &sav::CancellationToken,
     ) -> Result<Worker> {
         crate::executor::check_cancelled(token)?;
+        let overrides = &self.overrides;
+        if let Some(profile) = self.config.external_acp.get(id) {
+            if self.allow_control {
+                return Err(Error::Control {
+                    reason: "ACP does not support the native guidance socket".into(),
+                });
+            }
+            let agent = crate::confined_external::Agent::new(id, profile, &self.config, overrides)?;
+            let (handle, rx, prompt_tx) = run::start_acp(agent, self.result_budget.clone())?;
+            return Ok(Worker {
+                handle, rx, prompt_tx, model_id: id.into(), effort,
+                notes: vec!["External ACP agent: submit a new prompt when idle; live guidance is unavailable".into()],
+                control_path: None,
+            });
+        }
+        let model = self.config.model(id).ok_or_else(|| Error::ModelNotFound {
+            requested: id.into(),
+            available: self.config.selection_ids().map(str::to_owned).collect(),
+        })?;
         let budgets = model.resolve_budgets_cancellable(
-            self.context_limit,
-            self.response_reserve,
-            self.limits,
+            overrides.context_limit,
+            overrides.response_reserve,
+            overrides.limits,
             token,
         )?;
         crate::executor::check_cancelled(token)?;
+        let tools = if let Some(tools) = &self.native_tools {
+            tools.clone()
+        } else {
+            self.prepare_native_tools(token)?
+        };
+        let mut notes = if self.native_tools.is_some() {
+            Vec::new()
+        } else {
+            tools.startup_notes
+        };
         let transport = model.transport()?;
         // Derive the retry policy from the model's own settings so a turn that
         // is generation-bound recovers from transient failures with back-off.
@@ -495,8 +460,8 @@ impl SessionBuilder {
         let session = AgentSession::new(
             model.clone(),
             effort,
-            self.tool_defs.clone(),
-            if self.allow_host_execution {
+            tools.definitions,
+            if overrides.allow_host_execution {
                 run::host_system_prompt(
                     &self.config.tool_policy.write_root,
                     &self.working_directory,
@@ -506,10 +471,10 @@ impl SessionBuilder {
             },
         );
         let context = budgets.context();
-        let mut recorder = if self.no_logs {
+        let mut recorder = if overrides.no_logs {
             None
         } else {
-            let dir = self.log_dir.clone().unwrap_or_else(|| {
+            let dir = overrides.log_dir.clone().unwrap_or_else(|| {
                 self.working_directory
                     .join(crate::session_log::DEFAULT_LOG_DIR)
             });
@@ -523,7 +488,7 @@ impl SessionBuilder {
                         )
                     })?
                     .with_metadata(crate::session_log::SessionMetadata {
-                        execution_scope: if self.allow_host_execution {
+                        execution_scope: if overrides.allow_host_execution {
                             crate::session_log::ExecutionScope::HostUnconfined
                         } else {
                             crate::session_log::ExecutionScope::SandboxedWorkspace
@@ -535,13 +500,13 @@ impl SessionBuilder {
                         context_source: budgets.context_source.into(),
                         response_reserve: budgets.limits.response_reserve,
                         response_source: budgets.response_source.into(),
-                        max_run_tokens: self.limits.max_tokens,
-                        max_run_secs: self.limits.wall_time.map(|time| time.as_secs()),
+                        max_run_tokens: overrides.limits.max_tokens,
+                        max_run_secs: overrides.limits.wall_time.map(|time| time.as_secs()),
                     }),
             ) as Box<dyn Recorder>)
         };
         if let Some(log) = recorder.as_mut() {
-            for note in &self.resource_notes {
+            for note in &tools.resource_notes {
                 log.notice(note)?;
             }
         }
@@ -549,13 +514,14 @@ impl SessionBuilder {
         let (handle, rx, prompt_tx) = start_configured(
             session,
             transport,
-            Arc::clone(&self.executor),
+            tools.executor,
             context,
             recorder,
-            Skott::with_retry(self.max_turns, retry)
-                .with_generation_loop_detection(!self.disable_generation_loop_detection)
+            Skott::with_retry(overrides.max_turns, retry)
+                .with_generation_loop_detection(!overrides.disable_generation_loop_detection)
                 .with_limits(budgets.limits)?,
             crate::session::ControlMailbox::default(),
+            self.result_budget.clone(),
         )?;
         let control_path = if self.allow_control {
             let path = handle.enable_controls()?;
@@ -564,19 +530,20 @@ impl SessionBuilder {
         } else {
             None
         };
+        notes.push(format!(
+            "Context: {} tokens ({}); output: {} ({})",
+            budgets.context_limit,
+            budgets.context_source,
+            budgets.limits.response_reserve,
+            budgets.response_source,
+        ));
         Ok(Worker {
             handle,
             rx,
             prompt_tx,
             model_id: model.id.clone(),
             effort,
-            budget_note: format!(
-                "Context: {} tokens ({}); output: {} ({})",
-                budgets.context_limit,
-                budgets.context_source,
-                budgets.limits.response_reserve,
-                budgets.response_source,
-            ),
+            notes,
             control_path,
         })
     }
@@ -608,7 +575,7 @@ impl Drop for TerminalRestore {
     }
 }
 
-fn ui_loop(mut app: App, config: &Config, mut discovery: Discovery) -> Result<()> {
+fn ui_loop(mut app: App, mut discovery: Discovery, mut builder: SessionBuilder) -> Result<()> {
     enable_raw_mode()?;
     let mut terminal_restore = TerminalRestore(true);
     let mut stdout = std::io::stdout();
@@ -617,12 +584,10 @@ fn ui_loop(mut app: App, config: &Config, mut discovery: Discovery) -> Result<()
     let mut terminal = Terminal::new(backend)?;
     let mut worker: Option<Worker> = None;
     let mut bootstrap: Option<Bootstrap> = None;
-    let mut builder: Option<SessionBuilder> = None;
 
     let result = run_ui(
         &mut terminal,
         &mut app,
-        config,
         &mut discovery,
         &mut builder,
         &mut worker,
@@ -640,15 +605,25 @@ fn ui_loop(mut app: App, config: &Config, mut discovery: Discovery) -> Result<()
     if let Err(error) = &restore {
         tracing::error!(%error, "terminal restoration failed");
     }
-    result.and(restore.map_err(Error::from))
+    result.and(restore.map_err(Error::from))?;
+    if let Some(budget) = &builder.result_budget
+        && let Some(answer) = budget.take_final()?
+    {
+        use std::io::Write;
+        writeln!(
+            std::io::stdout().lock(),
+            "{}",
+            crate::error::terminal_text(&answer)
+        )?;
+    }
+    Ok(())
 }
 
 fn run_ui<M: std::io::Write>(
     terminal: &mut Terminal<CrosstermBackend<M>>,
     app: &mut App,
-    config: &Config,
     discovery: &mut Discovery,
-    builder: &mut Option<SessionBuilder>,
+    builder: &mut SessionBuilder,
     worker: &mut Option<Worker>,
     bootstrap: &mut Option<Bootstrap>,
 ) -> Result<()> {
@@ -693,25 +668,22 @@ fn run_ui<M: std::io::Write>(
         if let Some(result) = discovery.tools.as_ref().and_then(Job::poll) {
             discovery.tools = None;
             match result {
-                Ok(prepared) => {
-                    for note in &prepared.summary_notes {
+                Ok(tools) => {
+                    for note in &tools.startup_notes {
                         app.push_event(crate::session::Event::Note(note.clone()));
                     }
-                    *builder = Some(prepared);
+                    builder.native_tools = Some(tools);
                 }
-                Err(error) => {
-                    start_requested = false;
-                    app.push_event(crate::session::Event::Failed(error.describe()));
-                }
+                Err(error) => app.push_event(crate::session::Event::Failed(error.describe())),
             }
         }
         if start_requested
             && worker.is_none()
             && bootstrap.is_none()
-            && let Some(prepared) = builder.as_ref()
-            && let Some(model) = app.model.as_deref().and_then(|id| config.model(id))
+            && let Some(model) = app.model.as_deref()
+            && (discovery.tools.is_none() || builder.config.external_acp.contains_key(model))
         {
-            *bootstrap = Some(spawn_bootstrap(prepared, model, app.effort)?);
+            *bootstrap = Some(spawn_bootstrap(builder, model, app.effort)?);
             start_requested = false;
         }
 
@@ -729,6 +701,16 @@ fn run_ui<M: std::io::Write>(
             for event in current.handle.take_terminal_events()? {
                 app.push_event(event);
             }
+        }
+        if app.should_quit
+            || builder
+                .result_budget
+                .as_ref()
+                .map(|limit| limit.exhausted())
+                .transpose()?
+                .unwrap_or(false)
+        {
+            break;
         }
 
         // Install a finished session worker (initial start, a model/effort
@@ -750,7 +732,9 @@ fn run_ui<M: std::io::Write>(
                         start_requested = true;
                         continue;
                     }
-                    app.push_event(crate::session::Event::Note(new_worker.budget_note.clone()));
+                    for note in &new_worker.notes {
+                        app.push_event(crate::session::Event::Note(note.clone()));
+                    }
                     if let Some(path) = &new_worker.control_path {
                         // Operator presentation only: never pass this capability
                         // through the runtime event sink or durable recorder.
@@ -805,7 +789,7 @@ fn run_ui<M: std::io::Write>(
             app,
             worker.is_some(),
             bootstrap.is_some(),
-            discovery.tools.is_some() || discovery.model.is_some(),
+            discovery.model.is_some() || discovery.tools.is_some(),
         );
 
         if event::poll(Duration::from_millis(30))? {
@@ -936,8 +920,6 @@ fn run_ui<M: std::io::Write>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn startup_working_directory_rejects_missing_and_regular_paths() {
         let dir = tempfile::tempdir().expect("directory");
@@ -961,65 +943,6 @@ mod tests {
         assert_eq!(
             crate::config::resolve_working_directory(&link).expect("linked directory"),
             current.canonicalize().expect("canonical")
-        );
-    }
-
-    #[test]
-    fn sandboxed_work_is_multi_turn_by_default() {
-        assert_eq!(
-            resolve_max_turns(false, None).expect("default cap"),
-            None,
-            "a sandboxed prompt runs multi-turn without any flag"
-        );
-    }
-
-    #[test]
-    fn sandboxed_rejects_any_host_turn_cap() {
-        for turns in [0, 1, MAX_TURNS, u32::MAX] {
-            assert!(matches!(
-                resolve_max_turns(false, Some(turns)),
-                Err(Error::Config { .. })
-            ));
-        }
-    }
-
-    #[test]
-    fn host_execution_is_single_turn_by_default() {
-        assert_eq!(
-            resolve_max_turns(true, None).expect("default cap"),
-            Some(1),
-            "host work is single-turn by default to bound privilege overuse"
-        );
-    }
-
-    #[test]
-    fn host_turns_lifts_the_cap_when_in_range() {
-        assert_eq!(
-            resolve_max_turns(true, Some(10)).expect("cap"),
-            Some(10),
-            "an in-range host cap is honored"
-        );
-        assert_eq!(
-            resolve_max_turns(true, Some(MAX_TURNS)).expect("cap"),
-            Some(MAX_TURNS),
-            "the maximum in-range value is honored"
-        );
-    }
-
-    #[test]
-    fn host_turns_without_host_execution_is_rejected_by_resolver() {
-        assert!(resolve_max_turns(false, Some(5)).is_err());
-    }
-
-    #[test]
-    fn host_turns_outside_the_range_is_rejected() {
-        assert!(
-            resolve_max_turns(true, Some(0)).is_err(),
-            "zero is below range"
-        );
-        assert!(
-            resolve_max_turns(true, Some(MAX_TURNS + 1)).is_err(),
-            "above range is rejected"
         );
     }
 }

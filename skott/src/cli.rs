@@ -23,7 +23,7 @@ pub struct Cli {
         "log_dir", "context_limit", "no_logs", "allow_control",
         "response_reserve", "disable_generation_loop_detection",
         "max_run_secs", "max_run_tokens", "max_turns",
-        "allow_host_execution", "host_turns",
+        "allow_host_execution", "max_results",
     ])]
     pub vendor: bool,
 
@@ -87,22 +87,6 @@ pub struct Cli {
     #[arg(short, long, value_name = "ID")]
     pub model: Option<String>,
 
-    /// Run one Copilot ACP prompt in a Galla sandbox with a local model.
-    #[arg(long, requires_all = ["copilot_runtime", "copilot_sha256", "cwd", "log_dir", "model", "prompt"],
-        conflicts_with_all = ["allow_host_execution", "allow_control", "no_logs", "setup",
-            "vendor", "attach", "init_config", "list_models", "project_review", "effort", "profile",
-            "context_limit", "response_reserve", "disable_generation_loop_detection",
-            "max_run_tokens", "max_turns"])]
-    pub sandboxed_copilot: bool,
-
-    /// Installed Copilot ELF executable under /usr (not its package launcher).
-    #[arg(long, requires = "sandboxed_copilot", value_name = "PATH")]
-    pub copilot_runtime: Option<PathBuf>,
-
-    /// Expected digest of the installed Copilot executable (sha256:HEX).
-    #[arg(long, requires = "sandboxed_copilot", value_name = "DIGEST")]
-    pub copilot_sha256: Option<String>,
-
     /// Set the thinking effort (none, minimal, low, medium, high, xhigh, max).
     #[arg(short = 'e', long, value_name = "LEVEL")]
     pub effort: Option<String>,
@@ -142,8 +126,8 @@ pub struct Cli {
     #[arg(long, conflicts_with_all = ["no_logs", "allow_host_execution", "setup", "attach", "list_models"])]
     pub allow_control: bool,
 
-    /// Run one sandboxed prompt without a terminal; requires durable logging.
-    #[arg(long, requires = "prompt", conflicts_with_all = ["allow_host_execution", "host_turns", "no_logs", "list_models", "setup"])]
+    /// Run one prompt without a terminal; requires durable logging.
+    #[arg(long, requires = "prompt", conflicts_with_all = ["no_logs", "list_models", "setup"])]
     pub headless: bool,
 
     /// Review and accept governed project documents.
@@ -174,30 +158,22 @@ pub struct Cli {
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub max_run_tokens: Option<u64>,
 
-    /// Optional sandboxed model turns without human intervention. Delivered
+    /// Optional native model turns without human intervention. Delivered
     /// guidance renews this allowance; no default turn ceiling.
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..), conflicts_with = "allow_host_execution")]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub max_turns: Option<u32>,
 
     /// An initial prompt to submit (optional).
     pub prompt: Option<String>,
 
     /// Bypass the Bubblewrap sandbox and run the agent's commands directly on
-    /// the host. Never the default: without it the agent is confined to the
-    /// sandbox, multi-turn, and needs no acknowledgement. With it, the agent
-    /// runs with host privileges and is single-turn by default because a single
-    /// prompt must not be able to drive an unbounded autonomous loop under those
-    /// privileges; raise the cap with `--host-turns` only when that risk is
-    /// accepted. This flag is only meaningful when host execution is requested.
+    /// the host. The agent has host privileges and no default turn limit.
     #[arg(long)]
     pub allow_host_execution: bool,
 
-    /// Maximum autonomous turns a single prompt may drive, only when
-    /// `--allow-host-execution` is set. Off by default (one turn), because the
-    /// elevated privileges are the overuse concern. Valid when host execution is
-    /// enabled.
-    #[arg(long, value_name = "N", requires = "allow_host_execution")]
-    pub host_turns: Option<u32>,
+    /// Exit after N successful completed answers, not model or tool turns.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub max_results: Option<u32>,
 }
 
 /// The per-app configuration directory name under the XDG config directories.
@@ -318,16 +294,13 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn headless_is_terminal_free_but_has_no_host_or_recording_escape() {
+    fn headless_requires_recording_and_host_execution_is_explicit() {
         assert!(Cli::try_parse_from(["skott", "--headless", "--json", "inspect"]).is_ok());
-        for flag in ["--allow-host-execution", "--host-turns", "--no-logs"] {
-            let mut args = vec!["skott", "--headless", flag];
-            if flag == "--host-turns" {
-                args.push("2");
-            }
-            args.push("inspect");
-            assert!(Cli::try_parse_from(args).is_err(), "{flag}");
-        }
+        assert!(Cli::try_parse_from(["skott", "--headless", "--no-logs", "inspect"]).is_err());
+        assert!(
+            Cli::try_parse_from(["skott", "--headless", "--allow-host-execution", "inspect"])
+                .is_ok()
+        );
         assert!(Cli::try_parse_from(["skott", "--headless"]).is_err());
         assert!(Cli::try_parse_from(["skott", "--json", "inspect"]).is_err());
     }
@@ -363,10 +336,7 @@ mod tests {
             !cli.allow_host_execution,
             "host privileges require an explicit flag"
         );
-        assert!(
-            cli.host_turns.is_none(),
-            "host turn cap is unset by default"
-        );
+        assert!(cli.max_results.is_none());
         assert_eq!(cli.prompt.as_deref(), Some("explain this"));
         assert_eq!(cli.max_turns, None);
         assert_eq!(cli.max_run_secs, None);
@@ -374,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn optional_caps_allow_multi_day_runs_but_reject_zero_and_host_turn_override() {
+    fn optional_caps_allow_multi_day_runs_but_reject_zero() {
         let cli = Cli::try_parse_from([
             "skott",
             "--max-turns",
@@ -389,7 +359,12 @@ mod tests {
         assert_eq!(cli.max_turns, Some(10000));
         assert_eq!(cli.max_run_secs, Some(604800));
         assert_eq!(cli.max_run_tokens, Some(2_000_000_000));
-        for flag in ["--max-turns", "--max-run-secs", "--max-run-tokens"] {
+        for flag in [
+            "--max-turns",
+            "--max-run-secs",
+            "--max-run-tokens",
+            "--max-results",
+        ] {
             assert!(Cli::try_parse_from(["skott", flag, "0", "task"]).is_err());
         }
         assert!(
@@ -400,7 +375,7 @@ mod tests {
                 "2",
                 "task"
             ])
-            .is_err()
+            .is_ok()
         );
     }
 
@@ -416,22 +391,16 @@ mod tests {
     }
 
     #[test]
-    fn host_turns_parses_only_with_allow_host_execution() {
-        let cli = Cli::parse_from([
-            "skott",
-            "--allow-host-execution",
-            "--host-turns",
-            "5",
-            "refactor this",
-        ]);
-        assert!(cli.allow_host_execution);
-        assert_eq!(cli.host_turns, Some(5));
-        assert_eq!(cli.prompt.as_deref(), Some("refactor this"));
-    }
-
-    #[test]
-    fn host_turns_without_host_execution_is_rejected() {
-        assert!(Cli::try_parse_from(["skott", "--host-turns", "5"]).is_err());
+    fn result_limit_parses_in_both_execution_scopes() {
+        for flags in [vec![], vec!["--allow-host-execution"]] {
+            let cli = Cli::parse_from(
+                ["skott", "--max-results", "5", "refactor this"]
+                    .into_iter()
+                    .chain(flags),
+            );
+            assert_eq!(cli.max_results, Some(5));
+            assert_eq!(cli.max_turns, None);
+        }
     }
 
     #[test]
@@ -463,7 +432,7 @@ mod tests {
         assert!(!cli.setup);
         assert!(cli.registry.is_none());
         assert!(!cli.allow_host_execution);
-        assert!(cli.host_turns.is_none());
+        assert!(cli.max_results.is_none());
     }
 
     #[test]

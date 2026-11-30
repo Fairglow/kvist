@@ -474,7 +474,7 @@ owned by an RAII guard. Snapshot output marks incompletion; follow output waits
 cooperatively for records or operator detachment. Explicit one-shot control
 requests go through Sav before viewing and report only the returned status.
 
-`external_agent` owns the sandboxed external-agent session: explicit
+`confined_external` owns the named ACP launcher session: explicit
 runtime provisioning, versioned Galla session-request construction, the
 run-scoped inference relay and broker, ACP turn driving through Sav's session
 backend, journaling, and operator controls. It is a parallel path beside the
@@ -482,6 +482,12 @@ opaque host runner (`external.rs`) and the native loop; it never replaces
 `ModelTransport` and never mediates effects. The embedding host (Skott) owns
 the workspace grant and the inference channel; Sav owns protocol, mapping and
 lifecycle; Galla owns the namespace and reaps its descendants.
+The UI discovers native providers and toolchains separately. ACP can start
+without either discovery result, and explicit ACP selection skips them. A
+shared invocation budget is
+decremented on a nonblank `Finished` event, after mandatory recording. It is
+checked before dispatching another prompt, and the UI presents the final
+answer outside the alternate screen once the allowance is exhausted.
 
 `config`/`toolchain`/`tools`/`sandbox` build trusted structures from untrusted
 inputs; `session` owns the model-agnostic conversation and loop policy; `run`

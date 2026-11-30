@@ -156,16 +156,20 @@ invocations are never automatically restarted.
 
 ## Headless mode
 
-`skott --headless "..."` runs one sandboxed prompt without a terminal,
-writing the durable session journal and transcript. `--json` emits version-one
-NDJSON events rather than only the final answer. Headless execution is
-sandbox-only: it requires durable logging and rejects `--allow-host-execution`,
-`--host-turns`, and `--no-logs`. `kvist prompt` uses this same headless path
-when no terminal is attached.
+`skott --headless "..."` runs one prompt without a terminal and requires
+durable logging. `--json` emits version-one NDJSON rather than only the final
+answer. Native and [named ACP profiles](CONTRACT.md#named-acp-launcher-profiles)
+use the same `--model` and `--cwd`. In both UI and headless modes, effects run
+in Galla unless you explicitly add `--allow-host-execution` (full host
+privileges). Galla denies outside networking; an ACP profile can opt into a
+fixed local inference relay carrying text and structured tool messages, not
+general network access. Neither execution scope has a default turn cap;
+`--max-results N` optionally ends the invocation after N completed answers.
+`kvist prompt` uses the headless path when no terminal is attached.
 
-Headless model selection is deterministic: use `--model`, a sole configured
-default-provider model, or that provider's configured default. It never changes
-selection to whichever model happens to be loaded.
+Headless model selection is deterministic: use `--model`, a sole ACP profile
+when no native models exist, a sole default-provider model, or that provider's
+configured default. It never switches to whichever model happens to be loaded.
 
 ## Live inspection and optional controls
 

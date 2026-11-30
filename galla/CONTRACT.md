@@ -2,6 +2,18 @@
 
 # Galla Contract
 
+**Network invariant:** all launches use a private network namespace with
+sandbox-local loopback. `network.mode = "deny"` and an empty `allowed_sources`
+are the only accepted network policy. The only optional session IPC grant
+is the inference relay defined below; ACP stdio and the run-scoped shutdown
+pipe are not general network transports. This supersedes older acquisition
+sections that describe a `package-sources` launch. These requests are refused
+even for previously allowed sources; there is no fallback.
+Galla also requires Linux Landlock ABI 9 or later for pathname Unix socket
+isolation. Sockets can be created on private `/tmp` and `/run` mounts, not
+shared filesystem grants. Namespace-local TCP/UDP and abstract Unix sockets
+remain available. If any prerequisite is unavailable, no payload runs.
+
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT,
 RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as
 described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in
@@ -50,6 +62,7 @@ arguments, or a command line to run inside the sandbox:
   spawning, or credentials. One-shot v1 behavior for existing tools and
   verification is preserved unchanged.
 
+  Session stdin must be a pipe, never a preconnected socket.
   `KVIST_SESSION_FD` names an inherited regular-file descriptor holding the
   launch JSON. An optional `KVIST_SESSION_SHUTDOWN_FD` names the read end of
   a separate pipe; data or EOF requests teardown. With an inference grant,
@@ -184,7 +197,7 @@ runner's own typed Rust parser in `src/protocol.rs`, which is authoritative.
 The closed request models a disjoint execution phase (`authoring`,
 `verification`, or `dependency-acquisition`), a bounded argument vector, a
 canonical absolute working directory, portable environment entries, a network
-profile (`deny`, or `package-sources` for mediated acquisition), bounded
+profile (`deny` with no allowed sources), bounded
 resources (including an optional `max_cache_bytes`), approval-bound identities,
 typed mount grants, a `system` or `cargo` toolchain, an optional mediated
 dependency cache (`cargo_home`/`registry`/`git`, either explicit `native` data
@@ -193,8 +206,9 @@ acquisition lockfile workspace, and export promotion intent), and scratch.
 Cargo phases have exact allowlisted environments, exact
 argv, and exact toolchain/grant/cache topology. The runner independently
 derives source identities using documented domain-separated encodings and
-rejects a mismatch. Network egress is strictly mediated via the source-aware proxy,
-and namespace, mount, and process isolation are enforced via Bubblewrap.
+rejects a mismatch. The source-aware proxy is no longer a sandbox network
+policy. Network, mount, and process namespaces are enforced via Bubblewrap;
+Landlock scopes pathname Unix sockets to the sandbox domain.
 
 Source identity is the SHA-256 label of a domain followed by each field's
 eight-byte big-endian byte length and bytes, with no implicit normalization:
@@ -398,7 +412,7 @@ may supply the exact pair
 `CARGO_BUILD_JOBS=1` and `RUST_TEST_THREADS=1`; neither variable alone nor other
 values are admitted. The runner exposes validated transport-policy value types and
 descriptor-relative immutable generation construction, and enforces namespace,
-mount, resource, and network isolation via Bubblewrap and a local source-aware proxy;
+mount, resource, and network isolation via Bubblewrap and Landlock;
 if enforcement prerequisites are not met, a request fails closed and never falls
 back to host execution.
 

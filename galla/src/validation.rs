@@ -159,6 +159,14 @@ pub(crate) fn validate_request(
     // toolchain. Cargo-specific rules are layered on afterwards.
     validate_argv(&request.argv)?;
     validate_absolute(&request.working_directory, "working directory")?;
+    if let Some(home) = &request.home {
+        validate_absolute(home, "home mount")?;
+        if reserved_launch_path(home) {
+            return Err(invalid(
+                "home mount overlaps the reserved sandbox launcher or system layout",
+            ));
+        }
+    }
     validate_environment_shape(request)?;
     validate_resources(&request.resources)?;
     validate_identities(request)?;
@@ -172,7 +180,13 @@ pub(crate) fn validate_request(
         Phase::Authoring => validate_authoring(request),
         Phase::DependencyAcquisition => validate_acquisition(request),
         Phase::Verification => validate_verification(request),
+    }?;
+    if request.network.mode != NetworkMode::Deny {
+        return Err(invalid(
+            "cross-boundary networking is forbidden; use deny with no allowed_sources",
+        ));
     }
+    Ok(())
 }
 
 fn validate_argv(argv: &[String]) -> Result<(), ProtocolError> {
@@ -374,6 +388,22 @@ fn require_toolchain_identity(
     Ok(())
 }
 
+fn reserved_launch_path(path: &str) -> bool {
+    [
+        crate::context::SANDBOX_MARKER,
+        "/usr",
+        "/lib",
+        "/lib64",
+        "/bin",
+        "/sbin",
+        "/etc/ld.so.preload",
+        "/etc/ld.so.cache",
+    ]
+    .iter()
+    .chain(crate::private_network::SOCKET_DIRECTORIES.iter())
+    .any(|reserved| path_contains(reserved, path) || path_contains(path, reserved))
+}
+
 fn validate_grants(request: &SandboxRequest) -> Result<(), ProtocolError> {
     if request.grants.is_empty() || request.grants.len() > MAX_GRANTS {
         return Err(invalid(format!(
@@ -386,11 +416,9 @@ fn validate_grants(request: &SandboxRequest) -> Result<(), ProtocolError> {
         let label = format!("grant {index}");
         validate_absolute(&grant.source, &format!("{label} source"))?;
         validate_absolute(&grant.destination, &format!("{label} destination"))?;
-        if path_contains(crate::context::SANDBOX_MARKER, &grant.destination)
-            || path_contains(&grant.destination, crate::context::SANDBOX_MARKER)
-        {
+        if reserved_launch_path(&grant.destination) && !is_system_grant(grant) {
             return Err(invalid(format!(
-                "{label} destination covers the reserved sandbox marker"
+                "{label} destination overlaps the reserved sandbox marker, launcher or system layout"
             )));
         }
         if grant.destination.contains("/../")

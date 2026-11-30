@@ -257,14 +257,25 @@ enforcement readiness.
 
 ### SR-REQ-PROTOCOL-BOUNDARY
 
+**Unconditional network isolation.** Every Galla payload MUST have private
+networking, including working sandbox-local loopback and local IPC. Pathname
+Unix sockets MUST be created on private sandbox paths, never shared mounts,
+so the host cannot connect to a payload through a shared socket. No mode
+may permit cross-boundary networking through TCP, UDP, filesystem Unix
+sockets or inherited descriptors. An ACP session MAY declare the bounded
+inference-only IPC capability below; it MUST NOT grant general network,
+host-service, or credential access. This supersedes prior acquisition network
+grants. Missing kernel enforcement MUST
+fail closed. Networked acquisition is an explicit host operation, not a Galla
+mode or a fallback.
+
 The component MUST build as a Rust 2024 package, expose one
 `galla` executable, and keep its source, schemas, and tests
 adjacent to local intent. It MUST strictly parse and independently validate the
 redefined bounded version-one `kvist-sandbox-request-v1` request: exact
 protocol identifier and version, typed phase (`authoring`, `verification`, or
 `dependency-acquisition`), bounded argument vector, canonical absolute working
-directory, typed environment, network capability (`deny`, or `package-sources`
-with typed `cargo-registry`/`cargo-git` sources during mediated acquisition),
+directory, typed environment, network capability (`deny` with no sources),
 resource limits (including an optional `max_cache_bytes`), approval-bound
 identities, typed path grants, a `system` or `cargo` toolchain, the explicit
 native-data or portable-export dependency-cache object with a distinct
