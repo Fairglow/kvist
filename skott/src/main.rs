@@ -185,6 +185,42 @@ fn run() -> skott::Result<ExitCode> {
 
     let config = Config::load_with_registry(&config_path, cli.registry.as_deref())?;
 
+    if cli.sandboxed_copilot {
+        let (Some(workspace), Some(runtime), Some(digest), Some(model), Some(logs), Some(prompt)) = (
+            cli.cwd.as_deref(),
+            cli.copilot_runtime.as_deref(),
+            cli.copilot_sha256.as_deref(),
+            cli.model.as_deref(),
+            cli.log_dir.as_deref(),
+            cli.prompt.as_deref(),
+        ) else {
+            return Err(Error::Config {
+                path: None,
+                reason: "missing explicit confined Copilot inputs".into(),
+            });
+        };
+        let reason = skott::confined_external::run(skott::confined_external::Request {
+            config: &config,
+            workspace,
+            runtime,
+            digest,
+            model,
+            logs,
+            prompt,
+            timeout_seconds: cli.max_run_secs.unwrap_or(900),
+            json: cli.json,
+        })?;
+        use sav::acp::AcpStopReason;
+        if !cli.json {
+            println!("{reason:?}");
+        }
+        return Ok(ExitCode::from(match reason {
+            AcpStopReason::EndTurn => 0,
+            AcpStopReason::Cancelled => 130,
+            _ => 1,
+        }));
+    }
+
     let effort = match &cli.effort {
         Some(value) => Some(
             skott::parse_effort(value).map_err(|_| Error::InvalidEffort {

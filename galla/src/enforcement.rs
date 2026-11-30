@@ -202,16 +202,97 @@ pub(crate) fn count_processes_in_pgid(child_pid: u32) -> u64 {
 /// Executes the request in a secure Bubblewrap sandbox, supervises its resources,
 /// and reaps the child process. Payload stdin is closed.
 pub fn run(request: SandboxRequest) -> ExitCode {
-    run_with_io(request, false)
+    run_with_io(request, IoMode::Captured)
 }
 
 /// Executes a validated debug command using a private controlling terminal.
 /// The debug CLI selects this only when all standard streams are terminals.
 pub fn run_terminal(request: SandboxRequest) -> ExitCode {
-    run_with_io(request, true)
+    run_with_io(request, IoMode::Terminal)
 }
 
-fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
+enum IoMode {
+    Captured,
+    Terminal,
+    Session {
+        shutdown: Option<std::fs::File>,
+        relay: Option<i32>,
+    },
+}
+
+/// Enforces a validated ACP session with live stdin and distinct output streams.
+pub fn run_session(
+    launch: crate::session::SessionLaunch,
+    shutdown: Option<std::fs::File>,
+    relay: Option<i32>,
+) -> ExitCode {
+    if launch.session.ipc.is_some() != relay.is_some()
+        || launch.phase != Phase::Authoring
+        || launch.network.mode != NetworkMode::Deny
+    {
+        eprintln!(
+            "galla: session requires denied network, authoring, and a descriptor matching its IPC grant"
+        );
+        return ExitCode::from(3);
+    }
+    if let Some(fd) = relay
+        && let Err(error) = crate::session_relay::validate_descriptor(fd)
+    {
+        eprintln!("galla: invalid inference IPC descriptor: {error}");
+        return ExitCode::from(3);
+    }
+    run_with_io(launch.to_request(), IoMode::Session { shutdown, relay })
+}
+
+fn session_output(descriptor: i32) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+
+    let path = format!("/proc/self/fd/{descriptor}");
+    if std::fs::metadata(&path)?.file_type().is_fifo() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(nix::libc::O_NONBLOCK)
+            .open(path)
+            .map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn write_session_output(output: &mut std::fs::File, mut bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    use std::os::fd::AsFd;
+
+    use nix::poll::{PollFd, PollFlags, poll};
+
+    let until = Instant::now() + Duration::from_secs(1);
+    while !bytes.is_empty() && Instant::now() < until {
+        match output.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(count) => bytes = &bytes[count..],
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                match poll(
+                    &mut [PollFd::new(output.as_fd(), PollFlags::POLLOUT)],
+                    25_u8,
+                ) {
+                    Ok(_) | Err(nix::errno::Errno::EINTR) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if bytes.is_empty() {
+        Ok(())
+    } else {
+        Err(ErrorKind::TimedOut.into())
+    }
+}
+
+fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
+    let interactive = matches!(io, IoMode::Terminal);
+    let session = matches!(io, IoMode::Session { .. });
     if let Err(reason) = crate::context::require_host() {
         eprintln!("galla: {reason}");
         return ExitCode::from(3);
@@ -490,6 +571,39 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
     bwrap_args.push(request.working_directory.clone());
 
     // 11. Append the target executable and argument vector
+    let relay = match &io {
+        IoMode::Session { relay, .. } => *relay,
+        _ => None,
+    };
+    let _relay_helper = if let Some(fd) = relay {
+        use crate::session_relay::{HELPER, HELPER_ARGUMENT};
+        let helper = std::fs::File::open("/proc/self/exe").and_then(|helper| {
+            nix::fcntl::fcntl(
+                &helper,
+                nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::empty()),
+            )?;
+            Ok(helper)
+        });
+        let helper = match helper {
+            Ok(helper) => helper,
+            Err(error) => {
+                eprintln!("galla: cannot stage private relay: {error}");
+                return ExitCode::from(3);
+            }
+        };
+        bwrap_args.extend([
+            "--ro-bind-fd".to_owned(),
+            helper.as_raw_fd().to_string(),
+            HELPER.into(),
+            "--".into(),
+            HELPER.into(),
+            HELPER_ARGUMENT.into(),
+            fd.to_string(),
+        ]);
+        Some(helper)
+    } else {
+        None
+    };
     if interactive {
         if !Path::new(terminal::SETSID).is_file() {
             eprintln!(
@@ -522,6 +636,17 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
         return ExitCode::from(3);
     }
 
+    let (mut output, mut diagnostics) = if session {
+        match session_output(1).and_then(|stdout| Ok((stdout, session_output(2)?))) {
+            Ok(streams) => streams,
+            Err(error) => {
+                eprintln!("galla: cannot open session output streams: {error}");
+                return ExitCode::from(3);
+            }
+        }
+    } else {
+        (None, None)
+    };
     let mut child_cmd = Command::new(&bwrap_path);
     child_cmd.args(&bwrap_args);
     let terminal = if interactive {
@@ -533,7 +658,11 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
             }
         }
     } else {
-        child_cmd.stdin(Stdio::null());
+        child_cmd.stdin(if session {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        });
         child_cmd.stdout(Stdio::piped());
         child_cmd.stderr(Stdio::piped());
         None
@@ -564,6 +693,14 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
         }
     };
     drop(child_cmd);
+    if let Some(fd) = relay
+        && let Err(error) = nix::unistd::close(fd)
+    {
+        eprintln!("galla: cannot release parent inference descriptor: {error}");
+        let _ = child.kill();
+        let _ = child.wait();
+        return ExitCode::from(3);
+    }
 
     if let Some(terminal) = terminal {
         return match terminal.supervise(&mut child, limits) {
@@ -578,6 +715,7 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
     let child_pid = child.id();
     let total_bytes = Arc::new(AtomicU64::new(0));
     let limit_exceeded = Arc::new(AtomicBool::new(false));
+    let forwarding_failed = Arc::new(AtomicBool::new(false));
     let max_output_bytes = limits.max_output_bytes;
 
     // Spawn the stdout reader thread. The pipe is always present because
@@ -587,6 +725,7 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
         Some(mut stdout_pipe) => {
             let total_bytes_stdout = total_bytes.clone();
             let limit_exceeded_stdout = limit_exceeded.clone();
+            let forwarding_failed = forwarding_failed.clone();
             Some(std::thread::spawn(move || {
                 let mut buf = [0u8; 4096];
                 use std::io::{Read, Write};
@@ -603,11 +742,18 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
                         let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
                         break;
                     }
-                    let mut output = host_stdout.lock();
-                    if output.write_all(&buf[..n]).is_err() {
-                        break;
+                    if let Some(output) = &mut output {
+                        if write_session_output(output, &buf[..n]).is_err() {
+                            forwarding_failed.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    } else {
+                        let mut output = host_stdout.lock();
+                        if output.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                        let _ = output.flush();
                     }
-                    let _ = output.flush();
                 }
             }))
         }
@@ -620,6 +766,7 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
         Some(mut stderr_pipe) => {
             let total_bytes_stderr = total_bytes.clone();
             let limit_exceeded_stderr = limit_exceeded.clone();
+            let forwarding_failed = forwarding_failed.clone();
             Some(std::thread::spawn(move || {
                 let mut buf = [0u8; 4096];
                 use std::io::{Read, Write};
@@ -636,11 +783,18 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
                         let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
                         break;
                     }
-                    let mut output = host_stderr.lock();
-                    if output.write_all(&buf[..n]).is_err() {
-                        break;
+                    if let Some(output) = &mut diagnostics {
+                        if write_session_output(output, &buf[..n]).is_err() {
+                            forwarding_failed.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    } else {
+                        let mut output = host_stderr.lock();
+                        if output.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                        let _ = output.flush();
                     }
-                    let _ = output.flush();
                 }
             }))
         }
@@ -652,16 +806,37 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
     let timeout = Duration::from_millis(limits.wall_time_ms);
     let mut exit_status = None;
     let mut timeout_breached = false;
+    let mut session_shutdown = false;
     let mut specific_breach = None;
     let mut next_sample = start_time;
     const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 
     while start_time.elapsed() < timeout {
+        if let IoMode::Session {
+            shutdown: Some(control),
+            ..
+        } = &mut io
+        {
+            use std::io::{ErrorKind, Read};
+            match control.read(&mut [0]) {
+                Ok(_) => {
+                    session_shutdown = true;
+                    break;
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(error) => {
+                    eprintln!("galla: cannot read session shutdown pipe: {error}");
+                    specific_breach = Some("galla: session control failed");
+                    break;
+                }
+            }
+        }
         if let Ok(Some(status)) = child.try_wait() {
             exit_status = Some(status);
             break;
         }
-        if limit_exceeded.load(Ordering::SeqCst) {
+        if limit_exceeded.load(Ordering::SeqCst) || forwarding_failed.load(Ordering::SeqCst) {
             break;
         }
 
@@ -688,13 +863,26 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    if exit_status.is_none() && !limit_exceeded.load(Ordering::SeqCst) && specific_breach.is_none()
+    if exit_status.is_none()
+        && !session_shutdown
+        && !limit_exceeded.load(Ordering::SeqCst)
+        && !forwarding_failed.load(Ordering::SeqCst)
+        && specific_breach.is_none()
     {
         timeout_breached = true;
         let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
         let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
     }
 
+    if session && exit_status.is_none() {
+        let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
+        if let Err(error) = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL)
+            && error != nix::errno::Errno::ESRCH
+        {
+            eprintln!("galla: cannot stop session process group: {error}");
+            return ExitCode::from(3);
+        }
+    }
     // Wait and reap the child process
     let status = child.wait().ok();
 
@@ -719,6 +907,21 @@ fn run_with_io(request: SandboxRequest, interactive: bool) -> ExitCode {
     if limit_exceeded.load(Ordering::SeqCst) {
         eprintln!("galla: output limit exceeded");
         return ExitCode::from(3);
+    }
+
+    if forwarding_failed.load(Ordering::SeqCst) && !session_shutdown {
+        eprintln!("galla: session output forwarding failed");
+        return ExitCode::from(3);
+    }
+
+    if session_shutdown {
+        return match status {
+            Some(_) => ExitCode::SUCCESS,
+            None => {
+                eprintln!("galla: could not reap the session supervisor");
+                ExitCode::from(3)
+            }
+        };
     }
 
     let final_status = exit_status.or(status);

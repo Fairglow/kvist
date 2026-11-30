@@ -276,6 +276,12 @@ and reaps the whole process group; the embedding host (Skott) holds the
 session and cancellation capability. Runner lifecycle evidence stays
 distinguishable from payload output.
 
+The executable keeps session stdin separate from the metadata descriptor and
+inherits it only for the session child. The session supervisor bounds and
+forwards stdout/stderr separately and kills the sandbox process group on
+shutdown. A launcher must keep its own run-scoped process handle; the
+metadata descriptor is never a cancellation authority.
+
 The inference relay crosses the boundary only through the explicitly granted
 IPC capability: a run-private relay on sandbox loopback, with no host loopback
 sharing, general HTTP proxy, host socket directory, or host filesystem grant.

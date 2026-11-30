@@ -15,6 +15,35 @@ const TRANSCRIPT: &str = include_str!("fixtures/acp-v1-turn.jsonl");
 const PROMPT: &str = "Inspect the example.";
 
 #[test]
+fn observes_only_correlated_passive_updates_while_opening() {
+    let update = json!({"receive":{
+        "jsonrpc":"2.0","method":"session/update","params":{
+            "sessionId":"fixture-session","update":{
+                "sessionUpdate":"available_commands_update","availableCommands":[]
+            }
+        }
+    }});
+    let mut frames = fixture();
+    frames.insert(3, update.clone());
+    let (result, _, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+    assert_eq!(observations.len(), 5);
+
+    frames[3]["receive"]["params"]["sessionId"] = json!("wrong-session");
+    let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    assert!(result.unwrap_err().to_string().contains("opened session"));
+    assert_eq!(requests.len(), 2);
+    assert!(observations.is_empty());
+
+    frames[3] = update;
+    frames[3]["receive"]["params"]["update"] = frames[6]["receive"]["params"]["update"].clone();
+    let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    assert!(result.unwrap_err().to_string().contains("non-setup update"));
+    assert_eq!(requests.len(), 2);
+    assert!(observations.is_empty());
+}
+
+#[test]
 fn acp_session_records_scripted_turn() {
     let (result, written, events) = drive(&peer_frames(&fixture()), &[PROMPT]);
     assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
@@ -70,10 +99,11 @@ fn acp_session_fails_closed() {
     let cancel = CancellationToken::new();
     let mut recorded = 0;
     let mut cleaned = 0;
+    let mut sent = Vec::new();
     let outcome = run_session(
         Cursor::new(frames.as_bytes()),
-        Vec::new(),
-        request(&cancel, &[PROMPT]),
+        &mut sent,
+        request(&cancel, &[PROMPT, "not sent after cancel"]),
         |_| {
             recorded += 1;
             cancel.cancel();
@@ -86,6 +116,16 @@ fn acp_session_fails_closed() {
     );
     assert!(matches!(outcome, Err(Error::Cancelled)));
     assert_eq!((recorded, cleaned), (1, 1));
+    let requests: Vec<Value> = std::str::from_utf8(&sent)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(
+        requests[3],
+        json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"fixture-session"}})
+    );
 
     let mut recorded = 0;
     let mut cleaned = 0;

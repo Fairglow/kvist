@@ -207,3 +207,197 @@ fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
         assert!(!dir.path().join(".skott").exists());
     }
 }
+
+#[test]
+#[ignore = "requires installed Copilot and Galla executables on an outer Linux host"]
+fn confined_copilot_edits_and_cancels_with_local_inference() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        process::{Command, Stdio},
+        time::Instant,
+    };
+
+    use serde_json::{Value, json};
+
+    let runtime = std::env::var("KVIST_TEST_COPILOT_ELF").expect("absolute Copilot ELF path");
+    let runner = std::env::var("KVIST_TEST_GALLA").expect("absolute Galla executable path");
+    let digest = galla::probe::file_sha256(runtime.as_ref()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("workspace");
+    let logs = root.path().join("logs");
+    for path in [&work, &logs] {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let config = root.path().join("skott.toml");
+    fs::write(
+            &config,
+            format!(
+                "schema_version = 1\ndefault_provider = \"llama-server\"\n\
+                 [[models]]\nid = \"local\"\nprovider = \"llama-server\"\nmodel = \"fixture\"\n\
+                 base_url = \"http://{}\"\n[sandbox]\nrunner = {runner:?}\nbackend = \"/usr/bin/bwrap\"\n",
+                listener.local_addr().unwrap()
+            ),
+        )
+        .unwrap();
+    let start = || {
+        Command::new(env!("CARGO_BIN_EXE_skott"))
+            .args(["--sandboxed-copilot", "--headless", "--json", "--config"])
+            .arg(&config)
+            .args(["--copilot-runtime", &runtime, "--copilot-sha256", &digest])
+            .args(["--model", "local", "--max-run-secs", "20", "--cwd"])
+            .arg(&work)
+            .arg("--log-dir")
+            .arg(&logs)
+            .arg("Private fixture prompt")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let receive = |child: &mut std::process::Child| {
+        let until = Instant::now() + Duration::from_secs(22);
+        let mut socket = loop {
+            if let Ok((socket, _)) = listener.accept() {
+                break socket;
+            }
+            if child.try_wait().unwrap().is_some() || Instant::now() >= until {
+                let mut diagnostic = String::new();
+                child
+                    .stderr
+                    .take()
+                    .unwrap()
+                    .read_to_string(&mut diagnostic)
+                    .unwrap();
+                panic!("local inference never reached: {diagnostic}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut socket);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "POST /v1/chat/completions HTTP/1.1\r\n");
+        let mut length = None;
+        loop {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+            if let Some(size) = line.strip_prefix("Content-Length: ") {
+                length = Some(size.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut payload = vec![0; length.unwrap()];
+        reader.read_exact(&mut payload).unwrap();
+        let payload: Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(payload["model"], "fixture");
+        assert!(payload["max_tokens"].as_u64().unwrap() <= 4096);
+        assert!(payload.to_string().contains("Private fixture prompt"));
+        (socket, payload)
+    };
+    let respond = |mut socket: std::net::TcpStream, delta: Value, finish: &str| {
+        let mut response = String::new();
+        for (delta, reason) in [(delta, Value::Null), (json!({}), json!(finish))] {
+            let chunk = json!({
+                "id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"fixture",
+                "choices":[{"index":0,"delta":delta,"finish_reason":reason}]
+            });
+            response.push_str(&format!("data: {chunk}\n\n"));
+        }
+        response.push_str("data: [DONE]\n\n");
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        )
+        .unwrap();
+    };
+    let mut child = start();
+    let (socket, payload) = receive(&mut child);
+    let tools = payload["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "create"),
+        "Copilot did not advertise create; advertised names: {:?}",
+        tools
+            .iter()
+            .map(|tool| &tool["function"]["name"])
+            .collect::<Vec<_>>()
+    );
+    respond(
+        socket,
+        json!({
+            "role":"assistant","tool_calls":[{
+                "index":0,"id":"fixture-edit","type":"function",
+                "function":{"name":"create","arguments":json!({
+                    "path":"/workspace/result.txt","file_text":"Private fixture edit\n"
+                }).to_string()}
+            }]
+        }),
+        "tool_calls",
+    );
+    let (socket, payload) = receive(&mut child);
+    assert!(
+        payload["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "tool" && message["tool_call_id"] == "fixture-edit"
+            })
+    );
+    respond(
+        socket,
+        json!({"role":"assistant","content":"Private fixture reply"}),
+        "stop",
+    );
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let events = String::from_utf8(result.stdout).unwrap();
+    assert!(events.contains("acp_output"));
+    assert!(events.contains("acp_tool_call"));
+    assert!(events.contains("end_turn"));
+    assert_eq!(
+        fs::read_to_string(work.join("result.txt")).unwrap(),
+        "Private fixture edit\n"
+    );
+    let journal =
+        fs::read_to_string(fs::read_dir(&logs).unwrap().next().unwrap().unwrap().path()).unwrap();
+    for record in [events, journal] {
+        assert!(!record.contains("Private fixture"));
+    }
+    let mut child = start();
+    let (socket, _) = receive(&mut child);
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap()),
+        nix::sys::signal::Signal::SIGINT,
+    )
+    .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(130),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    drop(socket);
+    assert!(fs::read_dir(&logs).unwrap().any(|entry| {
+        fs::read_to_string(entry.unwrap().path())
+            .unwrap()
+            .contains("\"cancelled\"")
+    }));
+}

@@ -455,12 +455,23 @@ Supply one to 64 nonblank text prompts without NUL. Each encoded request
 must fit the frame limit. All prompts are supplied before `run_session`;
 the call does not expose a live prompt or steering handle.
 
+While `session/new` is pending, passive command, mode, configuration,
+session-info and usage notifications are accepted without being emitted.
+All must refer to the session returned by `session/new`. Other updates during
+setup, and any session update during `initialize`, fail closed.
+
 The host must provide I/O and a synchronous recorder that return within the
 shared deadline and unblock on cancellation. Sav checks both conditions at
 I/O and observation boundaries but cannot interrupt arbitrary blocking I/O
 or callbacks. `cleanup` runs once after Sav drops its stream handles, even
-when input validation, protocol, or recording fails. Sav does not send
-`session/cancel`, replay a turn, or fall back to another backend.
+when input validation, protocol, or recording fails. On host cancellation
+during a dispatched prompt, Sav attempts one ACP `session/cancel`
+notification with the open `sessionId` and no request ID, before handing off
+teardown. This is not a cancellation acknowledgment: the host must still
+enforce bounded process shutdown. There is no notification during setup or
+before a prompt, and no retry, next prompt or backend fallback after
+cancellation. Keep the writer usable for this last notification, bounded by
+the shared deadline; report a delivery failure without retrying it.
 `sav::Error::Cancelled` means host cancellation;
 `sav::Error::AcpSessionTimedOut` means the deadline elapsed;
 `sav::Error::AcpSession { reason }` covers invalid input and protocol/I/O

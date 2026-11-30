@@ -258,6 +258,25 @@ against the fixture and one explicitly approved real-model run. Follow
 implementation with an independent security audit and separate source-only
 observation/source-blind compliance review.
 
+The experimental first slice is `skott --sandboxed-copilot` (see
+[Skott's contract](../../skott/CONTRACT.md#initial-confined-copilot-cli)).
+To qualify an installed Copilot build on an outer Linux host, build Galla and
+run the two targeted fixtures:
+
+```sh
+cargo test -p kvist-galla --test session_mode session_round_trip_relay_and_shutdown -- --ignored
+KVIST_TEST_GALLA=/absolute/path/to/galla \
+KVIST_TEST_COPILOT_ELF=/absolute/path/to/copilot-elf \
+  cargo test -p kvist-skott --test external_agent confined_copilot_edits_and_cancels_with_local_inference -- --ignored
+```
+
+The Galla fixture checks duplex I/O, host-loopback denial, the exact relay
+route, and cleanup of a descendant that started a new session. The Skott
+fixture gives Copilot a synthetic tool call over local Chat Completions,
+checks the edit and the redacted journal, then cancels a separate run during
+inference. It needs no credentials or real model. These fixtures neither
+qualify a real-model setup nor certify the implementation for release.
+
 [cli-models]: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models
 [cli-auth]: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli#offline-mode
 [cli-programmatic]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference

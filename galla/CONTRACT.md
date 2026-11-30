@@ -49,6 +49,17 @@ arguments, or a command line to run inside the sandbox:
   the sandbox, so it carries only inference, not arbitrary HTTP, command
   spawning, or credentials. One-shot v1 behavior for existing tools and
   verification is preserved unchanged.
+
+  `KVIST_SESSION_FD` names an inherited regular-file descriptor holding the
+  launch JSON. An optional `KVIST_SESSION_SHUTDOWN_FD` names the read end of
+  a separate pipe; data or EOF requests teardown. With an inference grant,
+  `KVIST_SESSION_RELAY_FD` must name one end of a separate connected unnamed
+  Unix socket pair. The runner serves `127.0.0.1:27453` inside the session's
+  private network namespace. The socket carries one length-prefixed JSON
+  request body at a time (four-byte big-endian size followed by bytes), and
+  a stream of length-prefixed HTTP response chunks ending with a zero size.
+  The host must enforce upstream policy; presence of a descriptor is not
+  authorization for any other host service.
 - A command line (`galla <command> <args...>`, or the explicit
   `galla exec <command> <args...>`) runs that command inside the sandbox. The
   command is resolved to a canonical absolute host path (relative names are

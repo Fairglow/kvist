@@ -117,6 +117,12 @@ struct Driver<'a, R, W> {
     tools: HashSet<String>,
 }
 
+enum Updates<'a> {
+    Reject,
+    Opening(&'a mut Option<String>),
+    Prompt(&'a wire::SessionId),
+}
+
 impl<R: BufRead, W: Write> Driver<'_, R, W> {
     fn run(mut self, sink: &mut impl FnMut(AcpEvent) -> Result<()>) -> Result<AcpStopReason> {
         self.check()?;
@@ -145,13 +151,21 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             "initialize",
             wire::InitializeRequest::new(ProtocolVersion::V1),
         )?;
-        let initialized: wire::InitializeResponse = self.receive(1, None, sink)?;
+        let initialized: wire::InitializeResponse = self.receive(1, Updates::Reject, sink)?;
         if initialized.protocol_version != ProtocolVersion::V1 {
             return Err(invalid("initialize did not negotiate ACP v1"));
         }
         self.send(2, "session/new", wire::NewSessionRequest::new(cwd))?;
-        let opened: wire::NewSessionResponse = self.receive(2, None, sink)?;
+        let mut opening_session = None;
+        let opened: wire::NewSessionResponse =
+            self.receive(2, Updates::Opening(&mut opening_session), sink)?;
         validate_id(&opened.session_id.0)?;
+        if opening_session
+            .as_deref()
+            .is_some_and(|id| id != opened.session_id.0.as_ref())
+        {
+            return Err(invalid("ACP setup update did not match the opened session"));
+        }
 
         for (index, prompt) in (3_u64..).zip(prompts) {
             self.send(
@@ -162,7 +176,14 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                     vec![wire::ContentBlock::Text(wire::TextContent::new(*prompt))],
                 ),
             )?;
-            let done: wire::PromptResponse = self.receive(index, Some(&opened.session_id), sink)?;
+            let done: wire::PromptResponse =
+                match self.receive(index, Updates::Prompt(&opened.session_id), sink) {
+                    Err(Error::Cancelled) if self.request.cancellation.is_cancelled() => {
+                        self.send_cancel(&opened.session_id)?;
+                        return Err(Error::Cancelled);
+                    }
+                    result => result?,
+                };
             let reason = match done.stop_reason {
                 wire::StopReason::EndTurn => AcpStopReason::EndTurn,
                 wire::StopReason::MaxTokens => AcpStopReason::MaxTokens,
@@ -193,10 +214,35 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         self.check()?;
         let params = serde_json::to_value(params)
             .map_err(|_| invalid("cannot encode ACP request payload"))?;
-        let mut frame = serde_json::to_vec(
-            &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
+        self.write_frame(
+            json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
+            false,
         )
-        .map_err(|_| invalid("cannot encode ACP request envelope"))?;
+    }
+
+    fn send_cancel(&mut self, session: &wire::SessionId) -> Result<()> {
+        self.write_frame(
+            json!({
+                "jsonrpc":"2.0", "method":"session/cancel",
+                "params": wire::CancelNotification::new(session.clone())
+            }),
+            true,
+        )
+    }
+
+    fn check_write(&self, cancelling: bool) -> Result<()> {
+        if !cancelling {
+            self.check()
+        } else if Instant::now() >= self.request.deadline {
+            Err(Error::AcpSessionTimedOut)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn write_frame(&mut self, envelope: Value, cancelling: bool) -> Result<()> {
+        let mut frame = serde_json::to_vec(&envelope)
+            .map_err(|_| invalid("cannot encode ACP request envelope"))?;
         if frame.len() > acp_wire::MAX_FRAME_BYTES {
             return Err(invalid("outgoing ACP frame exceeds 64 KiB"));
         }
@@ -204,19 +250,24 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         self.bytes = charged(self.bytes, frame.len())?;
         let mut pending = frame.as_slice();
         while !pending.is_empty() {
-            self.check()?;
+            self.check_write(cancelling)?;
             let result = self.writer.write(pending);
-            self.check()?;
             match result {
                 Ok(0) => return Err(invalid("ACP protocol writer stopped accepting bytes")),
                 Ok(written) => pending = &pending[written..],
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(io_failure("write protocol frame", error)),
+                Err(error) => {
+                    self.check_write(cancelling)?;
+                    return Err(io_failure("write protocol frame", error));
+                }
             }
         }
         let result = self.writer.flush();
-        self.check()?;
-        result.map_err(|error| io_failure("flush protocol frame", error))
+        if let Err(error) = result {
+            self.check_write(cancelling)?;
+            return Err(io_failure("flush protocol frame", error));
+        }
+        Ok(())
     }
 
     fn read_frame(&mut self) -> Result<Envelope> {
@@ -274,7 +325,7 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
     fn receive<T: DeserializeOwned>(
         &mut self,
         expected: u64,
-        session: Option<&wire::SessionId>,
+        mut updates: Updates<'_>,
         sink: &mut impl FnMut(AcpEvent) -> Result<()>,
     ) -> Result<T> {
         loop {
@@ -292,12 +343,16 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 if method.as_str() != Some("session/update") {
                     return Err(invalid("unsupported ACP notification method"));
                 }
-                let session =
-                    session.ok_or_else(|| invalid("ACP session update arrived before a prompt"))?;
                 let params = frame
                     .params
                     .ok_or_else(|| invalid("ACP update has no params"))?;
-                self.update(params, session, sink)?;
+                match &mut updates {
+                    Updates::Reject => {
+                        return Err(invalid("ACP session update arrived during initialize"));
+                    }
+                    Updates::Opening(session) => opening_update(params, session)?,
+                    Updates::Prompt(session) => self.update(params, session, sink)?,
+                }
                 continue;
             }
             if frame.id.as_ref().and_then(Value::as_u64) != Some(expected) {
@@ -431,6 +486,29 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         };
         self.emit(sink, event)
     }
+}
+
+fn opening_update(params: Value, opening_session: &mut Option<String>) -> Result<()> {
+    let update: wire::SessionNotification = decode_object(params)?;
+    if !matches!(
+        update.update,
+        wire::SessionUpdate::AvailableCommandsUpdate(_)
+            | wire::SessionUpdate::CurrentModeUpdate(_)
+            | wire::SessionUpdate::ConfigOptionUpdate(_)
+            | wire::SessionUpdate::SessionInfoUpdate(_)
+            | wire::SessionUpdate::UsageUpdate(_)
+    ) {
+        return Err(invalid("ACP non-setup update arrived during session/new"));
+    }
+    let id = update.session_id.0.as_ref();
+    validate_id(id)?;
+    if opening_session.as_deref().is_some_and(|prior| prior != id) {
+        return Err(invalid("ACP setup updates referred to multiple sessions"));
+    }
+    if opening_session.is_none() {
+        *opening_session = Some(id.to_owned());
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

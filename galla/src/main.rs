@@ -7,6 +7,7 @@
 //! via Bubblewrap-backed Linux isolation. It never falls back to unconstrained host execution.
 
 use std::io::{self, IsTerminal, Read};
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -77,6 +78,26 @@ fn split_exec_command(
 }
 
 fn main() -> ExitCode {
+    let mut args = std::env::args();
+    if args.nth(1).as_deref() == Some(galla::session_relay::HELPER_ARGUMENT) {
+        let fd = args
+            .next()
+            .and_then(|fd| fd.parse::<i32>().ok())
+            .filter(|fd| *fd >= 3);
+        if let Some(fd) = fd
+            && PathBuf::from(galla::context::SANDBOX_MARKER).is_dir()
+        {
+            return match galla::session_relay::run(fd, &args.collect::<Vec<_>>()) {
+                Ok(code) => ExitCode::from(code),
+                Err(error) => {
+                    eprintln!("galla: cannot start sandbox inference relay: {error}");
+                    ExitCode::from(3)
+                }
+            };
+        }
+        eprintln!("galla: private relay requires a sandbox and an inherited descriptor");
+        return ExitCode::from(3);
+    }
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let Some(first) = arguments.first() else {
         eprintln!("galla: a protocol mode argument is required");
@@ -305,6 +326,7 @@ fn run_session() -> ExitCode {
     let Some(descriptor) = std::env::var("KVIST_SESSION_FD")
         .ok()
         .and_then(|value| value.parse::<i32>().ok())
+        .filter(|value| *value >= 3)
     else {
         eprintln!(
             "galla: session mode requires the KVIST_SESSION_FD environment variable naming the dedicated launch-metadata descriptor"
@@ -312,11 +334,13 @@ fn run_session() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    // Open a new descriptor referring to the same open file description the
-    // embedding host handed over. Reading through `/proc/self/fd` keeps the
-    // runner free of unsafe code while still consuming the dedicated
-    // descriptor rather than argv or standard input.
-    let file = match std::fs::File::open(format!("/proc/self/fd/{descriptor}")) {
+    // Reopen the dedicated file from offset zero, independent of the host's
+    // current position after writing the launch metadata.
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{descriptor}"))
+    {
         Ok(file) => file,
         Err(error) => {
             eprintln!(
@@ -325,6 +349,14 @@ fn run_session() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(error) = nix::unistd::close(descriptor) {
+        eprintln!("galla: cannot close the inherited metadata descriptor: {error}");
+        return ExitCode::from(2);
+    }
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        eprintln!("galla: session metadata must be a regular file");
+        return ExitCode::from(2);
+    }
 
     let mut handle = std::io::BufReader::new(file).take((MAX_SESSION_BYTES as u64) + 1);
     let mut buffer = Vec::new();
@@ -334,12 +366,54 @@ fn run_session() -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    drop(handle);
 
     match session::parse_and_validate(&buffer) {
-        Ok(launch) => galla::enforcement::run(launch.to_request()),
+        Ok(launch) => match session_descriptors(descriptor) {
+            Ok((shutdown, relay)) => galla::enforcement::run_session(launch, shutdown, relay),
+            Err(error) => {
+                eprintln!("galla: invalid session shutdown descriptor: {error}");
+                ExitCode::from(2)
+            }
+        },
         Err(error) => {
             eprintln!("galla: {error}");
             ExitCode::from(2)
         }
+    }
+}
+
+fn session_descriptors(metadata_fd: i32) -> io::Result<(Option<std::fs::File>, Option<i32>)> {
+    let control = descriptor_from_env("KVIST_SESSION_SHUTDOWN_FD")?;
+    let relay = descriptor_from_env("KVIST_SESSION_RELAY_FD")?;
+    if [control, relay].contains(&Some(metadata_fd)) || (control.is_some() && control == relay) {
+        return Err(io::Error::other("session descriptors must be distinct"));
+    }
+    let pipe = if let Some(descriptor) = control {
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(format!("/proc/self/fd/{descriptor}"))?;
+        nix::unistd::close(descriptor)?;
+        if !pipe.metadata()?.file_type().is_fifo() {
+            return Err(io::Error::other("expected a pipe"));
+        }
+        Some(pipe)
+    } else {
+        None
+    };
+    Ok((pipe, relay))
+}
+
+fn descriptor_from_env(name: &str) -> io::Result<Option<i32>> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse::<i32>()
+            .ok()
+            .filter(|fd| *fd >= 3)
+            .map(Some)
+            .ok_or_else(|| io::Error::other("expected an inherited descriptor above stderr")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(io::Error::other(error)),
     }
 }

@@ -589,6 +589,31 @@ acceptance or rollback. Follow-up prompts are supported at turn boundaries;
 there is no persisted Copilot resume. Live steering, resume, token or tool
 limits are exposed only when the selected transport implements them.
 
+#### Initial confined Copilot CLI
+
+```text
+skott --sandboxed-copilot --config CONFIG --model LOCAL_ID \
+--copilot-runtime /usr/PATH/TO/COPILOT-ELF --copilot-sha256 sha256:HEX \
+--cwd DISPOSABLE_WORKSPACE --log-dir PRIVATE_LOG_DIRECTORY [--headless [--json]] PROMPT
+```
+
+The configured model must use literal HTTP loopback with an explicit port and
+serve OpenAI Chat Completions locally, not proxy to any other service. Supply
+an owner-private disposable workspace containing only files the agent and
+local model may see or change. Logs go outside it; dotfiles, controlled
+component artifacts, symlinks, hardlinked files and special files are refused
+at preflight. Existing operator data must not be copied there. Do not mount
+other filesystems inside the workspace or modify it concurrently from the
+host. The installed ELF and its canonical system ancestors must be root-owned
+and not group- or world-writable.
+
+The run is experimental: one prompt, no persisted resume or live follow-ups,
+no host or remote model credentials, and no unconfined fallback. The terminal
+command accepts Ctrl-C (exit 130 when cancellation and teardown succeed);
+`end_turn` exits 0; failures are nonzero. Cancellation does not roll back
+edits. Headless JSON emits only redacted observation objects, not arbitrary
+agent strings. Existing full-screen native interaction is unchanged.
+
 Native Skott prompt runs also produce a shared version-one
 `session-<identity>-<ordinal>.events.jsonl` journal beside existing private
 transcripts. The operator is told its actual path. Each prompt has a separate

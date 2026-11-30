@@ -177,6 +177,15 @@ not copy the opaque runner's raw-byte logging into the new path. Frame sizes,
 queue lengths, and total throughput are capped; protocol and stderr stay
 separate. Interactive permission dialogs or a preapproved headless policy can
 only narrow the sandbox grant. Lifecycle: cancellation acknowledges, asks ACP
+
+The initial explicit Copilot command uses a private disposable workspace,
+an installed system runtime pinned by digest, a native loopback HTTP model,
+and one prompt. It needs no provider credential and never selects the opaque
+host runner. The launcher passes launch metadata, shutdown and inference on
+distinct descriptors, leaving stdout and stdin for ACP and keeping stderr
+separate. The inference broker reconstructs one fixed upstream request from
+each bounded message. Keep payload-supplied diagnostic strings out of the
+durable journal until a suitable redaction policy is available. Lifecycle: cancellation acknowledges, asks ACP
 to stop, and enforces a deadline before tearing down the sandbox and broker.
 Dropping an observer does not cancel the owner; a mandatory recording failure
 does. The run reports whether the agent finished, was denied, failed, was

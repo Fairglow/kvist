@@ -258,6 +258,12 @@ observation correlation keys. Do not emit native tool dispatch or effect
 records from these updates. The embedding wrapper routes terminal errors,
 including sink failure, to its supplied lifecycle owner.
 
+On cancellation during an outstanding prompt, send a typed ACP
+`session/cancel` notification on the same writer, with no RPC ID. Do not send
+it after an incomplete write or after receiving the prompt result. Leave
+the final bounded process shutdown to the host rather than waiting
+indefinitely for an acknowledgment.
+
 **Handoff.** In the sandbox start at `/workspace/component/src/acp.rs` and
 `/workspace/component/tests/acp_session.rs`, using `src/acp.rs` and
 `tests/acp_session.rs` with the protected read broker. Cargo resolves the

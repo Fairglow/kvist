@@ -1,4 +1,4 @@
-//! Focused failing regressions for the versioned session mode
+//! Focused regressions for the versioned session mode
 //! (`--kvist-sandbox-session-v1`, proposal `sandboxed-external-agents`).
 //!
 //! The session mode is a separate, explicit protocol mode beside the one-shot
@@ -8,11 +8,8 @@
 //! owns and reaps the whole process group on every outcome. The embedding
 //! host (Skott) holds the session and cancellation capability.
 //!
-//! These regressions exercise the library surface (`galla::session`) and the
-//! executable boundary. They require no real model, no network, and no
-//! Bubblewrap enforcement: they fail closed against the current one-shot-only
-//! runner because the `galla::session` module and the `--kvist-sandbox-session-v1`
-//! mode do not yet exist.
+//! Portable regressions exercise the launch contract. The explicitly selected
+//! outer-host lane uses Bubblewrap and synthetic traffic, never a real model.
 //!
 //! Covered:
 //! - launch-metadata size and shape bounds
@@ -24,10 +21,13 @@
 //! - malformed, oversized, and unknown session metadata
 //! - legacy rejection (one-shot v1 JSON must not be reinterpreted as a session)
 
-use std::io::Write;
-use std::os::unix::io::AsRawFd;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::io::{AsFd, AsRawFd};
+use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
+use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -124,6 +124,120 @@ fn valid_session_metadata() -> Value {
 
 fn encode(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("encode session metadata")
+}
+
+#[test]
+#[ignore = "requires Bubblewrap and system Python on an outer Linux host"]
+fn session_round_trip_relay_and_shutdown() {
+    support::require_outer_host();
+    let temp = tempfile::tempdir().expect("private disposable workspace");
+    let host = std::net::TcpListener::bind("127.0.0.1:0").expect("synthetic host listener");
+    let port = host.local_addr().unwrap().port();
+    let script = r#"
+import os, socket, subprocess, sys
+from pathlib import Path
+
+def request(port, route):
+    with socket.create_connection(('127.0.0.1', port), timeout=1) as peer:
+        peer.sendall(f'POST {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 2\r\n\r\n{{}}'.encode())
+        return peer.makefile('rb').read()
+
+assert not Path('/proc/self/fd/' + sys.argv[2]).exists(), 'payload inherited the relay descriptor'
+assert sys.stdin.readline() == 'duplex\n'
+try:
+    request(int(sys.argv[1]), '/')
+except OSError:
+    pass
+else:
+    raise AssertionError('host loopback reachable')
+assert b'400 Bad Request' in request(27453, '/unexpected')
+assert request(27453, '/v1/chat/completions').endswith(b'hello')
+Path('edited').write_text('inside')
+subprocess.Popen(['/usr/bin/sh','-c','sleep 0.7; touch survivor'], start_new_session=True)
+print('ready', flush=True)
+sys.stdin.readline()
+"#;
+    let mut launch = ipc_granted_session_metadata();
+    launch["argv"] = json!(["/usr/bin/python3", "-c", script, port.to_string(), "0"]);
+    launch["working_directory"] = json!("/workspace");
+    launch["environment"]["HOME"] = json!("/tmp");
+    launch["resources"]["max_processes"] = json!(128);
+    launch["identities"]["runner"] = json!(support::runner_digest());
+    launch["identities"]["backend"]["digest"] =
+        json!(galla::probe::file_sha256(std::path::Path::new("/usr/bin/bwrap")).unwrap());
+    launch["grants"][0]["source"] = json!(temp.path());
+    launch["grants"][0]["destination"] = json!("/workspace");
+    launch["grants"].as_array_mut().unwrap().pop();
+    launch["scratch"] = Value::Null;
+
+    let mut metadata = tempfile::tempfile().unwrap();
+    let (control, stop) = nix::unistd::pipe2(OFlag::O_CLOEXEC).unwrap();
+    let (mut bridge, relay) = UnixStream::pair().unwrap();
+    bridge
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    bridge
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    launch["argv"][4] = json!(relay.as_raw_fd().to_string());
+    let parsed = session::parse_and_validate(&encode(&launch)).unwrap();
+    launch["identities"]["command"] = json!(galla::protocol::command_identity(&parsed.argv));
+    launch["identities"]["mount_plan"] =
+        json!(galla::protocol::mount_plan_identity(&parsed.grants));
+    metadata.write_all(&encode(&launch)).unwrap();
+    for fd in [metadata.as_fd(), control.as_fd(), relay.as_fd()] {
+        fcntl(fd, FcntlArg::F_SETFD(FdFlag::empty())).unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_galla"))
+        .arg(SESSION_ARGUMENT)
+        .env_clear()
+        .env("KVIST_SESSION_FD", metadata.as_raw_fd().to_string())
+        .env("KVIST_SESSION_SHUTDOWN_FD", control.as_raw_fd().to_string())
+        .env("KVIST_SESSION_RELAY_FD", relay.as_raw_fd().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop((metadata, control, relay));
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"duplex\n").unwrap();
+    let mut length = [0; 4];
+    if let Err(error) = bridge.read_exact(&mut length) {
+        drop(stop);
+        let output = child.wait_with_output().unwrap();
+        panic!(
+            "no inference request ({error}): {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(u32::from_be_bytes(length), 2);
+    let mut body = [0; 2];
+    bridge.read_exact(&mut body).unwrap();
+    assert_eq!(&body, b"{}");
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
+    bridge
+        .write_all(&(reply.len() as u32).to_be_bytes())
+        .unwrap();
+    bridge.write_all(reply).unwrap();
+    bridge.write_all(&[0; 4]).unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    drop(stop);
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(line, "ready\n");
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("edited")).unwrap(),
+        "inside"
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!temp.path().join("survivor").exists());
 }
 
 // -- Launch-metadata size and shape bounds ------------------------------------

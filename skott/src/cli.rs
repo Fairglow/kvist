@@ -87,6 +87,22 @@ pub struct Cli {
     #[arg(short, long, value_name = "ID")]
     pub model: Option<String>,
 
+    /// Run one Copilot ACP prompt in a Galla sandbox with a local model.
+    #[arg(long, requires_all = ["copilot_runtime", "copilot_sha256", "cwd", "log_dir", "model", "prompt"],
+        conflicts_with_all = ["allow_host_execution", "allow_control", "no_logs", "setup",
+            "vendor", "attach", "init_config", "list_models", "project_review", "effort", "profile",
+            "context_limit", "response_reserve", "disable_generation_loop_detection",
+            "max_run_tokens", "max_turns"])]
+    pub sandboxed_copilot: bool,
+
+    /// Installed Copilot ELF executable under /usr (not its package launcher).
+    #[arg(long, requires = "sandboxed_copilot", value_name = "PATH")]
+    pub copilot_runtime: Option<PathBuf>,
+
+    /// Expected digest of the installed Copilot executable (sha256:HEX).
+    #[arg(long, requires = "sandboxed_copilot", value_name = "DIGEST")]
+    pub copilot_sha256: Option<String>,
+
     /// Set the thinking effort (none, minimal, low, medium, high, xhigh, max).
     #[arg(short = 'e', long, value_name = "LEVEL")]
     pub effort: Option<String>,
