@@ -384,6 +384,8 @@ require an explicitly granted private capability. Native hosts supply their
 own tools, execution and recorders; a refusal never selects another executor.
 Exact exported Rust APIs and CLI grammar are documented alongside delivery.
 
+### ACP v1 session API
+
 The ACP session backend is a parallel external-agent path, distinct from
 `ModelTransport` and from the opaque host-acknowledged runner. It drives ACP v1
 turns against an external agent (Copilot first) that the embedding host has
@@ -404,32 +406,174 @@ process-group cleanup. ACP is in public preview; the host must pin and qualify
 the CLI/protocol pair before enabling it. Sav surfaces unsupported
 capabilities rather than assuming them.
 
-`sav::acp::run_session(reader, writer, request, record, cleanup)` drives one
-ACP v1 connection over host-prepared protocol-only streams. `SessionRequest`
-supplies the absolute sandbox cwd, one to 64 text prompts, a shared deadline,
-and a cancellation token. The host must provide I/O and a recording sink that
-can return within that deadline and unblock on cancellation; Sav cannot
-interrupt arbitrary blocking `BufRead`, `Write` or callbacks. Sav checks both
-conditions at I/O and observation boundaries and calls `cleanup` exactly
-once on every returned outcome. There is no replay or fallback. A cleanup
-failure is surfaced even if a protocol failure also occurred.
+#### Rust declarations
 
+The following interface is exported by `sav::acp`. `sav::Result<T>` is
+`std::result::Result<T, sav::Error>`, and the host creates and signals a
+`sav::CancellationToken` with `new()` and `cancel()`.
+
+```rust,ignore
+use std::{io::{BufRead, Write}, path::Path, time::Instant};
+use sav::{CancellationToken, Result};
+
+pub fn run_session(
+    reader: impl BufRead,
+    writer: impl Write,
+    request: SessionRequest<'_>,
+    record: impl FnMut(AcpEvent) -> Result<()>,
+    cleanup: impl FnOnce() -> Result<()>,
+) -> Result<AcpStopReason>;
+
+pub struct SessionRequest<'a> {
+    pub cwd: &'a Path,
+    pub prompts: &'a [&'a str],
+    pub deadline: Instant,
+    pub cancellation: &'a CancellationToken,
+}
+
+pub enum AcpStopReason { EndTurn, MaxTokens, MaxTurnRequests, Refusal, Cancelled }
+
+pub struct AcpPlanEntry {
+    pub content: String,
+    pub priority: &'static str,
+    pub status: &'static str,
+}
+
+pub enum AcpEvent {
+    Output { text: String },
+    Plan { entries: Vec<AcpPlanEntry> },
+    ToolCall { id: String, title: String, status: &'static str },
+    ToolCallUpdate { id: String, title: Option<String>, status: Option<&'static str> },
+    Stop { reason: AcpStopReason },
+}
+```
+
+`reader` carries agent stdout and `writer` carries agent stdin; the host
+keeps stderr separate. The cwd must be an absolute UTF-8 sandbox path,
+at most 4096 bytes, without `..` components or control characters.
+Supply one to 64 nonblank text prompts without NUL. Each encoded request
+must fit the frame limit. All prompts are supplied before `run_session`;
+the call does not expose a live prompt or steering handle.
+
+The host must provide I/O and a synchronous recorder that return within the
+shared deadline and unblock on cancellation. Sav checks both conditions at
+I/O and observation boundaries but cannot interrupt arbitrary blocking I/O
+or callbacks. `cleanup` runs once after Sav drops its stream handles, even
+when input validation, protocol, or recording fails. Sav does not send
+`session/cancel`, replay a turn, or fall back to another backend.
+`sav::Error::Cancelled` means host cancellation;
+`sav::Error::AcpSessionTimedOut` means the deadline elapsed;
+`sav::Error::AcpSession { reason }` covers invalid input and protocol/I/O
+failures. Recorder errors are propagated. `sav::Error::AcpCleanup { session,
+cleanup }` preserves the cleanup error (`Box<sav::Error>`) and any preceding
+session error (`Option<Box<sav::Error>>`). Earlier observations are not
+retracted when the session fails.
+
+#### Wire and observation records
+
+The wire protocol is ACP version 1 over JSON-RPC 2.0. Only one request is
+outstanding; replies must echo its numeric ID and carry either `result` or
+`error`, not both. An update is a `session/update` notification without an
+`id`, with the open `sessionId`, and may arrive only while a prompt is pending.
+Unsupported reverse requests, wrong IDs, unknown update kinds, nontext agent
+output and wrong session identities fail closed. Baseline informational
+updates do not produce observations. Session and tool IDs must be nonblank,
+control-free and at most 256 bytes. A tool update must refer to a previously
+observed tool call; duplicate tool-call IDs fail closed.
 Frames are newline-delimited (LF or CRLF), at most 64 KiB excluding the
 terminator, with at most 4096 received frames and 4 MiB of traffic per
-connection, including framing. Only one request is outstanding. Unsupported
-reverse requests, wrong IDs, unknown update kinds, and wrong session identities
-fail closed. The driver accepts text output, plans and tool lifecycle
-observations; it ignores baseline informational updates, not unnegotiated
-extensions. Stop reasons are diagnostic. Only `end_turn` advances to another
-supplied prompt. A refusal, cancellation reported by the provider, or a provider
-limit is returned as its explicit stop reason, not host acceptance.
+connection across both directions, including framing.
 
-`AcpEvent` serializes to standard run-journal application records. The sink
-must treat strings as untrusted and redact them (including across output
-chunks) before publication. No raw tool inputs, outputs, locations, reasoning
-or extension metadata are passed to the sink. Neither the session driver nor
-its events grant tool, filesystem, terminal, or MCP authority. There is no
-CLI selection or provider qualification in this interface.
+`AcpEvent` implements `serde::Serialize` as an object with a `type` string
+and a `data` object.
+Observations are delivered in wire order. The supported projections are:
+
+| Wire input | Serialized event `type` | `data` example |
+| --- | --- | --- |
+| `agent_message_chunk` with text `content` | `acp_output` | `{"text":"Ready."}` |
+| `plan` with `entries` | `acp_plan` | `{"entries":[{"content":"Inspect the note","priority":"medium","status":"in_progress"}]}` |
+| `tool_call` with `toolCallId`, `title` and optional `status` | `acp_tool_call` | `{"id":"read-1","title":"Read note","status":"pending"}` |
+| `tool_call_update` with `toolCallId` and optional `title` and `status` | `acp_tool_call_update` | `{"id":"read-1","title":null,"status":"completed"}` |
+| Prompt result with `stopReason` | `acp_stop` | `{"reason":"end_turn"}` |
+
+Empty output produces no event; nonempty text is split as needed into
+UTF-8 chunks of at most 8 KiB. Plans have at most 64 entries with content
+bounded to 128 bytes, priority `high`, `medium` or `low`, and status `pending`,
+`in_progress` or `completed`. Tool titles are bounded to 1024 bytes. Tool
+status is `pending`, `in_progress`, `completed` or `failed`; an omitted
+initial status is `pending`, and missing update fields serialize as `null`.
+Stop reasons are `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`
+and `cancelled` in both ACP and event JSON. Only `end_turn` advances to
+another supplied prompt. Other recognized stops are recorded and returned as
+`Ok(reason)`, not host acceptance.
+
+The sink must redact untrusted strings (including across chunk boundaries)
+before publication. No raw tool inputs, outputs, locations, reasoning or
+extension metadata are passed to it. Neither the driver nor its events grant
+tool, filesystem, terminal, or MCP authority. This interface does not launch
+an agent, select a profile, or qualify an executable.
+
+#### Scripted session example
+
+For cwd `/work` and prompt `Inspect the note.`, Sav writes the following
+requests with the respective peer responses from the Rust example below
+interleaved. The numbers are illustrative request IDs; an interactive peer
+echoes the IDs it receives. Compare parsed JSON rather than field order.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"note-session","prompt":[{"type":"text","text":"Inspect the note."}]}}
+```
+
+A deterministic consumer can preload peer frames with `Cursor` and capture
+outgoing frames with `Vec<u8>`. No filesystem access, real agent or model is
+needed. Each JSON object in `peer` is a separate line; preserve the final LF.
+
+```rust
+use std::{io::Cursor, path::Path, time::{Duration, Instant}};
+use sav::{CancellationToken, acp::{AcpEvent, AcpStopReason, SessionRequest, run_session}};
+
+fn main() -> sav::Result<()> {
+    let peer = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"note-session"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"note-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Ready."}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
+"#;
+    let cancellation = CancellationToken::new();
+    let mut sent = Vec::new();
+    let mut events = Vec::new();
+    let mut cleanup_count = 0;
+    let reason = run_session(
+        Cursor::new(peer.as_bytes()),
+        &mut sent,
+        SessionRequest {
+            cwd: Path::new("/work"),
+            prompts: &["Inspect the note."],
+            deadline: Instant::now() + Duration::from_secs(30),
+            cancellation: &cancellation,
+        },
+        |event| { events.push(event); Ok(()) },
+        || { cleanup_count += 1; Ok(()) },
+    )?;
+    assert_eq!(reason, AcpStopReason::EndTurn);
+    assert_eq!(events, [
+        AcpEvent::Output { text: "Ready.".into() },
+        AcpEvent::Stop { reason },
+    ]);
+    assert_eq!(cleanup_count, 1);
+    Ok(())
+}
+```
+
+For a failure case, change the last peer reply ID without changing the
+request. Expect `Error::AcpSession`, no stop event or replay, and one cleanup
+call. For a tool observation, use the same `session/update` envelope and set
+`params.update` first to `{"sessionUpdate":"tool_call","toolCallId":"read-1",
+"title":"Read note"}` and then to `{"sessionUpdate":"tool_call_update",
+"toolCallId":"read-1","status":"completed"}`.
+
+### Direct transport, offline Rust and CLI
 
 `DirectModelTransport::loaded_model` reads `/props` for standalone llama-server
 identity (`model`, `model_alias`, then `model_path`). Router-mode properties

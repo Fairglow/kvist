@@ -63,7 +63,7 @@ tasks:
   - id: "acp-session-write-tests"
     item: "acp-session"
     title: "Public contract: acp session"
-    description: "Add a case named contract_acp_session to the external test suite. Using only the public interface and deterministic fixtures, verify that the session negotiates ACP v1, opens the supplied sandbox cwd with no client capability grants, and maps an in-memory scripted prompt to ordered journal events. Do not inspect or edit component internals. Use in-memory duplex streams; spawning and reaping are host responsibilities and not part of this fixture."
+    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write your own in-memory peer script to verify negotiation, the sandbox cwd, denied client capabilities, and ordered journal events. Do not read implementation files or reuse the white-box fixture. No subprocess, provider or network is needed."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_acp_session runs and passes with the approved component suite."
@@ -72,8 +72,11 @@ tasks:
     depends_on:
       - "acp-session-limits-implement-code"
     requirements:
+      - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    required_read_paths:
+      - "CONTRACT.md"
     regression_tests:
       - "contract_acp_session"
     timestamps:
@@ -85,7 +88,7 @@ tasks:
   - id: "acp-session-limits-write-tests"
     item: "acp-session"
     title: "Public contract: acp session limits"
-    description: "Add a case named contract_acp_session_limits to the external test suite. Using only the public interface and deterministic fixtures, verify that the session refuses invalid or oversized input, handles cancellation and mandatory recorder failure, and hands cleanup to the injected owner without replay. Do not inspect or edit component internals. Use in-memory duplex streams; spawning and reaping are host responsibilities and not part of this fixture."
+    description: "Add contract_acp_session_limits to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use public error types, callbacks, and your own in-memory peer input to verify invalid or oversized input, cancellation, mandatory recorder failure, and exactly-once cleanup without replay. Do not read implementation files or reuse the white-box fixture. No subprocess, provider or network is needed."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_acp_session_limits runs and passes with the approved component suite."
@@ -94,7 +97,10 @@ tasks:
     depends_on:
       - "acp-session-write-tests"
     requirements:
+      - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    required_read_paths:
+      - "CONTRACT.md"
     regression_tests:
       - "contract_acp_session_limits"
     timestamps:
