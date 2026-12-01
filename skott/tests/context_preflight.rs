@@ -133,7 +133,7 @@ fn reliability_compacted_native_references_precede_lossy_body_prefixes() {
     let read = ModelMessage::ToolResult {
         call_id: "old".into(),
         name: "read_file".into(),
-        content: payload.into(),
+        content: payload,
     };
     let mut request = request(vec![
         user("retain the task"),
