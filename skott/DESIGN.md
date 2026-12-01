@@ -523,6 +523,22 @@ decremented on a nonblank `Finished` event, after mandatory recording. It is
 checked before dispatching another prompt, and the UI presents the final
 answer outside the alternate screen once the allowance is exhausted.
 
+`external::Session` chooses ACP or host prompt mode before the first
+dispatch. Both frontends use the same session owner and result mapping.
+`external::prompt` constructs typed provider arguments rather than
+forwarding registry templates (setup templates can contain broad approvals).
+Its Copilot write pattern uses a canonical, literal workspace path and
+refuses root and paths that would alter the provider's permission grammar.
+Pass prompt text as a single `--prompt=...` argument, with no stdin and no
+shell. Reuse Sav's bounded observed supervisor and per-child environment
+removals. The provider owns its sign-in and the agent loop. Copilot JSONL
+is reassembled across read boundaries, with only selected structured
+observations and a terminal result used for presentation. Startup notices
+and raw tool payloads are not answers nor persisted. An explicit denial,
+malformed output, missing final answer/result, cancellation or nonzero
+exit prevents a success record. No failure changes transport or starts
+another invocation. The existing opaque host runner is unchanged.
+
 `config`/`toolchain`/`tools`/`sandbox` build trusted structures from untrusted
 inputs; `session` owns the model-agnostic conversation and loop policy; `run`
 owns process and thread plumbing; and `tui` owns only presentation. Nothing in

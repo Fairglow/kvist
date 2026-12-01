@@ -324,6 +324,8 @@ mechanism, not isolation; the embedding host must explicitly choose an
 acknowledged host command or an approved enforcement command. Observer failure
 terminates and reaps the process and remains an error. External process output
 does not become native tool intent and cannot mint task approval.
+`CommandSpec::without_env` removes named inherited variables in the
+supervised child only, without modifying the parent environment.
 
 `sav::observation` exposes `RunJournal`, `JournalFollower`, `JournalRecord`,
 `ControlServer`, `ControlRequest`, `ControlAction`, `ControlReply` and

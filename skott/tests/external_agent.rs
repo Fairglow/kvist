@@ -209,6 +209,113 @@ fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
 }
 
 #[test]
+fn host_prompt_mode_preserves_provider_and_narrow_approvals() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("workspace with spaces");
+    let logs = root.path().join("logs");
+    let executable = root.path().join("fake-provider");
+    fs::create_dir(&work).unwrap();
+    fs::write(&executable, include_bytes!("fixtures/external_prompt.sh")).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        root.path().join("providers.toml"),
+        format!(
+            "schema_version = 1\n\
+             [profiles.copilot.backend]\nkind='external-agent'\nprovider='copilot'\n\
+             executable={executable:?}\nmodel='gpt-6.2-sol'\n\
+             arguments=['--allow-all-tools','--allow-all-paths','--acp','{{prompt}}']\n\
+             [profiles.gemini.backend]\nkind='external-agent'\nprovider='gemini'\n\
+             executable={executable:?}\nmodel='gemini-test'\n\
+             arguments=['--yolo','--skip-trust','{{prompt}}']\n"
+        ),
+    )
+    .unwrap();
+    let config = root.path().join("skott.toml");
+    fs::write(
+        &config,
+        "schema_version=1\ndefault_provider='ollama'\n[registry]\npath='providers.toml'\n\
+         [sandbox]\nrunner='/invalid-galla'\nbackend='/invalid-bwrap'\n",
+    )
+    .unwrap();
+    let run = |model: &str, host: bool, prompt: &str, json: bool| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_skott"))
+            .args(["--headless", "--config"])
+            .arg(&config)
+            .arg("--log-dir")
+            .arg(&logs)
+            .args(["--model", model, "--effort", "high"])
+            .args(host.then_some("--allow-host-execution"))
+            .args(json.then_some("--json"))
+            .args(["--", prompt])
+            .current_dir(&work)
+            .env("HOME", root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("xdg"))
+            .env("COPILOT_ALLOW_ALL", "true")
+            .env("COPILOT_ASSISTED_APPROVAL", "true")
+            .env("COPILOT_MODEL", "wrong-model")
+            .env("COPILOT_OFFLINE", "true")
+            .env("COPILOT_PROVIDER_BASE_URL", "http://127.0.0.1:1")
+            .output()
+            .unwrap()
+    };
+    let confined = run("copilot", false, "do not run", false);
+    assert!(!confined.status.success(), "{confined:?}");
+    assert!(!work.join("launches").exists());
+    let success = run(
+        "copilot",
+        true,
+        "--fixture literal $(touch should-not-exist)",
+        false,
+    );
+    assert!(success.status.success(), "{success:?}");
+    assert_eq!(success.stdout, b"Copilot fixture answer");
+    assert!(!work.join("should-not-exist").exists());
+    let gemini = run("gemini", true, "fixture Gemini", false);
+    assert!(gemini.status.success(), "{gemini:?}");
+    assert_eq!(gemini.stdout, b"Gemini fixture answer");
+    for (prompt, error) in [
+        (
+            "fixture permission denied",
+            "Copilot denied a tool permission",
+        ),
+        ("fixture model mismatch", "selected a different model"),
+        ("fixture missing result", "did not report a successful run"),
+        ("fixture process exit", "exit status"),
+    ] {
+        let output = run("copilot", true, prompt, true);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(error), "{output:?}");
+        assert!(!stdout.contains("\"type\":\"finished\""), "{stdout}");
+        assert!(stdout.contains("\"disposition\":\"failed\""), "{stdout}");
+    }
+    assert_eq!(
+        fs::read_to_string(work.join("launches")).unwrap(),
+        "copilot\ngemini\ncopilot\ncopilot\ncopilot\ncopilot\n"
+    );
+    let journals: Vec<_> = fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(journals.len(), 6);
+    assert_eq!(
+        journals
+            .iter()
+            .filter(|log| log.contains("\"disposition\":\"permission_blocked\""))
+            .count(),
+        1
+    );
+    for forbidden in [
+        "private ",
+        "Copilot fixture answer",
+        "Gemini fixture answer",
+        "should-not-exist",
+    ] {
+        assert!(journals.iter().all(|log| !log.contains(forbidden)));
+    }
+}
+
+#[test]
 fn named_acp_only_config_selects_the_same_profile_without_falling_back_to_host() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("workspace");

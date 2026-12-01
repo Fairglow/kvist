@@ -710,25 +710,7 @@ struct Spawned {
 fn spawn_host(profile: &Launcher, workspace: &Path) -> io::Result<Spawned> {
     let mut command = Command::new(&profile.executable);
     if profile.hosted_copilot {
-        for name in [
-            "COPILOT_OFFLINE",
-            "COPILOT_MODEL",
-            "COPILOT_PROVIDERS_CONFIG",
-            "COPILOT_PROVIDER_BASE_URL",
-            "COPILOT_PROVIDER_TYPE",
-            "COPILOT_PROVIDER_API_KEY",
-            "COPILOT_PROVIDER_API_KEY_COMMAND",
-            "COPILOT_PROVIDER_BEARER_TOKEN",
-            "COPILOT_PROVIDER_HEADERS",
-            "COPILOT_PROVIDER_WIRE_MODEL",
-            "COPILOT_PROVIDER_MODEL_ID",
-            "COPILOT_PROVIDER_WIRE_API",
-            "COPILOT_PROVIDER_TRANSPORT",
-            "COPILOT_PROVIDER_AZURE_API_VERSION",
-            "COPILOT_PROVIDER_MAX_PROMPT_TOKENS",
-            "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS",
-            "COPILOT_PROVIDER_VISION",
-        ] {
+        for name in crate::external::COPILOT_ROUTING_ENV {
             command.env_remove(name);
         }
     }

@@ -108,8 +108,10 @@ and a provider-owned inference service. **A Copilot subscription connector
 is not yet included**; signing in, running setup, or pinning the CLI alone
 does not enable hosted inference in Galla. No editor or relay install is needed.
 `skott --model gpt-6.2-sol --allow-host-execution` instead runs the same
-selection over ACP with **HOST UNCONFINED** privileges. Skott denies
-additional ACP permissions. For interactive host work that needs approval
+selection in Copilot's non-interactive prompt mode with **HOST UNCONFINED**
+privileges. Skott supplies workspace edit and specific Rust command approvals,
+not blanket auto-approval. Add `--acp` to opt into host ACP, where Skott denies
+additional permissions. For interactive host work that needs approval
 prompts, run `copilot --model gpt-6.2-sol --mode interactive` in the workspace.
 Copilot then owns the session and permissions; Skott does not journal it.
 Neither scope falls back.

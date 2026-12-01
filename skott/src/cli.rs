@@ -171,6 +171,10 @@ pub struct Cli {
     #[arg(long)]
     pub allow_host_execution: bool,
 
+    /// Use ACP instead of prompt mode for shared Copilot and Gemini on the host.
+    #[arg(long, requires = "allow_host_execution", conflicts_with_all = ["attach", "setup", "list_models", "project_review"])]
+    pub acp: bool,
+
     /// Exit after N successful completed answers, not model or tool turns.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub max_results: Option<u32>,
@@ -388,6 +392,7 @@ mod tests {
             "host privileges require an explicit flag"
         );
         assert_eq!(cli.prompt.as_deref(), Some("refactor this"));
+        assert!(Cli::try_parse_from(["skott", "--acp", "refactor this"]).is_err());
     }
 
     #[test]

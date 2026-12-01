@@ -199,7 +199,11 @@ scope. It MUST NOT switch to a local model or silently run on the host.
 If the relay cannot connect to the declared local server, Skott MUST identify
 the endpoint in the error without falling back to host execution.
 Explicit host execution in either entry point MUST NOT start Galla or
-impose a default turn count. Optional `--max-results` MUST count
+impose a default turn count. Shared Copilot and Gemini profiles MUST use
+their non-interactive prompt CLI by default on the host. The operator MUST
+be able to select ACP explicitly. Skott MUST NOT widen provider permissions
+to restore prompt mode or retry a prompt on another transport after dispatch.
+Optional `--max-results` MUST count
 successful completed answers, not model/tool turns, for either profile and
 either execution scope. An incomplete, refused, or cancelled run MUST NOT
 consume the allowance. A provider interruption following a permission denial

@@ -180,12 +180,13 @@ pub fn run_with_controls(
     if let Some(id) = config.external_session_id(overrides.model.as_deref()) {
         if allow_control {
             return Err(Error::Control {
-                reason: "ACP does not support the native guidance socket; cancel with Ctrl-C"
-                    .into(),
+                reason:
+                    "external agents do not support the native guidance socket; cancel with Ctrl-C"
+                        .into(),
             });
         }
         let effort = overrides.effort.unwrap_or(config.default_thinking_effort);
-        let agent = crate::confined_external::Agent::new(id, &config, &overrides, effort)?;
+        let agent = crate::external::Session::new(id, &config, &overrides, effort)?;
         let sink = OutputSink {
             output: Mutex::new(Output {
                 writer: std::io::stdout(),
@@ -198,6 +199,7 @@ pub fn run_with_controls(
                 "model":id,"execution_scope":if overrides.allow_host_execution {
                     "host_unconfined"
                 } else { "sandboxed_workspace" }, "canonical_evidence":false,
+                "transport":agent.transport(),
             }}))?;
         }
         if overrides.allow_host_execution {

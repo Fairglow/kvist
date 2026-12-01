@@ -10,6 +10,25 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "restore-host-external-prompt-mode"
+    title: "Restore external agent prompt mode on the host"
+    description: "Select the host prompt adapter before dispatch for shared Copilot and Gemini profiles and retain explicit ACP. Verify typed argv and narrow approvals, provider result handling, redacted recording, and no retry on incomplete outcomes across the TUI and headless frontends."
+    purpose: "Restore host coding workflows without making ACP optional callbacks or broad auto-approval prerequisites."
+    expected_outcome: "Configured host Copilot and Gemini profiles run in prompt mode by default; --acp and existing confined selections preserve ACP."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    regression_tests:
+      - "host_prompt_mode_preserves_provider_and_narrow_approvals"
+      - "setup_external_profile_opens_the_normal_picker_and_streams_progress"
+    timestamps:
+      created_at: "2026-12-01T22:19:26Z"
+      updated_at: "2026-12-01T22:30:08Z"
+      completed_at: "2026-12-01T22:30:08Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "report-copilot-permission-interruption"
     title: "Report Copilot permission interruptions as incomplete"
     description: "Distinguish a shared Copilot permission interruption from success when the provider emits a cancellation notice followed by end_turn. Keep the provider stop and redacted denial in the journal. Verify headless failure, no TUI result charge, and a later successful prompt."

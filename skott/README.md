@@ -210,6 +210,7 @@ the same provider and model in either effect scope:
 ```bash
 skott --model gpt-6.2-sol --cwd "$(mktemp -d)"
 skott --model gpt-6.2-sol --allow-host-execution
+skott --model gpt-6.2-sol --allow-host-execution --acp
 ```
 
 The first command requires a pinned effect runtime and a provider-owned
@@ -217,10 +218,19 @@ inference service. The [Rust relay](CONTRACT.md#hosted-provider-relay) starts
 automatically; only the provider signs in or contacts GitHub. No editor,
 password manager integration or local model server is required. **No live
 Copilot subscription connector is shipped yet**: without a compatible
-provider socket this command fails. The second drives the selected agent over
-ACP directly on the host, using Copilot's own sign-in without Galla or the
-relay. A failure never changes model or scope. ACP profiles support both the
-editor and `--headless`. If an agent requests additional permission over ACP,
+provider socket this command fails.
+
+On the host, shared Copilot and Gemini profiles default to prompt mode.
+Each submission starts a fresh CLI process using the provider's existing
+sign-in, without Galla or the relay. Copilot gets workspace file edits and
+specific Cargo commands (`build`, `check`, `clippy`, `fmt`, and `test`),
+not blanket approval. Gemini uses its `auto_edit` policy.
+These are CLI permission rules, not host isolation; use a trusted workspace.
+The prompt is visible to local process inspection as an argument.
+
+Use `--acp` to opt back into ACP on the host. Both transports support the
+editor and `--headless`. Named ACP profiles remain ACP. A failure never
+switches transport, model, or scope. If an agent requests additional permission over ACP,
 Skott denies the request without automatically replaying the prompt. The
 transcript and private run journal show the reason and the type of operation
 reported by the agent, without raw request payloads. A finished turn does not

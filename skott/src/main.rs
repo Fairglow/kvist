@@ -107,7 +107,7 @@ fn run() -> skott::Result<ExitCode> {
             if agent.provider == sav::registry::ExternalProvider::Copilot)
         {
             println!(
-                "The Copilot profile is available in the agent picker. Host execution uses Copilot's own sign-in. Galla needs a [hosted_acp.copilot] runtime pin and a provider-owned inference socket. The relay is built in; a Copilot subscription connector is not yet included."
+                "The Copilot profile is available in the agent picker. Host execution defaults to prompt mode (add --acp to opt in to ACP) and uses Copilot's own sign-in. Galla needs a [hosted_acp.copilot] runtime pin and a provider-owned inference socket. The relay is built in; a Copilot subscription connector is not yet included."
             );
         }
         return Ok(ExitCode::SUCCESS);
@@ -235,6 +235,7 @@ fn run() -> skott::Result<ExitCode> {
         no_logs: cli.no_logs,
         config_path: Some(config_path.clone()),
         allow_host_execution: cli.allow_host_execution,
+        acp: cli.acp,
         max_results: cli.max_results,
         max_turns: cli.max_turns,
         prompt: cli.prompt.clone(),
@@ -255,6 +256,12 @@ fn run() -> skott::Result<ExitCode> {
         )
         && config.external_session_id(Some(&profile.name)).is_none()
     {
+        if cli.acp {
+            return Err(Error::Config {
+                path: None,
+                reason: "selected external profile has no ACP session support".into(),
+            });
+        }
         return skott::external::run_profile(
             profile,
             &overrides,

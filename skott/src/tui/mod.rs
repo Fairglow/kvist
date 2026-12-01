@@ -66,6 +66,8 @@ pub struct Overrides {
     /// default: the agent is confined to the sandbox, multi-turn, and needs no
     /// acknowledgement.
     pub allow_host_execution: bool,
+    /// Use ACP for shared Copilot and Gemini in explicit host scope.
+    pub acp: bool,
     /// Optional successful result count for this invocation.
     pub max_results: Option<u32>,
     /// Optional native unattended turn allowance.
@@ -423,18 +425,21 @@ impl SessionBuilder {
         if self.config.external_session_id(Some(id)).is_some() {
             if self.allow_control {
                 return Err(Error::Control {
-                    reason: "ACP does not support the native guidance socket".into(),
+                    reason: "external agents do not support the native guidance socket".into(),
                 });
             }
-            let agent = crate::confined_external::Agent::new(id, &self.config, overrides, effort)?;
-            let (handle, rx, prompt_tx) = run::start_acp(agent, self.result_budget.clone())?;
+            let agent = crate::external::Session::new(id, &self.config, overrides, effort)?;
+            let transport = agent.transport();
+            let (handle, rx, prompt_tx) = run::start_external(agent, self.result_budget.clone())?;
             return Ok(Worker {
                 handle,
                 rx,
                 prompt_tx,
                 model_id: id.into(),
                 effort,
-                notes: vec!["External agent: live guidance is unavailable".into()],
+                notes: vec![format!(
+                    "External agent ({transport}): live guidance is unavailable"
+                )],
                 control_path: None,
             });
         }

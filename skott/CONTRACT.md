@@ -538,21 +538,41 @@ model picker, with or without an initial prompt. Enabled profiles saved by
 `--setup` are available even if Skott uses inline native models, subject to
 registry filtering. A local ID cannot override an enabled Copilot profile
 in the resolved registry, even if the profile is filtered out. Skott uses the
-configured executable and model but does not pass the one-shot argv template
-or the prompt to that executable. Shared Copilot launches ignore inherited
+configured executable and model, not the registry's one-shot argv template.
+ACP passes the prompt over stdio. Shared Copilot launches ignore inherited
 offline, model, and custom-provider environment overrides. Selecting a profile
 never grants authority.
 `--allow-host-execution` selects where agent effects run, not the model or
 provider. Without it, a shared profile runs its provisioned ACP effect
 runtime in Galla, with only model input/output relayed to the provider.
-With it, Skott uses the shared executable and model directly on the host.
+With it, shared Copilot and Gemini profiles run the selected executable and
+model in non-interactive prompt mode unless `--acp` is also supplied.
+Explicitly provisioned ACP-only adapters still use ACP. `--acp` requires
+`--allow-host-execution` and does not change model or grant permissions.
 Missing runtime, unavailable provider, authentication failure, or mismatched
-model fails the selected run; there is no fallback. To run a standalone
+model fails the selected run; transport is never switched after failure.
+To run a standalone
 external agent, configure `[external_acp.ID]` with an installed executable, literal arguments, its
 SHA-256 identity, and an approved local inference endpoint if needed.
 `--max-results N` is an optional positive count
 of successful completed answers for the invocation (headless submits one
 prompt). There is no default completed-answer limit.
+
+Host prompt mode starts one bounded process per submitted prompt, without
+resume, native steering, or retries. The prompt is a literal argv value
+visible to local process inspection. Copilot is given approvals for built-in
+edits under the canonical workspace and for `cargo build`, `cargo check`,
+`cargo clippy`, `cargo fmt`, and `cargo test`. These are
+Copilot command-family rules, not an operating-system sandbox or argument
+validation. Skott does not pass blanket approval, trust overrides, or
+registry-provided flags, and removes Copilot's ambient auto-approval and
+assisted-approval switches. Gemini uses its `auto_edit` policy without
+bypassing trust. Provider configuration and organization policy still apply;
+tools needing additional approval can fail. A reported Copilot tool
+permission denial leaves the run incomplete even if the CLI exits zero.
+Skott records only redacted metadata and does not count failures toward
+`--max-results`. Copilot tool progress and assistant messages come from
+JSONL; Gemini supplies a final JSON response.
 
 A sandboxed external-agent session is a first-class path,
 distinct from the opaque host runner and the native loop. Skott places the
@@ -1620,6 +1640,8 @@ Options:
       --allow-host-execution  Bypass the Bubblewrap sandbox and run the agent's
                               commands directly on the host. Never the default;
                               without it agent effects are confined to Galla.
+      --acp                   Opt shared Copilot/Gemini into ACP on the host;
+                              requires --allow-host-execution.
       --review                Run the independent review phase after a
                               completed headless run (config `[review]`
                               otherwise; off by default)

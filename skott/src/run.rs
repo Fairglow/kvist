@@ -440,8 +440,8 @@ where
     )
 }
 
-pub(crate) fn start_acp(
-    agent: crate::confined_external::Agent,
+pub(crate) fn start_external(
+    agent: crate::external::Session,
     result_budget: Option<Arc<ResultBudget>>,
 ) -> Result<(SessionHandle, mpsc::Receiver<Event>, PromptSender)> {
     start_worker(
@@ -457,7 +457,8 @@ pub(crate) fn start_acp(
                     Ok(_) => {
                         if sink
                             .send(Event::Note(
-                                "ACP does not support live guidance; resubmit when idle".into(),
+                                "External agents do not support live guidance; resubmit when idle"
+                                    .into(),
                             ))
                             .is_err()
                         {
@@ -465,7 +466,7 @@ pub(crate) fn start_acp(
                         }
                     }
                     Err(error) => {
-                        tracing::error!(%error, "ACP control state cannot be reset");
+                        tracing::error!(%error, "external agent control state cannot be reset");
                         break;
                     }
                 }
@@ -480,7 +481,7 @@ pub(crate) fn start_acp(
                         None => Event::Failed(
                             summary
                                 .failure
-                                .unwrap_or_else(|| "ACP returned no answer".into()),
+                                .unwrap_or_else(|| "external agent returned no answer".into()),
                         ),
                     },
                     Err(error) => Event::Failed(error.describe()),

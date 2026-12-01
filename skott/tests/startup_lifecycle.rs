@@ -278,6 +278,7 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
         command
             .args([
                 "--allow-host-execution",
+                "--acp",
                 "--effort",
                 "high",
                 "--max-results",
@@ -376,6 +377,7 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
                 "--headless",
                 "--json",
                 "--allow-host-execution",
+                "--acp",
                 "--model",
                 "gpt-6.2-sol",
                 "--effort",
@@ -438,6 +440,36 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     assert!(!json.contains("private permission title"));
     assert!(!json.contains("/private/permission-path"));
     assert!(!json.contains("private tool arguments"));
+
+    std::fs::write(&copilot, include_bytes!("fixtures/external_prompt.sh")).unwrap();
+    let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
+        configure(command);
+        command.args([
+            "--allow-host-execution",
+            "--model",
+            "gpt-6.2-sol",
+            "--effort",
+            "high",
+            "--max-results",
+            "2",
+            "--no-logs",
+        ]);
+    });
+    tui.wait_for("External agent (prompt)");
+    tui.type_text(b"fixture wait\r\r");
+    tui.wait_for("tool: wait-fixture");
+    tui.type_text(b"\x03");
+    tui.wait_for("completed effects are not rolled back");
+    tui.type_text(b"fixture permission denied\r\r");
+    tui.wait_for("Copilot denied a tool permission");
+    tui.type_text(b"--fixture literal $(touch should-not-exist)\r\r");
+    tui.wait_for("Copilot fixture answer");
+    tui.quit();
+    assert!(!work.join("should-not-exist").exists());
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap(),
+        "dispatched\ndispatched\ndispatched\ndispatched\ncopilot\ncopilot\ncopilot\n"
+    );
 }
 
 // Model the screen operations used by the TUI, not just the printable byte history.

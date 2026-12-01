@@ -10,6 +10,24 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "supervised-child-environment-removal"
+    title: "Remove selected inherited variables from supervised commands"
+    description: "Allow the embedding host to name environment variables that a supervised subprocess must not inherit. Apply removals before spawn without changing the environment of the caller or other launches."
+    purpose: "Let hosts suppress unrelated provider overrides and implicit approval switches."
+    expected_outcome: "A named variable is absent in the child, while unrelated inherited variables and the caller environment are unchanged."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "CONTRACT.md#live-diagnostic-journals-and-private-controls"
+    regression_tests:
+      - "supervision_removes_only_selected_environment_variables"
+    timestamps:
+      created_at: "2026-12-01T22:19:26Z"
+      updated_at: "2026-12-01T22:30:08Z"
+      completed_at: "2026-12-01T22:30:08Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "acp-session-implement-code"
     item: "acp-session"
     title: "implement_code: bounded ACP v1 session backend"

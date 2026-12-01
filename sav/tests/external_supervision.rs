@@ -48,6 +48,24 @@ fn opaque_process_streams_once_without_native_tool_interpretation() {
 }
 
 #[test]
+fn supervision_removes_only_selected_environment_variables() {
+    let home = std::env::var_os("HOME");
+    let result = run_supervised_observed(
+        &policy(),
+        &CommandSpec::new(
+            "/bin/sh",
+            ["-c", "printf '%s:%s' \"${HOME+x}\" \"${PATH+x}\""],
+        )
+        .without_env(&["HOME"]),
+        &CancellationToken::new(),
+        &mut |_, _| Ok(()),
+    )
+    .expect("supervised environment check");
+    assert_eq!(result.stdout, b":x");
+    assert_eq!(std::env::var_os("HOME"), home);
+}
+
+#[test]
 fn cancellation_and_recording_failure_terminate_the_owned_process() {
     let cancellation = CancellationToken::new();
     let token = cancellation.clone();

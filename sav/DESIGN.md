@@ -347,6 +347,8 @@ bounded control queue owns steering handoff; operation interruption cannot
 cancel the whole prompt or reset its accounting. Live event persistence is
 run-owned; observation and optional private control are separate interfaces.
 Opaque external agents use process supervision, not the native model/tool loop.
+Caller-selected environment removals are applied on `Command` before spawn,
+never through a shell or by mutating the process environment.
 The sandboxed external-agent session backend (proposal
 `sandboxed-external-agents`) is a parallel path that drives ACP turns inside an
 externally enforced sandbox; the embedding host owns the workspace grant and the

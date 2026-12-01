@@ -456,7 +456,7 @@ path = "registry.toml"
     }
 
     #[test]
-    fn explicit_host_uses_shared_executable_and_model_without_sandbox_or_adapter() {
+    fn explicit_host_acp_uses_shared_executable_and_model_without_sandbox_or_adapter() {
         for (id, _, model) in PROFILES {
             let fixture = Fixture::new();
             let root = fixture.0.path();
@@ -469,6 +469,7 @@ path = "registry.toml"
                 .command(&config)
                 .args([
                     "--allow-host-execution",
+                    "--acp",
                     "--headless",
                     "--model",
                     id,
