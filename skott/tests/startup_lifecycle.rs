@@ -269,10 +269,22 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     tui.type_text(b"j\r");
     tui.wait_for("model: gpt-6.2-sol");
     tui.type_text(b"rfixture prompt\r\r");
-    tui.wait_for("hosted external agents require --allow-host-execution");
+    tui.wait_for("gpt-6.2-sol` has no offline launcher");
     tui.quit();
     assert!(!launches.exists(), "selection did not authorize execution");
 
+    let config = work.join("skott.toml");
+    let inline = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{inline}\n[external_acp.\"gpt-6.2-sol\"]\n\
+             executable = '/missing-offline-launcher'\nsha256 = 'sha256:{}'\n\
+             inference_model = 'local'\n",
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
     let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
         configure(command);
         command

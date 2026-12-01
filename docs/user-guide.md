@@ -99,11 +99,17 @@ proposal errors receive focused correction before a task is blocked.
 After setup, pick the saved Copilot or Gemini profile in Skott's model menu
 or start Skott with `--model NAME`. You can open the editor without supplying
 a prompt. Skott shows reasoning, tool activity and usage as the agent reports
-them. Use `--allow-host-execution` for a hosted account model such as
-`gpt-6.2-sol`: the agent then has **HOST UNCONFINED** privileges. Setup and
-selection do not grant those privileges. For network-isolated execution,
-configure a [pinned launcher with local inference](../skott/CONTRACT.md#named-acp-launcher-profiles).
-Skott never falls back to the host.
+them. GitHub-hosted `gpt-6.2-sol` cannot run offline. To use the **same picker
+entry** with Copilot inside Galla, add an `[external_acp."gpt-6.2-sol"]` block
+as shown in the [launcher example](../skott/CONTRACT.md#named-acp-launcher-profiles).
+Pin the installed Copilot executable with its `sha256sum`, set `inference_model`
+to a configured local Chat Completions model ID, and use an owner-private
+workspace (`--cwd DIR` or `working_directory`). Skott displays the actual
+local model and gives the sandbox no network access apart from its private
+inference relay. With `--allow-host-execution`, the same selection instead
+uses the original hosted account model with **HOST UNCONFINED** privileges.
+Setup and selection do not grant those privileges, and Skott never falls back
+to the host.
 
 ---
 

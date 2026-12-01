@@ -186,7 +186,12 @@ MUST NOT require a prompt to open the terminal UI. Without explicit
 `--allow-host-execution`, effects MUST remain in Galla, with no host network
 access. An ACP profile MAY declare a bounded, model-message-only relay to a
 specific local inference server. Neither this grant nor sandbox-local
-networking authorizes external network access. Explicit host execution MUST NOT start Galla
+networking authorizes external network access. An operator MUST be able to
+bind a pinned offline launcher and an explicit local inference model to a
+shared Copilot selection. The same selection MUST use the shared account
+model only in explicit host execution, and the confined run MUST identify
+the configured local model rather than implying it used the account model.
+Explicit host execution MUST NOT start Galla
 and MUST NOT impose a default turn count. Optional `--max-results` MUST count
 successful completed answers, not model/tool turns, for either profile and
 either execution scope. An incomplete, refused, or cancelled run MUST NOT
@@ -197,7 +202,7 @@ the same live transcript and statistics as native events. Missing measurements
 MUST remain unknown, and external tool observations MUST NOT be treated as
 native tool dispatch or effect evidence.
 
-Skott MUST support a separately selected sandboxed external-agent profile as a
+Skott MUST support a sandboxed external-agent backend as a
 first-class path, distinct from the opaque host runner and the native loop.
 It MUST place the Copilot CLI itself, its built-in file tools and every local
 subprocess, inside a Galla sandbox and drive it through Sav's ACP session

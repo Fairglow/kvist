@@ -485,8 +485,12 @@ lifecycle; Galla owns the namespace and reaps its descendants.
 Shared registry Copilot/Gemini entries project into the same selector as named
 launchers. Their provider-specific session argv is built from typed executable
 and model fields (and supported effort), not by repurposing the one-shot
-prompt template. Hosted profiles fail before process launch unless host
-execution was explicitly requested. There is no host fallback.
+prompt template. A same-name pinned local launcher can pair with a shared
+Copilot profile. Resolve scope before preparing either launcher: confined
+execution uses only the pin and explicit local inference model; host execution
+uses only the shared registry entry. Never infer a local replacement for a
+hosted model. An unpaired hosted profile fails before any confined process
+launch. There is no host fallback.
 The observation adapter correlates tool titles and terminal statuses by ACP
 ID and emits native-shaped display events without granting any native tool
 authority. It tracks context and token observations separately, emits a

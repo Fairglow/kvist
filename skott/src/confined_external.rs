@@ -157,7 +157,11 @@ impl Agent {
                 "ACP sandbox wall time must be positive and no longer than 24 hours",
             ));
         }
-        let (mut launcher, inference_model) = if let Some(profile) = config.external_acp.get(id) {
+        let shared = config.shared_session_backend(id);
+        let named = config.external_acp.get(id);
+        let (mut launcher, inference_model) = if let Some(agent) = shared.filter(|_| host) {
+            (Launcher::shared(agent, effort)?, None)
+        } else if let Some(profile) = named {
             (
                 Launcher {
                     executable: profile.executable.clone(),
@@ -167,7 +171,7 @@ impl Agent {
                 },
                 profile.inference_model.as_deref(),
             )
-        } else if let Some(agent) = config.shared_session_backend(id) {
+        } else if let Some(agent) = shared {
             (Launcher::shared(agent, effort)?, None)
         } else {
             return Err(refused(
@@ -241,9 +245,22 @@ impl Agent {
     ) -> Result<RunSummary> {
         crate::executor::check_cancelled(cancel)?;
         if !self.host && self.launcher.expected_digest.is_none() {
-            return Err(refused(
-                "hosted external agents require --allow-host-execution; for isolated execution configure a pinned [external_acp.ID] launcher with local inference",
-            ));
+            let provision = if self
+                .config
+                .shared_session_backend(&self.id)
+                .is_some_and(|agent| agent.provider == ExternalProvider::Copilot)
+            {
+                format!(
+                    "configure [external_acp.\"{}\"] with a pinned Copilot executable and a local inference_model",
+                    self.id
+                )
+            } else {
+                "select a separate offline launcher for isolated execution".into()
+            };
+            return Err(refused(&format!(
+                "external agent `{}` has no offline launcher; {provision}. Hosted inference is only available with --allow-host-execution",
+                self.id
+            )));
         }
         let started_at = Instant::now();
         let deadline = started_at
@@ -277,6 +294,7 @@ impl Agent {
                     json!({
                         "execution_scope": if self.host { "host_unconfined" } else { "sandboxed_workspace" },
                         "profile":self.id,"runtime_digest":digest,"canonical_evidence":false,
+                        "local_inference_model":self.inference.as_ref().map(|(_, model)| model),
                     }),
                 )?;
                 sink.send(Event::Note(format!(
@@ -287,6 +305,12 @@ impl Agent {
             }
             None => None,
         };
+        if let Some((_, model)) = &self.inference {
+            sink.send(Event::Note(format!(
+                "Local inference model: {}",
+                crate::error::terminal_text(model)
+            )))?;
+        }
         let mut observations = Observations::new(started_at);
         let outcome = std::thread::scope(|scope| {
             let (mut spawned, cwd) = if self.host {

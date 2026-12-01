@@ -285,7 +285,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 
 #[test]
 #[ignore = "requires installed Copilot and Galla executables on an outer Linux host"]
-fn confined_copilot_edits_and_cancels_with_local_inference() {
+fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
@@ -309,12 +309,20 @@ fn confined_copilot_edits_and_cancels_with_local_inference() {
     listener.set_nonblocking(true).unwrap();
     let config = root.path().join("skott.toml");
     fs::write(
+        root.path().join("providers.toml"),
+        "schema_version = 1\n[profiles.\"gpt-6.2-sol\".backend]\n\
+         kind = 'external-agent'\nprovider = 'copilot'\n\
+         executable = '/missing-host-launcher'\nmodel = 'gpt-6.2-sol'\n",
+    )
+    .unwrap();
+    fs::write(
             &config,
             format!(
                 "schema_version = 1\ndefault_provider = \"llama-server\"\n\
                  [[models]]\nid = \"local\"\nprovider = \"llama-server\"\nmodel = \"fixture\"\n\
-                 base_url = \"http://{}\"\n[sandbox]\nrunner = {runner:?}\nbackend = \"/usr/bin/bwrap\"\n\
-                 [external_acp.copilot]\nexecutable = {runtime:?}\nsha256 = {digest:?}\ninference_model = \"local\"\n\
+                 base_url = \"http://{}\"\n[registry]\npath = 'providers.toml'\nprofiles = ['gpt-6.2-sol']\n\
+                 [sandbox]\nrunner = {runner:?}\nbackend = \"/usr/bin/bwrap\"\n\
+                 [external_acp.\"gpt-6.2-sol\"]\nexecutable = {runtime:?}\nsha256 = {digest:?}\ninference_model = \"local\"\n\
                  arguments = [\"--acp\", \"--disable-builtin-mcps\", \"--disable-client-telemetry\", \"--allow-tool=write\"]\n",
                 listener.local_addr().unwrap()
             ),
@@ -322,11 +330,14 @@ fn confined_copilot_edits_and_cancels_with_local_inference() {
         .unwrap();
     let start = || {
         Command::new(env!("CARGO_BIN_EXE_skott"))
+            .current_dir(root.path())
+            .env("HOME", root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("user-config"))
             .args(["--headless", "--json", "--config"])
             .arg(&config)
             .args([
                 "--model",
-                "copilot",
+                "gpt-6.2-sol",
                 "--max-results",
                 "1",
                 "--max-run-secs",
@@ -453,6 +464,8 @@ fn confined_copilot_edits_and_cancels_with_local_inference() {
     );
     let events = String::from_utf8(result.stdout).unwrap();
     assert!(events.contains("run_summary"));
+    assert!(events.contains("sandboxed_workspace"));
+    assert!(events.contains("Local inference model: fixture"));
     assert!(events.contains("Private fixture reply"));
     assert_eq!(
         fs::read_to_string(work.join("result.txt")).unwrap(),
@@ -462,6 +475,7 @@ fn confined_copilot_edits_and_cancels_with_local_inference() {
         fs::read_to_string(fs::read_dir(&logs).unwrap().next().unwrap().unwrap().path()).unwrap();
     assert!(!journal.contains("Private fixture"));
     assert!(journal.contains("acp_tool_call"));
+    assert!(journal.contains("\"local_inference_model\":\"fixture\""));
     let mut child = start();
     let (socket, _) = receive(&mut child);
     nix::sys::signal::kill(

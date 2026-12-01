@@ -497,6 +497,15 @@ fn shared_session_backend(
     }
 }
 
+fn pairs_with_shared_copilot(
+    launcher: &AcpProfile,
+    profile: &sav::registry::ResolvedProfile,
+) -> bool {
+    launcher.inference_model.is_some()
+        && shared_session_backend(profile)
+            .is_some_and(|agent| agent.provider == sav::registry::ExternalProvider::Copilot)
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegistryConfig {
@@ -596,7 +605,9 @@ impl Config {
                             && (import_all
                                 || (shared_session_backend(p).is_some()
                                     && !raw.models.iter().any(|model| model.id == p.name)
-                                    && !raw.external_acp.contains_key(&p.name)))
+                                    && raw.external_acp.get(&p.name).is_none_or(|launcher| {
+                                        pairs_with_shared_copilot(launcher, p)
+                                    })))
                     })
                     .map(|p| p.name.clone())
                     .collect::<Vec<_>>()
@@ -724,8 +735,19 @@ impl Config {
         for (id, agent) in &raw.external_acp {
             sav::registry::validate_profile_name(id)?;
             if !seen_ids.insert(id.clone())
-                || raw.shared_profiles.contains_key(id)
-                || !agent.executable.is_absolute()
+                || raw
+                    .shared_profiles
+                    .get(id)
+                    .is_some_and(|profile| !pairs_with_shared_copilot(agent, profile))
+            {
+                return Err(Error::Config {
+                    path: Some(path.display().to_string()),
+                    reason: format!(
+                        "external_acp.{id} must have a unique ID, or match a shared Copilot profile and specify a local inference_model"
+                    ),
+                });
+            }
+            if !agent.executable.is_absolute()
                 || !agent.sha256.strip_prefix("sha256:").is_some_and(|hex| {
                     hex.len() == 64
                         && hex
@@ -749,7 +771,7 @@ impl Config {
                 return Err(Error::Config {
                     path: Some(path.to_string_lossy().into_owned()),
                     reason: format!(
-                        "external_acp.{id} requires a unique id, absolute executable, lowercase sha256 digest, literal NUL-free arguments, portable environment names and NUL-free values, and an existing inference model if specified"
+                        "external_acp.{id} requires an absolute executable, lowercase sha256 digest, literal NUL-free arguments, portable environment names and NUL-free values, and an existing inference model if specified"
                     ),
                 });
             }
@@ -923,6 +945,7 @@ impl Config {
         self.external_acp.keys().map(String::as_str).chain(
             self.shared_profiles
                 .values()
+                .filter(|profile| !self.external_acp.contains_key(&profile.name))
                 .filter(|profile| shared_session_backend(profile).is_some())
                 .map(|profile| profile.name.as_str()),
         )

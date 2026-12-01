@@ -57,7 +57,7 @@ tasks:
     title: "Wire the sandboxed session into Skott"
     description: "Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Select setup-created Copilot/Gemini profiles through the normal picker and expose reported reasoning, tool lifecycle and usage through the existing presentation events. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No persisted resume, stronger authority, raw host fallback or native/opaque behavior changes. White-box verification: use fake ACP peers and a launcher to verify shared-profile selection, progress mapping and redaction, refusal without host authorization, and cleanup. No real provider or network."
     context: "Before wiring, verify Sav's ACP session and limits implementation and Galla's session runner are available through the approved build inputs. If not, report the exact missing provider/version as a dependency blocker; do not build a parallel ACP client or ship a production mock."
-    purpose: "Make the confined backend usable in both Skott entry points."
+    purpose: "Make the confined backend usable in both Skott entry points, including scope-specific launchers for one shared Copilot selector."
     expected_outcome: "The named portable regression passes with fake ACP and launcher effects; real runtime interoperability and OS cleanup remain host qualification. All approved component tests pass."
     kind: implementation
     status: pending
@@ -76,7 +76,7 @@ tasks:
   - id: "external-session-write-tests"
     item: "external-session"
     title: "Public contract: external session"
-    description: "Add contract_external_session using only the public flags and configuration. Verify named and setup-created external profile selection across UI/headless, sandbox startup refusal without host fallback, and explicit host execution without a runner. Check that reported reasoning, tool lifecycle and usage reach the standard presentation. Do not inspect or edit component internals."
+    description: "Add contract_external_session using only the public flags and configuration. Verify named and setup-created external profile selection across UI/headless, one ID for paired sandbox and host launchers, sandbox startup refusal without host fallback, and explicit host execution without a runner. Check that reported reasoning, tool lifecycle and usage reach the standard presentation. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_external_session runs and passes with the approved component suite."

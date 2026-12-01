@@ -301,6 +301,9 @@ fn list_models(
         }
     }
     for (id, profile) in &config.external_acp {
+        if config.shared_profile(id).is_some() {
+            continue;
+        }
         println!(
             "  {:<12} external-acp {}",
             skott::error::terminal_text(id),
@@ -309,10 +312,18 @@ fn list_models(
     }
     for profile in config.shared_profiles.values() {
         if let sav::registry::Backend::ExternalAgent(agent) = &profile.profile.backend {
-            let scope = if config.external_session_id(Some(&profile.name)).is_some() {
-                "selectable; hosted runs require --allow-host-execution"
+            let offline = config
+                .external_acp
+                .get(&profile.name)
+                .and_then(|launcher| launcher.inference_model.as_deref());
+            let scope = if let Some(model) = offline {
+                format!(
+                    "Galla uses local profile {model}; --allow-host-execution uses hosted model"
+                )
+            } else if config.external_session_id(Some(&profile.name)).is_some() {
+                "selectable; hosted runs require --allow-host-execution".into()
             } else {
-                "explicit host execution only"
+                "explicit host execution only".into()
             };
             println!(
                 "  {:<12} external-agent {}  {}  {} ({scope})",
