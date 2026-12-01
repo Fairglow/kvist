@@ -17,13 +17,27 @@ pub(super) fn endpoint(value: &str) -> Option<SocketAddr> {
     (socket.ip().is_loopback() && socket.port() != 0).then_some(socket)
 }
 
+pub(super) enum RelayError {
+    Connect {
+        endpoint: SocketAddr,
+        source: io::Error,
+    },
+    Io(io::Error),
+}
+
+impl From<io::Error> for RelayError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
 pub(super) fn serve(
     channel: UnixStream,
     upstream: SocketAddr,
     model: &str,
     deadline: Instant,
     cancel: &CancellationToken,
-) -> io::Result<()> {
+) -> Result<(), RelayError> {
     channel.set_read_timeout(Some(Duration::from_millis(100)))?;
     channel.set_write_timeout(Some(Duration::from_millis(100)))?;
     let mut channel = BudgetIo {
@@ -40,18 +54,25 @@ pub(super) fn serve(
         channel.read_exact(&mut size[1..])?;
         let size = u32::from_be_bytes(size) as usize;
         if !(1..=REQUEST_LIMIT).contains(&size) || size > remaining {
-            return Err(io::Error::other("inference request budget exceeded"));
+            return Err(io::Error::other("inference request budget exceeded").into());
         }
         remaining -= size;
         let mut body = vec![0; size];
         channel.read_exact(&mut body)?;
         match request_body(&body, model) {
             Some(body) => {
-                if let Err(error) = exchange(&mut channel, upstream, model, &body, &mut remaining) {
+                let stream = TcpStream::connect_timeout(&upstream, Duration::from_secs(2))
+                    .map_err(|source| RelayError::Connect {
+                        endpoint: upstream,
+                        source,
+                    })?;
+                if let Err(error) =
+                    exchange(&mut channel, stream, upstream, model, &body, &mut remaining)
+                {
                     if cancel.is_cancelled() {
                         return Ok(());
                     }
-                    return Err(error);
+                    return Err(error.into());
                 }
             }
             None => frame(
@@ -182,12 +203,12 @@ fn frame(output: &mut impl Write, data: &[u8]) -> io::Result<()> {
 
 fn exchange(
     channel: &mut BudgetIo<'_, UnixStream>,
+    stream: TcpStream,
     address: SocketAddr,
     model: &str,
     body: &[u8],
     remaining: &mut usize,
 ) -> io::Result<()> {
-    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;
     stream.set_write_timeout(Some(Duration::from_millis(100)))?;
     let mut stream = BudgetIo {

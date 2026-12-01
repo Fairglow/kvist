@@ -35,7 +35,7 @@ tasks:
     item: "external-session"
     title: "Implement the bounded local inference relay"
     description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure. White-box verification: Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
-    context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence."
+    context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence. The opt-in shared_copilot_edits_and_cancels_in_galla_with_local_inference qualification also checks that a connection refusal names the local endpoint without falling back."
     purpose: "Provide only the declared local model capability to the external agent."
     expected_outcome: "The named regression passes without network or a real provider. All approved component tests pass."
     kind: implementation
@@ -46,6 +46,7 @@ tasks:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     regression_tests:
       - "external_session_relay_accepts_only_pinned_inference"
+      - "shared_copilot_edits_and_cancels_in_galla_with_local_inference"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-28T11:34:38Z"

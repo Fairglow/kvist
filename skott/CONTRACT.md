@@ -660,10 +660,12 @@ Host mode can stop the launcher process group but does not contain detached
 host subprocesses.
 
 The inference server must serve the model locally, not proxy to another
-service. Supply an owner-private disposable workspace containing only files
-the agent and local model may see or change. Logs go outside it; dotfiles, controlled
-component artifacts, symlinks, hardlinked files and special files are refused
-at preflight. Existing operator data must not be copied there. Do not mount
+service. It must already be running; if the relay cannot connect, Skott
+ends the prompt, reports the local endpoint, and does not fall back. Supply
+an owner-private disposable workspace containing only files the agent and
+local model may see or change. Logs go outside it; dotfiles, controlled
+component artifacts, symlinks, hardlinked files and special files are
+refused at preflight. Existing operator data must not be copied there. Do not mount
 other filesystems inside the workspace or modify it concurrently from the
 host. The installed ELF and its canonical system ancestors must be root-owned
 and not group- or world-writable.

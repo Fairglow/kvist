@@ -18,6 +18,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -41,6 +42,7 @@ use serde_json::json;
 use crate::{
     Error, Result,
     config::Config,
+    confined_inference::RelayError,
     sandbox,
     session::{Event, EventSink, RunSummary},
     tui::Overrides,
@@ -251,7 +253,7 @@ impl Agent {
                 .is_some_and(|agent| agent.provider == ExternalProvider::Copilot)
             {
                 format!(
-                    "configure [external_acp.\"{}\"] with a pinned Copilot executable and a local inference_model",
+                    "configure [external_acp.\"{}\"] in the active Skott configuration with a pinned Copilot executable and a local inference_model",
                     self.id
                 )
             } else {
@@ -312,6 +314,7 @@ impl Agent {
             )))?;
         }
         let mut observations = Observations::new(started_at);
+        let relay_connect_failed = AtomicBool::new(false);
         let outcome = std::thread::scope(|scope| {
             let (mut spawned, cwd) = if self.host {
                 (
@@ -380,15 +383,27 @@ impl Agent {
             sink.send(Event::TurnStart {
                 model: self.id.clone(),
             })?;
-            let mut reader = BufReader::new(Pipe::new(spawned.output, deadline, Some(cancel))?);
-            let mut writer = Pipe::new(spawned.input, deadline, None)?;
+            let mut reader = BufReader::new(Pipe::new(
+                spawned.output,
+                deadline,
+                Some(cancel),
+                Some(&relay_connect_failed),
+            )?);
+            let mut writer = Pipe::new(spawned.input, deadline, None, None)?;
             let stop_broker = CancellationToken::new();
             let broker = if let (Some(channel), Some((endpoint, model))) =
                 (spawned.relay, &self.inference)
             {
                 let stop = stop_broker.clone();
+                let connect_failed = &relay_connect_failed;
                 Some(scope.spawn(move || {
-                    crate::confined_inference::serve(channel, *endpoint, model, deadline, &stop)
+                    let result = crate::confined_inference::serve(
+                        channel, *endpoint, model, deadline, &stop,
+                    );
+                    if matches!(&result, Err(RelayError::Connect { .. })) {
+                        connect_failed.store(true, Ordering::Relaxed);
+                    }
+                    result
                 }))
             } else {
                 None
@@ -421,10 +436,23 @@ impl Agent {
                     .join()
                     .map_err(|_| io::Error::other("inference broker panicked"))?
                 {
-                    Err(error)
-                        if !stop_broker.is_cancelled()
-                            || error.kind() != io::ErrorKind::TimedOut =>
+                    Err(RelayError::Connect { endpoint, source })
+                        if !cancel.is_cancelled()
+                            && !matches!(
+                                &outcome,
+                                Ok(AcpStopReason::Cancelled)
+                                    | Err(sav::Error::Cancelled
+                                        | sav::Error::AcpCleanup { .. }
+                                        | sav::Error::Observation { .. })
+                            ) =>
                     {
+                        return Err(crate::error::io_error(
+                            "connect to local inference server",
+                            Some(&endpoint.to_string()),
+                            source,
+                        ));
+                    }
+                    Err(RelayError::Io(error)) if error.kind() != io::ErrorKind::TimedOut => {
                         tracing::warn!(kind = ?error.kind(), "ACP inference broker stopped");
                         if outcome.is_ok()
                             && outcome.as_ref().ok() != Some(&AcpStopReason::Cancelled)
@@ -498,7 +526,7 @@ fn validate_workspace(root: &Path) -> Result<()> {
         || root.starts_with("/usr")
     {
         return Err(refused(
-            "use a private disposable workspace (mode 0700) outside the system tree",
+            "use --cwd DIR to select an owner-private disposable workspace (mode 0700) outside the system tree",
         ));
     }
     let mut stack = vec![root.to_owned()];
@@ -695,6 +723,7 @@ struct Pipe<'a> {
     file: File,
     deadline: Instant,
     cancel: Option<&'a CancellationToken>,
+    relay_connect_failed: Option<&'a AtomicBool>,
 }
 
 impl<'a> Pipe<'a> {
@@ -702,12 +731,14 @@ impl<'a> Pipe<'a> {
         fd: OwnedFd,
         deadline: Instant,
         cancel: Option<&'a CancellationToken>,
+        relay_connect_failed: Option<&'a AtomicBool>,
     ) -> io::Result<Self> {
         fcntl(&fd, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
         Ok(Self {
             file: fd.into(),
             deadline,
             cancel,
+            relay_connect_failed,
         })
     }
 
@@ -729,6 +760,12 @@ impl<'a> Pipe<'a> {
                 if cancel.is_cancelled() {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
+            }
+            if self
+                .relay_connect_failed
+                .is_some_and(|failed| failed.load(Ordering::Relaxed))
+            {
+                return Err(io::ErrorKind::ConnectionAborted.into());
             }
             if Instant::now() >= until {
                 return Err(io::ErrorKind::TimedOut.into());

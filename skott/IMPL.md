@@ -55,3 +55,16 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 Source evidence digest: sha256:defd7384a3cbb3cb619cc3528d63fe710ba2a9ed3828a32b116d38226464c503
 
 See the independent report for observations and evidence limitations.
+
+### ACP relay connection failure and teardown
+
+The relay allows two seconds to connect to the configured loopback endpoint.
+A connection failure interrupts ACP reads. Skott reports the endpoint and OS
+error after teardown unless cancellation, cleanup, or observation takes
+precedence. Skott cancels and joins the relay after the ACP session returns.
+
+The opt-in `shared_copilot_edits_and_cancels_in_galla_with_local_inference`
+test passed with installed Copilot and Galla. A scripted loopback HTTP
+fixture, not a real model, drove a workspace edit and verified SIGINT exit
+130. With the listener closed, Skott reported the refused endpoint and
+exited unsuccessfully within ten seconds without falling back to the host.

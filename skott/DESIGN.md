@@ -490,7 +490,10 @@ Copilot profile. Resolve scope before preparing either launcher: confined
 execution uses only the pin and explicit local inference model; host execution
 uses only the shared registry entry. Never infer a local replacement for a
 hosted model. An unpaired hosted profile fails before any confined process
-launch. There is no host fallback.
+launch. On a connection failure, the run-scoped broker signals the ACP reader
+to stop polling rather than wait for retries against a closed relay. Joining
+the broker recovers the endpoint and I/O error after session cleanup.
+Cancellation and cleanup errors take precedence. There is no host fallback.
 The observation adapter correlates tool titles and terminal statuses by ACP
 ID and emits native-shaped display events without granting any native tool
 authority. It tracks context and token observations separately, emits a

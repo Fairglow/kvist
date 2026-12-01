@@ -496,4 +496,24 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
             .unwrap()
             .contains("\"cancelled\"")
     }));
+
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let started = Instant::now();
+    let result = start().wait_with_output().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "waited for ACP retries after the relay closed"
+    );
+    let error = String::from_utf8_lossy(&result.stderr);
+    let events = String::from_utf8_lossy(&result.stdout);
+    assert!(!result.status.success(), "{events}");
+    assert!(
+        error.contains(&format!(
+            "connect to local inference server `{address}` failed"
+        )) && error.contains("Connection refused"),
+        "{error}"
+    );
+    assert!(events.contains("sandboxed_workspace"), "{events}");
+    assert!(!events.contains("host_unconfined"), "{events}");
 }

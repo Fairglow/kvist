@@ -104,10 +104,14 @@ entry** with Copilot inside Galla, add an `[external_acp."gpt-6.2-sol"]` block
 as shown in the [launcher example](../skott/CONTRACT.md#named-acp-launcher-profiles).
 Pin the installed Copilot executable with its `sha256sum`, set `inference_model`
 to a configured local Chat Completions model ID, and use an owner-private
-workspace (`--cwd DIR` or `working_directory`). Skott displays the actual
-local model and gives the sandbox no network access apart from its private
-inference relay. With `--allow-host-execution`, the same selection instead
-uses the original hosted account model with **HOST UNCONFINED** privileges.
+disposable workspace (`--cwd DIR` or `working_directory`), not the live Git
+checkout. Put the block in the **active Skott configuration** (`skott.toml`
+or the file passed to `--config`), not the shared provider registry. Skott
+does not start the local model server; it must already be running. Skott
+displays the actual local model and gives the sandbox no network access apart
+from its private inference relay. With `--allow-host-execution`, the same
+selection instead uses the original hosted account model with **HOST
+UNCONFINED** privileges.
 Setup and selection do not grant those privileges, and Skott never falls back
 to the host.
 

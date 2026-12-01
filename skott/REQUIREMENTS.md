@@ -191,6 +191,8 @@ bind a pinned offline launcher and an explicit local inference model to a
 shared Copilot selection. The same selection MUST use the shared account
 model only in explicit host execution, and the confined run MUST identify
 the configured local model rather than implying it used the account model.
+If the relay cannot connect to the declared local server, Skott MUST identify
+the endpoint in the error without falling back to host execution.
 Explicit host execution MUST NOT start Galla
 and MUST NOT impose a default turn count. Optional `--max-results` MUST count
 successful completed answers, not model/tool turns, for either profile and
