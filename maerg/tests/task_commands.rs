@@ -2723,6 +2723,22 @@ fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
         std::time::Duration::ZERO,
     );
     let project = continuous_project(&gateway.endpoint, "manual");
+
+    // These scenarios model a small serving window in which an oversized
+    // proposal cannot fit; pin the context limit (and re-approve the policy,
+    // which the registry change invalidates) so the provisional budget cannot
+    // grow past the modeled window.
+    let registry = project.path().join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "{}\ncontext_limit = 32768\n",
+            fs::read_to_string(&registry).unwrap()
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
     let path = project.path().join("src/TODOS.yaml");
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     queue.tasks[0].status = maerg::task_queue::TaskStatus::Completed;
@@ -2791,6 +2807,22 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
         std::time::Duration::ZERO,
     );
     let project = continuous_project(&gateway.endpoint, "item");
+
+    // These scenarios model a small serving window in which an oversized
+    // proposal cannot fit; pin the context limit (and re-approve the policy,
+    // which the registry change invalidates) so the provisional budget cannot
+    // grow past the modeled window.
+    let registry = project.path().join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "{}\ncontext_limit = 32768\n",
+            fs::read_to_string(&registry).unwrap()
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
     let path = project.path().join("src/TODOS.yaml");
     let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut tasks = read();
