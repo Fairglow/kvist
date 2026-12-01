@@ -479,6 +479,24 @@ pub struct AcpProfile {
     pub inference_model: Option<String>,
 }
 
+fn shared_session_backend(
+    profile: &sav::registry::ResolvedProfile,
+) -> Option<&sav::registry::ExternalAgent> {
+    use sav::registry::{Backend, ExternalProvider};
+    match &profile.profile.backend {
+        Backend::ExternalAgent(agent)
+            if profile.profile.enabled
+                && matches!(
+                    agent.provider,
+                    ExternalProvider::Copilot | ExternalProvider::Gemini
+                ) =>
+        {
+            Some(agent)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegistryConfig {
@@ -552,15 +570,18 @@ impl Config {
         let mut raw: RawConfig = toml::from_str(&contents).map_err(|error: toml::de::Error| {
             configuration_parse_error(path, &contents, error.span())
         })?;
-        if raw.registry.is_some()
+        let import_all = raw.registry.is_some()
             || registry_path.is_some()
-            || (raw.models.is_empty() && raw.external_acp.is_empty())
+            || (raw.models.is_empty() && raw.external_acp.is_empty());
         {
             let registry = raw.registry.take().unwrap_or_default();
             let base = path.parent().unwrap_or(Path::new("."));
             let cwd = project_directory()
                 .map_err(|source| io_error("resolve registry project directory", None, source))?;
             let mut paths = sav::registry::RegistryPaths::for_project(&cwd);
+            if !import_all {
+                paths.project = None;
+            }
             paths.explicit = registry_path.map(Path::to_path_buf).or_else(|| {
                 registry
                     .path
@@ -570,7 +591,13 @@ impl Config {
             let names = if registry.profiles.is_empty() {
                 resolved
                     .profiles()
-                    .filter(|p| p.profile.enabled)
+                    .filter(|p| {
+                        p.profile.enabled
+                            && (import_all
+                                || (shared_session_backend(p).is_some()
+                                    && !raw.models.iter().any(|model| model.id == p.name)
+                                    && !raw.external_acp.contains_key(&p.name)))
+                    })
                     .map(|p| p.name.clone())
                     .collect::<Vec<_>>()
             } else {
@@ -884,26 +911,40 @@ impl Config {
         self.shared_profiles.get(id)
     }
 
-    pub(crate) fn selection_ids(&self) -> impl Iterator<Item = &str> {
+    /// IDs available to the native and external session picker.
+    pub fn selection_ids(&self) -> impl Iterator<Item = &str> {
         self.models
             .iter()
             .map(|model| model.id.as_str())
-            .chain(self.external_acp.keys().map(String::as_str))
+            .chain(self.external_session_ids())
     }
 
-    pub(crate) fn acp_selection(&self, explicit: Option<&str>) -> Option<(&str, &AcpProfile)> {
+    fn external_session_ids(&self) -> impl Iterator<Item = &str> {
+        self.external_acp.keys().map(String::as_str).chain(
+            self.shared_profiles
+                .values()
+                .filter(|profile| shared_session_backend(profile).is_some())
+                .map(|profile| profile.name.as_str()),
+        )
+    }
+
+    /// Resolves an external session selection without inspecting executables
+    /// or granting launch authority. A sole selectable external profile is
+    /// the implicit default when there are no native models.
+    pub fn external_session_id(&self, explicit: Option<&str>) -> Option<&str> {
+        let mut ids = self.external_session_ids();
         if let Some(id) = explicit {
-            self.external_acp
-                .get_key_value(id)
-                .map(|(id, profile)| (id.as_str(), profile))
-        } else if self.models.is_empty() && self.external_acp.len() == 1 {
-            self.external_acp
-                .iter()
-                .next()
-                .map(|(id, profile)| (id.as_str(), profile))
+            ids.find(|available| *available == id)
+        } else if self.models.is_empty() {
+            let first = ids.next()?;
+            ids.next().is_none().then_some(first)
         } else {
             None
         }
+    }
+
+    pub(crate) fn shared_session_backend(&self, id: &str) -> Option<&sav::registry::ExternalAgent> {
+        self.shared_profile(id).and_then(shared_session_backend)
     }
 
     /// The configured models for the default provider, in configuration order.

@@ -57,6 +57,17 @@ pub struct AcpPlanEntry {
 pub enum AcpEvent {
     #[serde(rename = "acp_output")]
     Output { text: String },
+    #[serde(rename = "acp_reasoning")]
+    Reasoning { text: String },
+    #[serde(rename = "acp_context")]
+    Context { used: u64, size: u64 },
+    #[serde(rename = "acp_usage")]
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+        total_tokens: u64,
+        cached_input_tokens: Option<u64>,
+    },
     #[serde(rename = "acp_plan")]
     Plan { entries: Vec<AcpPlanEntry> },
     #[serde(rename = "acp_tool_call")]
@@ -192,6 +203,17 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 wire::StopReason::Cancelled => AcpStopReason::Cancelled,
                 _ => return Err(invalid("unsupported ACP stop reason")),
             };
+            if let Some(usage) = done.usage {
+                self.emit(
+                    sink,
+                    AcpEvent::Usage {
+                        input_tokens: usage.input_tokens,
+                        output_tokens: usage.output_tokens,
+                        total_tokens: usage.total_tokens,
+                        cached_input_tokens: usage.cached_read_tokens,
+                    },
+                )?;
+            }
             self.emit(sink, AcpEvent::Stop { reason })?;
             if reason != AcpStopReason::EndTurn {
                 return Ok(reason);
@@ -440,9 +462,11 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 }
             }
         }
+        let reasoning = kind == Some("agent_thought_chunk");
         let update: wire::SessionNotification = decode_object(params)?;
         let event = match update.update {
-            wire::SessionUpdate::AgentMessageChunk(chunk) => {
+            wire::SessionUpdate::AgentMessageChunk(chunk)
+            | wire::SessionUpdate::AgentThoughtChunk(chunk) => {
                 let wire::ContentBlock::Text(content) = chunk.content else {
                     return Err(invalid("unsupported nontext ACP output"));
                 };
@@ -450,7 +474,12 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 while !text.is_empty() {
                     let length = text.floor_char_boundary(MAX_TEXT_CHUNK.min(text.len()));
                     let (part, remaining) = text.split_at(length);
-                    self.emit(sink, AcpEvent::Output { text: part.into() })?;
+                    let event = if reasoning {
+                        AcpEvent::Reasoning { text: part.into() }
+                    } else {
+                        AcpEvent::Output { text: part.into() }
+                    };
+                    self.emit(sink, event)?;
                     text = remaining;
                 }
                 return Ok(());
@@ -495,13 +524,15 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                     status,
                 }
             }
+            wire::SessionUpdate::UsageUpdate(usage) => AcpEvent::Context {
+                used: usage.used,
+                size: usage.size,
+            },
             wire::SessionUpdate::UserMessageChunk(_)
-            | wire::SessionUpdate::AgentThoughtChunk(_)
             | wire::SessionUpdate::AvailableCommandsUpdate(_)
             | wire::SessionUpdate::CurrentModeUpdate(_)
             | wire::SessionUpdate::ConfigOptionUpdate(_)
-            | wire::SessionUpdate::SessionInfoUpdate(_)
-            | wire::SessionUpdate::UsageUpdate(_) => return Ok(()),
+            | wire::SessionUpdate::SessionInfoUpdate(_) => return Ok(()),
             _ => {
                 return Err(invalid(
                     "ACP update requires an unsupported client capability",

@@ -516,7 +516,8 @@ Acknowledgements remain queued/rejected, not a claim of model delivery.
 Without that capability the same keys confer no control. Closing the viewer
 never implicitly cancels execution.
 
-An explicitly selected shared external-agent profile is a different backend,
+An explicitly selected shared external-agent profile without session support
+is a different backend,
 not a native model. `--model NAME --allow-host-execution "PROMPT"`
 supports a terminal-owned, acknowledged **HOST UNCONFINED** opaque CLI run.
 Sav supervises its complete command once without a shell or automatic retry;
@@ -532,11 +533,18 @@ guidance and separately authorized protected-task controls remain supported.
 
 ### Sandboxed external-agent session (proposal `sandboxed-external-agents`)
 
-An ACP external agent is selected with `--model ID` or the normal model
-picker. The project configuration supplies `[external_acp.ID]` with an
-installed executable, literal arguments, and its SHA-256 identity. An
-explicit `--allow-host-execution` selects no sandbox and does not change
-the selection or arguments. `--max-results N` is an optional positive count
+Select a shared Copilot or Gemini profile with `--model ID` or the normal
+model picker, with or without an initial prompt. Enabled profiles saved by
+`--setup` are available even if Skott uses inline native models, unless
+explicit registry filtering or a local ID takes precedence. Skott uses the
+configured executable and model but does not pass the one-shot argv template
+or the prompt to that executable. Selecting a profile never grants authority.
+To use hosted Copilot or Gemini, explicitly pass `--allow-host-execution`;
+without it Skott refuses the prompt rather than starting the executable on the
+host or granting network access. To run a confined external agent, configure
+`[external_acp.ID]` with an installed executable, literal arguments, its
+SHA-256 identity, and an approved local inference endpoint if needed.
+`--max-results N` is an optional positive count
 of successful completed answers for the invocation (headless submits one
 prompt). There is no default completed-answer limit.
 
@@ -590,8 +598,12 @@ and tool data can contain workspace content; the configured inference server
 must be trusted to receive it. Remote inference is not enabled by this profile.
 
 Presentation: Skott exposes the same backend in TUI and headless mode with a
-scope badge and a readable, bounded, redacted host-owned transcript. It does
-not copy the opaque runner's raw-byte logging into the new path. Frame sizes,
+scope badge. Live events show terminal-safe answer and reasoning text,
+agent-reported tool titles and outcomes, and reported token/context usage
+when available. Rates are not fabricated from time spent in external tools.
+Private journals retain redacted observation metadata, not raw text or tool
+arguments. Skott does not copy the opaque runner's raw-byte logging into
+the new path. Frame sizes,
 queue lengths, and total throughput are capped; protocol and stderr stay
 separate. Interactive permission dialogs or a preapproved headless policy can
 only narrow the sandbox grant. Lifecycle: cancellation acknowledges, asks ACP
@@ -622,8 +634,8 @@ arguments = ["--acp", "--disable-builtin-mcps", "--disable-client-telemetry", "-
 inference_model = "local-model-id" # existing [[models]] ID; omit to disable the relay
 ```
 
-Select `--model copilot` or pick it in the UI. A sole ACP profile with no native
-models is selected automatically. The name must be unique among
+Select `--model copilot` or pick it in the UI. A sole session-capable external
+profile with no native models is selected automatically. The name must be unique among
 model and shared-profile IDs. `arguments` are literal strings; optional `environment` is a table
 of explicit payload values, not host environment inheritance. Do not configure
 secrets in it. The optional Copilot-compatible `inference_model` needs a
@@ -649,8 +661,9 @@ native live guidance, or unconfined fallback. The sandboxed launcher does not
 inherit model credentials. The terminal
 command accepts Ctrl-C (exit 130 when cancellation and teardown succeed);
 `end_turn` exits 0; failures are nonzero. Cancellation does not roll back
-edits. Headless JSON emits only redacted observation objects, not arbitrary
-agent strings. Existing full-screen native interaction is unchanged.
+edits. Headless JSON uses the same typed live events as the TUI and never emits
+raw tool inputs, outputs, or protocol frames. Existing full-screen native
+interaction is unchanged.
 
 Native Skott prompt runs also produce a shared version-one
 `session-<identity>-<ordinal>.events.jsonl` journal beside existing private

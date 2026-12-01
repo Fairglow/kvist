@@ -482,6 +482,15 @@ opaque host runner (`external.rs`) and the native loop; it never replaces
 `ModelTransport` and never mediates effects. The embedding host (Skott) owns
 the workspace grant and the inference channel; Sav owns protocol, mapping and
 lifecycle; Galla owns the namespace and reaps its descendants.
+Shared registry Copilot/Gemini entries project into the same selector as named
+launchers. Their provider-specific session argv is built from typed executable
+and model fields (and supported effort), not by repurposing the one-shot
+prompt template. Hosted profiles fail before process launch unless host
+execution was explicitly requested. There is no host fallback.
+The observation adapter correlates tool titles and terminal statuses by ACP
+ID and emits native-shaped display events without granting any native tool
+authority. It tracks context and token observations separately, emits a
+terminal elapsed-time snapshot, and journals only bounded redacted metadata.
 The UI discovers native providers and toolchains separately. ACP can start
 without either discovery result, and explicit ACP selection skips them. A
 shared invocation budget is

@@ -164,7 +164,7 @@ fn an_external_profile_is_not_a_grant_and_cancellation_is_not_rollback() {
 fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
     let dir = tempfile::tempdir().expect("config");
     fs::write(dir.path().join("providers.toml"),
-        "schema_version = 1\n[profiles.copilot.backend]\nkind = \"external-agent\"\nprovider = \"copilot\"\nexecutable = \"/not/to-be-executed\"\narguments = [\"--prompt\", \"{prompt}\"]\n").expect("registry");
+        "schema_version = 1\n[profiles.opaque.backend]\nkind = \"external-agent\"\nprovider = \"custom-script\"\nexecutable = \"/not/to-be-executed\"\narguments = [\"--prompt\", \"{prompt}\"]\n").expect("registry");
     let config = dir.path().join("skott.toml");
     fs::write(&config,"schema_version = 1\ndefault_provider = \"ollama\"\n[registry]\npath = \"providers.toml\"\n").expect("config");
     let list = std::process::Command::new(env!("CARGO_BIN_EXE_skott"))
@@ -179,7 +179,7 @@ fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
         "{}",
         String::from_utf8_lossy(&list.stderr)
     );
-    assert!(String::from_utf8_lossy(&list.stdout).contains("external-agent copilot"));
+    assert!(String::from_utf8_lossy(&list.stdout).contains("external-agent custom-script"));
     assert!(String::from_utf8_lossy(&list.stdout).contains("\n  (none)\n"));
     assert_eq!(
         String::from_utf8_lossy(&list.stdout)
@@ -193,7 +193,7 @@ fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
                 "--config",
                 config.to_str().expect("path"),
                 "--model",
-                "copilot",
+                "opaque",
                 "do not run",
             ])
             .args(flags)
@@ -246,6 +246,9 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
             .args(["--max-results", "1", "--max-run-secs", "5"])
             .args(flags)
             .arg("fixture task")
+            .current_dir(root.path())
+            .env("HOME", root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("user-config"))
             .output()
             .unwrap()
     };
@@ -271,6 +274,8 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
             output.contains("host_unconfined") && output.contains("fixture done"),
             "{output}"
         );
+        assert!(output.contains("\"token_accounting\":\"unavailable\""));
+        assert!(output.contains("\"context_limit\":0"));
         assert_eq!(
             fs::read_to_string(work.join("effect")).unwrap(),
             "host effect"

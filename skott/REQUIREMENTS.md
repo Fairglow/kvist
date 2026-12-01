@@ -180,7 +180,9 @@ workspace executor as a fallback. Private logs are not canonical evidence.
 ## RUN-REQ-EXTERNAL-SESSION
 
 Native and ACP external profiles MUST be selectable through the same model
-selector, terminal UI, and `--headless` entry point. Without explicit
+selector, terminal UI, and `--headless` entry point. Shared Copilot and Gemini
+profiles saved by setup MUST be selectable regardless of execution scope and
+MUST NOT require a prompt to open the terminal UI. Without explicit
 `--allow-host-execution`, effects MUST remain in Galla, with no host network
 access. An ACP profile MAY declare a bounded, model-message-only relay to a
 specific local inference server. Neither this grant nor sandbox-local
@@ -189,6 +191,11 @@ and MUST NOT impose a default turn count. Optional `--max-results` MUST count
 successful completed answers, not model/tool turns, for either profile and
 either execution scope. An incomplete, refused, or cancelled run MUST NOT
 consume the allowance.
+
+Agent-reported reasoning, tool lifecycle, and usage MUST be presented through
+the same live transcript and statistics as native events. Missing measurements
+MUST remain unknown, and external tool observations MUST NOT be treated as
+native tool dispatch or effect evidence.
 
 Skott MUST support a separately selected sandboxed external-agent profile as a
 first-class path, distinct from the opaque host runner and the native loop.

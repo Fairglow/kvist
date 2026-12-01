@@ -253,9 +253,12 @@ An in-memory test passes a `Cursor` and `Vec<u8>` for the streams and collects
 events; it must not launch a child. Keep the driver off CLI dispatch until
 the outer host can supply deadline-aware I/O, redaction and qualification.
 For the common observation journal use ordered `acp_output`, `acp_plan`, `acp_tool_call`,
-`acp_tool_call_update` and `acp_stop` records, keeping ACP tool IDs only as
+`acp_tool_call_update`, `acp_reasoning`, `acp_context`, `acp_usage` and `acp_stop`
+records, keeping ACP tool IDs only as
 observation correlation keys. Do not emit native tool dispatch or effect
-records from these updates. The embedding wrapper routes terminal errors,
+records from these updates. Thought text uses the same UTF-8 frame projection
+as answer text. Context occupancy and optional typed prompt-response token
+counters are distinct; ignore unrelated extension metadata. The embedding wrapper routes terminal errors,
 including sink failure, to its supplied lifecycle owner.
 
 On cancellation during an outstanding prompt, send a typed ACP

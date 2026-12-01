@@ -989,6 +989,11 @@ impl App {
         self.format_stats_line(false)
     }
 
+    pub(super) fn reset_stats(&mut self) {
+        self.stats = None;
+        self.last_growth = None;
+    }
+
     /// Keeps the core statistics visible by dropping padding and graphs on narrow rows.
     pub fn stats_line_for_width(&self, width: usize) -> String {
         let full = self.stats_line();
@@ -1012,18 +1017,30 @@ impl App {
             crate::session::TokenAccounting::Estimated => "~",
             crate::session::TokenAccounting::Unavailable => "≥",
         };
-        let mut parts = vec![
+        let context = if stats.context_limit == 0 {
+            "ctx unavailable".into()
+        } else {
             format!(
                 "ctx {context_marker}{:.0}% {}/{}",
                 stats.utilization.clamp(0.0, 1.0) * 100.0,
                 format_number(stats.context_tokens as f64),
                 format_number(stats.context_limit as f64)
-            ),
-            format!("{} comp", stats.compactions),
+            )
+        };
+        let usage = if stats.token_accounting == crate::session::TokenAccounting::Unavailable
+            && stats.total_tokens == 0
+        {
+            "usage unavailable".into()
+        } else {
             format!(
                 "{usage_marker}{} tok",
                 format_number(stats.total_tokens as f64)
-            ),
+            )
+        };
+        let mut parts = vec![
+            context,
+            format!("{} comp", stats.compactions),
+            usage,
             format_elapsed(stats.elapsed_secs),
         ];
         if stats.telemetry.rollovers > 0 {
@@ -1068,7 +1085,11 @@ impl App {
             }
             (_, None) => "      —".to_owned(),
         };
-        let average = format!("{:>5}", format_number(stats.average_tokens_per_sec));
+        let average = if stats.average_tokens_per_sec > 0.0 {
+            format!("{:>5}", format_number(stats.average_tokens_per_sec))
+        } else {
+            "    —".into()
+        };
         let limit = format_number(stats.context_limit as f64);
         let current = format_number(stats.context_tokens as f64);
         let marker =
@@ -1077,7 +1098,9 @@ impl App {
             } else {
                 ""
             };
-        let context = if compact {
+        let context = if stats.context_limit == 0 {
+            "ctx unavailable".into()
+        } else if compact {
             format!(
                 "ctx {marker}{:.0}% {current}/{limit}",
                 stats.utilization.clamp(0.0, 1.0) * 100.0
@@ -1142,15 +1165,18 @@ impl App {
                 "{usage_part} · {:>7}",
                 format_elapsed(stats.elapsed_secs)
             ));
-            if !stats.telemetry.capacity_source.is_empty() {
+            if stats.token_accounting != crate::session::TokenAccounting::Unavailable
+                || stats.input_tokens > 0
+                || stats.output_tokens > 0
+            {
                 parts.push(format!(
                     "{} in / {} out",
                     format_number(stats.input_tokens as f64),
                     format_number(stats.output_tokens as f64)
                 ));
-                if stats.telemetry.capacity_source != "provider" {
-                    parts.push(format!("limit: {}", stats.telemetry.capacity_source));
-                }
+            }
+            if !matches!(stats.telemetry.capacity_source, "" | "provider") {
+                parts.push(format!("limit: {}", stats.telemetry.capacity_source));
             }
             if let Some(seconds) = stats.telemetry.prompt_seconds {
                 parts.push(format!("prefill {seconds:.1}s"));
@@ -1902,8 +1928,7 @@ impl App {
         self.pending_text.clear();
         self.pending_reasoning.clear();
         self.hidden_reasoning.clear();
-        self.stats = None;
-        self.last_growth = None;
+        self.reset_stats();
         self.pending_osc_52 = None;
         self.last_copied_escape = None;
         self.clear_screen();

@@ -64,7 +64,7 @@ tasks:
   - id: "acp-session-write-tests"
     item: "acp-session"
     title: "Public contract: acp session"
-    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write your own in-memory peer script to verify negotiation, the sandbox cwd, denied client capabilities, and ordered journal events. Do not read implementation files or reuse the white-box fixture. No subprocess, provider or network is needed."
+    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write an independent peer script to verify negotiation, sandbox cwd, denied client capabilities, and ordered observations including reasoning, context capacity and optional token usage. Do not read implementation files or reuse white-box fixtures. No subprocess, provider or network is needed."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_acp_session runs and passes with the approved component suite."

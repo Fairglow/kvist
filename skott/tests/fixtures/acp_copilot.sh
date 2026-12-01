@@ -1,0 +1,30 @@
+#!/bin/sh
+case "$1" in
+    --version) printf 'fixture Copilot 1.0\n'; exit 0 ;;
+    --prompt) printf 'OK\n'; exit 0 ;;
+    --acp) ;;
+    *) exit 20 ;;
+esac
+
+IFS= read -r line && case "$line" in *'"initialize"'*) ;; *) exit 21 ;; esac
+if [ "$#" -eq 1 ]; then
+    printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}'
+    IFS= read -r line && case "$line" in *'"session/new"'*) ;; *) exit 22 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"fixture","models":{"availableModels":[{"modelId":"gpt-6.2-sol","name":"Fixture Model"}],"currentModelId":"gpt-6.2-sol"}}}'
+    exit 0
+fi
+
+[ "$2" = "--model=gpt-6.2-sol" ] || exit 23
+[ "$6" = "--reasoning-effort" ] && [ "$7" = "high" ] || exit 24
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+IFS= read -r line && case "$line" in *'"session/new"'*) ;; *) exit 25 ;; esac
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+IFS= read -r line && case "$line" in *'"session/prompt"'*'fixture prompt'*) ;; *) exit 26 ;; esac
+printf 'dispatched\n' >> launches
+printf '%s\n' \
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking fixture"}}}}' \
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read fixture","rawInput":"private tool arguments"}}}' \
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed"}}}' \
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"usage_update","used":1024,"size":8192}}}' \
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Fixture answer"}}}}' \
+    '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":1000,"outputTokens":51,"totalTokens":1051}}}'

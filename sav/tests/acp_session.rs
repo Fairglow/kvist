@@ -65,6 +65,49 @@ fn acp_session_records_scripted_turn() {
 }
 
 #[test]
+fn observes_reasoning_context_and_optional_prompt_usage_without_extension_data() {
+    let update = |data: Value| {
+        json!({"receive":{
+            "jsonrpc":"2.0","method":"session/update",
+            "params":{"sessionId":"fixture-session","update":data}
+        }})
+    };
+    let mut frames = fixture();
+    frames.insert(
+        5,
+        update(json!({
+            "sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking"},
+            "_meta":{"private":"not projected"}
+        })),
+    );
+    frames.insert(6, update(json!({
+        "sessionUpdate":"usage_update","used":400,"size":8192,"cost":{"amount":1,"currency":"credits"}
+    })));
+    frames.last_mut().unwrap()["receive"]["result"]["usage"] = json!({
+         "inputTokens":500,"outputTokens":40,"totalTokens":550,"cachedReadTokens":250,
+         "_meta":{"private":"not projected"}
+    });
+    let (result, _, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+    let events = serde_json::to_value(observations).unwrap();
+    assert_eq!(
+        events[0],
+        json!({"type":"acp_reasoning","data":{"text":"Thinking"}})
+    );
+    assert_eq!(
+        events[1],
+        json!({"type":"acp_context","data":{"used":400,"size":8192}})
+    );
+    assert_eq!(
+        events[6],
+        json!({"type":"acp_usage","data":{
+            "input_tokens":500, "output_tokens":40, "total_tokens":550, "cached_input_tokens":250
+        }})
+    );
+    assert_eq!(events[7]["type"], "acp_stop");
+}
+
+#[test]
 fn acp_session_fails_closed() {
     let mut frames = fixture();
     // Reject even null IDs on agent-to-client requests. Never send a callback reply.

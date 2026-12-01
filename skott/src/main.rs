@@ -246,6 +246,7 @@ fn run() -> skott::Result<ExitCode> {
             profile.profile.backend,
             sav::registry::Backend::ExternalAgent(_)
         )
+        && config.external_session_id(Some(&profile.name)).is_none()
     {
         return skott::external::run_profile(
             profile,
@@ -280,7 +281,7 @@ fn list_models(
         Config::load_with_registry(config_path, registry).map_err(|error| error.describe())?;
 
     println!("configured models:");
-    if config.models.is_empty() && config.external_acp.is_empty() {
+    if config.selection_ids().next().is_none() {
         println!("  (none)");
     } else {
         for model in &config.models {
@@ -308,8 +309,13 @@ fn list_models(
     }
     for profile in config.shared_profiles.values() {
         if let sav::registry::Backend::ExternalAgent(agent) = &profile.profile.backend {
+            let scope = if config.external_session_id(Some(&profile.name)).is_some() {
+                "selectable; hosted runs require --allow-host-execution"
+            } else {
+                "explicit host execution only"
+            };
             println!(
-                "  {:<12} external-agent {}  {}  {} (explicit host execution only)",
+                "  {:<12} external-agent {}  {}  {} ({scope})",
                 skott::error::terminal_text(&profile.name),
                 agent.provider.as_str(),
                 skott::error::terminal_text(&agent.executable),
@@ -317,14 +323,9 @@ fn list_models(
             );
         }
     }
-    let sole_acp = config
-        .external_acp
-        .keys()
-        .next()
-        .filter(|_| config.models.is_empty() && config.external_acp.len() == 1);
-    let default_label = match (config.default_model(), sole_acp) {
+    let default_label = match (config.default_model(), config.external_session_id(None)) {
         (Some(model), _) => format!("{} ({}'s default model)", model.id, config.default_provider),
-        (None, Some(id)) => format!("{id} (sole ACP profile)"),
+        (None, Some(id)) => format!("{id} (sole selectable agent)"),
         (None, None) => format!(
             "(none — {} has no is_default model)",
             config.default_provider

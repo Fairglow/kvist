@@ -177,14 +177,15 @@ pub fn run_with_controls(
             reason: "prompt must be nonblank and at most 64 KiB".into(),
         });
     }
-    if let Some((id, profile)) = config.acp_selection(overrides.model.as_deref()) {
+    if let Some(id) = config.external_session_id(overrides.model.as_deref()) {
         if allow_control {
             return Err(Error::Control {
                 reason: "ACP does not support the native guidance socket; cancel with Ctrl-C"
                     .into(),
             });
         }
-        let agent = crate::confined_external::Agent::new(id, profile, &config, &overrides)?;
+        let effort = overrides.effort.unwrap_or(config.default_thinking_effort);
+        let agent = crate::confined_external::Agent::new(id, &config, &overrides, effort)?;
         let sink = OutputSink {
             output: Mutex::new(Output {
                 writer: std::io::stdout(),
@@ -296,7 +297,7 @@ pub fn run_with_controls(
         .model(&model_id)
         .ok_or_else(|| Error::ModelNotFound {
             requested: model_id,
-            available: config.models.iter().map(|model| model.id.clone()).collect(),
+            available: config.selection_ids().map(str::to_owned).collect(),
         })?;
     let budgets = model.resolve_budgets(
         overrides.context_limit,

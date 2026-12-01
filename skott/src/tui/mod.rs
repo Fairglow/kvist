@@ -269,7 +269,9 @@ impl Discovery {
         let model_config = builder.config.clone();
         let explicit = builder.overrides.model.clone();
         let tools = if !model_config.models.is_empty()
-            && model_config.acp_selection(explicit.as_deref()).is_none()
+            && model_config
+                .external_session_id(explicit.as_deref())
+                .is_none()
         {
             let builder = builder.clone();
             Some(Job::spawn("toolchain-discovery", move |token| {
@@ -279,7 +281,7 @@ impl Discovery {
             None
         };
         let model = Job::spawn("model-discovery", move |token| {
-            if let Some((id, _)) = model_config.acp_selection(explicit.as_deref()) {
+            if let Some(id) = model_config.external_session_id(explicit.as_deref()) {
                 return Ok(crate::config::Select::Explicit(id.into()));
             }
             let active = if explicit.is_some() {
@@ -418,17 +420,21 @@ impl SessionBuilder {
     ) -> Result<Worker> {
         crate::executor::check_cancelled(token)?;
         let overrides = &self.overrides;
-        if let Some(profile) = self.config.external_acp.get(id) {
+        if self.config.external_session_id(Some(id)).is_some() {
             if self.allow_control {
                 return Err(Error::Control {
                     reason: "ACP does not support the native guidance socket".into(),
                 });
             }
-            let agent = crate::confined_external::Agent::new(id, profile, &self.config, overrides)?;
+            let agent = crate::confined_external::Agent::new(id, &self.config, overrides, effort)?;
             let (handle, rx, prompt_tx) = run::start_acp(agent, self.result_budget.clone())?;
             return Ok(Worker {
-                handle, rx, prompt_tx, model_id: id.into(), effort,
-                notes: vec!["External ACP agent: submit a new prompt when idle; live guidance is unavailable".into()],
+                handle,
+                rx,
+                prompt_tx,
+                model_id: id.into(),
+                effort,
+                notes: vec!["External agent: live guidance is unavailable".into()],
                 control_path: None,
             });
         }
@@ -674,14 +680,25 @@ fn run_ui<M: std::io::Write>(
                     }
                     builder.native_tools = Some(tools);
                 }
-                Err(error) => app.push_event(crate::session::Event::Failed(error.describe())),
+                Err(error) => {
+                    if builder
+                        .config
+                        .external_session_id(app.model.as_deref())
+                        .is_some()
+                    {
+                        app.push_event(crate::session::Event::Note(error.describe()));
+                    } else {
+                        app.push_event(crate::session::Event::Failed(error.describe()));
+                    }
+                }
             }
         }
         if start_requested
             && worker.is_none()
             && bootstrap.is_none()
             && let Some(model) = app.model.as_deref()
-            && (discovery.tools.is_none() || builder.config.external_acp.contains_key(model))
+            && (discovery.tools.is_none()
+                || builder.config.external_session_id(Some(model)).is_some())
         {
             *bootstrap = Some(spawn_bootstrap(builder, model, app.effort)?);
             start_requested = false;
@@ -743,6 +760,7 @@ fn run_ui<M: std::io::Write>(
                             path.display(),
                         )));
                     }
+                    app.reset_stats();
                     *worker = Some(new_worker);
                     if let Some(current) = worker.as_ref() {
                         for text in pending_submit.drain(..) {

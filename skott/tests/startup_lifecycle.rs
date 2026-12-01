@@ -211,6 +211,155 @@ fn phase4_real_pty_cli_generation_exception_reaches_native_worker_builder() {
     }
 }
 
+#[test]
+fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    let bin = root.path().join("bin");
+    let logs = root.path().join("logs");
+    let xdg = root.path().join("config");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let copilot = bin.join("copilot");
+    std::fs::write(&copilot, include_bytes!("fixtures/acp_copilot.sh")).unwrap();
+    std::fs::set_permissions(&copilot, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        work.join("skott.toml"),
+        "schema_version = 1\ndefault_provider = 'ollama'\n\
+         [[models]]\nid = 'local'\nprovider = 'ollama'\nmodel = 'local'\n\
+         base_url = 'http://127.0.0.1:1'\ncontext_limit = 4096\n",
+    )
+    .unwrap();
+    let path = std::env::join_paths([bin.as_path(), std::path::Path::new("/usr/bin")]).unwrap();
+    let configure = |command: &mut Command| {
+        command
+            .current_dir(&work)
+            .env("HOME", &work)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env("PATH", &path);
+    };
+    let mut setup = Command::new(env!("CARGO_BIN_EXE_skott"));
+    configure(&mut setup);
+    let mut child = setup
+        .arg("--setup")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"4\n\ngpt-6.2-sol\n")
+        .unwrap();
+    let setup = child.wait_with_output().unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+
+    let launches = work.join("launches");
+    let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
+        configure(command);
+        command.args(["--no-logs", "--effort", "high"]);
+    });
+    tui.wait_for("skott ready");
+    tui.type_text(b"\x1b");
+    tui.wait_for("Select model");
+    tui.type_text(b"\r");
+    tui.wait_for("gpt-6.2-sol");
+    tui.type_text(b"j\r");
+    tui.wait_for("model: gpt-6.2-sol");
+    tui.type_text(b"rfixture prompt\r\r");
+    tui.wait_for("hosted external agents require --allow-host-execution");
+    tui.quit();
+    assert!(!launches.exists(), "selection did not authorize execution");
+
+    let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
+        configure(command);
+        command
+            .args([
+                "--allow-host-execution",
+                "--model",
+                "gpt-6.2-sol",
+                "--effort",
+                "high",
+            ])
+            .arg("--log-dir")
+            .arg(&logs);
+    });
+    tui.wait_for("model: gpt-6.2-sol");
+    assert!(!launches.exists(), "opening the editor launched a prompt");
+    tui.type_text(b"fixture prompt\r\r");
+    for text in [
+        "Thinking fixture",
+        "Read fixture finished",
+        "Fixture answer",
+        "1.05k tok",
+    ] {
+        tui.wait_for(text);
+    }
+    tui.quit();
+    assert_eq!(std::fs::read_to_string(&launches).unwrap(), "dispatched\n");
+    let journal = std::fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .unwrap();
+    let log = std::fs::read_to_string(journal).unwrap();
+    assert!(log.contains("\"total_tokens\":1051"), "{log}");
+    for text in [
+        "Thinking fixture",
+        "Read fixture",
+        "private tool arguments",
+        "Fixture answer",
+    ] {
+        assert!(!log.contains(text), "{log}");
+    }
+
+    let mut headless = Command::new(env!("CARGO_BIN_EXE_skott"));
+    configure(&mut headless);
+    let output = headless
+        .args([
+            "--headless",
+            "--json",
+            "--allow-host-execution",
+            "--model",
+            "gpt-6.2-sol",
+            "--effort",
+            "high",
+            "--log-dir",
+        ])
+        .arg(&logs)
+        .arg("fixture prompt")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json = String::from_utf8(output.stdout).unwrap();
+    let events: Vec<Value> = json
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].clone())
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "reasoning" && e["data"] == "Thinking fixture")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "tool_result" && e["data"]["failed"] == false)
+    );
+    let progress = events
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "progress")
+        .unwrap();
+    assert_eq!(progress["data"]["token_accounting"], "provider");
+    assert_eq!(progress["data"]["total_tokens"], 1051);
+    assert_eq!(progress["data"]["context_tokens"], 1024);
+    assert_eq!(progress["data"]["context_limit"], 8192);
+    assert!(!json.contains("private tool arguments"));
+}
+
 // Model the screen operations used by the TUI, not just the printable byte history.
 struct Screen {
     cells: Vec<Vec<char>>,
@@ -572,6 +721,29 @@ impl Tui {
              [[models]]\nid='b'\nprovider='llama-server'\nmodel='Model-B'\nbase_url={:?}\n{capacity}",
              workdir.to_str().unwrap(), provider.endpoint, provider.endpoint,
         )).unwrap();
+        let config_home = root.path().join("test-user");
+        Self::launch(root, control_logs, |command| {
+            command
+                .arg("--config")
+                .arg(config)
+                .env("TMPDIR", &fixture_parent)
+                .env("HOME", &config_home)
+                .env("XDG_CONFIG_HOME", &config_home);
+            if let Some(id) = explicit {
+                command.args(["--model", id]);
+            }
+            command.args(flags);
+            if !allow_control {
+                command.arg("--no-logs");
+            }
+        })
+    }
+
+    fn launch(
+        root: tempfile::TempDir,
+        control_logs: Option<tempfile::TempDir>,
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
         let pty = openpty(
             Some(&Winsize {
                 ws_row: TERMINAL_ROWS,
@@ -592,10 +764,7 @@ impl Tui {
         let mut command = Command::new("setsid");
         command.args(["--ctty", "--wait", env!("CARGO_BIN_EXE_skott")]);
         command
-            .arg("--config")
-            .arg(config)
             .env("TERM", "xterm-256color")
-            .env("TMPDIR", &fixture_parent)
             .stdin(Stdio::from(slave.try_clone().unwrap()))
             .stdout(Stdio::from(slave.try_clone().unwrap()))
             .stderr(Stdio::from(slave));
@@ -604,13 +773,8 @@ impl Tui {
                 .arg("--allow-control")
                 .arg("--log-dir")
                 .arg(logs.path().join("private"));
-        } else {
-            command.arg("--no-logs");
         }
-        if let Some(id) = explicit {
-            command.args(["--model", id]);
-        }
-        command.args(flags);
+        configure(&mut command);
         let child = command.spawn().unwrap();
         Self {
             child,

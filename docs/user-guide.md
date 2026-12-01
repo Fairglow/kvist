@@ -96,11 +96,14 @@ deferral, and continues independent work when the attempt is reconciled.
 Exhausted transient model failures also defer the affected task; isolated
 proposal errors receive focused correction before a task is blocked.
 
-An explicitly selected external profile can run through terminal Skott using
-`--model NAME --allow-host-execution "PROMPT"` after acknowledging
-**HOST UNCONFINED** authority. Its CLI owns its loop and Sav supervises it once.
-It supports inspection and owner cancellation, not invented native tools,
-headless/protected execution or external live steering.
+After setup, pick the saved Copilot or Gemini profile in Skott's model menu
+or start Skott with `--model NAME`. You can open the editor without supplying
+a prompt. Skott shows reasoning, tool activity and usage as the agent reports
+them. Use `--allow-host-execution` for a hosted account model such as
+`gpt-6.2-sol`: the agent then has **HOST UNCONFINED** privileges. Setup and
+selection do not grant those privileges. For network-isolated execution,
+configure a [pinned launcher with local inference](../skott/CONTRACT.md#named-acp-launcher-profiles).
+Skott never falls back to the host.
 
 ---
 

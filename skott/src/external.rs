@@ -191,7 +191,7 @@ pub fn run_profile(
     }
     let prompt = overrides.prompt.as_deref().ok_or_else(|| Error::Config {
         path: None,
-        reason: "external-agent execution requires an initial prompt argument".into(),
+        reason: "this external provider does not support interactive sessions; pass a prompt for an opaque host run".into(),
     })?;
     let cwd = overrides.cwd.as_deref().unwrap_or(working_directory);
     let logs = overrides

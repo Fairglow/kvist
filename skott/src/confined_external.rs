@@ -1,6 +1,9 @@
 //! ACP process ownership for sandboxed and explicitly unconfined profiles.
 
+mod observations;
+
 use std::{
+    collections::BTreeMap,
     ffi::CString,
     fs::{self, File},
     io::{self, BufReader, Read, Write},
@@ -29,22 +32,24 @@ use nix::{
     unistd::{Pid, pipe2},
 };
 use sav::{
-    CancellationToken,
-    acp::{AcpEvent, AcpStopReason, SessionRequest},
+    CancellationToken, ReasoningEffort,
+    acp::{AcpStopReason, SessionRequest},
+    registry::{ExternalAgent, ExternalProvider},
 };
 use serde_json::json;
 
 use crate::{
     Error, Result,
-    config::{AcpProfile, Config},
+    config::Config,
     sandbox,
     session::{Event, EventSink, RunSummary},
     tui::Overrides,
 };
+use observations::Observations;
 
 pub(crate) struct Agent {
     id: String,
-    profile: AcpProfile,
+    launcher: Launcher,
     config: Config,
     workspace: PathBuf,
     logs: Option<PathBuf>,
@@ -53,12 +58,67 @@ pub(crate) struct Agent {
     inference: Option<(std::net::SocketAddr, String)>,
 }
 
+struct Launcher {
+    executable: PathBuf,
+    arguments: Vec<String>,
+    environment: BTreeMap<String, String>,
+    // Shared launchers have no configured runtime pin and are host-only.
+    expected_digest: Option<String>,
+}
+
+impl Launcher {
+    fn shared(agent: &ExternalAgent, effort: ReasoningEffort) -> Result<Self> {
+        let executable = sandbox::resolve_executable(&agent.executable)?;
+        let mut arguments = vec!["--acp".into()];
+        if let Some(model) = &agent.model {
+            arguments.push(format!("--model={model}"));
+        }
+        match agent.provider {
+            ExternalProvider::Copilot => {
+                arguments.extend([
+                    "--disable-builtin-mcps".into(),
+                    "--disable-client-telemetry".into(),
+                    "--no-ask-user".into(),
+                    "--reasoning-effort".into(),
+                    effort.as_str().into(),
+                ]);
+                if agent.arguments.iter().any(|arg| arg == "--allow-all-tools") {
+                    arguments.push("--allow-all-tools".into());
+                }
+            }
+            ExternalProvider::Gemini => {
+                if agent
+                    .arguments
+                    .windows(2)
+                    .any(|pair| pair == ["--approval-mode", "yolo"])
+                {
+                    arguments.extend(["--approval-mode".into(), "yolo".into()]);
+                }
+                if agent.arguments.iter().any(|arg| arg == "--skip-trust") {
+                    arguments.push("--skip-trust".into());
+                }
+            }
+            _ => {
+                return Err(refused(
+                    "selected profile does not support external sessions",
+                ));
+            }
+        }
+        Ok(Self {
+            executable,
+            arguments,
+            environment: BTreeMap::new(),
+            expected_digest: None,
+        })
+    }
+}
+
 impl Agent {
     pub(crate) fn new(
         id: &str,
-        profile: &AcpProfile,
         config: &Config,
         overrides: &Overrides,
+        effort: ReasoningEffort,
     ) -> Result<Self> {
         if overrides.profile.is_some()
             || overrides.context_limit.is_some()
@@ -78,7 +138,8 @@ impl Agent {
                 .unwrap_or(&config.working_directory),
         )?;
         let host = overrides.allow_host_execution;
-        if !host {
+        let confined = !host && config.external_acp.contains_key(id);
+        if confined {
             validate_workspace(&workspace)?;
         }
         let logs = if overrides.no_logs {
@@ -96,8 +157,24 @@ impl Agent {
                 "ACP sandbox wall time must be positive and no longer than 24 hours",
             ));
         }
-        let mut profile = profile.clone();
-        let inference = profile.inference_model.as_deref().map(|id| {
+        let (mut launcher, inference_model) = if let Some(profile) = config.external_acp.get(id) {
+            (
+                Launcher {
+                    executable: profile.executable.clone(),
+                    arguments: profile.arguments.clone(),
+                    environment: profile.environment.clone(),
+                    expected_digest: Some(profile.sha256.clone()),
+                },
+                profile.inference_model.as_deref(),
+            )
+        } else if let Some(agent) = config.shared_session_backend(id) {
+            (Launcher::shared(agent, effort)?, None)
+        } else {
+            return Err(refused(
+                "selected profile does not support external sessions",
+            ));
+        };
+        let inference = inference_model.map(|id| {
             let model = config.model(id).ok_or_else(|| refused("ACP inference model does not exist"))?;
             let endpoint = crate::confined_inference::endpoint(&model.base_url)
                 .ok_or_else(|| refused("ACP relay requires a local HTTP Chat Completions endpoint with a literal loopback address and port"))?;
@@ -109,7 +186,7 @@ impl Agent {
             } else {
                 format!("127.0.0.1:{}", galla::session_relay::PORT)
             };
-            profile.environment.extend([
+            launcher.environment.extend([
                 ("COPILOT_OFFLINE".into(), "true".into()),
                 ("COPILOT_PROVIDER_TYPE".into(), "openai".into()),
                 ("COPILOT_PROVIDER_WIRE_API".into(), "completions".into()),
@@ -121,9 +198,15 @@ impl Agent {
                 ("COPILOT_PROVIDER_WIRE_MODEL".into(), model.clone()),
             ]);
         }
-        profile.executable = profile.executable.canonicalize()?;
-        if !host {
-            let runtime = &profile.executable;
+        launcher.executable = launcher.executable.canonicalize().map_err(|source| {
+            crate::error::io_error(
+                "resolve external agent executable",
+                launcher.executable.to_str(),
+                source,
+            )
+        })?;
+        if confined {
+            let runtime = &launcher.executable;
             if !runtime.starts_with("/usr") || !runtime.is_file() {
                 return Err(refused(
                     "sandboxed ACP requires an installed executable under /usr",
@@ -140,7 +223,7 @@ impl Agent {
         }
         Ok(Self {
             id: id.into(),
-            profile,
+            launcher,
             config: config.clone(),
             workspace,
             logs,
@@ -157,14 +240,27 @@ impl Agent {
         sink: &impl EventSink,
     ) -> Result<RunSummary> {
         crate::executor::check_cancelled(cancel)?;
-        if galla::probe::file_sha256(&self.profile.executable)? != self.profile.sha256 {
+        if !self.host && self.launcher.expected_digest.is_none() {
+            return Err(refused(
+                "hosted external agents require --allow-host-execution; for isolated execution configure a pinned [external_acp.ID] launcher with local inference",
+            ));
+        }
+        let started_at = Instant::now();
+        let deadline = started_at
+            .checked_add(self.timeout)
+            .ok_or_else(|| refused("ACP wall-time limit cannot be represented"))?;
+        let digest = galla::probe::file_sha256(&self.launcher.executable)?;
+        if self
+            .launcher
+            .expected_digest
+            .as_ref()
+            .is_some_and(|expected| *expected != digest)
+        {
             return Err(refused(
                 "installed ACP executable does not match the configured sha256",
             ));
         }
-        let deadline = Instant::now()
-            .checked_add(self.timeout)
-            .ok_or_else(|| refused("ACP wall-time limit cannot be represented"))?;
+        crate::executor::check_cancelled(cancel)?;
         let mut journal = match &self.logs {
             Some(logs) => {
                 let (logs, _held) = crate::session_log::private_directory(logs)?;
@@ -175,39 +271,50 @@ impl Agent {
                     .and_then(|name| name.to_str())
                     .ok_or_else(|| refused("cannot construct ACP run identity"))?;
                 let path = logs.join(format!("{id}.events.jsonl"));
-                Some(sav::observation::RunJournal::create(
+                let journal = sav::observation::RunJournal::create(
                     &path,
                     id,
                     json!({
                         "execution_scope": if self.host { "host_unconfined" } else { "sandboxed_workspace" },
-                        "profile":self.id,"runtime_digest":self.profile.sha256,"canonical_evidence":false,
+                        "profile":self.id,"runtime_digest":digest,"canonical_evidence":false,
                     }),
-                )?)
+                )?;
+                sink.send(Event::Note(format!(
+                    "Run journal: {}",
+                    crate::error::terminal_text(&path.to_string_lossy())
+                )))?;
+                Some(journal)
             }
             None => None,
         };
-        let mut answer = String::new();
+        let mut observations = Observations::new(started_at);
         let outcome = std::thread::scope(|scope| {
             let (mut spawned, cwd) = if self.host {
                 (
-                    spawn_host(&self.profile, &self.workspace)?,
+                    spawn_host(&self.launcher, &self.workspace).map_err(|source| {
+                        crate::error::io_error(
+                            "start external agent",
+                            self.launcher.executable.to_str(),
+                            source,
+                        )
+                    })?,
                     self.workspace.as_path(),
                 )
             } else {
                 let start = self
-                    .profile
+                    .launcher
                     .executable
                     .to_str()
                     .ok_or_else(|| refused("ACP executable must be UTF-8"))?;
                 let mut argv = vec![start.to_owned()];
-                argv.extend(self.profile.arguments.iter().cloned());
+                argv.extend(self.launcher.arguments.iter().cloned());
                 let request = sandbox::build_request(
                     &self.config.sandbox,
                     &sandbox::BuildRequest {
                         argv: &argv,
                         working_directory: &self.workspace,
                         read_roots: &[],
-                        environment: self.profile.environment.clone(),
+                        environment: self.launcher.environment.clone(),
                         policy: &self.config.tool_policy,
                         resources: galla::protocol::Resources {
                             wall_time_ms: self.timeout.as_millis() as u64,
@@ -271,7 +378,7 @@ impl Agent {
                     deadline,
                     cancellation: cancel,
                 },
-                |event| observe(journal.as_mut(), sink, &mut answer, event),
+                |event| observations.observe(journal.as_mut(), sink, event),
                 || {
                     if cancel.is_cancelled() {
                         std::thread::sleep(Duration::from_millis(200));
@@ -309,6 +416,11 @@ impl Agent {
                 source => Error::ExternalAgent { source },
             })
         });
+        let Observations {
+            answer,
+            tools_executed,
+            ..
+        } = observations;
         if let Some(mut journal) = journal {
             journal.finish(match &outcome {
                 Ok(AcpStopReason::EndTurn) if !answer.trim().is_empty() => "completed",
@@ -320,11 +432,14 @@ impl Agent {
         let summary = match outcome {
             Ok(AcpStopReason::EndTurn) if !answer.trim().is_empty() => RunSummary {
                 answer: Some(answer),
+                turns: 1,
+                tools_executed,
                 stop_reason: Some(crate::session::StopReason::Completed),
                 ..Default::default()
             },
             Ok(AcpStopReason::Cancelled) | Err(Error::Cancelled) => RunSummary {
                 cancelled: true,
+                tools_executed,
                 stop_reason: Some(crate::session::StopReason::Cancelled),
                 ..Default::default()
             },
@@ -332,42 +447,15 @@ impl Agent {
                 failure: Some(format!(
                     "ACP stopped without a completed answer ({reason:?})"
                 )),
+                stop_reason: Some(crate::session::StopReason::Failed),
+                turns: 1,
+                tools_executed,
                 ..Default::default()
             },
             Err(error) => return Err(error),
         };
         Ok(summary)
     }
-}
-
-fn observe(
-    journal: Option<&mut sav::observation::RunJournal>,
-    sink: &impl EventSink,
-    answer: &mut String,
-    event: AcpEvent,
-) -> sav::Result<()> {
-    let structure = match event {
-        AcpEvent::Output { text } => {
-            answer.push_str(&text);
-            sink.send(Event::Text(text))
-                .map_err(|error| sav::Error::Observation {
-                    reason: error.describe(),
-                })?;
-            json!({"type":"acp_output","data":{"redacted_bytes":answer.len()}})
-        }
-        AcpEvent::Plan { entries } => json!({"type":"acp_plan","data":{"entries":entries.len()}}),
-        AcpEvent::ToolCall { status, .. } => {
-            json!({"type":"acp_tool_call","data":{"status":status}})
-        }
-        AcpEvent::ToolCallUpdate { status, .. } => {
-            json!({"type":"acp_tool_call_update","data":{"status":status}})
-        }
-        AcpEvent::Stop { reason } => json!({"type":"acp_stop","data":{"reason":reason}}),
-    };
-    if let Some(journal) = journal {
-        journal.record(&structure)?;
-    }
-    Ok(())
 }
 
 fn refused(reason: &str) -> Error {
@@ -435,7 +523,7 @@ struct Spawned {
     relay: Option<UnixStream>,
 }
 
-fn spawn_host(profile: &AcpProfile, workspace: &Path) -> io::Result<Spawned> {
+fn spawn_host(profile: &Launcher, workspace: &Path) -> io::Result<Spawned> {
     let mut child = Command::new(&profile.executable)
         .args(&profile.arguments)
         .envs(&profile.environment)

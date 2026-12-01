@@ -365,7 +365,7 @@ against an external agent (Copilot first) placed inside an externally enforced
 sandbox by the embedding host. It MUST negotiate `initialize` v1, open a
 session in the sandbox cwd with an empty MCP-server list and no client
 filesystem, terminal, or MCP capabilities, send prompt turns, and map agent
-output, plans, tool updates and stop reasons into the common journal event
+output, reasoning, reported usage, plans, tool updates and stop reasons into the common journal event
 stream. It MUST use bounded newline-delimited JSON framing, correlate
 numeric response IDs, and reject provider-to-client requests. Frame sizes,
 queue lengths, and total throughput MUST

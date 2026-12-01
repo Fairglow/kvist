@@ -392,7 +392,7 @@ turns against an external agent (Copilot first) that the embedding host has
 placed inside an externally enforced sandbox. It negotiates `initialize` v1,
 opens a session in the sandbox cwd with an empty MCP-server list and no client
 filesystem, terminal, or MCP capabilities, sends prompt turns, and maps agent
-output, plans, tool updates and stop reasons into the common journal event
+output, reasoning, reported usage, plans, tool updates and stop reasons into the common journal event
 stream. It uses bounded newline-delimited JSON framing and numeric response-ID
 correlation. Protocol output and stderr stay separate; the host owns
 process-group cleanup. Sav advertises no host filesystem or terminal
@@ -441,6 +441,9 @@ pub struct AcpPlanEntry {
 
 pub enum AcpEvent {
     Output { text: String },
+    Reasoning { text: String },
+    Context { used: u64, size: u64 },
+    Usage { input_tokens: u64, output_tokens: u64, total_tokens: u64, cached_input_tokens: Option<u64> },
     Plan { entries: Vec<AcpPlanEntry> },
     ToolCall { id: String, title: String, status: &'static str },
     ToolCallUpdate { id: String, title: Option<String>, status: Option<&'static str> },
@@ -502,6 +505,9 @@ Observations are delivered in wire order. The supported projections are:
 | Wire input | Serialized event `type` | `data` example |
 | --- | --- | --- |
 | `agent_message_chunk` with text `content` | `acp_output` | `{"text":"Ready."}` |
+| `agent_thought_chunk` with text `content` | `acp_reasoning` | `{"text":"Checking context."}` |
+| `usage_update` while prompting | `acp_context` | `{"used":128,"size":4096}` |
+| Prompt result with optional ACP token `usage` | `acp_usage` | `{"input_tokens":100,"output_tokens":28,"total_tokens":128,"cached_input_tokens":null}` |
 | `plan` with `entries` | `acp_plan` | `{"entries":[{"content":"Inspect the note","priority":"medium","status":"in_progress"}]}` |
 | `tool_call` with `toolCallId`, `title` and optional `status` | `acp_tool_call` | `{"id":"read-1","title":"Read note","status":"pending"}` |
 | `tool_call_update` with `toolCallId` and optional `title` and `status` | `acp_tool_call_update` | `{"id":"read-1","title":null,"status":"completed"}` |
@@ -519,8 +525,10 @@ another supplied prompt. Other recognized stops are recorded and returned as
 `Ok(reason)`, not host acceptance.
 
 The sink must redact untrusted strings (including across chunk boundaries)
-before publication. No raw tool inputs, outputs, locations, reasoning or
-extension metadata are passed to it. Neither the driver nor its events grant
+before publication. No raw tool inputs, outputs, locations, or arbitrary
+extension metadata are passed to it. Context updates describe window
+occupancy, not cumulative prompt tokens. Optional token usage is emitted
+before the corresponding stop; missing usage is not synthesized. Neither the driver nor its events grant
 tool, filesystem, terminal, or MCP authority. This interface does not launch
 an agent, select a profile, or qualify an executable.
 
