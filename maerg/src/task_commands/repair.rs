@@ -176,4 +176,30 @@ mod tests {
             "cycling back is not progress"
         );
     }
+
+    #[test]
+    fn reports_nesting_matches_only_the_full_galla_diagnostic() {
+        let diagnostic = galla::context::NESTING_DIAGNOSTIC;
+        // The complete diagnostic is detected on either stream.
+        assert!(reports_nesting(diagnostic.as_bytes(), b""));
+        assert!(reports_nesting(b"", diagnostic.as_bytes()));
+        // The diagnostic embedded in surrounding harness output is detected.
+        assert!(reports_nesting(
+            format!("test result: FAILED\n{diagnostic}\n").as_bytes(),
+            b"",
+        ));
+        // A truncated diagnostic (a proper prefix) is not the full signal.
+        let prefix: String = diagnostic
+            .chars()
+            .take(diagnostic.chars().count() - 1)
+            .collect();
+        assert!(!reports_nesting(prefix.as_bytes(), b""));
+        assert!(!reports_nesting(b"", prefix.as_bytes()));
+        // Empty or unrelated output never reports nesting.
+        assert!(!reports_nesting(b"", b""));
+        assert!(!reports_nesting(
+            b"test result: FAILED. 0 passed; 1 failed",
+            b""
+        ));
+    }
 }

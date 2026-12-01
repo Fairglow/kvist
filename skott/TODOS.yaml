@@ -1,12 +1,12 @@
 schema_version: 1
 component:
   requirements_revision: "sha256:ece5ee18277fd1fab3b4b85a55dfb95e2966a0b8b8a4bc79521d9594f47f0634"
-  contract_revision: "sha256:2b5ebbb1e60d274bf8baf31d00b2546558bf92376144200bae2204c362a9566c"
-  design_revision: "sha256:0ec858e69d99e244d24efd3af4eee5871b25c99db5381a5a7697d3d6d55e9ff4"
+  contract_revision: "sha256:b3db4e2ade81d017ba59354452d634a52c3d5b9d0ea0979705c3b97f6d693332"
+  design_revision: "sha256:6dd456664e682076e560b43f514b73ded8c6b96584da0bbeb4e293bb03a68e83"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-25T11:32:04Z"
+    checked_at: "2026-11-30T19:43:01Z"
     stale_since: null
     causes: []
 tasks:
@@ -240,8 +240,6 @@ tasks:
     context: "Observe the CLI, model request boundary and documented public recording format."
     purpose: "Verify that a caller sees one continued task, not two disconnected runs."
     expected_outcome: "contract_context_rollover and the approved component suite pass."
-    regression_tests:
-      - "contract_context_rollover"
     kind: contract-test
     status: pending
     depends_on:
@@ -249,6 +247,8 @@ tasks:
     requirements:
       - "CONTRACT.md#Interactive-startup-and-shutdown"
       - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+    regression_tests:
+      - "contract_context_rollover"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-11-29T15:57:11Z"
@@ -1728,14 +1728,14 @@ tasks:
     context: "Use the public journal schema and CLI; do not reuse component-private fixtures or launch a provider."
     purpose: "Verify that independent inspection remains read-only and needs no execution authority."
     expected_outcome: "contract_shared_runtime_attachment and the approved component suite pass."
-    regression_tests:
-      - "contract_shared_runtime_attachment"
     kind: contract-test
     status: pending
     depends_on:
       - "shared-runtime-implement-code"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+    regression_tests:
+      - "contract_shared_runtime_attachment"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-11-29T15:57:11Z"
@@ -4438,8 +4438,6 @@ tasks:
     context: "Drive the public Skott terminal UI and its documented key bindings; use no real model."
     purpose: "Verify the presentation a terminal user actually receives."
     expected_outcome: "contract_reasoning_markdown_display and the approved component suite pass."
-    regression_tests:
-      - "contract_reasoning_markdown_display"
     kind: contract-test
     status: pending
     depends_on:
@@ -4447,6 +4445,8 @@ tasks:
     requirements:
       - "CONTRACT.md#Behavioral-guarantees"
       - "REQUIREMENTS.md#Functional-requirements"
+    regression_tests:
+      - "contract_reasoning_markdown_display"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-11-29T15:57:11Z"

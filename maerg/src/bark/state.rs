@@ -63,6 +63,31 @@ pub struct DynamicState {
     models: Vec<String>,
     /// The active Git branch, when the project is inside a Git repository.
     branch: Option<String>,
+    /// True when component discovery ran to completion and the component set
+    /// is trustworthy; false when inspection was incomplete, so an empty
+    /// projection must not be read as an empty inbox.
+    complete: bool,
+}
+
+/// One read-only row of the decision inbox: a task awaiting a human decision.
+/// Ordinary blockers are not decisions and never appear here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InboxRow {
+    /// The component path the task belongs to; `.` is the root component.
+    pub component: String,
+    /// The task's stable public identity, used to retain selection as rows change.
+    pub task_id: String,
+    /// The task's one-line title.
+    pub title: String,
+}
+
+/// The outcome of projecting the decision inbox from a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Inbox {
+    /// Component discovery completed; the rows (possibly empty) are complete.
+    Ready(Vec<InboxRow>),
+    /// Component discovery was incomplete; the rows cannot be trusted.
+    Incomplete,
 }
 
 impl DynamicState {
@@ -84,6 +109,9 @@ impl DynamicState {
             models,
             branch,
             decision_actions: BTreeMap::new(),
+            // A hand-built snapshot is authoritative: its component set is
+            // complete, so an empty projection is a genuinely empty inbox.
+            complete: true,
         }
     }
 
@@ -192,6 +220,36 @@ impl DynamicState {
         tasks
     }
 
+    /// Projects the read-only decision inbox across every component.
+    ///
+    /// The inbox lists every task whose current phase is awaiting a human
+    /// decision, in stable component-then-queue order. Ordinary blockers
+    /// (`blocked`) are not decisions and never appear. When component
+    /// discovery was incomplete the projection is reported as
+    /// [`Inbox::Incomplete`] so an empty list is never mistaken for a
+    /// genuinely empty inbox.
+    pub(crate) fn inbox(&self) -> Inbox {
+        if !self.complete {
+            return Inbox::Incomplete;
+        }
+        let mut rows = Vec::new();
+        for component in &self.components {
+            let Some(scope) = self.scopes.get(component) else {
+                continue;
+            };
+            for task in task_queue::current_phases(&scope.tasks) {
+                if task.status == task_queue::TaskStatus::AwaitingDecision {
+                    rows.push(InboxRow {
+                        component: component.clone(),
+                        task_id: task.public_id().to_owned(),
+                        title: task.title.clone(),
+                    });
+                }
+            }
+        }
+        Inbox::Ready(rows)
+    }
+
     /// Every runnable task ID across every component.
     pub fn all_runnable_task_ids(&self) -> Vec<String> {
         let mut tasks = Vec::new();
@@ -213,11 +271,19 @@ impl DynamicState {
 
     fn load_components_and_scopes(&mut self, project_dir: &Path) {
         let Ok(inspection) = project_state::inspect(project_dir) else {
+            // Component discovery could not run; the component set is empty
+            // but not trustworthy, so the inbox must read as incomplete.
+            self.complete = false;
             return;
         };
         let Some(component_root) = inspection.component_root.clone() else {
+            self.complete = false;
             return;
         };
+        // Discovery ran to completion only when it also reported no error of
+        // its own; a discovery error leaves a partial component set that the
+        // inbox must not present as an empty list.
+        self.complete = inspection.discovery_error.is_none();
 
         for component in &inspection.components {
             let key = component_key(&component.path);
@@ -694,6 +760,74 @@ tasks:
             state.all_runnable_task_ids(),
             vec!["write-tests".to_owned(), "implement-code".to_owned()]
         );
+    }
+
+    #[test]
+    fn inbox_projects_only_awaiting_decisions() {
+        // A synthetic two-component fixture: the root component has one task
+        // awaiting a human decision, and the child component has one task
+        // awaiting a decision plus one ordinary blocker.
+        let mut scopes = BTreeMap::new();
+        scopes.insert(
+            ".".to_owned(),
+            ComponentScope {
+                tasks: vec![task(
+                    "root-decision",
+                    task_queue::TaskStatus::AwaitingDecision,
+                    &[],
+                )],
+                attempts: BTreeMap::new(),
+            },
+        );
+        scopes.insert(
+            "child".to_owned(),
+            ComponentScope {
+                tasks: vec![
+                    task(
+                        "child-decision",
+                        task_queue::TaskStatus::AwaitingDecision,
+                        &[],
+                    ),
+                    task("child-blocked", task_queue::TaskStatus::Blocked, &[]),
+                ],
+                attempts: BTreeMap::new(),
+            },
+        );
+        let state = DynamicState::new(
+            vec![".".to_owned(), "child".to_owned()],
+            scopes,
+            Vec::new(),
+            None,
+        );
+
+        // The inbox lists only the awaiting decisions, in stable
+        // component-then-queue order (the root `.` sorts before `child`).
+        // The ordinary blocker is not a decision and is absent.
+        assert_eq!(
+            state.inbox(),
+            Inbox::Ready(vec![
+                InboxRow {
+                    component: ".".to_owned(),
+                    task_id: "root-decision".to_owned(),
+                    title: "root-decision".to_owned(),
+                },
+                InboxRow {
+                    component: "child".to_owned(),
+                    task_id: "child-decision".to_owned(),
+                    title: "child-decision".to_owned(),
+                },
+            ])
+        );
+
+        // Incomplete discovery is distinguishable from an empty inbox: a
+        // snapshot whose component set is not trustworthy reports
+        // `Incomplete`, never an empty `Ready` list.
+        assert_eq!(DynamicState::default().inbox(), Inbox::Incomplete);
+
+        // A complete project with no awaiting decisions is an empty inbox,
+        // which is a different, trustworthy outcome from `Incomplete`.
+        let empty = DynamicState::new(Vec::new(), BTreeMap::new(), Vec::new(), None);
+        assert_eq!(empty.inbox(), Inbox::Ready(Vec::new()));
     }
 
     #[test]

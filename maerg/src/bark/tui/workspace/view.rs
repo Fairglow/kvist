@@ -124,8 +124,9 @@ impl Workspace {
             }
         } else {
             format!(
-                " {} | sandbox: {} | model: {} | locks: {} live / {} stale{}",
+                " {} | {} | sandbox: {} | model: {} | locks: {} live / {} stale{}",
                 self.state.branch().unwrap_or("no-vcs"),
+                self.decision_announcement(),
                 self.status.sandbox_backend,
                 self.status.default_model,
                 self.status.live_locks,

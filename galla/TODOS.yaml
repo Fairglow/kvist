@@ -1,24 +1,51 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:40fb1888cc49fc4120c271979afb9d74fddb34787844eb9aec0bb78b3fe33294"
-  contract_revision: "sha256:9a61ecac8648d1fe896836a670b8773a3ee54a735ccd6bd879e16292dcb4d4cc"
-  design_revision: "sha256:ef4105171a68f8db0355814995347926df6c7aa406753878e8ab021579bdda85"
+  requirements_revision: "sha256:4d45278df9831f8b2e331b40fd6e945df03fa94e4cefd69bbdefedf83f0be59f"
+  contract_revision: "sha256:372402dbddd7d5d13417cc6bc3a3d5be20a690846e378d40c953421823060fc2"
+  design_revision: "sha256:ba7d8582ec6bd207eaec27d90c5853058673255b6b0c71145b5e409271bc26c9"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-24T20:46:45Z"
+    checked_at: "2026-11-30T19:42:49Z"
     stale_since: null
     causes: []
 tasks:
-  - id: "deny-egress-contract-test"
-    title: "Verify unconditional network denial through the public runner"
-    description: "Use the public protocol and disposable outer-host fixtures to assert sandbox-local TCP and Unix sockets work, host network and mounted pathname sockets are inaccessible, ambient descriptors do not leak, and retired package-source requests cannot launch. Cover the declared relay separately."
-    kind: contract-test
-    status: pending
+  - id: "deny-egress-implement-code"
+    title: "implement_code: unconditional network denial with a bounded model relay"
+    description: "Give every Galla launch a private network namespace so host network and mounted pathname sockets are inaccessible while sandbox-local TCP and Unix sockets and the declared model-message relay keep working. Deny general egress and host loopback by default, keep the ACP stdio and session IPC grants separate from the relay, and reject ambient descriptor leakage and retired package-source launches. White-box verification: Start at src/private_network.rs. Verify session_mode_has_no_host_loopback_or_general_egress_path and a_valid_bounded_relay_grant_grants_no_host_loopback_or_general_egress, plus the outer-host denied-egress conformance evidence."
+    context: "The network-deny default must be the launch default, not an opt-in, so sandbox-local connectivity never implies host network access and only the declared relay crosses the boundary."
+    purpose: "Make the deny-egress default hold end to end without weakening the declared model relay."
+    expected_outcome: "Every launch runs in a private network namespace; host network and mounted pathname sockets are inaccessible, sandbox-local TCP and Unix sockets and the declared relay work, and the named regressions pass."
+    kind: implementation
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PROTOCOL-BOUNDARY"
       - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    regression_tests:
+      - "a_valid_bounded_relay_grant_grants_no_host_loopback_or_general_egress"
+      - "session_mode_has_no_host_loopback_or_general_egress_path"
+    timestamps:
+      created_at: "2026-11-30T22:09:48Z"
+      updated_at: "2026-11-30T22:09:48Z"
+      completed_at: "2026-11-30T22:09:48Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "deny-egress-contract-test"
+    title: "Verify unconditional network denial through the public runner"
+    description: "Use the public protocol and disposable outer-host fixtures to assert sandbox-local TCP and Unix sockets work, host network and mounted pathname sockets are inaccessible, ambient descriptors do not leak, and retired package-source requests cannot launch. Cover the declared relay separately."
+    context: "The network-deny default must be proven through the public runner so sandbox-local connectivity never implies host network access."
+    purpose: "Give operators executable evidence that the deny-egress default holds end to end without weakening the declared relay."
+    expected_outcome: "Sandbox-local TCP and Unix sockets work, host network and mounted pathname sockets are inaccessible, descriptors do not leak, and retired package-source requests cannot launch."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "deny-egress-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-PROTOCOL-BOUNDARY"
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    regression_tests:
+      - "contract_deny_egress"
     timestamps:
       created_at: "2026-11-30T22:09:48Z"
       updated_at: "2026-11-30T22:09:48Z"
@@ -28,6 +55,9 @@ tasks:
   - id: "deny-egress-security-audit"
     title: "Audit the private network namespace and confined IPC boundary"
     description: "Independently audit launch prerequisites, trusted helper inputs, descriptor lifetime, namespace isolation, pathname scoping, and the ACP relay capability. Report any gaps and unqualified host combinations."
+    context: "Denial through the public runner is necessary but not sufficient; the private namespace and IPC boundary need independent review."
+    purpose: "Catch gaps in the confinement implementation that a contract test cannot express before the deny-egress work is considered trustworthy."
+    expected_outcome: "An independent audit of the namespace and IPC boundary with any gaps or unqualified host combinations reported."
     kind: security-audit
     status: pending
     depends_on: ["deny-egress-contract-test"]
@@ -42,6 +72,9 @@ tasks:
   - id: "deny-egress-compliance-review"
     title: "Compare isolated execution evidence with current Galla intent"
     description: "Use an independently derived implementation record and matching test evidence to compare the accepted Galla intent with behavior; preserve discrepancies for human arbitration."
+    context: "The contract test and security audit evidence must be reconciled against the accepted intent before the deny-egress work is finalized."
+    purpose: "Close the delivery chain for the network-deny default with an independent compliance comparison."
+    expected_outcome: "An independent compliance comparison of the execution evidence with the accepted Galla intent, with discrepancies preserved for human arbitration."
     kind: compliance-review
     status: pending
     depends_on: ["deny-egress-security-audit"]

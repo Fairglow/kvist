@@ -2172,13 +2172,10 @@ impl OpenAiStreamState {
         {
             let message = stream_error_message(error)?;
             let message = message.strip_prefix("got exception: ").unwrap_or(message);
-            return Err(
-                if message.starts_with("Unexpected empty grammar stack after accepting piece: ") {
-                    Error::ModelProviderGrammarError
-                } else {
-                    Error::ModelProviderStreamError
-                },
-            );
+            if message.starts_with("Unexpected empty grammar stack after accepting piece: ") {
+                return Err(Error::ModelProviderGrammarError);
+            }
+            return malformed("provider reported an error during streaming");
         }
         self.model = optional_bounded_string(chunk.get("model"), "model identity", 256)?
             .or(self.model.take());
@@ -3164,7 +3161,6 @@ mod tests {
                 .unwrap_err();
             match expected {
                 "grammar" => assert!(matches!(error, Error::ModelProviderGrammarError), "{error}"),
-                "provider" => assert!(matches!(error, Error::ModelProviderStreamError), "{error}"),
                 _ => assert!(
                     matches!(error, Error::MalformedModelResponse { .. }),
                     "{error}"

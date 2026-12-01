@@ -436,4 +436,101 @@ mod tests {
         .expect("oversize");
         assert!(effect_revision(dir.path(), &effect(), &Default::default()).is_err());
     }
+
+    #[test]
+    fn malformed_read_batch_records_revision_and_withholds_siblings() {
+        use crate::authoring::{ReadOutcome, ReadRecord};
+        use sav::runtime::AgentSession;
+
+        let fixture = tempfile::tempdir_in(".").expect("workspace");
+        let path = fixture.path().join("malformed-batch.events.jsonl");
+        let live = LiveRun::create(&path, "malformed-batch", "task", "fixture", &[]).expect("live");
+        let mailbox = sav::runtime::ControlMailbox::default();
+        mailbox.begin_run().expect("begin");
+        let cancellation = sav::CancellationToken::new();
+        let steering = super::super::RunControls {
+            mailbox: &mailbox,
+            cancellation: &cancellation,
+            live: &live,
+            redactions: &[],
+        };
+        let turn = sav::ModelTurn {
+            text: "read two files".into(),
+            reasoning: None,
+            tool_intents: vec![
+                sav::ToolIntent {
+                    id: "call-a".into(),
+                    provider_id: None,
+                    name: "read_file".into(),
+                    arguments: serde_json::json!({"path":"src/a.rs"}),
+                },
+                sav::ToolIntent {
+                    id: "call-b".into(),
+                    provider_id: None,
+                    name: "read_file".into(),
+                    arguments: serde_json::json!({"path":"src/b.rs"}),
+                },
+            ],
+            finish_reason: sav::FinishReason::ToolCalls,
+            provider: sav::LocalModelProvider::Ollama,
+            model: "fixture".into(),
+            response_id: None,
+            provider_request_id: None,
+            timings: None,
+            usage: None,
+        };
+        let reads = vec![ReadRecord {
+            call_id: "call-a".into(),
+            tool: "read_file".into(),
+            path: "invalid-read-arguments".into(),
+            content: "not executed: missing required argument `path`".into(),
+            outcome: ReadOutcome::ArgumentRevision,
+        }];
+        let mut session = AgentSession::new(
+            sav::runtime::ModelIdentity {
+                id: "fixture".into(),
+                model: "fixture".into(),
+            },
+            sav::ReasoningEffort::None,
+            vec![],
+            "system".into(),
+        );
+        session.begin_task("task");
+        session.apply_assistant(turn.clone());
+        let mut current = super::super::RunTurn {
+            turn,
+            reads: Vec::new(),
+            effects: Vec::new(),
+            drops: Vec::new(),
+            surfaced_decisions: Vec::new(),
+            accepted_requests: Vec::new(),
+            result_report: None,
+        };
+        reject_malformed_read_batch(&mut current, &reads, &steering, &mut session).expect("reject");
+        assert_eq!(current.reads.len(), 1);
+        assert_eq!(current.reads[0].call_id, "call-a");
+        let events = fs::read_to_string(&path).expect("journal");
+        let lines: Vec<&str> = events.lines().collect();
+        let failures: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("\"type\":\"tool_failure\""))
+            .collect();
+        assert_eq!(
+            failures.len(),
+            1,
+            "only the malformed read records a failure"
+        );
+        assert!(failures[0].contains("call-a"));
+        assert!(!failures[0].contains("call-b"));
+        let withheld: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("\"not_executed\":true"))
+            .collect();
+        assert_eq!(withheld.len(), 2, "both calls receive a tool result");
+        assert!(withheld[0].contains("call-a"));
+        assert!(withheld[0].contains("missing required argument"));
+        assert!(withheld[1].contains("call-b"));
+        assert!(withheld[1].contains("another call in this batch needs corrected read arguments"));
+        live.finish("rejected").expect("finish");
+    }
 }

@@ -127,12 +127,13 @@ pub(super) fn revision(intent: &ToolIntent, reason: &str) -> ReadRecord {
         path: "decision-revision".to_owned(),
         content: format!(
             "Decision not surfaced: {reason}. No writes or acquisitions from this turn ran. \
-             If local intent already settles this or it is routine work, continue within the \
-             approved task and resubmit only needed actions. If the work already meets the task, \
-             use `report_result` alone so Kvist can verify it. If human input really \
-             is required, state the choice, supply `intent_reference`, explain why authorized \
-             work cannot proceed, give distinct `alternatives` with consequences, and recommend \
-             one with a rationale."
+             A free-form status note is not a decision. If local intent already settles this or \
+             it is routine work, continue within the approved task and resubmit only needed \
+             actions. If the work already meets the task, report the result as plain text \
+             without tool calls so Kvist can verify it. If human input really is required, \
+             state the choice, supply `intent_reference`, explain why authorized work cannot \
+             proceed, give distinct `alternatives` with consequences, and recommend one with a \
+             rationale."
         ),
     }
 }

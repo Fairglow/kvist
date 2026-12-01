@@ -103,3 +103,103 @@ impl ResultReport {
 fn bounded(text: &str, max_bytes: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max_bytes
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sav::ToolIntent;
+
+    fn intent(args: serde_json::Value) -> ToolIntent {
+        ToolIntent {
+            id: "report-call".to_owned(),
+            provider_id: None,
+            name: NAME.to_owned(),
+            arguments: args,
+        }
+    }
+
+    fn valid_args() -> serde_json::Value {
+        serde_json::json!({
+            "summary": "Made the change.",
+            "evidence": [
+                {"path": "src/lib.rs", "observation": "Added the helper."}
+            ]
+        })
+    }
+
+    #[test]
+    fn valid_report_parses_and_renders_with_confirmed_change() {
+        let report = ResultReport::parse(&intent(valid_args())).expect("valid report");
+        let changed = BTreeSet::from(["src/lib.rs".to_owned()]);
+        let markdown = report
+            .changed_markdown(&changed)
+            .expect("confirmed change present");
+        assert!(markdown.contains("Made the change."));
+        assert!(markdown.contains("src/lib.rs"));
+        assert!(markdown.contains("Added the helper."));
+    }
+
+    #[test]
+    fn report_without_confirmed_change_is_rejected() {
+        let report = ResultReport::parse(&intent(valid_args())).expect("valid report");
+        let changed = BTreeSet::new();
+        let err = report
+            .changed_markdown(&changed)
+            .expect_err("no confirmed change");
+        assert!(err.contains("src/lib.rs"));
+        assert!(err.contains("no confirmed change"));
+    }
+
+    #[test]
+    fn report_rejects_empty_summary_and_missing_evidence() {
+        let no_summary = serde_json::json!({
+            "summary": "",
+            "evidence": [{"path": "src/lib.rs", "observation": "ok"}]
+        });
+        assert!(ResultReport::parse(&intent(no_summary)).is_err());
+
+        let no_evidence = serde_json::json!({"summary": "ok", "evidence": []});
+        assert!(ResultReport::parse(&intent(no_evidence)).is_err());
+    }
+
+    #[test]
+    fn report_rejects_duplicate_evidence_paths() {
+        let args = serde_json::json!({
+            "summary": "ok",
+            "evidence": [
+                {"path": "src/lib.rs", "observation": "first"},
+                {"path": "src/lib.rs", "observation": "duplicate"}
+            ]
+        });
+        assert!(ResultReport::parse(&intent(args)).is_err());
+    }
+
+    #[test]
+    fn report_rejects_oversized_summary_and_observation() {
+        let big_summary = serde_json::json!({
+            "summary": "x".repeat(MAX_SUMMARY + 1),
+            "evidence": [{"path": "src/lib.rs", "observation": "ok"}]
+        });
+        assert!(ResultReport::parse(&intent(big_summary)).is_err());
+
+        let big_observation = serde_json::json!({
+            "summary": "ok",
+            "evidence": [{"path": "src/lib.rs", "observation": "y".repeat(MAX_OBSERVATION + 1)}]
+        });
+        assert!(ResultReport::parse(&intent(big_observation)).is_err());
+    }
+
+    #[test]
+    fn report_rejects_more_than_max_evidence_entries() {
+        let entries: Vec<serde_json::Value> = (0..=MAX_ENTRIES)
+            .map(|i| {
+                serde_json::json!({
+                    "path": format!("src/file{i}.rs"),
+                    "observation": "ok"
+                })
+            })
+            .collect();
+        let args = serde_json::json!({"summary": "ok", "evidence": entries});
+        assert!(ResultReport::parse(&intent(args)).is_err());
+    }
+}

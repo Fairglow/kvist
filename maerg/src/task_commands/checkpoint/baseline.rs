@@ -283,3 +283,60 @@ fn queue_acceptance_only(
     }
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirty(path: &str, staged: bool, worktree: bool) -> DirtyPath {
+        DirtyPath {
+            path: path.to_owned(),
+            staged,
+            worktree,
+        }
+    }
+
+    #[test]
+    fn describe_dirty_names_staged_worktree_and_unchanged_states() {
+        assert_eq!(
+            describe_dirty(&[dirty("TODOS.yaml", true, false)]),
+            "TODOS.yaml (staged)"
+        );
+        assert_eq!(
+            describe_dirty(&[dirty("src/main.rs", false, true)]),
+            "src/main.rs (worktree)"
+        );
+        assert_eq!(
+            describe_dirty(&[dirty("src/main.rs", true, true)]),
+            "src/main.rs (staged and worktree)"
+        );
+    }
+
+    #[test]
+    fn describe_dirty_lists_paths_in_order() {
+        assert_eq!(
+            describe_dirty(&[
+                dirty("TODOS.yaml", true, false),
+                dirty("src/main.rs", false, true),
+            ]),
+            "TODOS.yaml (staged), src/main.rs (worktree)"
+        );
+    }
+
+    #[test]
+    fn describe_dirty_truncates_beyond_twelve_paths() {
+        let paths: Vec<DirtyPath> = (0..15)
+            .map(|index| {
+                let staged = index % 2 == 0;
+                // Even indices are staged-only and odd indices worktree-only,
+                // so the rendered state distinguishes the two cleanly.
+                dirty(&format!("src/file{index:02}.rs"), staged, !staged)
+            })
+            .collect();
+        let list = describe_dirty(&paths);
+        assert!(list.starts_with("src/file00.rs (staged), "));
+        assert!(list.contains("src/file11.rs (worktree)"));
+        assert!(list.ends_with(", and 3 more"));
+        assert!(!list.contains("src/file12.rs"));
+    }
+}

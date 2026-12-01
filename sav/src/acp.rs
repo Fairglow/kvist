@@ -287,11 +287,7 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             };
             if available.is_empty() {
                 self.check()?;
-                return Err(invalid(if frame.is_empty() {
-                    "ACP stream ended before the expected response"
-                } else {
-                    "ACP stream ended in a truncated frame"
-                }));
+                return Err(invalid("ACP stream ended in a truncated frame"));
             }
             let room = acp_wire::MAX_FRAME_BYTES + 2 - frame.len();
             let newline = available[..available.len().min(room)]
@@ -400,6 +396,12 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             raw.get("status")
                 .filter(|value| !(kind == Some("tool_call_update") && value.is_null()))
                 .map(|value| {
+                    let text = value
+                        .as_str()
+                        .ok_or_else(|| invalid("malformed ACP tool status"))?;
+                    if !matches!(text, "pending" | "in_progress" | "completed" | "failed") {
+                        return Err(invalid("malformed ACP tool status"));
+                    }
                     serde_json::from_value::<wire::ToolCallStatus>(value.clone())
                         .map_err(|_| invalid("malformed ACP tool status"))
                         .and_then(tool_status)
@@ -416,6 +418,28 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             return Err(invalid("malformed ACP tool title update"));
         }
         let plan_count = raw["entries"].as_array().map(Vec::len);
+        if kind == Some("plan") {
+            let entries = raw["entries"]
+                .as_array()
+                .ok_or_else(|| invalid("malformed or oversized ACP plan"))?;
+            if entries.len() > MAX_PLAN_ENTRIES {
+                return Err(invalid("malformed or oversized ACP plan"));
+            }
+            for entry in entries {
+                let priority = entry["priority"]
+                    .as_str()
+                    .ok_or_else(|| invalid("malformed or oversized ACP plan"))?;
+                if !matches!(priority, "high" | "medium" | "low") {
+                    return Err(invalid("malformed or oversized ACP plan"));
+                }
+                let entry_status = entry["status"]
+                    .as_str()
+                    .ok_or_else(|| invalid("malformed or oversized ACP plan"))?;
+                if !matches!(entry_status, "pending" | "in_progress" | "completed") {
+                    return Err(invalid("malformed or oversized ACP plan"));
+                }
+            }
+        }
         let update: wire::SessionNotification = decode_object(params)?;
         let event = match update.update {
             wire::SessionUpdate::AgentMessageChunk(chunk) => {

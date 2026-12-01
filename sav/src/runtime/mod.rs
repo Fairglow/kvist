@@ -10,6 +10,7 @@ mod diagnostics;
 mod driver;
 mod error;
 pub mod execution_backend;
+pub mod external_agent;
 mod outcome;
 pub mod retry;
 mod session;
@@ -32,6 +33,7 @@ pub use error::{Error, Result};
 pub use execution_backend::{
     BackendIdentity, Capabilities, ExecutionBackend, Namespaces, RunnerIdentity,
 };
+pub use external_agent::{ExternalAgentLaunch, ExternalAgentTier, LaunchEvidence};
 pub use outcome::ToolOutcome;
 pub use retry::{
     DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY, DEFAULT_RETRY_MAX_DELAY, RetryPolicy,

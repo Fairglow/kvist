@@ -16,7 +16,7 @@ const METADATA_ARGS: [&str; 6] = [
     "--all-features",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum OfflineCommand {
     Format,
     Lint,

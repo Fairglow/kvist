@@ -235,3 +235,79 @@ fn idea_is_reviewed_after_local_intent_edits_are_materialized() {
         before.queue.tasks
     );
 }
+
+#[test]
+fn a_later_work_item_depends_on_the_prerequisite_public_delivery() {
+    let fixture = Fixture::new();
+    let phase = json!({
+        "description":"Limit work to the local status renderer and its tests.",
+        "expected_outcome":"Record the named check for blocked queue output and its result."
+    });
+    let body = json!({
+        "schema_version":1,
+        "rationale":"Keep empty and blocked queues distinguishable.",
+        "items":[
+            {
+                "id":"empty-queue-output",
+                "title":"Distinguish empty queue output",
+                "context":"The current task listing has no explicit empty-state fixture.",
+                "purpose":"Help operators know why there is no ready work.",
+                "requirements":["REQUIREMENTS.md#Functional-requirements"],
+                "regression_tests":["empty_queue_output"],
+                "contract_tests":phase,
+                "implement_code":phase,
+                "source_review":phase,
+                "security_audit":phase,
+                "compliance_review":phase
+            },
+            {
+                "id":"blocked-queue-output",
+                "title":"Distinguish blocked queue output",
+                "context":"Blocked tasks must name their recorded reason.",
+                "purpose":"Help operators act on blocked work.",
+                "requirements":["REQUIREMENTS.md#Functional-requirements"],
+                "regression_tests":["blocked_queue_output"],
+                "depends_on":["empty-queue-output"],
+                "contract_tests":phase,
+                "implement_code":phase,
+                "source_review":phase,
+                "security_audit":phase,
+                "compliance_review":phase
+            }
+        ]
+    });
+    let staged = stage(&fixture, body).unwrap();
+    let id = staged.plan_id.as_deref().unwrap();
+    let plan = load_plan(fixture.project.path(), Path::new("."), id).unwrap();
+    let queue = parse(&plan.outputs["TODOS.yaml"]).unwrap();
+    let by_id = |id: &str| queue.tasks.iter().find(|t| t.id == id).unwrap();
+    // The second item's implementation must wait for the first item's full
+    // public delivery, which ends at its compliance review.
+    assert_eq!(
+        by_id("blocked-queue-output-implement-code").depends_on,
+        vec!["empty-queue-output-compliance-review".to_owned()]
+    );
+    // The first item's chain is self-contained and ready to start.
+    assert!(
+        by_id("empty-queue-output-implement-code")
+            .depends_on
+            .is_empty()
+    );
+    assert_eq!(
+        by_id("empty-queue-output-contract-tests").depends_on,
+        vec!["empty-queue-output-implement-code".to_owned()]
+    );
+    // The second item's own phases chain after its implementation.
+    assert_eq!(
+        by_id("blocked-queue-output-contract-tests").depends_on,
+        vec!["blocked-queue-output-implement-code".to_owned()]
+    );
+    // Scheduling only; nothing ran and one numbered approval was published.
+    // The single action is the exact schedule-apply command, surfaced verbatim
+    // in the message's numbered responses (not an execution entry point).
+    assert_eq!(staged.actions.len(), 1);
+    let command = &staged.actions[0].command;
+    assert!(command.starts_with("kvist task apply "), "{command}");
+    assert!(command.contains(" --approve "), "{command}");
+    assert!(staged.message.contains(command), "{command}");
+}

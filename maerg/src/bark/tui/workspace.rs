@@ -38,6 +38,7 @@ use crate::bark::{
     DynamicState, StatusContext,
     completion::{Candidate, KvistCompleter},
     prefill::ComponentPrefill,
+    state::Inbox,
     tree::{CommandNode, build_root},
 };
 use crate::config::CommitFrequency;
@@ -479,6 +480,36 @@ impl Workspace {
         Ok(())
     }
 
+    /// A short, read-only announcement of the decision inbox for the stats
+    /// bar. It projects the inbox through the existing project and queue
+    /// readers (never parsing presentation output), distinguishes a genuinely
+    /// empty inbox from incomplete component discovery, and names the waiting
+    /// decisions by component without displaying their choices or rationale.
+    /// Ordinary blockers are not decisions and are never counted. Inspection
+    /// invokes no inference and modifies no workflow state.
+    fn decision_announcement(&self) -> String {
+        match self.state.inbox() {
+            Inbox::Incomplete => "Decisions: inspection incomplete".to_owned(),
+            Inbox::Ready(rows) => {
+                if rows.is_empty() {
+                    "Decisions: none".to_owned()
+                } else {
+                    let mut components = rows
+                        .iter()
+                        .map(|row| row.component.as_str())
+                        .collect::<Vec<_>>();
+                    components.sort();
+                    components.dedup();
+                    format!(
+                        "Decisions: {} awaiting ({})",
+                        rows.len(),
+                        components.join(", ")
+                    )
+                }
+            }
+        }
+    }
+
     fn record_error(&mut self, error: &str) -> io::Result<()> {
         self.last_failed = true;
         self.notice =
@@ -881,5 +912,133 @@ impl Workspace {
         if self.running.is_none() {
             self.input.prefill(&self.prefill);
         }
+    }
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+    use crate::bark::state::{Inbox, InboxRow};
+
+    fn write(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, contents).unwrap();
+    }
+
+    /// A valid root-component queue with one task awaiting a human decision.
+    const ROOT_QUEUE: &str = r#"schema_version: 1
+component:
+  requirements_revision: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  contract_revision: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  design_revision: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  parent_contract: null
+  revalidation:
+    state: current
+    checked_at: 2026-08-13T20:19:53Z
+    stale_since: null
+    causes: []
+tasks:
+  - id: root-decision
+    title: Root decision
+    description: Decide.
+    context: Context.
+    purpose: Purpose.
+    expected_outcome: Outcome.
+    kind: test
+    status: awaiting-decision
+    depends_on: []
+    requirements: []
+    timestamps:
+      created_at: 2026-08-13T20:19:53Z
+      updated_at: 2026-08-13T20:19:53Z
+      completed_at: null
+    blocked_reason: awaiting a human decision
+"#;
+
+    /// A valid child-component queue with one task awaiting a decision and
+    /// one ordinary blocker.
+    const CHILD_QUEUE: &str = r#"schema_version: 1
+component:
+  requirements_revision: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  contract_revision: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  design_revision: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  parent_contract: null
+  revalidation:
+    state: current
+    checked_at: 2026-08-13T20:19:53Z
+    stale_since: null
+    causes: []
+tasks:
+  - id: child-decision
+    title: Child decision
+    description: Decide.
+    context: Context.
+    purpose: Purpose.
+    expected_outcome: Outcome.
+    kind: test
+    status: awaiting-decision
+    depends_on: []
+    requirements: []
+    timestamps:
+      created_at: 2026-08-13T20:19:53Z
+      updated_at: 2026-08-13T20:19:53Z
+      completed_at: null
+    blocked_reason: awaiting a human decision
+  - id: child-blocked
+    title: Child blocked
+    description: Blocked.
+    context: Context.
+    purpose: Purpose.
+    expected_outcome: Outcome.
+    kind: test
+    status: blocked
+    depends_on: []
+    requirements: []
+    timestamps:
+      created_at: 2026-08-13T20:19:53Z
+      updated_at: 2026-08-13T20:19:53Z
+      completed_at: null
+    blocked_reason: an ordinary blocker
+"#;
+
+    #[test]
+    fn gren_inbox_projects_only_awaiting_decisions() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::init::initialize(dir.path()).unwrap();
+        // A synthetic two-component fixture: the root component (the default
+        // component root `src`) has one task awaiting a decision, and the
+        // child component has one awaiting-decision task plus one ordinary
+        // blocker.
+        write(&dir.path().join("src").join("TODOS.yaml"), ROOT_QUEUE);
+        write(
+            &dir.path().join("src").join("child").join("TODOS.yaml"),
+            CHILD_QUEUE,
+        );
+
+        // The ordinary workspace holds its snapshot on the `state` field,
+        // which is exactly `DynamicState::load(&project)` (see `Workspace::new`).
+        // Projecting the inbox through that same reader — rather than spinning
+        // up the terminal constructor or parsing presentation output — exposes
+        // a stable ordered list of only the awaiting decisions: the root `.`
+        // sorts before `child`, and the ordinary blocker is absent. No model,
+        // retained journal, approval, or background viewer is involved.
+        let state = DynamicState::load(dir.path());
+        assert_eq!(
+            state.inbox(),
+            Inbox::Ready(vec![
+                InboxRow {
+                    component: ".".to_owned(),
+                    task_id: "root-decision".to_owned(),
+                    title: "Root decision".to_owned(),
+                },
+                InboxRow {
+                    component: "child".to_owned(),
+                    task_id: "child-decision".to_owned(),
+                    title: "Child decision".to_owned(),
+                },
+            ])
+        );
     }
 }

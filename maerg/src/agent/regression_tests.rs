@@ -793,6 +793,229 @@ fn phase3_terminal_dispatch_failure_precedes_loop_protection() {
     );
 }
 
+fn edit_batch_turn() -> ModelTurn {
+    ModelTurn {
+        text: "apply an edit batch".into(),
+        reasoning: None,
+        tool_intents: [
+            sav::ToolIntent {
+                id: "edit-first".into(),
+                provider_id: None,
+                name: "edit_file".into(),
+                arguments: serde_json::json!({
+                    "destination": "src/batch.txt",
+                    "replace": "alpha",
+                    "content": "beta"
+                }),
+            },
+            sav::ToolIntent {
+                id: "edit-second".into(),
+                provider_id: None,
+                name: "edit_file".into(),
+                arguments: serde_json::json!({
+                    "destination": "src/batch.txt",
+                    "replace": "omega",
+                    "content": "end"
+                }),
+            },
+        ]
+        .into_iter()
+        .collect(),
+        finish_reason: sav::FinishReason::ToolCalls,
+        provider: LocalModelProvider::Ollama,
+        model: "fixture".into(),
+        response_id: None,
+        provider_request_id: None,
+        timings: None,
+        usage: Some(sav::ModelUsage {
+            input_tokens: 11,
+            output_tokens: 7,
+            total_tokens: 18,
+        }),
+    }
+}
+
+#[test]
+fn edit_batch_records_one_result_per_participating_call() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let root = dir.path().canonicalize().expect("absolute workspace");
+    fs::create_dir(root.join("src")).expect("source");
+    ensure_logs_directory(&root).expect("state");
+    fs::write(root.join("src/batch.txt"), "alpha\nmid\nomega\n").expect("fixture");
+    let request = tests::test_execution_request(&root);
+    let live = LiveRun::create(
+        &root.join("events.jsonl"),
+        "edit-batch",
+        "fixture",
+        "fixture",
+        &[],
+    )
+    .expect("live");
+    let controls = sav::runtime::ControlMailbox::default();
+    controls.begin_run().expect("begin");
+    let token = CancellationToken::new();
+    let steering = RunControls {
+        mailbox: &controls,
+        cancellation: &token,
+        live: &live,
+        redactions: &[],
+    };
+    let turn = edit_batch_turn();
+    let plan = authoring::authorize_turn(&root, &turn, &BrokerPolicy::default());
+    assert_eq!(
+        plan.effects.len(),
+        1,
+        "two edits must compose into one batch"
+    );
+    assert!(plan.dropped.is_empty());
+    let mut tracker = sav::loop_detection::ToolLoopTracker::default();
+    let mut records = Vec::new();
+    let mut dispatched = 0;
+    let report = apply_authoring_effects_with(
+        &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
+        &plan,
+        &turn,
+        "edit-batch",
+        &live,
+        &steering,
+        &mut records,
+        Some(&mut tracker),
+        None,
+        |staged| {
+            dispatched += 1;
+            let ack = authoring::apply::apply_intent(&root, staged)?;
+            let mut result = effect_result(false);
+            result.output.stdout = ack.into_bytes();
+            Ok(result)
+        },
+    )
+    .expect("record batch outcome");
+    assert!(report.is_none(), "no loop report for a clean batch");
+    assert_eq!(dispatched, 1, "one dispatch for the composed batch");
+    assert_eq!(records.len(), 2, "one result per participating model call");
+    assert_eq!(records[0].call_id, "edit-first");
+    assert_eq!(records[1].call_id, "edit-second");
+    for record in &records {
+        assert!(record.applied, "batch applied: {}", record.detail);
+        assert!(!record.uncertain);
+        assert!(record.changed);
+        assert_eq!(
+            record
+                .revisions
+                .as_ref()
+                .map(|(b, a)| (b.is_some(), a.len())),
+            Some((true, 64))
+        );
+    }
+    assert_eq!(
+        records[0].revisions, records[1].revisions,
+        "every participating call reports the same batch revision"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("src/batch.txt")).expect("edited"),
+        "beta\nmid\nend\n",
+        "the composed batch must commit ordered dependent edits once"
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".kvist/authoring"))
+            .expect("staging")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn edit_batch_stale_revision_records_a_confirmed_no_write_for_every_call() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let root = dir.path().canonicalize().expect("absolute workspace");
+    fs::create_dir(root.join("src")).expect("source");
+    ensure_logs_directory(&root).expect("state");
+    fs::write(root.join("src/batch.txt"), "alpha\nmid\nomega\n").expect("fixture");
+    let request = tests::test_execution_request(&root);
+    let live = LiveRun::create(
+        &root.join("events.jsonl"),
+        "edit-batch-stale",
+        "fixture",
+        "fixture",
+        &[],
+    )
+    .expect("live");
+    let controls = sav::runtime::ControlMailbox::default();
+    controls.begin_run().expect("begin");
+    let token = CancellationToken::new();
+    let steering = RunControls {
+        mailbox: &controls,
+        cancellation: &token,
+        live: &live,
+        redactions: &[],
+    };
+    let turn = edit_batch_turn();
+    let plan = authoring::authorize_turn(&root, &turn, &BrokerPolicy::default());
+    assert_eq!(plan.effects.len(), 1);
+    let mut tracker = sav::loop_detection::ToolLoopTracker::default();
+    let mut records = Vec::new();
+    let report = apply_authoring_effects_with(
+        &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
+        &plan,
+        &turn,
+        "edit-batch-stale",
+        &live,
+        &steering,
+        &mut records,
+        Some(&mut tracker),
+        None,
+        |staged| {
+            fs::write(root.join("src/batch.txt"), "drifted\n").expect("drift after authorization");
+            let ack = authoring::apply::apply_intent(&root, staged)?;
+            let mut result = effect_result(false);
+            result.output.stdout = ack.into_bytes();
+            Ok(result)
+        },
+    )
+    .expect("record confirmed rejection");
+    assert!(
+        report.is_none(),
+        "a confirmed no-write rejection is not a loop"
+    );
+    assert_eq!(records.len(), 2, "every participating call gets a result");
+    assert_eq!(records[0].call_id, "edit-first");
+    assert_eq!(records[1].call_id, "edit-second");
+    for record in &records {
+        assert!(
+            !record.applied,
+            "stale batch wrote nothing: {}",
+            record.detail
+        );
+        assert!(!record.uncertain, "a confirmed rejection is not uncertain");
+        assert!(!record.changed);
+        assert!(
+            record.detail.contains("changed after authorization"),
+            "rejection must steer: {}",
+            record.detail
+        );
+        assert!(
+            record
+                .detail
+                .contains("None of the edits in this batch were written")
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("src/batch.txt")).expect("unchanged"),
+        "drifted\n",
+        "the drifted revision must not be overwritten"
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".kvist/authoring"))
+            .expect("staging")
+            .count(),
+        0
+    );
+}
+
 #[test]
 fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
     for interruption in [

@@ -206,7 +206,13 @@ fn tool_preview(intent: &ToolIntent, redactions: &[String]) -> serde_json::Value
                 target("path", "<invalid path>")
             }
         }
-        "search_files" => target("path", "<missing or invalid search path>"),
+        "search_files" => {
+            let path = target("path", "<missing or invalid search path>");
+            let query = text("query")
+                .filter(|query| !query.trim().is_empty())
+                .map_or_else(String::new, |query| format!(" query: {}", display(query)));
+            format!("{path}{query}")
+        }
         "edit_file" | "write_file" => target("destination", "<missing or invalid destination>"),
         "request_dependency" => {
             let dependency = target("name", "<missing dependency name>");
@@ -318,6 +324,17 @@ fn protected_tool_preview_shows_only_redacted_metadata() {
     );
     assert!(report.contains("tests/example.rs") && report.contains("src/"));
     assert!(!report.contains("private") && !report.contains("sensitive-value"));
+    let search = describe(
+        "search_files",
+        json!({"path":"src","query":"sensitive-value","file_pattern":".rs"}),
+    );
+    assert!(search.contains("src") && search.contains("query: "));
+    assert!(!search.contains("sensitive-value"));
+    assert_eq!(
+        describe("search_files", json!({"path":"src"})),
+        "search_files src"
+    );
+    assert!(describe("search_files", json!({})).contains("invalid search path"));
 }
 
 pub(super) fn redact_values(value: &mut serde_json::Value, redactions: &[String]) {

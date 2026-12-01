@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:600e70728f3f7ffe98d50e4057aa4ff627ed0717ddbe32bf65953cc9845a1931"
-  contract_revision: "sha256:e95bd261131d4256680b97e191377fc5abb014adaef315aefc907afaa2cb777d"
-  design_revision: "sha256:7d80a47d28cd244a2d5679f4dcb3311d832dcafe2acd270b3613ba4206bb089c"
+  requirements_revision: "sha256:33ca3699f677f06a8f1bdcfd3a67880040b8a24719fb3faea0391961caba17ec"
+  contract_revision: "sha256:1cd81a4da35b3b99fd2e6f9e4dfe297edc7f8d6fd33072e93a5b5b7e4e56f5db"
+  design_revision: "sha256:524c47ff4e074a521cd2f929662ab073af3e4dff60ded418a84652fbb11852ef"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-27T11:28:22Z"
+    checked_at: "2026-11-30T19:42:57Z"
     stale_since: null
     causes: []
 tasks:
@@ -18,24 +18,25 @@ tasks:
     purpose: "Drive and observe one ACP turn without treating agent-reported tools as authority."
     expected_outcome: "acp_session_records_scripted_turn passes, with existing catalog behavior unchanged. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "DESIGN.md#Sandboxed-external-agent-session-backend"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "acp_session_records_scripted_turn"
     required_read_paths:
       - "src/acp.rs"
       - "tests/acp_session.rs"
       - "tests/fixtures/acp-v1-turn.jsonl"
-    regression_tests:
-      - "acp_session_records_scripted_turn"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
-      completed_at: null
+      updated_at: "2026-11-30T16:51:16Z"
+      completed_at: "2026-11-30T16:51:16Z"
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "acp-session-limits-implement-code"
     item: "acp-session"
     title: "Implement fail-closed ACP session limits"
@@ -44,20 +45,20 @@ tasks:
     purpose: "Keep malformed or interrupted ACP sessions bounded with explicit disposition."
     expected_outcome: "acp_session_fails_closed and the normal scripted turn pass offline. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "acp-session-implement-code"
     requirements:
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
-    required_read_paths:
-      - "tests/acp_session.rs"
     regression_tests:
       - "acp_session_fails_closed"
       - "acp_session_frame_limit_excludes_lf_and_crlf_terminators"
+    required_read_paths:
+      - "tests/acp_session.rs"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
-      updated_at: "2026-11-28T11:34:38Z"
-      completed_at: null
+      updated_at: "2026-11-30T17:15:12Z"
+      completed_at: "2026-11-30T17:15:12Z"
     blocked_reason: null
     recovery_state: null
   - id: "acp-session-write-tests"
@@ -75,16 +76,17 @@ tasks:
       - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    required_read_paths:
-      - "CONTRACT.md"
     regression_tests:
       - "contract_acp_session"
+    required_read_paths:
+      - "CONTRACT.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-11-30T19:46:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "acp-session-limits-write-tests"
     item: "acp-session"
     title: "Public contract: acp session limits"
@@ -99,10 +101,10 @@ tasks:
     requirements:
       - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
-    required_read_paths:
-      - "CONTRACT.md"
     regression_tests:
       - "contract_acp_session_limits"
+    required_read_paths:
+      - "CONTRACT.md"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-29T14:53:22Z"
@@ -2141,7 +2143,7 @@ tasks:
     purpose: "Bring inference backends to useful agent parity while preserving Kvist policy, sandbox, and evidence guarantees."
     expected_outcome: "Approved native model profiles can complete a contract through mediated tools, while unsupported or denied behavior fails explicitly and no provider library type escapes the transport boundary. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sa-04-compliance-review"
       - "sa-12-compliance-review"
@@ -2150,8 +2152,8 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
-      completed_at: null
+      updated_at: "2026-11-30T17:47:30Z"
+      completed_at: "2026-11-30T17:47:30Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-10-write-tests"
@@ -2172,7 +2174,7 @@ tasks:
       - "contract_sa_10"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-11-30T19:46:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2257,10 +2259,11 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
+      updated_at: "2026-11-30T19:46:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-11-write-tests"
     item: "sa-11"
     title: "Public contract: sa 11"
@@ -2597,8 +2600,6 @@ tasks:
     context: "The current shared registry contract governs this follow-up, not the historical migration behavior."
     purpose: "Verify the configuration-selection behavior visible to a standalone consumer."
     expected_outcome: "contract_sa_16_registry_selection and the approved component suite pass."
-    regression_tests:
-      - "contract_sa_16_registry_selection"
     kind: contract-test
     status: pending
     depends_on:
@@ -2606,6 +2607,8 @@ tasks:
     requirements:
       - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
+    regression_tests:
+      - "contract_sa_16_registry_selection"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-11-29T15:57:11Z"
@@ -2722,8 +2725,6 @@ tasks:
     context: "Use the documented sav models CLI and public catalog behavior."
     purpose: "Verify that a discovery consumer can distinguish an ordered usable catalog from an invalid one."
     expected_outcome: "contract_sa_17_llama_catalog and the approved component suite pass."
-    regression_tests:
-      - "contract_sa_17_llama_catalog"
     kind: contract-test
     status: pending
     depends_on:
@@ -2731,6 +2732,8 @@ tasks:
     requirements:
       - "CONTRACT.md#Behavioral-guarantees"
       - "CONTRACT.md#Provided-interfaces"
+    regression_tests:
+      - "contract_sa_17_llama_catalog"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-11-29T15:57:11Z"
@@ -2970,8 +2973,6 @@ tasks:
     context: "This follow-up checks a consumer-visible guarantee of the already implemented supervisor. No provider, network or nested sandbox is needed."
     purpose: "Check that explicit consent distinguishes refusal from actual host execution."
     expected_outcome: "contract_sa_01_host_consent and the approved component suite pass."
-    regression_tests:
-      - "contract_sa_01_host_consent"
     kind: contract-test
     status: pending
     depends_on:
@@ -2979,6 +2980,8 @@ tasks:
     requirements:
       - "CONTRACT.md#Provided-interfaces"
       - "CONTRACT.md#Security-and-authority"
+    regression_tests:
+      - "contract_sa_01_host_consent"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-11-29T15:57:11Z"
@@ -3073,8 +3076,6 @@ tasks:
     context: "The implementation task checks workspace manifest, CI and documentation alignment. This phase checks downstream use without reading those private inputs or invoking Cargo from the test."
     purpose: "Catch public API or build compatibility drift at Sav's documented minimum compiler."
     expected_outcome: "contract_msrv_195_consumer and the approved component suite pass, with a separate Rust 1.95.0 run recorded."
-    regression_tests:
-      - "contract_msrv_195_consumer"
     kind: contract-test
     status: pending
     depends_on:
@@ -3083,6 +3084,8 @@ tasks:
       - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "contract_msrv_195_consumer"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
       updated_at: "2026-11-29T15:57:11Z"

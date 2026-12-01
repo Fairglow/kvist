@@ -103,7 +103,7 @@ from that run is asserted here):**
 
 - `maerg/tests/task_commands.rs`:
   `task_run_refuses_missing_sandbox_before_transition` (preflight blocker
-  brief content); `continuous_run_pauses_on_review_decision_without_running_later_items`
+  brief content); `continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item`
   (decision brief content, named in output, run-level `run.md` on re-run);
   `tool_only_authoring_decision_has_agent_markdown_and_response_steps`;
   `decision_brief_write_failure_retains_the_original_stop_and_unresolved_attempt`
@@ -162,7 +162,7 @@ one.
   against configured values and fail-closed bounded at 256 KiB
   (`maerg/src/task_commands/attention.rs` `redact`).
 - **Test evidence:** preflight blocker brief (`task_run_refuses_missing_sandbox_before_transition`),
-  decision brief and run-level `run.md` (`continuous_run_pauses_on_review_decision_without_running_later_items`),
+  decision brief and run-level `run.md` (`continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item`),
   checkpoint and malformed-review blocker briefs, tool-only authoring decision
   brief.
 - **Severity:** none.
@@ -267,7 +267,7 @@ one.
   run-level `run.md` alias; per-task decision briefs still use the task alias.
   A blocked/awaiting-decision task's queue entry is listed inside the run
   brief.
-- **Test evidence:** `continuous_run_pauses_on_review_decision_without_running_later_items`
+- **Test evidence:** `continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item`
   (task brief plus `run.md` naming the paused task and `awaiting-decision`);
   `continuous_run_retries_failed_checkpoint_without_replaying_completed_tasks`
   (`run.md` checkpoint blocker brief with the retry command).
@@ -291,7 +291,7 @@ one.
   decision brief is a separate operation of the caller.
 - **Test evidence:** `decision_brief_write_failure_retains_the_original_stop_and_unresolved_attempt`
   (queue bytes unchanged, attempt evidence retained, outside symlink target
-  untouched); `continuous_run_pauses_on_review_decision_without_running_later_items`
+  untouched); `continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item`
   (queue bytes unchanged after a blocked re-run).
 - **Severity:** none.
 
@@ -371,7 +371,7 @@ one.
   `component.md` via `attention::review_index()`, which links only verified
   regular non-link companions and explicitly notes missing historical ones.
   Observation and comparison sections are kept distinct in the companion.
-- **Test evidence:** `continuous_run_pauses_on_review_decision_without_running_later_items`
+- **Test evidence:** `continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item`
   reads the attempt Markdown companion; `independent_review_redacts_escaped_secrets_from_stream_logs_and_reports`
   checks redaction across review sinks.
 - **Severity:** none.

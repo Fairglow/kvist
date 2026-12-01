@@ -438,7 +438,8 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             task_commands::run_recovery_command(component)
         ),
         CheckpointBlocker::RetainedRecovery { .. } => format!(
-            "Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work without automatic checkpoints.",
+            "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work without automatic checkpoints.",
+            task_commands::run_recovery_command(component),
             task_commands::decisions::component_argument(component),
             task_commands::keep_run_work_command(component)
         ),
@@ -1329,6 +1330,30 @@ tasks:
         assert_eq!(
             normalize_relative_path(Path::new("..")),
             PathBuf::from("..")
+        );
+    }
+
+    #[test]
+    fn retained_run_status_directs_operators_to_recover_run() {
+        let blocker = CheckpointBlocker::RetainedRecovery {
+            reason: "All tasks completed, but the retained run still needs finalization.".into(),
+        };
+        let guidance = checkpoint_guidance(&blocker, Path::new("src"));
+        // REQ-RUN-RECOVERY: status must direct operators to run recovery when
+        // retained state prevents ordinary continuous execution.
+        assert!(
+            guidance.contains("`kvist recover src run`"),
+            "retained-run status must name the recovery command: {guidance}"
+        );
+        assert!(
+            guidance.contains("without invoking the runner"),
+            "recovery is a diagnosis, not an execution entry point: {guidance}"
+        );
+        // The existing retry and keep-work guidance is preserved.
+        assert!(guidance.contains("kvist task run src"), "{guidance}");
+        assert!(
+            guidance.contains("kvist recover src run --keep-work"),
+            "{guidance}"
         );
     }
 }

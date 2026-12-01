@@ -112,20 +112,33 @@ fn protected_message_count_limit_is_exact_and_failure_is_atomic() {
 fn reliability_compacted_native_references_precede_lossy_body_prefixes() {
     let path = format!("/workspace/{}/file.rs", "long-directory/".repeat(12));
     let digest = format!("sha256:{}", "a".repeat(64));
-    let mut old = assistant(&["old"], "");
-    let ModelMessage::Assistant { tool_intents, .. } = &mut old else {
-        panic!("assistant");
+    // The reference is carried by a read_file call: the rolling summary keeps
+    // bounded native read references, never lossy body prefixes. The intent and
+    // its result share the read_file name and call id.
+    let old = ModelMessage::Assistant {
+        text: String::new(),
+        tool_intents: vec![sav::ToolIntent {
+            id: "old".into(),
+            provider_id: None,
+            name: "read_file".into(),
+            arguments: json!({"extra":"x".repeat(200),"path":path}),
+        }],
     };
-    tool_intents[0].arguments = json!({"extra":"x".repeat(200),"path":path});
+    let body = "x".repeat(8000);
     let payload = format!(
         "[process: exited=true, status=Some(0)]\n{}",
-        json!({"content":"x".repeat(8000),"offset":4096,"next_offset":8192,
+        json!({"content":body,"offset":4096,"next_offset":8192,
             "total_bytes":16384,"sha256":digest})
     );
+    let read = ModelMessage::ToolResult {
+        call_id: "old".into(),
+        name: "read_file".into(),
+        content: payload.into(),
+    };
     let mut request = request(vec![
         user("retain the task"),
         old,
-        result("old", &payload),
+        read,
         assistant(&["new"], "recent"),
         result("new", "latest"),
     ]);
@@ -139,7 +152,14 @@ fn reliability_compacted_native_references_precede_lossy_body_prefixes() {
     assert!(summary.contains("offset=4096"), "{summary}");
     assert!(summary.contains("next_offset=8192"), "{summary}");
     assert!(summary.contains(&digest), "{summary}");
-    assert!(summary.contains("status=Some(0)"), "{summary}");
+    assert!(
+        !summary.contains(&"x".repeat(40)),
+        "the lossy body prefix must not survive compaction: {summary}"
+    );
+    assert!(
+        !summary.contains("status="),
+        "the result envelope status line must not be summarized: {summary}"
+    );
 }
 
 #[test]
@@ -391,12 +411,14 @@ fn normal_compaction_keeps_the_configured_last_completed_groups() {
 
 #[test]
 fn repeated_compaction_preserves_prior_summary_without_duplication() {
+    // The rolled markers ride on the tool names the summary retains, since the
+    // rolling summary no longer carries assistant prose or result bodies.
     let mut request = request(vec![
         user("goal"),
-        assistant(&["a"], "HISTORY_ALPHA"),
-        result("a", &"x".repeat(2_000)),
-        assistant(&["b"], "HISTORY_BETA"),
-        result("b", "b result"),
+        assistant(&["HISTORY_ALPHA"], ""),
+        result("HISTORY_ALPHA", &"x".repeat(2_000)),
+        assistant(&["HISTORY_BETA"], ""),
+        result("HISTORY_BETA", "b result"),
     ]);
     let mut manager = ContextManager::with_bounds(2_000, 100, 1);
     manager.prepare(&mut request, 32).unwrap().unwrap();
@@ -423,9 +445,16 @@ fn repeated_compaction_preserves_prior_summary_without_duplication() {
 
 #[test]
 fn old_summary_is_not_mistaken_for_the_active_user_goal() {
+    // Carry the marker on the retained read path, since the rolling summary
+    // keeps tool references rather than assistant prose.
+    let mut first = assistant(&["a"], "");
+    let ModelMessage::Assistant { tool_intents, .. } = &mut first else {
+        panic!("assistant");
+    };
+    tool_intents[0].arguments = json!({"path": "/workspace/old work.rs"});
     let mut request = request(vec![
         user("old goal"),
-        assistant(&["a"], "old work"),
+        first,
         result("a", &"x".repeat(3_000)),
         assistant(&["b"], "recent work"),
         result("b", "result"),

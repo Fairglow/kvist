@@ -213,3 +213,207 @@ fn printable(text: &str) -> String {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host policy refusal is a typed, not-executed denial: the category is
+    /// `Denied`, the effect certainty is `NotExecuted`, and the recovery action
+    /// is `ReviseRequest`.
+    #[test]
+    fn policy_denial_is_not_executed() {
+        let error = Error::ToolPolicy {
+            tool: "write".into(),
+            reason: "path outside workspace".into(),
+        };
+        let failure = ToolFailure::from_error(&error);
+        assert_eq!(failure.category, ToolFailureCategory::Denied);
+        assert_eq!(failure.effects, EffectCertainty::NotExecuted);
+        assert_eq!(failure.recovery, RecoveryAction::ReviseRequest);
+        assert!(failure.next_step.starts_with("Not executed;"));
+        assert!(failure.message.contains("not permitted"));
+    }
+
+    /// A malformed or unrenderable tool intent is classified as an invalid
+    /// request that was never executed, with a recovery action to revise the
+    /// request.
+    #[test]
+    fn malformed_intent_is_invalid_request_not_executed() {
+        let error = Error::ToolRender {
+            tool: "run".into(),
+            reason: "missing argv".into(),
+        };
+        let failure = ToolFailure::from_error(&error);
+        assert_eq!(failure.category, ToolFailureCategory::InvalidRequest);
+        assert_eq!(failure.effects, EffectCertainty::NotExecuted);
+        assert_eq!(failure.recovery, RecoveryAction::ReviseRequest);
+        assert!(failure.next_step.starts_with("Not executed;"));
+    }
+
+    /// A missing approved local prerequisite is a not-executed refusal with a
+    /// recovery action to fix the prerequisite.
+    #[test]
+    fn prerequisite_failure_is_not_executed() {
+        let error = Error::ToolPrerequisite {
+            tool: "build".into(),
+            reason: "toolchain not installed".into(),
+        };
+        let failure = ToolFailure::from_error(&error);
+        assert_eq!(failure.category, ToolFailureCategory::Prerequisite);
+        assert_eq!(failure.effects, EffectCertainty::NotExecuted);
+        assert_eq!(failure.recovery, RecoveryAction::FixPrerequisite);
+        assert!(failure.next_step.starts_with("Not executed;"));
+    }
+
+    /// An explicit cancellation is uncertain: the process may have partially
+    /// executed, so the effect certainty is `MayHaveEffects` and the recovery
+    /// action is `StopAndReconcile`.
+    #[test]
+    fn cancellation_is_may_have_effects() {
+        let error = Error::Cancelled;
+        let failure = ToolFailure::from_error(&error);
+        assert_eq!(failure.category, ToolFailureCategory::Cancelled);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::StopAndReconcile);
+    }
+
+    /// An unknown host execution failure is uncertain: the effect certainty is
+    /// `MayHaveEffects`, the category is `Unobserved`, and the recovery action
+    /// is `StopAndReconcile`.
+    #[test]
+    fn unknown_host_error_is_unobserved_may_have_effects() {
+        let error = Error::Host {
+            reason: "runner exited unexpectedly".into(),
+        };
+        let failure = ToolFailure::from_error(&error);
+        assert_eq!(failure.category, ToolFailureCategory::Unobserved);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::StopAndReconcile);
+    }
+
+    /// A successful outcome (exit 0, no flags) produces no failure.
+    #[test]
+    fn successful_outcome_has_no_failure() {
+        let outcome = ToolOutcome {
+            exited: true,
+            status: Some(0),
+            stdout: b"ok".to_vec(),
+            stderr: Vec::new(),
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        assert!(!outcome.failed());
+        assert!(ToolFailure::from_outcome(&outcome).is_none());
+    }
+
+    /// A timed-out outcome is classified as a timeout with uncertain effects.
+    #[test]
+    fn timed_out_outcome_is_timeout_may_have_effects() {
+        let outcome = ToolOutcome {
+            exited: true,
+            status: None,
+            stdout: Vec::new(),
+            stderr: b"partial".to_vec(),
+            timed_out: true,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let failure = ToolFailure::from_outcome(&outcome).expect("timed-out outcome must classify");
+        assert_eq!(failure.category, ToolFailureCategory::Timeout);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::ReviewLimits);
+        assert!(failure.message.contains("partial"));
+    }
+
+    /// An output-limit outcome is classified as an output limit with uncertain
+    /// effects.
+    #[test]
+    fn output_limit_outcome_is_output_limit() {
+        let outcome = ToolOutcome {
+            exited: true,
+            status: Some(0),
+            stdout: vec![0u8; 2048],
+            stderr: Vec::new(),
+            timed_out: false,
+            output_limit_exceeded: true,
+            cancelled: false,
+        };
+        let failure =
+            ToolFailure::from_outcome(&outcome).expect("output-limit outcome must classify");
+        assert_eq!(failure.category, ToolFailureCategory::OutputLimit);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::ReduceOutput);
+    }
+
+    /// A nonzero exit status is classified as a process exit with uncertain
+    /// effects.
+    #[test]
+    fn nonzero_exit_is_process_exit() {
+        let outcome = ToolOutcome {
+            exited: true,
+            status: Some(1),
+            stdout: Vec::new(),
+            stderr: b"segfault".to_vec(),
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let failure = ToolFailure::from_outcome(&outcome).expect("nonzero exit must classify");
+        assert_eq!(failure.category, ToolFailureCategory::ProcessExit);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::InspectState);
+        assert!(failure.message.contains("segfault"));
+    }
+
+    /// A missing exit status (the process did not report one) is classified as
+    /// unobserved with uncertain effects.
+    #[test]
+    fn missing_exit_status_is_unobserved() {
+        let outcome = ToolOutcome {
+            exited: false,
+            status: None,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let failure = ToolFailure::from_outcome(&outcome).expect("missing status must classify");
+        assert_eq!(failure.category, ToolFailureCategory::Unobserved);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::StopAndReconcile);
+    }
+
+    /// A cancelled outcome (the caller requested cancellation) is classified as
+    /// cancelled with uncertain effects.
+    #[test]
+    fn cancelled_outcome_is_cancelled_may_have_effects() {
+        let outcome = ToolOutcome {
+            exited: true,
+            status: Some(0),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: true,
+        };
+        let failure = ToolFailure::from_outcome(&outcome).expect("cancelled outcome must classify");
+        assert_eq!(failure.category, ToolFailureCategory::Cancelled);
+        assert_eq!(failure.effects, EffectCertainty::MayHaveEffects);
+        assert_eq!(failure.recovery, RecoveryAction::StopAndReconcile);
+    }
+
+    /// A rejected outcome (policy denial or pre-dispatch failure) reports the
+    /// reason in stderr and is not reported as exited.
+    #[test]
+    fn rejected_outcome_carries_reason_and_is_not_exited() {
+        let outcome = ToolOutcome::rejected_with("path outside workspace");
+        assert!(!outcome.exited);
+        assert!(outcome.status.is_none());
+        assert!(outcome.failed());
+        assert_eq!(outcome.error_text(4096), "path outside workspace");
+        assert!(outcome.stdout.is_empty());
+    }
+}

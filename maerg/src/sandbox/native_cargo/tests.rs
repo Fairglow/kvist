@@ -130,3 +130,40 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
     let error = aliases::selected(&config, &root.path().join("workspace")).unwrap_err();
     assert!(error.to_string().contains("both Git and sparse"), "{error}");
 }
+
+#[test]
+fn mandatory_ordered_rust_verification_runs_format_lint_build_before_test() {
+    // REQ-TASK-RUN-FEEDBACK-AND-QUALITY: Rust test and implementation tasks
+    // MUST pass a formatter check, strict linter, build, and test in that
+    // order before recording completion. A failure at any pre-test stage
+    // prevents the test stage from running.
+    assert_eq!(
+        OfflineCommand::PRE_TEST_CHECKS,
+        [
+            OfflineCommand::Format,
+            OfflineCommand::Lint,
+            OfflineCommand::Build,
+        ]
+    );
+    assert_eq!(OfflineCommand::Format.arguments(), &["fmt", "--check"]);
+    assert_eq!(
+        OfflineCommand::Lint.arguments(),
+        &[
+            "clippy",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+        ]
+    );
+    assert_eq!(
+        OfflineCommand::Build.arguments(),
+        &["build", "--offline", "--locked"]
+    );
+    assert_eq!(
+        OfflineCommand::Test.arguments(),
+        &["test", "--offline", "--locked"]
+    );
+}
