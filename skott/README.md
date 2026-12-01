@@ -224,8 +224,19 @@ editor and `--headless`. If an agent requests additional permission over ACP,
 Skott denies the request without automatically replaying the prompt. The
 transcript and private run journal show the reason and the type of operation
 reported by the agent, without raw request payloads. A finished turn does not
-mean a denied operation succeeded. Opaque
-CLIs without session/relay support remain terminal-only
+mean a denied operation succeeded. In particular, Copilot can report
+`Operation cancelled by user` after Skott rejects a permission request, even
+when the operator did not cancel. Skott reports this as an incomplete turn.
+
+For interactive **host** work that needs permission prompts, run
+`copilot --model gpt-6.2-sol --mode interactive` in the workspace. Copilot owns the
+terminal, permissions, session history, and sign-in; there is no Skott
+journal or Galla confinement. The Connectors sign-in warning is only about
+Connectors, not ordinary model access. Use Copilot's own sign-in only if the
+feature you need actually requires it. Skott never switches to this path on
+failure or replays a possibly effectful prompt.
+
+Opaque CLIs without session/relay support remain terminal-only
 and require explicit host execution; they are not substitutes for ACP.
 
 ## Configuration

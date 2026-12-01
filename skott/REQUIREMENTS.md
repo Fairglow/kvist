@@ -202,7 +202,8 @@ Explicit host execution in either entry point MUST NOT start Galla or
 impose a default turn count. Optional `--max-results` MUST count
 successful completed answers, not model/tool turns, for either profile and
 either execution scope. An incomplete, refused, or cancelled run MUST NOT
-consume the allowance.
+consume the allowance. A provider interruption following a permission denial
+MUST NOT be reported as operator cancellation or a completed answer.
 
 Agent-reported reasoning, tool lifecycle, and usage MUST be presented through
 the same live transcript and statistics as native events. Missing measurements

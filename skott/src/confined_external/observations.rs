@@ -15,6 +15,8 @@ use crate::session::{Event, EventSink, TokenAccounting};
 pub(super) struct Observations {
     pub answer: String,
     pub tools_executed: u32,
+    pub permission_interrupted: bool,
+    copilot: bool,
     started: Instant,
     context: Option<(usize, usize)>,
     usage: Option<Usage>,
@@ -35,10 +37,12 @@ struct ReportedTool {
 }
 
 impl Observations {
-    pub(super) fn new(started: Instant) -> Self {
+    pub(super) fn new(started: Instant, copilot: bool) -> Self {
         Self {
             answer: String::new(),
             tools_executed: 0,
+            permission_interrupted: false,
+            copilot,
             started,
             context: None,
             usage: None,
@@ -55,9 +59,23 @@ impl Observations {
     ) -> sav::Result<()> {
         let structure = match event {
             AcpEvent::Output { text } => {
-                let printable = crate::error::terminal_text(&text);
-                self.answer.push_str(&printable);
-                send(sink, Event::Text(printable.into_owned()))?;
+                let content = text.trim();
+                if self.copilot
+                    && content == "Info: Operation cancelled by user"
+                    && self
+                        .shown_denials
+                        .iter()
+                        .any(|&(method, ..)| method == "session/request_permission")
+                {
+                    self.permission_interrupted = true;
+                } else {
+                    if !content.is_empty() {
+                        self.permission_interrupted = false;
+                    }
+                    let printable = crate::error::terminal_text(&text);
+                    self.answer.push_str(&printable);
+                    send(sink, Event::Text(printable.into_owned()))?;
+                }
                 json!({"type":"acp_output","data":{"redacted_bytes":text.len()}})
             }
             AcpEvent::Reasoning { text } => {

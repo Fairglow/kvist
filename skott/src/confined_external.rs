@@ -355,7 +355,7 @@ impl Agent {
                 crate::error::terminal_text(model)
             )))?;
         }
-        let mut observations = Observations::new(started_at);
+        let mut observations = Observations::new(started_at, self.launcher.hosted_copilot);
         let relay_connect_failed = AtomicBool::new(false);
         let outcome = std::thread::scope(|scope| {
             let (mut spawned, cwd) = if self.host {
@@ -545,10 +545,12 @@ impl Agent {
         let Observations {
             answer,
             tools_executed,
+            permission_interrupted,
             ..
         } = observations;
         if let Some(mut journal) = journal {
             journal.finish(match &outcome {
+                Ok(AcpStopReason::EndTurn) if permission_interrupted => "permission_blocked",
                 Ok(AcpStopReason::EndTurn) if !answer.trim().is_empty() => "completed",
                 Err(Error::Cancelled) | Ok(AcpStopReason::Cancelled) => "cancelled",
                 Ok(_) => "agent_stopped",
@@ -556,6 +558,22 @@ impl Agent {
             })?;
         }
         let summary = match outcome {
+            Ok(AcpStopReason::EndTurn) if permission_interrupted => {
+                let hint = if self.host {
+                    " Use the interactive Copilot CLI to review permission requests."
+                } else {
+                    ""
+                };
+                RunSummary {
+                    failure: Some(format!(
+                        "Copilot stopped after Skott denied tool permission. Inspect any completed effects before retrying.{hint}"
+                    )),
+                    stop_reason: Some(crate::session::StopReason::Failed),
+                    turns: 1,
+                    tools_executed,
+                    ..Default::default()
+                }
+            }
             Ok(AcpStopReason::EndTurn) if !answer.trim().is_empty() => RunSummary {
                 answer: Some(answer),
                 turns: 1,

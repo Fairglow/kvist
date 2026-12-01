@@ -276,7 +276,13 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
         configure(command);
         command
-            .args(["--allow-host-execution", "--effort", "high"])
+            .args([
+                "--allow-host-execution",
+                "--effort",
+                "high",
+                "--max-results",
+                "2",
+            ])
             .arg("--log-dir")
             .arg(&logs);
     });
@@ -289,6 +295,9 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     tui.type_text(b"j\r");
     tui.wait_for("model: gpt-6.2-sol");
     assert!(!launches.exists(), "opening the editor launched a prompt");
+    tui.type_text(b"rfixture prompt blocked\r\r");
+    tui.wait_for("Copilot stopped after Skott denied tool permission");
+    assert!(!visible_text(&tui.output).contains("Operationcancelledbyuser"));
     tui.type_text(b"rfixture prompt\r\r");
     for text in [
         "ACP request denied: session/request_permission [edit]",
@@ -302,17 +311,31 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     }
     assert!(!visible_text(&tui.output).contains("Fixturestartupwarning"));
     tui.quit();
-    assert_eq!(std::fs::read_to_string(&launches).unwrap(), "dispatched\n");
-    let journal = std::fs::read_dir(&logs)
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap(),
+        "dispatched\ndispatched\n"
+    );
+    let journals: Vec<_> = std::fs::read_dir(&logs)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| {
+        .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("acp-") && name.ends_with(".events.jsonl"))
         })
-        .unwrap();
-    let log = std::fs::read_to_string(journal).unwrap();
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert_eq!(journals.len(), 2);
+    let blocked = journals
+        .iter()
+        .find(|log| log.contains("\"disposition\":\"permission_blocked\""))
+        .expect("blocked run has a distinct disposition");
+    assert!(blocked.contains("\"reason\":\"end_turn\""));
+    assert!(!blocked.contains("Operation cancelled by user"));
+    let log = journals
+        .iter()
+        .find(|log| log.contains("\"disposition\":\"completed\""))
+        .expect("following prompt completed normally");
     assert!(log.contains("\"total_tokens\":1051"), "{log}");
     let denials: Vec<_> = log
         .lines()
@@ -338,30 +361,44 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
         assert!(!log.contains(text), "{log}");
     }
 
-    let mut headless = Command::new(env!("CARGO_BIN_EXE_skott"));
-    configure(&mut headless);
-    let output = headless
-        .env("COPILOT_OFFLINE", "true")
-        .env("COPILOT_MODEL", "wrong-model")
-        .env("COPILOT_PROVIDER_BASE_URL", "http://127.0.0.1:1")
-        .env(
-            "COPILOT_PROVIDERS_CONFIG",
-            work.join("unused-providers.json"),
-        )
-        .args([
-            "--headless",
-            "--json",
-            "--allow-host-execution",
-            "--model",
-            "gpt-6.2-sol",
-            "--effort",
-            "high",
-            "--log-dir",
-        ])
-        .arg(&logs)
-        .arg("fixture prompt")
-        .output()
-        .unwrap();
+    let headless = |prompt| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_skott"));
+        configure(&mut command);
+        command
+            .env("COPILOT_OFFLINE", "true")
+            .env("COPILOT_MODEL", "wrong-model")
+            .env("COPILOT_PROVIDER_BASE_URL", "http://127.0.0.1:1")
+            .env(
+                "COPILOT_PROVIDERS_CONFIG",
+                work.join("unused-providers.json"),
+            )
+            .args([
+                "--headless",
+                "--json",
+                "--allow-host-execution",
+                "--model",
+                "gpt-6.2-sol",
+                "--effort",
+                "high",
+                "--log-dir",
+            ])
+            .arg(&logs)
+            .arg(prompt)
+            .output()
+            .unwrap()
+    };
+    let blocked = headless("fixture prompt blocked");
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    let json = String::from_utf8(blocked.stdout).unwrap();
+    assert!(json.contains("Copilot stopped after Skott denied tool permission"));
+    assert!(!json.contains("Operation cancelled by user"));
+    assert!(!json.contains("\"type\":\"finished\""));
+    let summary: Value = serde_json::from_str(json.lines().last().unwrap()).unwrap();
+    assert_eq!(summary["event"]["type"], "run_summary");
+    assert_eq!(summary["event"]["data"]["disposition"], "failed");
+    assert_eq!(summary["event"]["data"]["cancelled"], false);
+
+    let output = headless("fixture prompt");
     assert!(output.status.success(), "{output:?}");
     let json = String::from_utf8(output.stdout).unwrap();
     let events: Vec<Value> = json

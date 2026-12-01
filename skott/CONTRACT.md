@@ -665,7 +665,12 @@ does not offer a permission dialog or grant filesystem or terminal callbacks.
 Each distinct denial (method, reason and reported standard tool kind) is
 shown once per prompt. All denials are journaled without raw request
 arguments, titles, or paths. A denial may block part of the task even if the
-agent finishes the turn. Lifecycle: cancellation acknowledges, asks ACP
+agent finishes the turn. For shared Copilot profiles, a turn that ends with
+Copilot's `Info: Operation cancelled by user` notice after a tool permission
+denial is reported as an incomplete failure, not an operator cancellation.
+The journal keeps the raw ACP stop category and records `permission_blocked`
+as the run disposition; it does not consume `--max-results` or cause a replay.
+Lifecycle: cancellation acknowledges, asks ACP
 to stop, and enforces a deadline before tearing down the sandbox and broker.
 Dropping an observer does not cancel the owner; a mandatory recording failure
 does. The run reports whether the agent finished, was denied, failed, was

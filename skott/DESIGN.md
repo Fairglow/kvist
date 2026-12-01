@@ -508,6 +508,14 @@ The observation adapter correlates tool titles and terminal statuses by ACP
 ID and emits native-shaped display events without granting any native tool
 authority. It tracks context and token observations separately, emits a
 terminal elapsed-time snapshot, and journals only bounded redacted metadata.
+Copilot 1.0.118 can send a standalone `Info: Operation cancelled by user`
+text chunk after a rejected permission and then return `end_turn`. For
+typed shared Copilot profiles only, the observer recognizes that exact
+chunk after `session/request_permission` was denied and keeps it out of the
+answer. On `end_turn`, it classifies the run as permission-blocked if no
+later substantive answer chunk arrived. A denial alone is not a failure:
+the provider can recover. This interpretation does not change ACP wire
+status or Skott's handling of local cancellation, timeout or transport errors.
 The UI discovers native providers and toolchains separately. ACP can start
 without either discovery result, and explicit ACP selection skips them. A
 shared invocation budget is

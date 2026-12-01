@@ -10,6 +10,25 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "report-copilot-permission-interruption"
+    title: "Report Copilot permission interruptions as incomplete"
+    description: "Distinguish a shared Copilot permission interruption from success when the provider emits a cancellation notice followed by end_turn. Keep the provider stop and redacted denial in the journal. Verify headless failure, no TUI result charge, and a later successful prompt."
+    purpose: "Avoid reporting a permission-blocked prompt as completed or as operator cancellation."
+    expected_outcome: "A permission interruption is actionable and is neither replayed nor counted toward max-results; other providers and denial recovery remain unchanged."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "CONTRACT.md#sandboxed-external-agent-session-proposal-sandboxed-external-agents"
+    regression_tests:
+      - "setup_external_profile_opens_the_normal_picker_and_streams_progress"
+    timestamps:
+      created_at: "2026-12-01T22:04:22Z"
+      updated_at: "2026-12-01T22:09:06Z"
+      completed_at: "2026-12-01T22:09:06Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "stop-after-model-failure"
     title: "Keep terminal model failures outside task continuation"
     description: "Use a typed terminal model stop to retain Sav's per-turn retries without restarting them from Skott's task continuation. Verify that localhost refusal ends once, a later operator prompt can recover, and tool continuation is unchanged."
