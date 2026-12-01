@@ -50,10 +50,6 @@ impl OfflineCommand {
 }
 
 pub(super) enum Phase<'a> {
-    Acquisition {
-        sources: &'a [SandboxAllowedSource],
-        lockfile_identity: &'a str,
-    },
     Verification {
         command: OfflineCommand,
         lockfile_identity: &'a str,
@@ -119,18 +115,10 @@ impl Request<'_> {
         let workspace = source(self.workspace, "resolve native Cargo workspace")?;
         let scratch = source(self.scratch, "resolve private Cargo scratch")?;
         let runtime = source(self.runtime, "resolve private Cargo runtime")?;
-        let acquisition = matches!(self.phase, Phase::Acquisition { .. });
-        let destination = if acquisition {
-            ACQUISITION_LOCKFILE_DEST
-        } else {
-            CARGO_WORKING_DIRECTORY
-        };
+        let destination = CARGO_WORKING_DIRECTORY;
         let scratch_identity = digest_label(scratch.as_bytes());
         let workspace_identity = match &self.phase {
-            Phase::Acquisition {
-                lockfile_identity, ..
-            }
-            | Phase::Verification {
+            Phase::Verification {
                 lockfile_identity, ..
             } => (*lockfile_identity).to_owned(),
         };
@@ -159,7 +147,6 @@ impl Request<'_> {
         ];
         let projection = match &self.phase {
             Phase::Verification { projection, .. } => *projection,
-            Phase::Acquisition { .. } => None,
         };
         let working_directory = if let Some(projection) = projection {
             grants.extend(projection.grants.iter().cloned());
@@ -168,16 +155,8 @@ impl Request<'_> {
             grants.push(SandboxGrant {
                 source: workspace,
                 destination: destination.into(),
-                access: if acquisition {
-                    "read-write"
-                } else {
-                    "read-only"
-                },
-                purpose: if acquisition {
-                    "lockfile"
-                } else {
-                    "verification"
-                },
+                access: "read-only",
+                purpose: "verification",
                 identity: workspace_identity.clone(),
             });
             destination
@@ -189,11 +168,7 @@ impl Request<'_> {
                 grants.push(SandboxGrant {
                     source,
                     destination: destination.into(),
-                    access: if acquisition {
-                        "read-write"
-                    } else {
-                        "read-only"
-                    },
+                    access: "read-only",
                     purpose,
                     identity: identity.clone(),
                 });
@@ -215,52 +190,31 @@ impl Request<'_> {
                 format!("{CARGO_SCRATCH_DEST}/target"),
             ),
         ]);
-        let (phase, network, lockfile, arguments) = match self.phase {
-            Phase::Acquisition { sources, .. } => {
-                environment.insert("CARGO_NET_GIT_FETCH_WITH_CLI".into(), "false".into());
-                (
-                    ExecutionPhase::DependencyAcquisition,
-                    SandboxNetwork {
-                        mode: "package-sources",
-                        allowed_sources: sources.to_vec(),
-                    },
-                    Some(SandboxLockfileWorkspace {
-                        destination: destination.into(),
-                        before_identity: workspace_identity,
-                    }),
-                    vec![cargo.clone(), "fetch".into(), "--locked".into()],
-                )
-            }
-            Phase::Verification {
-                command,
-                parallelism,
-                ..
-            } => {
-                environment.insert("CARGO_NET_OFFLINE".into(), "true".into());
-                if parallelism == CargoParallelism::Serial {
-                    environment.extend(
-                        galla::protocol::SERIAL_CARGO_ENV
-                            .map(|(name, value)| (name.to_owned(), value.to_owned())),
-                    );
-                }
-                let mut arguments = vec![cargo.clone()];
-                arguments.extend(
-                    command
-                        .arguments()
-                        .iter()
-                        .map(|argument| (*argument).to_owned()),
-                );
-                (
-                    ExecutionPhase::Verification,
-                    SandboxNetwork {
-                        mode: "deny",
-                        allowed_sources: Vec::new(),
-                    },
-                    None,
-                    arguments,
-                )
-            }
+        let Phase::Verification {
+            command,
+            parallelism,
+            ..
+        } = self.phase;
+        let phase = ExecutionPhase::Verification;
+        let network = SandboxNetwork {
+            mode: "deny",
+            allowed_sources: Vec::new(),
         };
+        let lockfile: Option<SandboxLockfileWorkspace> = None;
+        environment.insert("CARGO_NET_OFFLINE".into(), "true".into());
+        if parallelism == CargoParallelism::Serial {
+            environment.extend(
+                galla::protocol::SERIAL_CARGO_ENV
+                    .map(|(name, value)| (name.to_owned(), value.to_owned())),
+            );
+        }
+        let mut arguments = vec![cargo.clone()];
+        arguments.extend(
+            command
+                .arguments()
+                .iter()
+                .map(|argument| (*argument).to_owned()),
+        );
         // The command and mount-plan identities must match the runner's
         // canonical recomputation exactly, so derive them with the shared
         // helpers rather than a locally invented JSON encoding.

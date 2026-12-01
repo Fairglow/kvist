@@ -465,28 +465,9 @@ struct SandboxRequest<'a> {
 #[derive(Debug, Serialize)]
 struct SandboxNetwork {
     mode: &'static str,
-    allowed_sources: Vec<SandboxAllowedSource>,
-}
-
-/// A package source a `PackageSources` (dependency-acquisition) sandbox may
-/// contact. Mirrors `galla::protocol::AllowedSource` exactly so
-/// the serialized request is accepted by the runner's parser and validator.
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum SandboxAllowedSource {
-    /// A Cargo registry with separate sparse-index and crate-download origins.
-    CargoRegistry {
-        name: String,
-        index_origin: String,
-        download_origin: String,
-        identity: String,
-    },
-    /// An immutable Cargo Git dependency.
-    CargoGit {
-        repository: String,
-        revision: String,
-        identity: String,
-    },
+    /// The deny-only sandbox contacts no source. Retained for wire-schema
+    /// compatibility (the runner requires the field); always empty.
+    allowed_sources: Vec<()>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1372,14 +1353,14 @@ fn execute_with_timeout_inner(
                 identity: digest_label(component_source.as_bytes()),
             });
         }
-        // Dependency acquisition runs through its own closed executor
-        // (`execute_dependency_acquisition`); the generic system-toolchain path
-        // must fail closed if it is ever asked for that phase.
+        // Dependency acquisition is provisioned on the host; the sandbox denies
+        // all cross-boundary networking, so the generic path must fail closed if
+        // it is ever asked for that phase.
         ExecutionPhase::DependencyAcquisition => {
             return Err(KvistError::SandboxUnavailable {
                 runner: config.runner.clone(),
-                reason: "dependency acquisition must use the closed Cargo acquisition \
-                         executor, not the generic system-toolchain path"
+                reason: "dependency acquisition is provisioned on the host; the \
+                         sandbox forbids cross-boundary networking"
                     .to_owned(),
             });
         }
@@ -1600,11 +1581,6 @@ const CARGO_CARGO_HOME_DEST: &str = "/workspace/cargo-home";
 /// exposes the toolchain binaries and the system linker, and that `PATH` points
 /// at so a locked build can compile and link offline.
 const CARGO_RUNTIME_BIN_DEST: &str = "/workspace/bin";
-/// Sandbox working directory of the isolated writable lockfile workspace for a
-/// dependency-acquisition run. Distinct from the verification component mount
-/// and the scratch directory; the runner requires the acquisition working
-/// directory to equal the lockfile workspace destination.
-const ACQUISITION_LOCKFILE_DEST: &str = "/workspace/lockfile";
 
 /// Inputs for an offline, network-denied `cargo test --offline --locked`
 /// verification against native cache data or an explicit directory export.
@@ -1916,77 +1892,6 @@ fn build_offline_cargo_verification_request(
         reason: format!("cannot encode offline Cargo verification request: {error}"),
     })
 }
-
-/// Inputs for a network-allow Cargo dependency-acquisition run (Phase 1 of the
-/// two-sandbox offline model). This is the in-sandbox provisioning step that
-/// replaces a bare-host `cargo vendor`: a network-allow sandbox with
-/// allowlisted package sources runs `cargo fetch`, and the runner promotes the
-/// fetched Cargo home into the project cache after the child exits. The
-/// fetched material is then repackaged into the vendored registry offline.
-pub struct DependencyAcquisition<'a> {
-    pub project_root: &'a Path,
-    pub vcs_selection: VcsSelection,
-    /// Immutable toolchain root (contains `cargo` beneath it).
-    pub toolchain_root: &'a Path,
-    /// The exact `cargo` executable beneath `toolchain_root`.
-    pub cargo_path: &'a Path,
-    /// Writable Cargo-home host directory (the acquisition cache source).
-    pub cargo_home: &'a Path,
-    /// Read-only runtime bin directory (exposes toolchain binaries for PATH).
-    pub runtime_bin: &'a Path,
-    /// Writable scratch host directory (target + HOME).
-    pub scratch_host_dir: &'a Path,
-    /// Writable lockfile-workspace host directory (contains `Cargo.lock`).
-    pub lockfile_workspace: &'a Path,
-    /// Digest of `Cargo.lock` before acquisition.
-    pub lockfile_before_identity: &'a str,
-    /// The allowlisted package sources the sandbox may contact.
-    pub sources: &'a [SandboxAllowedSource],
-    pub policy_identity: &'a str,
-    pub backend: &'a BackendIdentity,
-    pub config: &'a SandboxConfig,
-    pub expected_runner: &'a RunnerIdentity,
-}
-
-/// Build locked incremental acquisition with persistent native data endpoints.
-#[allow(clippy::too_many_arguments)]
-fn build_dependency_acquisition_request(
-    config: &SandboxConfig,
-    runner_identity: &str,
-    backend: &BackendIdentity,
-    policy_identity: &str,
-    toolchain_identity: &str,
-    lockfile_before_identity: &str,
-    toolchain_root: &Path,
-    cargo_path: &Path,
-    cargo_home: &Path,
-    runtime_bin: &Path,
-    scratch_host_dir: &Path,
-    lockfile_workspace: &Path,
-    sources: &[SandboxAllowedSource],
-) -> Result<Vec<u8>> {
-    let (registry, git) = native_cargo_data(config, cargo_home)?;
-    native_cargo::Request {
-        config,
-        runner_identity,
-        backend,
-        policy_identity,
-        toolchain_identity,
-        toolchain_root,
-        cargo: cargo_path,
-        runtime: runtime_bin,
-        scratch: scratch_host_dir,
-        workspace: lockfile_workspace,
-        registry: registry.as_deref(),
-        git: git.as_deref(),
-        phase: native_cargo::Phase::Acquisition {
-            sources,
-            lockfile_identity: lockfile_before_identity,
-        },
-    }
-    .encode()
-}
-
 pub(crate) fn native_cargo_data(
     config: &SandboxConfig,
     home: &Path,
@@ -1996,82 +1901,6 @@ pub(crate) fn native_cargo_data(
         native_cargo::data(config, home, "git")?,
     ))
 }
-
-/// Execute a dependency-acquisition run: spawn the trusted runner with the
-/// version-one request (network-allow, allowlisted package sources,
-/// `cargo fetch`), supervise it under the bounded capture and process-group
-/// termination machinery, and return the exit status. The runner promotes the
-/// fetched Cargo home into the project cache after the child exits.
-pub fn execute_dependency_acquisition(
-    config: &SandboxConfig,
-    request: &DependencyAcquisition<'_>,
-    options: ExecutionOptions,
-) -> Result<ExecutionResult> {
-    let environment: BTreeMap<String, String> = BTreeMap::new();
-    let program = request.cargo_path.to_string_lossy().into_owned();
-    let fetch_args: Vec<String> = vec!["fetch".to_owned(), "--locked".to_owned()];
-    validate_request_inputs(config, &program, &fetch_args, &environment)?;
-
-    // Rehash and revalidate the approval-bound enforcement backend immediately
-    // before execution, as in the generic path.
-    let current_backend = backend_identity(config, request.project_root, request.vcs_selection)?;
-    if &current_backend != request.backend {
-        return Err(KvistError::SandboxUnavailable {
-            runner: config.runner.clone(),
-            reason: "the enforcement backend identity changed after the availability probe"
-                .to_owned(),
-        });
-    }
-    let launch = checked_runner_launch(
-        config,
-        request.project_root,
-        request.vcs_selection,
-        request.expected_runner,
-    )?;
-
-    // Resolve the exact cargo executable so argv[0] and the toolchain block
-    // agree, and derive the toolchain identity from its bytes.
-    let resolved = resolve_program(config, &program, &environment)?;
-    let cargo_bytes = fs::read(&resolved.canonical_path).map_err(|source| KvistError::Io {
-        operation: "read cargo executable for dependency acquisition toolchain identity",
-        path: PathBuf::from(&resolved.canonical_path),
-        source,
-    })?;
-    let toolchain_identity = digest_label(&cargo_bytes);
-
-    let encoded = build_dependency_acquisition_request(
-        config,
-        &request.expected_runner.digest,
-        request.backend,
-        request.policy_identity,
-        &toolchain_identity,
-        request.lockfile_before_identity,
-        request.toolchain_root,
-        Path::new(&resolved.canonical_path),
-        request.cargo_home,
-        request.runtime_bin,
-        request.scratch_host_dir,
-        request.lockfile_workspace,
-        request.sources,
-    )?;
-
-    tracing::info!(
-        project = %request.project_root.display(),
-        cargo_home = %request.cargo_home.display(),
-        "executing network-allow dependency acquisition (cargo fetch)"
-    );
-
-    run_launched_bounded(
-        &launch,
-        config,
-        EXECUTE_ARGUMENT,
-        Some(&encoded),
-        options.timeout,
-        options.output_limit,
-        options.live_stdout,
-    )
-}
-
 /// Run an offline, network-denied `cargo test --locked` verification against an
 /// approved, vendored Cargo home through the closed four-grant Cargo topology.
 ///
@@ -4084,145 +3913,6 @@ mod tests {
         assert!(
             request.argv[0].starts_with(&format!("{CARGO_TOOLCHAIN_DEST}/")),
             "cargo must be the sandbox path under the toolchain root"
-        );
-    }
-
-    #[test]
-    fn dependency_acquisition_request_satisfies_the_shared_runner_validator() {
-        use galla::protocol::{Access, NetworkMode, Purpose, Toolchain};
-        use galla::validation;
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = tempfile::tempdir().expect("tmp root");
-        let project = root.path().join("project");
-        fs::create_dir_all(&project).expect("project dir");
-
-        // Immutable toolchain root holding an exact cargo executable beneath it.
-        let toolchain = tempfile::tempdir().expect("toolchain");
-        let bin = toolchain.path().join("bin");
-        fs::create_dir_all(&bin).expect("toolchain bin");
-        let cargo = bin.join("cargo");
-        fs::write(&cargo, "#!/bin/sh\n").expect("cargo file");
-        fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))
-            .expect("cargo executable");
-
-        // Writable Cargo home (the acquisition cache + promotion source),
-        // writable scratch, and the isolated writable lockfile workspace.
-        let cargo_home = tempfile::tempdir().expect("cargo home");
-        fs::create_dir(cargo_home.path().join("registry")).expect("registry data");
-        fs::create_dir(cargo_home.path().join("git")).expect("Git data");
-        let scratch = tempfile::tempdir().expect("scratch");
-        let lockfile_workspace = tempfile::tempdir().expect("lockfile workspace");
-        let lockfile_before_identity = digest_label(b"kvist-lockfile-before");
-
-        let config = SandboxConfig {
-            runner: "/usr/bin/bwrap".to_owned(),
-            backend: "/usr/bin/true".to_owned(),
-            environment_allowlist: Vec::new(),
-            acquisition: crate::config::AcquisitionConfig::default(),
-        };
-        let backend = sample_backend();
-        let runner_digest = format!("sha256:{}", "c".repeat(64));
-        let toolchain_identity = digest_label(b"kvist-cargo-toolchain");
-
-        // The allowlisted package sources: canonical crates.io (sparse index +
-        // crate download origins) and its derived identity.
-        let sources = vec![SandboxAllowedSource::CargoRegistry {
-            name: crate::acquisition::CANONICAL_CRATES_IO_NAME.to_owned(),
-            index_origin: crate::acquisition::CANONICAL_CRATES_IO_INDEX_ORIGIN.to_owned(),
-            download_origin: crate::acquisition::CANONICAL_CRATES_IO_DOWNLOAD_ORIGIN.to_owned(),
-            identity: crate::acquisition::crates_io_identity().as_str().to_owned(),
-        }];
-
-        // Read-only runtime bin directory (for PATH).
-        let runtime_bin = tempfile::tempdir().expect("runtime bin");
-
-        let encoded = build_dependency_acquisition_request(
-            &config,
-            &runner_digest,
-            &backend,
-            &digest_label(b"policy"),
-            &toolchain_identity,
-            &lockfile_before_identity,
-            toolchain.path(),
-            &cargo,
-            cargo_home.path(),
-            runtime_bin.path(),
-            scratch.path(),
-            lockfile_workspace.path(),
-            &sources,
-        )
-        .expect("build dependency acquisition request");
-        let wire: serde_json::Value = serde_json::from_slice(&encoded).expect("request JSON");
-        assert!(
-            wire["cache"].get("native").is_some(),
-            "acquisition must use persistent data endpoints, not a whole Cargo home"
-        );
-        assert!(
-            wire["cache"].get("promotion").is_none(),
-            "native acquisition must not request unsupported generation promotion"
-        );
-        let request = validation::parse_and_validate(&encoded)
-            .expect("dependency acquisition request must satisfy the runner validator");
-
-        // Network-allow, allowlisted package sources only.
-        assert_eq!(request.network.mode, NetworkMode::PackageSources);
-        assert_eq!(request.network.allowed_sources.len(), 1);
-        assert_eq!(request.phase, galla::protocol::Phase::DependencyAcquisition);
-
-        assert_eq!(
-            request.grants.len(),
-            6,
-            "native acquisition has two persistent data roots and private scratch"
-        );
-        let purposes: Vec<_> = request.grants.iter().map(|grant| grant.purpose).collect();
-        assert!(purposes.contains(&Purpose::Toolchain));
-        assert!(purposes.contains(&Purpose::Runtime));
-        assert!(purposes.contains(&Purpose::DependencyCache));
-        assert!(purposes.contains(&Purpose::Scratch));
-        assert!(purposes.contains(&Purpose::Lockfile));
-
-        let cache = request.cache.as_ref().expect("acquisition has a cache");
-        assert!(
-            cache.approved.is_none(),
-            "acquisition must not declare an approved home"
-        );
-        assert!(cache.writable.is_none());
-        assert_eq!(cache.cargo_home, native_cargo::HOME);
-        let native = cache.native.as_ref().expect("native cache endpoints");
-        let writable = native.git.as_ref().expect("persistent Git data");
-        assert_eq!(writable.destination, native_cargo::GIT);
-        let cache_grant = request
-            .grants
-            .iter()
-            .find(|grant| grant.purpose == Purpose::DependencyCache)
-            .expect("dependency-cache grant");
-        assert_eq!(cache_grant.access, Access::ReadWrite);
-        assert_eq!(cache_grant.identity, writable.identity);
-
-        let lockfile = cache.lockfile.as_ref().expect("lockfile workspace");
-        assert_eq!(lockfile.destination, ACQUISITION_LOCKFILE_DEST);
-        assert_eq!(lockfile.before_identity, lockfile_before_identity);
-        assert_eq!(request.working_directory, ACQUISITION_LOCKFILE_DEST);
-        assert!(cache.promotion.is_none());
-
-        assert_eq!(request.argv.len(), 3);
-        assert_eq!(request.argv[1], "fetch");
-        assert_eq!(request.argv[2], "--locked");
-        let Toolchain::Cargo { cargo, .. } = &request.toolchain else {
-            panic!("acquisition uses a Cargo toolchain");
-        };
-        assert_eq!(*cargo, request.argv[0]);
-        assert!(
-            request.argv[0].starts_with(&format!("{CARGO_TOOLCHAIN_DEST}/")),
-            "cargo must be the sandbox path under the toolchain root"
-        );
-
-        // No offline flag: this is the one phase that may contact the
-        // allowlisted package sources.
-        assert!(
-            !request.environment.contains_key("CARGO_NET_OFFLINE"),
-            "acquisition is not offline"
         );
     }
 

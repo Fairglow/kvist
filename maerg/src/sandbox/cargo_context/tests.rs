@@ -84,7 +84,7 @@ fn acquisition_snapshot_preserves_metadata_but_not_source_or_host_configuration(
             download_origin: "https://registry.example.invalid/crates/".into(),
         });
     let identity =
-        stage_acquisition_workspace(&config, project.path(), destination.path()).unwrap();
+        stage_native_admission_workspace(&config, project.path(), destination.path()).unwrap();
     assert_eq!(identity, crate::vendoring::lockfile_digest(b"version=4\n"));
     assert_eq!(
         fs::read_to_string(destination.path().join("Cargo.toml")).unwrap(),
@@ -121,75 +121,8 @@ fn acquisition_snapshot_rejects_links_and_missing_lockfiles() {
             fs::write(project.path().join("src/lib.rs"), "").unwrap();
         }
         assert!(
-            stage_acquisition_workspace(&config(), project.path(), destination.path()).is_err()
-        );
-    }
-}
-
-#[test]
-fn acquisition_rejects_unapproved_git_and_native_transports_before_fetch() {
-    let revision = "a".repeat(40);
-    for (repository, approved) in [
-        ("git://internal.example.invalid/private", false),
-        ("ssh://internal.example.invalid/private", false),
-        ("https://unapproved.example.invalid/private", false),
-        ("https://git.example.invalid/dependency.git", true),
-    ] {
-        let project = tempfile::tempdir().unwrap();
-        let destination = tempfile::tempdir().unwrap();
-        fs::create_dir(project.path().join("src")).unwrap();
-        fs::write(project.path().join("src/lib.rs"), "").unwrap();
-        fs::write(project.path().join("Cargo.toml"), format!(
-            "[package]\nname='fixture'\nversion='0.1.0'\n[dependencies]\nexternal={{git='{repository}',rev='{revision}'}}\n"
-        )).unwrap();
-        fs::write(project.path().join("Cargo.lock"), format!(
-            "version=4\n[[package]]\nname='external'\nversion='0.1.0'\nsource='git+{repository}?rev={revision}#{revision}'\n"
-        )).unwrap();
-        let mut config = config();
-        config
-            .acquisition
-            .additional_sources
-            .push(crate::config::PackageSource::CargoGit {
-                repository: "https://git.example.invalid/dependency.git".into(),
-                revision: revision.clone(),
-            });
-        let result = stage_acquisition_workspace(&config, project.path(), destination.path());
-        assert_eq!(result.is_ok(), approved, "{repository}: {result:?}");
-    }
-}
-
-#[test]
-fn acquisition_rejects_native_git_hidden_in_lock_or_target_patch_tables() {
-    let revision = "a".repeat(40);
-    for section in [
-        "",
-        "[target.'cfg(unix)'.build-dependencies]",
-        "[workspace.dependencies]",
-        "[patch.crates-io]",
-        "[replace]",
-    ] {
-        let project = tempfile::tempdir().unwrap();
-        let destination = tempfile::tempdir().unwrap();
-        fs::create_dir(project.path().join("src")).unwrap();
-        fs::write(project.path().join("src/lib.rs"), "").unwrap();
-        let dependency = if section.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "{section}\nexternal={{git='git://internal.example.invalid/private',rev='{revision}'}}\n"
-            )
-        };
-        fs::write(
-            project.path().join("Cargo.toml"),
-            format!("[package]\nname='fixture'\nversion='0.1.0'\n{dependency}"),
-        )
-        .unwrap();
-        fs::write(project.path().join("Cargo.lock"), if section.is_empty() {
-            format!("version=4\n[[package]]\nname='external'\nversion='0.1.0'\nsource='git+git://internal.example.invalid/private#{revision}'\n")
-        } else { "version=4\n".into() }).unwrap();
-        assert!(
-            stage_acquisition_workspace(&config(), project.path(), destination.path()).is_err(),
-            "{section}"
+            stage_native_admission_workspace(&config(), project.path(), destination.path())
+                .is_err()
         );
     }
 }

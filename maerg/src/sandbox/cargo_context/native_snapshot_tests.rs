@@ -36,7 +36,7 @@ fn native_snapshot_ignores_unrelated_socket_and_deep_module_tree() {
     }
     fs::create_dir_all(&deep).unwrap();
     fs::write(deep.join("implementation.rs"), "PRIVATE_MODULE").unwrap();
-    stage_acquisition_workspace(&config(), project.path(), output.path()).unwrap();
+    stage_native_admission_workspace(&config(), project.path(), output.path()).unwrap();
     assert_eq!(fs::read(output.path().join("src/lib.rs")).unwrap(), b"");
     assert!(!output.path().join("src/modules").exists());
     assert!(!output.path().join("control.sock").exists());
@@ -115,7 +115,7 @@ fn native_snapshot_preserves_declared_and_auto_targets_and_local_graph() {
             index_origin: "https://registry.example.invalid/index/".into(),
             download_origin: "https://registry.example.invalid/crates/".into(),
         });
-    stage_acquisition_workspace(&settings, project.path(), output.path()).unwrap();
+    stage_native_admission_workspace(&settings, project.path(), output.path()).unwrap();
     assert_eq!(
         fs::read_to_string(output.path().join("Cargo.toml")).unwrap(),
         manifest
@@ -182,7 +182,7 @@ fn native_snapshot_selected_targets_retain_type_and_link_causes() {
                 None
             }
         };
-        let error = stage_acquisition_workspace(&config(), project.path(), output.path())
+        let error = stage_native_admission_workspace(&config(), project.path(), output.path())
             .unwrap_err()
             .to_string();
         assert!(error.contains(path.to_str().unwrap()), "{error}");
@@ -199,7 +199,7 @@ fn native_snapshot_root_lock_uses_configured_native_budget() {
     fs::create_dir(project.path().join(".kvist")).unwrap();
     let policy = project.path().join(".kvist/vendor.toml");
     fs::write(&policy, "[limits]\nmax_lockfile_bytes=2097152\n").unwrap();
-    stage_acquisition_workspace(&config(), project.path(), output.path()).unwrap();
+    stage_native_admission_workspace(&config(), project.path(), output.path()).unwrap();
     assert_eq!(
         fs::read_to_string(output.path().join("Cargo.lock")).unwrap(),
         lock
@@ -211,7 +211,7 @@ fn native_snapshot_root_lock_uses_configured_native_budget() {
         lock
     );
     fs::write(policy, "[limits]\nmax_lockfile_bytes=1048576\n").unwrap();
-    let error = stage_acquisition_workspace(&config(), project.path(), destination().path())
+    let error = stage_native_admission_workspace(&config(), project.path(), destination().path())
         .unwrap_err()
         .to_string();
     assert!(error.contains("Cargo.lock"), "{error}");
@@ -281,41 +281,5 @@ fn native_snapshot_disabled_auto_targets_and_explicit_path_guards() {
             }),
             "{error}"
         );
-    }
-}
-
-#[test]
-fn native_admission_does_not_authorize_cached_git_sources_for_acquisition() {
-    for (repository, selector) in [
-        ("file:///private/cached/repository", "branch='cached'"),
-        (
-            "https://unapproved.example.invalid/private",
-            "branch='cached'",
-        ),
-    ] {
-        let project = fixture();
-        let manifest = format!(
-            "[package]\nname='fixture'\nversion='0.1.0'\n[dependencies]\n\
-             external={{git='{repository}',{selector}}}\n"
-        );
-        let revision = "a".repeat(40);
-        let lock = format!(
-            "version=4\n[[package]]\nname='external'\nversion='0.1.0'\n\
-             source='git+{repository}?branch=cached#{revision}'\n"
-        );
-        fs::write(project.path().join("Cargo.toml"), &manifest).unwrap();
-        fs::write(project.path().join("Cargo.lock"), &lock).unwrap();
-        let output = destination();
-        let identity =
-            stage_native_admission_workspace(&config(), project.path(), output.path()).unwrap();
-        assert_eq!(identity, crate::vendoring::lockfile_digest(lock.as_bytes()));
-        assert_eq!(
-            fs::read_to_string(output.path().join("Cargo.toml")).unwrap(),
-            manifest
-        );
-        let error = stage_acquisition_workspace(&config(), project.path(), destination().path())
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("full immutable revision"), "{error}");
     }
 }
