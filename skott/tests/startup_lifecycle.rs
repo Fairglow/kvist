@@ -273,28 +273,25 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     tui.quit();
     assert!(!launches.exists(), "selection did not authorize execution");
 
-    std::fs::write(
-        work.join("skott.toml"),
-        "schema_version = 1\ndefault_provider = 'ollama'\n",
-    )
-    .unwrap();
     let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
         configure(command);
         command
-            .args([
-                "--allow-host-execution",
-                "--model",
-                "gpt-6.2-sol",
-                "--effort",
-                "high",
-            ])
+            .args(["--allow-host-execution", "--effort", "high"])
             .arg("--log-dir")
             .arg(&logs);
     });
+    tui.wait_for("model: local");
+    tui.wait_for("Context:");
+    tui.type_text(b"\x1b");
+    tui.wait_for("Select model");
+    tui.type_text(b"\r");
+    tui.wait_for("gpt-6.2-sol");
+    tui.type_text(b"j\r");
     tui.wait_for("model: gpt-6.2-sol");
     assert!(!launches.exists(), "opening the editor launched a prompt");
-    tui.type_text(b"fixture prompt\r\r");
+    tui.type_text(b"rfixture prompt\r\r");
     for text in [
+        "ACP request denied: session/request_permission",
         "Thinking fixture",
         "Read fixture finished",
         "Fixture answer",
@@ -302,20 +299,26 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     ] {
         tui.wait_for(text);
     }
-    assert!(!visible_text(&tui.output).contains("Fixture startup warning"));
+    assert!(!visible_text(&tui.output).contains("Fixturestartupwarning"));
     tui.quit();
     assert_eq!(std::fs::read_to_string(&launches).unwrap(), "dispatched\n");
     let journal = std::fs::read_dir(&logs)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("acp-") && name.ends_with(".events.jsonl"))
+        })
         .unwrap();
     let log = std::fs::read_to_string(journal).unwrap();
     assert!(log.contains("\"total_tokens\":1051"), "{log}");
+    assert_eq!(log.matches("\"type\":\"acp_request_denied\"").count(), 2);
     for text in [
         "Thinking fixture",
         "Read fixture",
         "private tool arguments",
+        "private permission args",
         "Fixture answer",
     ] {
         assert!(!log.contains(text), "{log}");
@@ -370,7 +373,13 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     assert_eq!(progress["data"]["total_tokens"], 1051);
     assert_eq!(progress["data"]["context_tokens"], 1024);
     assert_eq!(progress["data"]["context_limit"], 8192);
+    assert_eq!(
+        json.matches("ACP request denied: session/request_permission")
+            .count(),
+        1
+    );
     assert!(!json.contains("Fixture startup warning"));
+    assert!(!json.contains("private permission args"));
     assert!(!json.contains("private tool arguments"));
 }
 

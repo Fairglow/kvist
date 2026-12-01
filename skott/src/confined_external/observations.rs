@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use sav::{acp::AcpEvent, observation::RunJournal, runtime::ProgressTelemetry};
 use serde_json::json;
@@ -12,6 +15,7 @@ pub(super) struct Observations {
     context: Option<(usize, usize)>,
     usage: Option<Usage>,
     tools: BTreeMap<String, ReportedTool>,
+    denied_methods: BTreeSet<&'static str>,
 }
 
 struct Usage {
@@ -35,6 +39,7 @@ impl Observations {
             context: None,
             usage: None,
             tools: BTreeMap::new(),
+            denied_methods: BTreeSet::new(),
         }
     }
 
@@ -120,6 +125,17 @@ impl Observations {
                     "input_tokens":input_tokens, "output_tokens":output_tokens,
                     "total_tokens":total_tokens, "cached_input_tokens":cached_input_tokens
                 }})
+            }
+            AcpEvent::RequestDenied { method } => {
+                if self.denied_methods.insert(method) {
+                    send(
+                        sink,
+                        Event::Note(format!(
+                            "ACP request denied: {method} (Skott does not grant agent callbacks)"
+                        )),
+                    )?;
+                }
+                json!({"type":"acp_request_denied","data":{"method":method}})
             }
             AcpEvent::Stop { reason } => {
                 send(sink, self.progress())?;

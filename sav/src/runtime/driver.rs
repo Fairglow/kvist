@@ -63,6 +63,7 @@ fn stopping_reason(
                 .stop_reason(cancellation)
                 .unwrap_or(StopReason::Cancelled)
         }
+        Err(Error::ModelTransport { .. }) => StopReason::ModelFailed,
         Err(_) => StopReason::Failed,
         Ok(()) if summary.failure.is_some() => StopReason::Failed,
         Ok(()) if summary.exhausted => StopReason::Limit(BudgetResource::Turns),
@@ -755,7 +756,15 @@ impl NativeRuntime {
                             summary.budget_exhausted = true;
                             summary.stop_reason = Some(StopReason::Limit(resource));
                         } else if !cancellation.is_cancelled() {
-                            summary.failure = Some(error.describe());
+                            if let Error::ModelTransport { .. } = &error {
+                                summary.stop_reason = Some(StopReason::ModelFailed);
+                                summary.failure = Some(format!(
+                                    "{}. Check the selected model provider before submitting again.",
+                                    error.describe()
+                                ));
+                            } else {
+                                summary.failure = Some(error.describe());
+                            }
                         }
                         break;
                     }

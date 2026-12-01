@@ -660,8 +660,10 @@ Private journals retain redacted observation metadata, not raw text or tool
 arguments. Skott does not copy the opaque runner's raw-byte logging into
 the new path. Frame sizes,
 queue lengths, and total throughput are capped; protocol and stderr stay
-separate. Interactive permission dialogs or a preapproved headless policy can
-only narrow the sandbox grant. Lifecycle: cancellation acknowledges, asks ACP
+separate. Skott denies ACP permission callbacks in both execution scopes; it
+does not offer a permission dialog or grant filesystem or terminal callbacks.
+Each denied method is shown once per prompt and denials are journaled without
+request arguments. Lifecycle: cancellation acknowledges, asks ACP
 to stop, and enforces a deadline before tearing down the sandbox and broker.
 Dropping an observer does not cancel the owner; a mandatory recording failure
 does. The run reports whether the agent finished, was denied, failed, was
@@ -1418,8 +1420,10 @@ try. Cancellation is never retried. Between attempts the loop emits an
 `Event::Note` (`retrying N/M in Xs with a Ys budget`) so the user sees the retry
 is in progress and that a longer budget is being granted; the retry budget is
 `max_attempts` total tries. A turn that exhausts the budget, or one that fails
-with a non-retryable error, is surfaced as `Event::Failed` and stops the session
-while returning a failed [`RunSummary`] with `turns` set. Infrastructure,
+with a non-retryable transport error, is surfaced as `Event::Failed` and ends
+the prompt with `StopReason::ModelFailed`. Skott does not auto-continue or
+select another model in this case; the operator can submit a new prompt after
+addressing the provider issue. Infrastructure,
 recording and event-delivery errors return `Err`, never a successful default.
 Repeated identical argument hashes are rejected and eventually circuit-break;
 the detector does not observe or prove unchanged filesystem state.
@@ -1436,6 +1440,7 @@ task deadline. Cancellation remains cooperative for injected collaborators.
 
 ```
 struct RunSummary {
+    stop_reason: Option<StopReason>,
     answer: Option<String>,
     turns: u32,
     tools_executed: u32,

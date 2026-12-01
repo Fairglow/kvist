@@ -60,7 +60,9 @@ Progress distinguishes observed context from an estimate of the next request.
 `BudgetResource` is a stable snake-case enum: `WallTime`, `ModelTokens`,
 `Turns`, `ModelAttempts`, `Context`. `StopReason` is an adjacent-tagged
 `{kind, resource}` enum: `Completed`, `NoWork`, `Cancelled`, `Limit(resource)`,
-`Stalled`, `Failed`. `RunSummary::stop_reason: Option<StopReason>` records the
+`Stalled`, `Failed`, `GuidanceRequired`, `ModelFailed`. `ModelFailed` identifies
+a terminal model transport failure, independently of unfinished tool work.
+`RunSummary::stop_reason: Option<StopReason>` records the
 observed terminal cause (`None` before an entered run resolves);
 `Event::PromptEnd` includes `reason` alongside its existing flags.
 `Error::RunBudget` carries the typed resource, not just prose. The first
@@ -449,6 +451,7 @@ pub enum AcpEvent {
     Plan { entries: Vec<AcpPlanEntry> },
     ToolCall { id: String, title: String, status: &'static str },
     ToolCallUpdate { id: String, title: Option<String>, status: Option<&'static str> },
+    RequestDenied { method: &'static str },
     Stop { reason: AcpStopReason },
 }
 ```
@@ -492,13 +495,21 @@ retracted when the session fails.
 
 #### Wire and observation records
 
-The wire protocol is ACP version 1 over JSON-RPC 2.0. Only one request is
+The wire protocol is ACP version 1 over JSON-RPC 2.0. Only one client request is
 outstanding; replies must echo its numeric ID and carry either `result` or
 `error`, not both. An update is a `session/update` notification without an
 `id`, with the matching `sessionId`. Except for the setup notifications
 described above, updates are accepted only while a prompt is pending.
-Unsupported reverse requests, wrong IDs, unknown update kinds, nontext agent
-output and wrong session identities fail closed. Baseline informational
+During a prompt, valid reverse requests with an integer or bounded string ID
+are denied on the wire without ending or replaying the prompt. For
+`session/request_permission`, the session and tool identity must be valid; Sav
+selects only a unique-ID `reject_once` option, or returns `-32602` if there is
+no such option. If already cancelling when handling a valid permission request,
+Sav sends the `cancelled` outcome instead. Other reverse methods receive
+`-32601` (`Method not found`). Sav never grants permission, remembers a
+decision, or executes a callback. Reverse requests during setup, malformed
+requests, wrong IDs, unknown update kinds, nontext agent output and wrong
+session identities fail closed. Baseline informational
 updates do not produce observations. Session and tool IDs must be nonblank,
 control-free and at most 256 bytes. A tool update must refer to a previously
 observed tool call; duplicate tool-call IDs fail closed.
@@ -519,6 +530,7 @@ Observations are delivered in wire order. The supported projections are:
 | `plan` with `entries` | `acp_plan` | `{"entries":[{"content":"Inspect the note","priority":"medium","status":"in_progress"}]}` |
 | `tool_call` with `toolCallId`, `title` and optional `status` | `acp_tool_call` | `{"id":"read-1","title":"Read note","status":"pending"}` |
 | `tool_call_update` with `toolCallId` and optional `title` and `status` | `acp_tool_call_update` | `{"id":"read-1","title":null,"status":"completed"}` |
+| Denied reverse request | `acp_request_denied` | `{"method":"session/request_permission"}` |
 | Prompt result with `stopReason` | `acp_stop` | `{"reason":"end_turn"}` |
 
 Empty output produces no event; nonempty text is split as needed into
@@ -534,7 +546,9 @@ another supplied prompt. Other recognized stops are recorded and returned as
 
 The sink must redact untrusted strings (including across chunk boundaries)
 before publication. No raw tool inputs, outputs, locations, or arbitrary
-extension metadata are passed to it. Context updates describe window
+extension metadata are passed to it. Denial observations contain only an
+allowlisted standard method name or `unknown`, never request IDs or payloads.
+Context updates describe window
 occupancy, not cumulative prompt tokens. Optional token usage is emitted
 before the corresponding stop; missing usage is not synthesized. Neither the driver nor its events grant
 tool, filesystem, terminal, or MCP authority. This interface does not launch

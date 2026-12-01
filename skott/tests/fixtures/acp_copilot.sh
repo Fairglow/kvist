@@ -24,6 +24,13 @@ printf '%s\n' \
     '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
 IFS= read -r line && case "$line" in *'"session/prompt"'*'fixture prompt'*) ;; *) exit 26 ;; esac
 printf 'dispatched\n' >> launches
+for id in permission-1 permission-2; do
+    printf '{"jsonrpc":"2.0","id":"%s","method":"session/request_permission","params":{"sessionId":"fixture","toolCall":{"toolCallId":"%s","rawInput":"private permission args"},"options":[{"optionId":"allow","kind":"allow_once","name":"Allow once"},{"optionId":"deny","kind":"reject_once","name":"Reject once"}]}}\n' "$id" "$id"
+    IFS= read -r line || exit 28
+    case "$line" in *"\"id\":\"$id\""*) ;; *) exit 28 ;; esac
+    case "$line" in *'"optionId":"deny"'*) ;; *) exit 28 ;; esac
+    case "$line" in *'"outcome":"selected"'*) ;; *) exit 28 ;; esac
+done
 printf '%s\n' \
     '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking fixture"}}}}' \
     '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read fixture","rawInput":"private tool arguments"}}}' \

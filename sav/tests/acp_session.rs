@@ -148,6 +148,124 @@ fn observes_reasoning_context_and_optional_prompt_usage_without_extension_data()
 }
 
 #[test]
+fn acp_session_answers_reverse_requests_without_granting_or_replaying() {
+    let mut frames = fixture();
+    frames.insert(
+        5,
+        permission_request(
+            json!(3),
+            "fixture-session",
+            json!([
+                {"optionId":"allow","kind":"allow_once","name":"Allow once"},
+                {"optionId":"persistent","kind":"reject_always","name":"Reject always"},
+                {"optionId":"deny","kind":"reject_once","name":"Reject once"}
+            ]),
+        ),
+    );
+    frames.insert(
+        6,
+        json!({"receive":{
+            "jsonrpc":"2.0","id":"callback","method":"fs/read_text_file",
+            "params":{"sessionId":"fixture-session","path":"/private/fixture"}
+        }}),
+    );
+    frames.insert(
+        7,
+        permission_request(
+            json!(20),
+            "fixture-session",
+            json!([
+                {"optionId":"allow","kind":"allow_once","name":"Allow once"},
+                {"optionId":"persistent","kind":"reject_always","name":"Reject always"}
+            ]),
+        ),
+    );
+    frames.insert(
+        8,
+        json!({"receive":{
+            "jsonrpc":"2.0","id":21,"method":"_untrusted/private-fixture","params":{}
+        }}),
+    );
+    let (result, written, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+    assert_eq!(written.len(), 7);
+    assert_eq!(written[2]["method"], "session/prompt");
+    assert_eq!(
+        written[3],
+        json!({
+            "jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"deny"}}
+        })
+    );
+    assert_eq!(
+        written[4],
+        json!({
+            "jsonrpc":"2.0","id":"callback","error":{"code":-32601,"message":"Method not found"}
+        })
+    );
+    assert_eq!(written[5]["id"], 20);
+    assert_eq!(written[5]["error"]["code"], -32602);
+    assert_eq!(written[6]["id"], 21);
+    assert_eq!(written[6]["error"]["code"], -32601);
+    assert_eq!(
+        &observations[..4],
+        [
+            "session/request_permission",
+            "fs/read_text_file",
+            "session/request_permission",
+            "unknown"
+        ]
+        .map(|method| AcpEvent::RequestDenied { method })
+    );
+    let (_, _, turn_observations) = drive(&peer_frames(&fixture()), &[PROMPT]);
+    assert_eq!(&observations[4..], turn_observations);
+}
+
+#[test]
+fn acp_session_rejects_malformed_or_out_of_phase_reverse_requests() {
+    let options = json!([{"optionId":"deny","kind":"reject_once","name":"Reject once"}]);
+    for (index, call, diagnostic) in [
+        (
+            3,
+            permission_request(json!(20), "fixture-session", options.clone()),
+            "outside a prompt",
+        ),
+        (
+            5,
+            permission_request(json!(20), "other-session", options),
+            "did not match the open session",
+        ),
+        (
+            5,
+            permission_request(
+                json!(20),
+                "fixture-session",
+                json!([
+                    {"optionId":"same","kind":"allow_once","name":"Allow once"},
+                    {"optionId":"same","kind":"reject_once","name":"Reject once"}
+                ]),
+            ),
+            "duplicate ACP permission option identity",
+        ),
+    ] {
+        let mut frames = fixture();
+        frames.insert(index, call);
+        let (result, written, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+        assert!(result.unwrap_err().to_string().contains(diagnostic));
+        assert_eq!(written.len(), if index == 3 { 2 } else { 3 });
+        assert!(observations.is_empty());
+    }
+}
+
+fn permission_request(id: Value, session: &str, options: Value) -> Value {
+    json!({"receive":{
+        "jsonrpc":"2.0","id":id,"method":"session/request_permission","params":{
+            "sessionId":session,"toolCall":{"toolCallId":"not-yet-observed","rawInput":"private"},
+            "options":options
+        }
+    }})
+}
+
+#[test]
 fn acp_session_fails_closed() {
     let mut frames = fixture();
     // Reject even null IDs on agent-to-client requests. Never send a callback reply.

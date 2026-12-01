@@ -613,9 +613,10 @@ never substitutes an unconstrained executor when a host executor fails.
 
 The ACP session backend inherits these bounds. It parses newline-delimited
 JSON within one deadline and byte budget, correlates numeric response IDs,
-rejects provider-to-client requests, and terminates and reaps the complete
-process group on every outcome. It advertises no client filesystem, terminal,
-or MCP capabilities and sends an empty MCP-server list. It owns no workspace
+denies valid reverse requests during a prompt on the same connection, and
+hands off process-group termination and reaping on every outcome. It advertises
+no client filesystem, terminal, or MCP capabilities and sends an empty
+MCP-server list. It owns no workspace
 grant, no inference channel, and no host credentials; the embedding host
 supplies the run-scoped inference-only channel and the cancellation
 capability. Compare a reported current model in `session/new` or a model
@@ -626,8 +627,14 @@ opening phase decodes and correlates these like other setup notifications but
 does not pass them to the turn recorder. ACP output is bounded and untrusted:
 it is mapped into the journal, never treated as native tool intent or as
 authority for an effect.
-Unsupported reverse requests are denied; interactive permission dialogs or a
-preapproved headless policy can only narrow the sandbox grant, never widen it.
+Incoming request and response IDs are independent. Detect a reverse request
+by its method plus ID, validate its envelope and phase, and use the same
+bounded writer to send a denial without adding a client request. A permission
+request may be the first reference to a tool call; check its session, tool
+identity and unique option IDs rather than requiring a prior observation.
+Only a one-time refusal is selected; an approval or remembered choice would
+change authority. Unsupported callbacks receive a standard method error, and
+redacted observations distinguish denials from model output.
 
 ## Verification strategy
 

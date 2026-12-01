@@ -24,6 +24,8 @@ pub enum StopReason {
     Limit(BudgetResource),
     Stalled,
     Failed,
+    /// The model request failed and its turn retry policy is finished.
+    ModelFailed,
     /// Guidance required: recovery budget exhausted but work remains.
     GuidanceRequired,
 }

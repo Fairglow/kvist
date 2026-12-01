@@ -1103,7 +1103,8 @@ the explicit host-execution flag, even when no prompt is supplied.
   capped exponential `backoff_delay` and replays the turn with a fresh request and
   a larger per-turn deadline, reported to the user via `Event::Note`; a retry that
   exhausts `max_attempts` is surfaced as `Event::Failed`. Cancellation is never
-  retried.
+  retried. The worker treats Sav's `ModelFailed` stop as a provider blocker,
+  not as unfinished tool work, so continuation cannot reset the retry budget.
 - A shared `CancellationToken` (from `sav`) is checked between turns and
   threaded through the sandbox executor, which terminates the process group on
   interrupt; `sav::install_handler` routes Ctrl+C/SIGTERM to a

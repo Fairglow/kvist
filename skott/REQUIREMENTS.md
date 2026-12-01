@@ -875,7 +875,9 @@ Successful use produces:
   budget — so a turn that merely ran past one deadline can complete once an
   attempt has room for the whole generation rather than timing out identically
   on every identical try. Cancellation is never retried, and a failure that
-  exhausts the budget is reported, not hidden.
+  exhausts the budget is reported, not hidden. Automatic task continuation
+  MUST NOT restart a failed model request or change the selected model after
+  the turn's retry policy stops.
 - Shared mutable state, blocking I/O in async paths, and background processes
   MUST NOT be introduced without a documented boundary and targeted tests.
 - Filesystem data, configuration, YAML/TOML, subprocess output, environment

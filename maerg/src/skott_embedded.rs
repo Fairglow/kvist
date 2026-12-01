@@ -103,6 +103,7 @@ pub fn continuation_decision(stop_reason: StopReason) -> ContinuationDecision {
         StopReason::Completed => ContinuationDecision::Finished,
         StopReason::Cancelled
         | StopReason::Stalled
+        | StopReason::ModelFailed
         | StopReason::GuidanceRequired
         | StopReason::Limit(_) => ContinuationDecision::Blocked,
         StopReason::NoWork | StopReason::Failed => ContinuationDecision::Continue,

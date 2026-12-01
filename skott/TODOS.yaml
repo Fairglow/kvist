@@ -10,6 +10,25 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "stop-after-model-failure"
+    title: "Keep terminal model failures outside task continuation"
+    description: "Use a typed terminal model stop to retain Sav's per-turn retries without restarting them from Skott's task continuation. Verify that localhost refusal ends once, a later operator prompt can recover, and tool continuation is unchanged."
+    purpose: "Avoid repeating an unavailable provider request while leaving the session usable."
+    expected_outcome: "One retry sequence ends without another task run or provider substitution."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
+      - "CONTRACT.md#runsummary"
+    regression_tests:
+      - "worker_stops_after_model_retry_budget_and_accepts_a_new_prompt"
+    timestamps:
+      created_at: "2026-12-01T21:05:21Z"
+      updated_at: "2026-12-01T21:10:56Z"
+      completed_at: "2026-12-01T21:10:56Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "external-session-implement-code"
     item: "external-session"
     title: "implement_code: sandboxed external-agent session"

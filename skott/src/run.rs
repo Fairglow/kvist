@@ -1412,6 +1412,102 @@ mod tests {
     }
 
     #[test]
+    fn worker_stops_after_model_retry_budget_and_accepts_a_new_prompt() {
+        struct RecoversAfterFailure(Arc<std::sync::atomic::AtomicUsize>);
+
+        impl ModelTransport for RecoversAfterFailure {
+            fn complete(
+                &self,
+                request: &ModelRequest,
+                cancellation: &CancellationToken,
+            ) -> sav::Result<ModelTurn> {
+                self.stream(request, cancellation, &mut |_| Ok(()))
+            }
+
+            fn stream(
+                &self,
+                request: &ModelRequest,
+                _: &CancellationToken,
+                _: &mut dyn FnMut(ModelStreamEvent) -> sav::Result<()>,
+            ) -> sav::Result<ModelTurn> {
+                if self.0.fetch_add(1, Ordering::SeqCst) < 3 {
+                    return Err(sav::Error::ModelTransportIo {
+                        operation: "connecting to local provider",
+                        source: std::io::ErrorKind::ConnectionRefused.into(),
+                    });
+                }
+                let Some(sav::ModelMessage::User(text)) = request.messages.last() else {
+                    panic!("expected user prompt");
+                };
+                Ok(ModelTurn {
+                    text: text.clone(),
+                    reasoning: None,
+                    tool_intents: vec![],
+                    finish_reason: sav::FinishReason::Stop,
+                    provider: sav::LocalModelProvider::LlamaServer,
+                    model: "test".into(),
+                    response_id: None,
+                    provider_request_id: None,
+                    timings: None,
+                    usage: None,
+                })
+            }
+
+            fn deadline(&self) -> Duration {
+                Duration::from_secs(5)
+            }
+        }
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (handle, events, prompts) = start(
+            test_session(),
+            RecoversAfterFailure(calls.clone()),
+            FailingExecutor,
+            ContextManager::new(DEFAULT_CONTEXT_TOKENS, 6),
+            None,
+            RetryPolicy::new(3, Duration::from_millis(1), Duration::from_millis(1)),
+            5,
+            RunLimits::default(),
+            true,
+        )
+        .unwrap();
+        prompts.send("first objective".into()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let next_event = || {
+            events
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+        };
+        let mut retries = 0;
+        loop {
+            match next_event() {
+                Event::Note(note) if note.contains("retrying") => retries += 1,
+                Event::Failed(error) => {
+                    assert!(error.contains("connecting to local provider"), "{error}");
+                    break;
+                }
+                Event::Finished { message } => panic!("unexpected answer: {message}"),
+                _ => {}
+            }
+        }
+        assert_eq!(retries, 2);
+        prompts.send("new objective".into()).unwrap();
+        loop {
+            match next_event() {
+                Event::Note(note) => assert!(!note.contains("continued the task"), "{note}"),
+                Event::Failed(error) => panic!("new prompt failed: {error}"),
+                Event::Finished { message } => {
+                    assert_eq!(message, "new objective");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        handle.shutdown();
+    }
+
+    #[test]
     fn both_execution_scopes_permit_markdown_results() {
         for prompt in [
             system_prompt("/workspace"),

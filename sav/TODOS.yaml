@@ -82,6 +82,27 @@ tasks:
       completed_at: "2026-12-01T20:42:36Z"
     blocked_reason: null
     recovery_state: null
+  - id: "acp-session-deny-callbacks-implement-code"
+    item: "acp-session"
+    title: "Deny ACP callbacks without aborting the current prompt"
+    description: "Return a one-time denial for permission requests and a method error for unsupported callbacks. Validate envelopes and identities, record only safe method names, and keep the original prompt pending without replay."
+    purpose: "Allow the agent to adapt to a refused tool without expanding execution authority."
+    expected_outcome: "A peer that waits for denial replies can finish the original prompt; invalid frames still stop it."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "acp-session-startup-text-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+      - "CONTRACT.md#acp-v1-session-api"
+    regression_tests:
+      - "acp_session_answers_reverse_requests_without_granting_or_replaying"
+    timestamps:
+      created_at: "2026-12-01T21:03:14Z"
+      updated_at: "2026-12-01T21:10:56Z"
+      completed_at: "2026-12-01T21:10:56Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "acp-session-write-tests"
     item: "acp-session"
     title: "Public contract: acp session"
@@ -92,7 +113,7 @@ tasks:
     kind: contract-test
     status: pending
     depends_on:
-      - "acp-session-startup-text-implement-code"
+      - "acp-session-deny-callbacks-implement-code"
     requirements:
       - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"

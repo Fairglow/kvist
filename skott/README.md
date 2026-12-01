@@ -220,7 +220,9 @@ Copilot subscription connector is shipped yet**: without a compatible
 provider socket this command fails. The second drives the selected agent over
 ACP directly on the host, using Copilot's own sign-in without Galla or the
 relay. A failure never changes model or scope. ACP profiles support both the
-editor and `--headless`. Opaque CLIs without session/relay support remain terminal-only
+editor and `--headless`. If an agent requests additional permission over ACP,
+Skott denies the request without automatically replaying the prompt. Opaque
+CLIs without session/relay support remain terminal-only
 and require explicit host execution; they are not substitutes for ACP.
 
 ## Configuration

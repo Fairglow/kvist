@@ -84,11 +84,13 @@ pub enum AcpEvent {
         title: Option<String>,
         status: Option<&'static str>,
     },
+    #[serde(rename = "acp_request_denied")]
+    RequestDenied { method: &'static str },
     #[serde(rename = "acp_stop")]
     Stop { reason: AcpStopReason },
 }
 
-/// Drive the connection without launching a process, handling reverse requests,
+/// Drive the connection without launching a process, granting reverse requests,
 /// or replaying a turn. A non-`EndTurn` stop is recorded and ends the session.
 ///
 /// The host must arrange for blocking I/O and the event sink to return on
@@ -254,8 +256,8 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         )
     }
 
-    fn check_write(&self, cancelling: bool) -> Result<()> {
-        if !cancelling {
+    fn check_write(&self, allow_cancelled: bool) -> Result<()> {
+        if !allow_cancelled {
             self.check()
         } else if Instant::now() >= self.request.deadline {
             Err(Error::AcpSessionTimedOut)
@@ -264,7 +266,7 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         }
     }
 
-    fn write_frame(&mut self, envelope: Value, cancelling: bool) -> Result<()> {
+    fn write_frame(&mut self, envelope: Value, allow_cancelled: bool) -> Result<()> {
         let mut frame = serde_json::to_vec(&envelope)
             .map_err(|_| invalid("cannot encode ACP request envelope"))?;
         if frame.len() > acp_wire::MAX_FRAME_BYTES {
@@ -274,21 +276,21 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         self.bytes = charged(self.bytes, frame.len())?;
         let mut pending = frame.as_slice();
         while !pending.is_empty() {
-            self.check_write(cancelling)?;
+            self.check_write(allow_cancelled)?;
             let result = self.writer.write(pending);
             match result {
                 Ok(0) => return Err(invalid("ACP protocol writer stopped accepting bytes")),
                 Ok(written) => pending = &pending[written..],
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) => {
-                    self.check_write(cancelling)?;
+                    self.check_write(allow_cancelled)?;
                     return Err(io_failure("write protocol frame", error));
                 }
             }
         }
         let result = self.writer.flush();
         if let Err(error) = result {
-            self.check_write(cancelling)?;
+            self.check_write(allow_cancelled)?;
             return Err(io_failure("flush protocol frame", error));
         }
         Ok(())
@@ -354,11 +356,17 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 return Err(invalid("ACP envelope did not declare JSON-RPC 2.0"));
             }
             if let Some(method) = frame.method {
-                if frame.id.is_some() {
-                    return Err(invalid("ACP provider-to-client requests are unsupported"));
-                }
                 if frame.result.is_some() || frame.error.is_some() {
-                    return Err(invalid("ACP notification carried response members"));
+                    return Err(invalid(
+                        "ACP message with a method carried response members",
+                    ));
+                }
+                if let Some(id) = frame.id {
+                    let Updates::Prompt(session) = updates else {
+                        return Err(invalid("ACP provider-to-client request outside a prompt"));
+                    };
+                    self.deny_request(method, id, frame.params, session, sink)?;
+                    continue;
                 }
                 if method.as_str() != Some("session/update") {
                     return Err(invalid("unsupported ACP notification method"));
@@ -402,6 +410,79 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             }
             return decode_object(result);
         }
+    }
+
+    fn deny_request(
+        &mut self,
+        method: Value,
+        id: Value,
+        params: Option<Value>,
+        session: &wire::SessionId,
+        sink: &mut impl FnMut(AcpEvent) -> Result<()>,
+    ) -> Result<()> {
+        let method = method
+            .as_str()
+            .filter(|method| validate_id(method).is_ok())
+            .ok_or_else(|| invalid("invalid ACP provider-to-client request method"))?;
+        if !(id.is_i64() || id.is_u64() || id.as_str().is_some_and(|id| validate_id(id).is_ok())) {
+            return Err(invalid("invalid ACP provider-to-client request ID"));
+        }
+        if params
+            .as_ref()
+            .is_some_and(|value| !value.is_object() && !value.is_array())
+        {
+            return Err(invalid("invalid ACP provider-to-client request params"));
+        }
+        let response = if method == "session/request_permission" {
+            let request: wire::RequestPermissionRequest = decode_object(
+                params.ok_or_else(|| invalid("ACP permission request has no params"))?,
+            )?;
+            if request.session_id != *session {
+                return Err(invalid(
+                    "ACP permission request did not match the open session",
+                ));
+            }
+            validate_id(&request.tool_call.tool_call_id.0)?;
+            let mut ids = HashSet::new();
+            let mut rejection = None;
+            for option in request.options {
+                validate_id(&option.option_id.0)?;
+                if !ids.insert(option.option_id.clone()) {
+                    return Err(invalid("duplicate ACP permission option identity"));
+                }
+                if option.kind == wire::PermissionOptionKind::RejectOnce && rejection.is_none() {
+                    rejection = Some(option.option_id);
+                }
+            }
+            let outcome = if self.request.cancellation.is_cancelled() {
+                Some(wire::RequestPermissionOutcome::Cancelled)
+            } else {
+                rejection.map(|id| {
+                    wire::RequestPermissionOutcome::Selected(wire::SelectedPermissionOutcome::new(
+                        id,
+                    ))
+                })
+            };
+            if let Some(outcome) = outcome {
+                let result = serde_json::to_value(wire::RequestPermissionResponse::new(outcome))
+                    .map_err(|_| invalid("cannot encode ACP permission response"))?;
+                json!({"jsonrpc":"2.0","id":id,"result":result})
+            } else {
+                json!({"jsonrpc":"2.0","id":id,"error":{
+                    "code":-32602,"message":"No one-time rejection option"
+                }})
+            }
+        } else {
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
+        };
+        // Finish a bounded denial reply even if the user cancels during the write.
+        self.write_frame(response, true)?;
+        self.emit(
+            sink,
+            AcpEvent::RequestDenied {
+                method: callback_label(method),
+            },
+        )
     }
 
     fn emit(&self, sink: &mut impl FnMut(AcpEvent) -> Result<()>, event: AcpEvent) -> Result<()> {
@@ -570,6 +651,21 @@ fn check_reported_model(expected: Option<&str>, state: &Value) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+fn callback_label(method: &str) -> &'static str {
+    match method {
+        "session/request_permission" => "session/request_permission",
+        "elicitation/create" => "elicitation/create",
+        "fs/read_text_file" => "fs/read_text_file",
+        "fs/write_text_file" => "fs/write_text_file",
+        "terminal/create" => "terminal/create",
+        "terminal/output" => "terminal/output",
+        "terminal/release" => "terminal/release",
+        "terminal/wait_for_exit" => "terminal/wait_for_exit",
+        "terminal/kill" => "terminal/kill",
+        _ => "unknown",
+    }
 }
 
 fn opening_update(params: Value, opening_session: &mut Option<String>) -> Result<()> {
