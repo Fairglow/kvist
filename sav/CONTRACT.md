@@ -451,9 +451,11 @@ pub enum AcpEvent {
     Plan { entries: Vec<AcpPlanEntry> },
     ToolCall { id: String, title: String, status: &'static str },
     ToolCallUpdate { id: String, title: Option<String>, status: Option<&'static str> },
-    RequestDenied { method: &'static str },
+    RequestDenied { method: &'static str, tool_kind: Option<&'static str>, reason: AcpDenialReason },
     Stop { reason: AcpStopReason },
 }
+
+pub enum AcpDenialReason { PermissionPolicy, NoOneTimeRejection, UnsupportedMethod }
 ```
 
 `reader` carries agent stdout and `writer` carries agent stdin; the host
@@ -509,7 +511,10 @@ Sav sends the `cancelled` outcome instead. Other reverse methods receive
 `-32601` (`Method not found`). Sav never grants permission, remembers a
 decision, or executes a callback. Reverse requests during setup, malformed
 requests, wrong IDs, unknown update kinds, nontext agent output and wrong
-session identities fail closed. Baseline informational
+session identities fail closed. Well-formed, unrecognized `_` extension and
+`$/` protocol notifications are ignored, including during setup. They get
+no response and still count toward the existing frame and traffic limits.
+Baseline informational
 updates do not produce observations. Session and tool IDs must be nonblank,
 control-free and at most 256 bytes. A tool update must refer to a previously
 observed tool call; duplicate tool-call IDs fail closed.
@@ -530,7 +535,7 @@ Observations are delivered in wire order. The supported projections are:
 | `plan` with `entries` | `acp_plan` | `{"entries":[{"content":"Inspect the note","priority":"medium","status":"in_progress"}]}` |
 | `tool_call` with `toolCallId`, `title` and optional `status` | `acp_tool_call` | `{"id":"read-1","title":"Read note","status":"pending"}` |
 | `tool_call_update` with `toolCallId` and optional `title` and `status` | `acp_tool_call_update` | `{"id":"read-1","title":null,"status":"completed"}` |
-| Denied reverse request | `acp_request_denied` | `{"method":"session/request_permission"}` |
+| Denied reverse request | `acp_request_denied` | `{"method":"session/request_permission","tool_kind":"edit","reason":"permission_policy"}` |
 | Prompt result with `stopReason` | `acp_stop` | `{"reason":"end_turn"}` |
 
 Empty output produces no event; nonempty text is split as needed into
@@ -546,8 +551,11 @@ another supplied prompt. Other recognized stops are recorded and returned as
 
 The sink must redact untrusted strings (including across chunk boundaries)
 before publication. No raw tool inputs, outputs, locations, or arbitrary
-extension metadata are passed to it. Denial observations contain only an
-allowlisted standard method name or `unknown`, never request IDs or payloads.
+extension metadata are passed to it. Denial observations contain an
+allowlisted standard method name or `unknown`, the denial reason, and the
+standard tool kind reported in the permission request, if recognized.
+Unreported or unrecognized kinds are `null`. Denials never contain request
+IDs, titles, paths, or payloads.
 Context updates describe window
 occupancy, not cumulative prompt tokens. Optional token usage is emitted
 before the corresponding stop; missing usage is not synthesized. Neither the driver nor its events grant

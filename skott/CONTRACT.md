@@ -662,8 +662,10 @@ the new path. Frame sizes,
 queue lengths, and total throughput are capped; protocol and stderr stay
 separate. Skott denies ACP permission callbacks in both execution scopes; it
 does not offer a permission dialog or grant filesystem or terminal callbacks.
-Each denied method is shown once per prompt and denials are journaled without
-request arguments. Lifecycle: cancellation acknowledges, asks ACP
+Each distinct denial (method, reason and reported standard tool kind) is
+shown once per prompt. All denials are journaled without raw request
+arguments, titles, or paths. A denial may block part of the task even if the
+agent finishes the turn. Lifecycle: cancellation acknowledges, asks ACP
 to stop, and enforces a deadline before tearing down the sandbox and broker.
 Dropping an observer does not cancel the owner; a mandatory recording failure
 does. The run reports whether the agent finished, was denied, failed, was

@@ -221,7 +221,10 @@ provider socket this command fails. The second drives the selected agent over
 ACP directly on the host, using Copilot's own sign-in without Galla or the
 relay. A failure never changes model or scope. ACP profiles support both the
 editor and `--headless`. If an agent requests additional permission over ACP,
-Skott denies the request without automatically replaying the prompt. Opaque
+Skott denies the request without automatically replaying the prompt. The
+transcript and private run journal show the reason and the type of operation
+reported by the agent, without raw request payloads. A finished turn does not
+mean a denied operation succeeded. Opaque
 CLIs without session/relay support remain terminal-only
 and require explicit host execution; they are not substitutes for ACP.
 

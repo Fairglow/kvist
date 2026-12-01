@@ -186,6 +186,8 @@ fn acp_session_answers_reverse_requests_without_granting_or_replaying() {
             "jsonrpc":"2.0","id":21,"method":"_untrusted/private-fixture","params":{}
         }}),
     );
+    frames[5]["receive"]["params"]["toolCall"]["kind"] = json!("edit");
+    frames[7]["receive"]["params"]["toolCall"]["kind"] = json!("private vendor category");
     let (result, written, observations) = drive(&peer_frames(&frames), &[PROMPT]);
     assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
     assert_eq!(written.len(), 7);
@@ -207,17 +209,52 @@ fn acp_session_answers_reverse_requests_without_granting_or_replaying() {
     assert_eq!(written[6]["id"], 21);
     assert_eq!(written[6]["error"]["code"], -32601);
     assert_eq!(
-        &observations[..4],
-        [
-            "session/request_permission",
-            "fs/read_text_file",
-            "session/request_permission",
-            "unknown"
-        ]
-        .map(|method| AcpEvent::RequestDenied { method })
+        serde_json::to_value(&observations[..4]).unwrap(),
+        json!([
+            {"type":"acp_request_denied","data":{
+                "method":"session/request_permission","tool_kind":"edit","reason":"permission_policy"
+            }},
+            {"type":"acp_request_denied","data":{
+                "method":"fs/read_text_file","tool_kind":null,"reason":"unsupported_method"
+            }},
+            {"type":"acp_request_denied","data":{
+                "method":"session/request_permission","tool_kind":null,"reason":"no_one_time_rejection"
+            }},
+            {"type":"acp_request_denied","data":{
+                "method":"unknown","tool_kind":null,"reason":"unsupported_method"
+            }}
+        ])
     );
     let (_, _, turn_observations) = drive(&peer_frames(&fixture()), &[PROMPT]);
     assert_eq!(&observations[4..], turn_observations);
+}
+
+#[test]
+fn acp_session_ignores_only_well_formed_optional_notifications() {
+    let update = |method, params: Value| json!({"receive":{"jsonrpc":"2.0","method":method,"params":params}});
+    let original = fixture();
+    let mut frames = original.clone();
+    frames.insert(1, update("_example/setup", json!({})));
+    frames.insert(4, update("$/progress", json!([])));
+    frames.insert(7, update("_example/notice", json!({"untrusted":"opaque"})));
+    let (result, written, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    let (_, turn_requests, turn_observations) = drive(&peer_frames(&original), &[PROMPT]);
+    assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
+    assert_eq!(written, turn_requests);
+    assert_eq!(observations, turn_observations);
+
+    frames[7]["receive"]["params"] = json!(false);
+    assert_error(
+        &peer_frames(&frames),
+        "invalid ACP optional notification params",
+    );
+    frames[7] = update("session/unknown", json!({}));
+    assert_error(&peer_frames(&frames), "unsupported ACP notification method");
+    frames[7] = update(
+        "session/update",
+        json!({"sessionId":"unrelated","update":{"sessionUpdate":"usage_update","used":0,"size":1}}),
+    );
+    assert_error(&peer_frames(&frames), "did not match the open session");
 }
 
 #[test]
@@ -423,7 +460,7 @@ fn acp_session_preserves_observation_boundaries_and_stops_before_more_work() {
 fn acp_session_bounds_repeated_notifications() {
     let frames = fixture();
     let prefix = peer_frames(&frames[..5]);
-    let notification = frames[5]["receive"].to_string() + "\n";
+    let notification = "{\"jsonrpc\":\"2.0\",\"method\":\"_example/optional\"}\n";
     assert_error(
         &(prefix.clone() + &notification.repeat(4095)),
         "4096 received",

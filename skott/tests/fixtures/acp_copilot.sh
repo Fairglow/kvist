@@ -24,8 +24,12 @@ printf '%s\n' \
     '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
 IFS= read -r line && case "$line" in *'"session/prompt"'*'fixture prompt'*) ;; *) exit 26 ;; esac
 printf 'dispatched\n' >> launches
-for id in permission-1 permission-2; do
-    printf '{"jsonrpc":"2.0","id":"%s","method":"session/request_permission","params":{"sessionId":"fixture","toolCall":{"toolCallId":"%s","rawInput":"private permission args"},"options":[{"optionId":"allow","kind":"allow_once","name":"Allow once"},{"optionId":"deny","kind":"reject_once","name":"Reject once"}]}}\n' "$id" "$id"
+printf '%s\n' '{"jsonrpc":"2.0","method":"_fixture.example/optional","params":{"private":"not an observation"}}'
+index=0
+for kind in edit edit execute; do
+    index=$((index + 1))
+    id="permission-$index"
+    printf '{"jsonrpc":"2.0","id":"%s","method":"session/request_permission","params":{"sessionId":"fixture","toolCall":{"toolCallId":"%s","kind":"%s","title":"private permission title","locations":[{"path":"/private/permission-path"}],"rawInput":"private permission args"},"options":[{"optionId":"allow","kind":"allow_once","name":"Allow once"},{"optionId":"deny","kind":"reject_once","name":"Reject once"}]}}\n' "$id" "$id" "$kind"
     IFS= read -r line || exit 28
     case "$line" in *"\"id\":\"$id\""*) ;; *) exit 28 ;; esac
     case "$line" in *'"optionId":"deny"'*) ;; *) exit 28 ;; esac

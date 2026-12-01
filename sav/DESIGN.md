@@ -634,7 +634,13 @@ request may be the first reference to a tool call; check its session, tool
 identity and unique option IDs rather than requiring a prior observation.
 Only a one-time refusal is selected; an approval or remembered choice would
 change authority. Unsupported callbacks receive a standard method error, and
-redacted observations distinguish denials from model output.
+redacted observations distinguish denials from model output. Project only
+recognized tool-kind tags from permission requests, keeping missing and
+unrecognized kinds distinct from an explicitly reported `other`. Record the
+reply's denial reason rather than the proposed command or file. Ignore
+well-formed reserved optional notifications (`_` and `$/`) after the same
+envelope and resource checks; this does not relax validation of standard
+session updates.
 
 ## Verification strategy
 

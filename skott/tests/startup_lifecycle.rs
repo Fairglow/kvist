@@ -291,7 +291,8 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     assert!(!launches.exists(), "opening the editor launched a prompt");
     tui.type_text(b"rfixture prompt\r\r");
     for text in [
-        "ACP request denied: session/request_permission",
+        "ACP request denied: session/request_permission [edit]",
+        "ACP request denied: session/request_permission [execute]",
         "Thinking fixture",
         "Read fixture finished",
         "Fixture answer",
@@ -313,12 +314,25 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
         .unwrap();
     let log = std::fs::read_to_string(journal).unwrap();
     assert!(log.contains("\"total_tokens\":1051"), "{log}");
-    assert_eq!(log.matches("\"type\":\"acp_request_denied\"").count(), 2);
+    let denials: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].clone())
+        .filter(|event| event["type"] == "acp_request_denied")
+        .map(|event| event["data"].clone())
+        .collect();
+    assert_eq!(
+        denials,
+        ["edit", "edit", "execute"].map(|tool_kind| serde_json::json!({
+            "method":"session/request_permission","tool_kind":tool_kind,"reason":"permission_policy"
+        }))
+    );
     for text in [
         "Thinking fixture",
         "Read fixture",
         "private tool arguments",
         "private permission args",
+        "private permission title",
+        "/private/permission-path",
         "Fixture answer",
     ] {
         assert!(!log.contains(text), "{log}");
@@ -373,13 +387,19 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     assert_eq!(progress["data"]["total_tokens"], 1051);
     assert_eq!(progress["data"]["context_tokens"], 1024);
     assert_eq!(progress["data"]["context_limit"], 8192);
-    assert_eq!(
-        json.matches("ACP request denied: session/request_permission")
+    for kind in ["edit", "execute"] {
+        assert_eq!(
+            json.matches(&format!(
+                "ACP request denied: session/request_permission [{kind}]"
+            ))
             .count(),
-        1
-    );
+            1
+        );
+    }
     assert!(!json.contains("Fixture startup warning"));
     assert!(!json.contains("private permission args"));
+    assert!(!json.contains("private permission title"));
+    assert!(!json.contains("/private/permission-path"));
     assert!(!json.contains("private tool arguments"));
 }
 

@@ -3,7 +3,11 @@ use std::{
     time::Instant,
 };
 
-use sav::{acp::AcpEvent, observation::RunJournal, runtime::ProgressTelemetry};
+use sav::{
+    acp::{AcpDenialReason, AcpEvent},
+    observation::RunJournal,
+    runtime::ProgressTelemetry,
+};
 use serde_json::json;
 
 use crate::session::{Event, EventSink, TokenAccounting};
@@ -15,7 +19,7 @@ pub(super) struct Observations {
     context: Option<(usize, usize)>,
     usage: Option<Usage>,
     tools: BTreeMap<String, ReportedTool>,
-    denied_methods: BTreeSet<&'static str>,
+    shown_denials: BTreeSet<(&'static str, Option<&'static str>, AcpDenialReason)>,
 }
 
 struct Usage {
@@ -39,7 +43,7 @@ impl Observations {
             context: None,
             usage: None,
             tools: BTreeMap::new(),
-            denied_methods: BTreeSet::new(),
+            shown_denials: BTreeSet::new(),
         }
     }
 
@@ -126,16 +130,32 @@ impl Observations {
                     "total_tokens":total_tokens, "cached_input_tokens":cached_input_tokens
                 }})
             }
-            AcpEvent::RequestDenied { method } => {
-                if self.denied_methods.insert(method) {
+            AcpEvent::RequestDenied {
+                method,
+                tool_kind,
+                reason,
+            } => {
+                if self.shown_denials.insert((method, tool_kind, reason)) {
+                    let detail = match reason {
+                        AcpDenialReason::PermissionPolicy => {
+                            "additional permission was not granted"
+                        }
+                        AcpDenialReason::NoOneTimeRejection => {
+                            "agent offered no one-time denial option"
+                        }
+                        AcpDenialReason::UnsupportedMethod => "client method is not supported",
+                    };
+                    let operation = tool_kind.map_or_else(String::new, |kind| format!(" [{kind}]"));
                     send(
                         sink,
                         Event::Note(format!(
-                            "ACP request denied: {method} (Skott does not grant agent callbacks)"
+                            "ACP request denied: {method}{operation} — {detail}"
                         )),
                     )?;
                 }
-                json!({"type":"acp_request_denied","data":{"method":method}})
+                json!({"type":"acp_request_denied","data":{
+                    "method":method, "tool_kind":tool_kind, "reason":reason
+                }})
             }
             AcpEvent::Stop { reason } => {
                 send(sink, self.progress())?;

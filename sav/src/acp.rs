@@ -53,6 +53,15 @@ pub struct AcpPlanEntry {
     pub status: &'static str,
 }
 
+/// Why an ACP reverse request was denied. This is not a task outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpDenialReason {
+    PermissionPolicy,
+    NoOneTimeRejection,
+    UnsupportedMethod,
+}
+
 /// An ACP observation, never an effect request. Redact before persisting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -85,7 +94,11 @@ pub enum AcpEvent {
         status: Option<&'static str>,
     },
     #[serde(rename = "acp_request_denied")]
-    RequestDenied { method: &'static str },
+    RequestDenied {
+        method: &'static str,
+        tool_kind: Option<&'static str>,
+        reason: AcpDenialReason,
+    },
     #[serde(rename = "acp_stop")]
     Stop { reason: AcpStopReason },
 }
@@ -368,7 +381,17 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                     self.deny_request(method, id, frame.params, session, sink)?;
                     continue;
                 }
-                if method.as_str() != Some("session/update") {
+                let method = method
+                    .as_str()
+                    .filter(|method| validate_id(method).is_ok())
+                    .ok_or_else(|| invalid("invalid ACP notification method"))?;
+                if optional_notification(method) {
+                    if !valid_rpc_params(frame.params.as_ref()) {
+                        return Err(invalid("invalid ACP optional notification params"));
+                    }
+                    continue;
+                }
+                if method != "session/update" {
                     return Err(invalid("unsupported ACP notification method"));
                 }
                 let params = frame
@@ -427,16 +450,13 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         if !(id.is_i64() || id.is_u64() || id.as_str().is_some_and(|id| validate_id(id).is_ok())) {
             return Err(invalid("invalid ACP provider-to-client request ID"));
         }
-        if params
-            .as_ref()
-            .is_some_and(|value| !value.is_object() && !value.is_array())
-        {
+        if !valid_rpc_params(params.as_ref()) {
             return Err(invalid("invalid ACP provider-to-client request params"));
         }
-        let response = if method == "session/request_permission" {
-            let request: wire::RequestPermissionRequest = decode_object(
-                params.ok_or_else(|| invalid("ACP permission request has no params"))?,
-            )?;
+        let (response, tool_kind, reason) = if method == "session/request_permission" {
+            let params = params.ok_or_else(|| invalid("ACP permission request has no params"))?;
+            let tool_kind = reported_tool_kind(&params["toolCall"]["kind"]);
+            let request: wire::RequestPermissionRequest = decode_object(params)?;
             if request.session_id != *session {
                 return Err(invalid(
                     "ACP permission request did not match the open session",
@@ -466,14 +486,26 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             if let Some(outcome) = outcome {
                 let result = serde_json::to_value(wire::RequestPermissionResponse::new(outcome))
                     .map_err(|_| invalid("cannot encode ACP permission response"))?;
-                json!({"jsonrpc":"2.0","id":id,"result":result})
+                (
+                    json!({"jsonrpc":"2.0","id":id,"result":result}),
+                    tool_kind,
+                    AcpDenialReason::PermissionPolicy,
+                )
             } else {
-                json!({"jsonrpc":"2.0","id":id,"error":{
-                    "code":-32602,"message":"No one-time rejection option"
-                }})
+                (
+                    json!({"jsonrpc":"2.0","id":id,"error":{
+                        "code":-32602,"message":"No one-time rejection option"
+                    }}),
+                    tool_kind,
+                    AcpDenialReason::NoOneTimeRejection,
+                )
             }
         } else {
-            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
+            (
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+                None,
+                AcpDenialReason::UnsupportedMethod,
+            )
         };
         // Finish a bounded denial reply even if the user cancels during the write.
         self.write_frame(response, true)?;
@@ -481,6 +513,8 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             sink,
             AcpEvent::RequestDenied {
                 method: callback_label(method),
+                tool_kind,
+                reason,
             },
         )
     }
@@ -666,6 +700,34 @@ fn callback_label(method: &str) -> &'static str {
         "terminal/kill" => "terminal/kill",
         _ => "unknown",
     }
+}
+
+fn reported_tool_kind(value: &Value) -> Option<&'static str> {
+    const KINDS: &[&str] = &[
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switch_mode",
+        "other",
+    ];
+    let kind = value.as_str()?;
+    KINDS.iter().copied().find(|known| *known == kind)
+}
+
+fn valid_rpc_params(params: Option<&Value>) -> bool {
+    params.is_none_or(|value| value.is_object() || value.is_array())
+}
+
+fn optional_notification(method: &str) -> bool {
+    method
+        .strip_prefix('_')
+        .or_else(|| method.strip_prefix("$/"))
+        .is_some_and(|suffix| !suffix.trim().is_empty())
 }
 
 fn opening_update(params: Value, opening_session: &mut Option<String>) -> Result<()> {
