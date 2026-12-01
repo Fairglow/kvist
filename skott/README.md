@@ -158,11 +158,11 @@ invocations are never automatically restarted.
 
 `skott --headless "..."` runs one prompt without a terminal and requires
 durable logging. `--json` emits version-one NDJSON rather than only the final
-answer. Native and [named ACP profiles](CONTRACT.md#named-acp-launcher-profiles)
+answer. Native, [hosted](CONTRACT.md#hosted-provider-relay) and [named ACP profiles](CONTRACT.md#named-acp-launcher-profiles)
 use the same `--model` and `--cwd`. In both UI and headless modes, effects run
 in Galla unless you explicitly add `--allow-host-execution` (full host
 privileges). Galla denies outside networking; an ACP profile can opt into a
-fixed local inference relay carrying text and structured tool messages, not
+fixed local or hosted inference relay carrying model input/output, not
 general network access. Neither execution scope has a default turn cap;
 `--max-results N` optionally ends the invocation after N completed answers.
 `kvist prompt` uses the headless path when no terminal is attached.
@@ -204,20 +204,24 @@ are incompatible with unconfined host execution.
 
 ## External coding agents
 
-Shared external profiles, including Copilot, are listed by `--list-models`.
-Select one explicitly:
+Shared external profiles are listed by `--list-models`. The same ID selects
+the same provider and model in either effect scope:
 
 ```bash
-skott --model copilot-coder --allow-host-execution "Review this workspace"
+skott --model gpt-6.2-sol --cwd "$(mktemp -d)"
+skott --model gpt-6.2-sol --allow-host-execution
 ```
 
-This terminal-only path requires an explicit **HOST UNCONFINED**
-acknowledgement. The provider owns its loop; Sav supervises its literal command
-once, without native tool interpretation or automatic retry. Private journals
-retain bounded output. Viewer `c` cancels; `q` detaches while the owner keeps
-waiting (Ctrl+C then requests cancellation). Native-only tool/context/token
-overrides, headless external execution and protected task authoring are
-refused. External live steering is unsupported rather than simulated.
+The first command requires a pinned effect runtime and a provider-owned
+inference service. The [Rust relay](CONTRACT.md#hosted-provider-relay) starts
+automatically; only the provider signs in or contacts GitHub. No editor,
+password manager integration or local model server is required. **No live
+Copilot subscription connector is shipped yet**: without a compatible
+provider socket this command fails. The second runs the selected agent
+directly on the host using Copilot's own sign-in. A failure
+never changes model or scope. ACP profiles support both the editor and
+`--headless`. Opaque CLIs without session/relay support remain terminal-only
+and require explicit host execution; they are not substitutes for ACP.
 
 ## Configuration
 

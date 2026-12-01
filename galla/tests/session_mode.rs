@@ -1228,12 +1228,7 @@ fn outer_host_session_missing_native_prerequisites_fail() {
 
 // -- Relay crossing the boundary as a separate finding ------------------------
 
-/// The inference relay is a narrow exception for inference, not a general
-/// egress path. If a relay crosses the boundary (i.e., the IPC capability
-/// grants host loopback or a general HTTP proxy), it must be recorded as a
-/// separate finding. This test verifies that the bounded relay grant does not
-/// cross the boundary: it is sandbox-local only, and the `grants_host_loopback`
-/// and `grants_general_egress` checks return false.
+/// Granting model-message IPC must not grant network access outside Galla.
 #[test]
 fn bounded_relay_grant_does_not_cross_the_boundary() {
     let mut metadata = valid_session_metadata();
@@ -1255,9 +1250,6 @@ fn bounded_relay_grant_does_not_cross_the_boundary() {
         !session::grants_general_egress(&parsed),
         "a bounded relay grant must not cross the boundary via a general egress path"
     );
-    // The relay is a narrow exception for inference, not a general egress
-    // path. If it did cross the boundary, it would be recorded as a separate
-    // finding. Here, it does not.
 }
 
 // -- Separate current-source session evidence ---------------------------------

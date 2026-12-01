@@ -11,7 +11,7 @@ use std::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::{
             ffi::OsStrExt,
-            fs::{MetadataExt, PermissionsExt},
+            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
             process::CommandExt,
         },
@@ -23,7 +23,7 @@ use std::{
 };
 
 use nix::{
-    fcntl::{FcntlArg, OFlag, fcntl},
+    fcntl::{FcntlArg, OFlag, OpenHow, ResolveFlag, fcntl, openat2},
     poll::{PollFd, PollFlags, poll},
     spawn::{PosixSpawnAttr, PosixSpawnFileActions, posix_spawn},
     sys::{
@@ -41,8 +41,8 @@ use serde_json::json;
 
 use crate::{
     Error, Result,
-    config::Config,
-    confined_inference::RelayError,
+    config::{Config, HostedAcp},
+    confined_inference::{RelayError, Upstream},
     sandbox,
     session::{Event, EventSink, RunSummary},
     tui::Overrides,
@@ -57,20 +57,29 @@ pub(crate) struct Agent {
     logs: Option<PathBuf>,
     timeout: Duration,
     host: bool,
-    inference: Option<(std::net::SocketAddr, String)>,
+    inference: Option<(Upstream, String)>,
 }
 
 struct Launcher {
     executable: PathBuf,
     arguments: Vec<String>,
     environment: BTreeMap<String, String>,
-    // Shared launchers have no configured runtime pin and are host-only.
+    hosted_copilot: bool,
     expected_digest: Option<String>,
 }
 
 impl Launcher {
-    fn shared(agent: &ExternalAgent, effort: ReasoningEffort) -> Result<Self> {
-        let executable = sandbox::resolve_executable(&agent.executable)?;
+    fn shared(
+        agent: &ExternalAgent,
+        effort: ReasoningEffort,
+        pin: Option<&HostedAcp>,
+        host: bool,
+    ) -> Result<Self> {
+        let executable = match pin {
+            Some(runtime) => runtime.executable.clone(),
+            None if host => sandbox::resolve_executable(&agent.executable)?,
+            None => PathBuf::from(&agent.executable), // Selection only; run refuses before launch.
+        };
         let mut arguments = vec!["--acp".into()];
         if let Some(model) = &agent.model {
             arguments.push(format!("--model={model}"));
@@ -86,6 +95,15 @@ impl Launcher {
                 ]);
                 if agent.arguments.iter().any(|arg| arg == "--allow-all-tools") {
                     arguments.push("--allow-all-tools".into());
+                } else if agent
+                    .arguments
+                    .iter()
+                    .any(|arg| arg == "--allow-tool=write")
+                {
+                    arguments.push("--allow-tool=write".into());
+                }
+                if pin.is_some() {
+                    arguments.push("--no-auto-update".into());
                 }
             }
             ExternalProvider::Gemini => {
@@ -100,17 +118,14 @@ impl Launcher {
                     arguments.push("--skip-trust".into());
                 }
             }
-            _ => {
-                return Err(refused(
-                    "selected profile does not support external sessions",
-                ));
-            }
+            _ => {} // Explicitly provisioned ACP adapters use only the common arguments.
         }
         Ok(Self {
             executable,
             arguments,
             environment: BTreeMap::new(),
-            expected_digest: None,
+            hosted_copilot: agent.provider == ExternalProvider::Copilot,
+            expected_digest: pin.map(|runtime| runtime.sha256.clone()),
         })
     }
 }
@@ -140,10 +155,12 @@ impl Agent {
                 .unwrap_or(&config.working_directory),
         )?;
         let host = overrides.allow_host_execution;
-        let confined = !host && config.external_acp.contains_key(id);
-        if confined {
-            validate_workspace(&workspace)?;
-        }
+        let shared = config.shared_session_backend(id);
+        let named = config.external_acp.get(id);
+        let pin = shared
+            .filter(|_| !host)
+            .and_then(|agent| config.hosted_acp.get(agent.provider.as_str()));
+        let confined = !host && (pin.is_some() || named.is_some());
         let logs = if overrides.no_logs {
             None
         } else {
@@ -159,58 +176,76 @@ impl Agent {
                 "ACP sandbox wall time must be positive and no longer than 24 hours",
             ));
         }
-        let shared = config.shared_session_backend(id);
-        let named = config.external_acp.get(id);
-        let (mut launcher, inference_model) = if let Some(agent) = shared.filter(|_| host) {
-            (Launcher::shared(agent, effort)?, None)
+        let (mut launcher, inference_model) = if let Some(agent) = shared {
+            (Launcher::shared(agent, effort, pin, host)?, None)
         } else if let Some(profile) = named {
             (
                 Launcher {
                     executable: profile.executable.clone(),
                     arguments: profile.arguments.clone(),
                     environment: profile.environment.clone(),
+                    hosted_copilot: false,
                     expected_digest: Some(profile.sha256.clone()),
                 },
                 profile.inference_model.as_deref(),
             )
-        } else if let Some(agent) = shared {
-            (Launcher::shared(agent, effort)?, None)
         } else {
             return Err(refused(
                 "selected profile does not support external sessions",
             ));
         };
-        let inference = inference_model.map(|id| {
-            let model = config.model(id).ok_or_else(|| refused("ACP inference model does not exist"))?;
+        let inference = if let Some(agent) = shared.filter(|_| pin.is_some()) {
+            let model = agent
+                .model
+                .as_deref()
+                .filter(|name| !name.trim().is_empty() && *name != "auto")
+                .ok_or_else(|| {
+                    refused("hosted inference relay requires an explicit provider model, not auto")
+                })?;
+            Some((Upstream::Provider(agent.provider), model.to_owned()))
+        } else if let Some(id) = inference_model {
+            let model = config
+                .model(id)
+                .ok_or_else(|| refused("ACP inference model does not exist"))?;
             let endpoint = crate::confined_inference::endpoint(&model.base_url)
                 .ok_or_else(|| refused("ACP relay requires a local HTTP Chat Completions endpoint with a literal loopback address and port"))?;
-            Ok::<_, Error>((endpoint, model.model.clone()))
-        }).transpose()?;
+            Some((Upstream::Local(endpoint), model.model.clone()))
+        } else {
+            None
+        };
         if let Some((endpoint, model)) = &inference {
-            let address = if host {
-                endpoint.to_string()
-            } else {
-                format!("127.0.0.1:{}", galla::session_relay::PORT)
+            let address = match (host, endpoint) {
+                (true, Upstream::Local(address)) => address.to_string(),
+                _ => format!("127.0.0.1:{}", galla::session_relay::PORT),
             };
-            launcher.environment.extend([
-                ("COPILOT_OFFLINE".into(), "true".into()),
-                ("COPILOT_PROVIDER_TYPE".into(), "openai".into()),
-                ("COPILOT_PROVIDER_WIRE_API".into(), "completions".into()),
-                (
-                    "COPILOT_PROVIDER_BASE_URL".into(),
-                    format!("http://{address}/v1"),
-                ),
-                ("COPILOT_MODEL".into(), model.clone()),
-                ("COPILOT_PROVIDER_WIRE_MODEL".into(), model.clone()),
-            ]);
+            if matches!(endpoint, Upstream::Provider(provider) if *provider != ExternalProvider::Copilot)
+            {
+                launcher
+                    .environment
+                    .insert("OPENAI_BASE_URL".into(), format!("http://{address}/v1"));
+            } else {
+                launcher.environment.extend([
+                    ("COPILOT_OFFLINE".into(), "true".into()),
+                    ("COPILOT_PROVIDER_TYPE".into(), "openai".into()),
+                    ("COPILOT_PROVIDER_WIRE_API".into(), "completions".into()),
+                    (
+                        "COPILOT_PROVIDER_BASE_URL".into(),
+                        format!("http://{address}/v1"),
+                    ),
+                    ("COPILOT_MODEL".into(), model.clone()),
+                    ("COPILOT_PROVIDER_WIRE_MODEL".into(), model.clone()),
+                ]);
+            }
         }
-        launcher.executable = launcher.executable.canonicalize().map_err(|source| {
-            crate::error::io_error(
-                "resolve external agent executable",
-                launcher.executable.to_str(),
-                source,
-            )
-        })?;
+        if host || confined {
+            launcher.executable = launcher.executable.canonicalize().map_err(|source| {
+                crate::error::io_error(
+                    "resolve external agent executable",
+                    launcher.executable.to_str(),
+                    source,
+                )
+            })?;
+        }
         if confined {
             let runtime = &launcher.executable;
             if !runtime.starts_with("/usr") || !runtime.is_file() {
@@ -246,28 +281,27 @@ impl Agent {
         sink: &impl EventSink,
     ) -> Result<RunSummary> {
         crate::executor::check_cancelled(cancel)?;
-        if !self.host && self.launcher.expected_digest.is_none() {
-            let provision = if self
-                .config
-                .shared_session_backend(&self.id)
-                .is_some_and(|agent| agent.provider == ExternalProvider::Copilot)
-            {
-                format!(
-                    "configure [external_acp.\"{}\"] in the active Skott configuration with a pinned Copilot executable and a local inference_model",
-                    self.id
-                )
-            } else {
-                "select a separate offline launcher for isolated execution".into()
-            };
+        if !self.host
+            && self.launcher.expected_digest.is_none()
+            && let Some(agent) = self.config.shared_session_backend(&self.id)
+        {
             return Err(refused(&format!(
-                "external agent `{}` has no offline launcher; {provision}. Hosted inference is only available with --allow-host-execution",
-                self.id
+                "model `{}` needs [hosted_acp.{}] with the pinned effect runtime for Galla; the built-in relay also requires the provider's inference socket",
+                self.id,
+                agent.provider.as_str()
             )));
         }
         let started_at = Instant::now();
         let deadline = started_at
             .checked_add(self.timeout)
             .ok_or_else(|| refused("ACP wall-time limit cannot be represented"))?;
+        if let Some((Upstream::Provider(provider), _)) = &self.inference {
+            crate::confined_inference::checked_provider_socket(*provider)
+                .map_err(|source| self.provider_error(*provider, source))?;
+        }
+        if !self.host {
+            validate_workspace(&self.workspace)?;
+        }
         let digest = galla::probe::file_sha256(&self.launcher.executable)?;
         if self
             .launcher
@@ -296,7 +330,9 @@ impl Agent {
                     json!({
                         "execution_scope": if self.host { "host_unconfined" } else { "sandboxed_workspace" },
                         "profile":self.id,"runtime_digest":digest,"canonical_evidence":false,
-                        "local_inference_model":self.inference.as_ref().map(|(_, model)| model),
+                        "local_inference_model":self.inference.as_ref().and_then(|(endpoint, model)| matches!(endpoint, Upstream::Local(_)).then_some(model)),
+                        "hosted_provider":self.config.shared_session_backend(&self.id).map(|agent| agent.provider.as_str()),
+                        "hosted_model":self.config.shared_session_backend(&self.id).and_then(|agent| agent.model.as_deref()),
                     }),
                 )?;
                 sink.send(Event::Note(format!(
@@ -307,9 +343,15 @@ impl Agent {
             }
             None => None,
         };
-        if let Some((_, model)) = &self.inference {
+        if let Some((endpoint, model)) = &self.inference {
+            let label = match endpoint {
+                Upstream::Local(_) => "Local inference model".to_owned(),
+                Upstream::Provider(provider) => {
+                    format!("Hosted {} model (provider relay)", provider.as_str())
+                }
+            };
             sink.send(Event::Note(format!(
-                "Local inference model: {}",
+                "{label}: {}",
                 crate::error::terminal_text(model)
             )))?;
         }
@@ -399,8 +441,20 @@ impl Agent {
                 Some(scope.spawn(move || {
                     let result = crate::confined_inference::serve(
                         channel, *endpoint, model, deadline, &stop,
-                    );
-                    if matches!(&result, Err(RelayError::Connect { .. })) {
+                    )
+                    .map_err(|error| match (endpoint, error) {
+                        (Upstream::Provider(provider), RelayError::Io(source)) => {
+                            RelayError::Provider {
+                                provider: *provider,
+                                source,
+                            }
+                        }
+                        (_, error) => error,
+                    });
+                    if matches!(
+                        &result,
+                        Err(RelayError::Connect { .. } | RelayError::Provider { .. })
+                    ) {
                         connect_failed.store(true, Ordering::Relaxed);
                     }
                     result
@@ -414,6 +468,11 @@ impl Agent {
                 SessionRequest {
                     cwd,
                     prompts: &[prompt],
+                    expected_model: self
+                        .config
+                        .shared_session_backend(&self.id)
+                        .and_then(|agent| agent.model.as_deref())
+                        .filter(|model| *model != "auto"),
                     deadline,
                     cancellation: cancel,
                 },
@@ -436,7 +495,16 @@ impl Agent {
                     .join()
                     .map_err(|_| io::Error::other("inference broker panicked"))?
                 {
-                    Err(RelayError::Connect { endpoint, source })
+                    Ok(0)
+                        if matches!(self.inference, Some((Upstream::Provider(_), _)))
+                            && matches!(&outcome, Ok(AcpStopReason::EndTurn)) =>
+                    {
+                        return Err(Error::ModelTransport {
+                            model: Some(self.id.clone()),
+                            reason: "effect runtime ended the turn without completing a provider inference exchange".into(),
+                        });
+                    }
+                    Err(error @ (RelayError::Connect { .. } | RelayError::Provider { .. }))
                         if !cancel.is_cancelled()
                             && !matches!(
                                 &outcome,
@@ -446,11 +514,17 @@ impl Agent {
                                         | sav::Error::Observation { .. })
                             ) =>
                     {
-                        return Err(crate::error::io_error(
-                            "connect to local inference server",
-                            Some(&endpoint.to_string()),
-                            source,
-                        ));
+                        return Err(match error {
+                            RelayError::Provider { provider, source } => {
+                                self.provider_error(provider, source)
+                            }
+                            RelayError::Connect { endpoint, source } => crate::error::io_error(
+                                "connect to local inference server",
+                                Some(&endpoint.to_string()),
+                                source,
+                            ),
+                            RelayError::Io(source) => source.into(),
+                        });
                     }
                     Err(RelayError::Io(error)) if error.kind() != io::ErrorKind::TimedOut => {
                         tracing::warn!(kind = ?error.kind(), "ACP inference broker stopped");
@@ -508,6 +582,23 @@ impl Agent {
         };
         Ok(summary)
     }
+
+    fn provider_error(&self, provider: ExternalProvider, source: io::Error) -> Error {
+        let name = provider.as_str();
+        let hint = match (provider, source.kind()) {
+            (
+                ExternalProvider::Copilot,
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused,
+            ) => "; the relay is built in, but no Copilot subscription connector is included",
+            _ => "",
+        };
+        Error::ModelTransport {
+            model: Some(self.id.clone()),
+            reason: format!(
+                "{name} inference adapter ($XDG_RUNTIME_DIR/skott-{name}.sock): {source}{hint}"
+            ),
+        }
+    }
 }
 
 fn refused(reason: &str) -> Error {
@@ -518,7 +609,11 @@ fn refused(reason: &str) -> Error {
 }
 
 fn validate_workspace(root: &Path) -> Result<()> {
-    let metadata = fs::metadata(root)?;
+    let directory = File::options()
+        .read(true)
+        .custom_flags((OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW).bits())
+        .open(root)?;
+    let metadata = directory.metadata()?;
     if !metadata.is_dir()
         || metadata.uid() != nix::unistd::geteuid().as_raw()
         || metadata.permissions().mode() & 0o077 != 0
@@ -529,16 +624,36 @@ fn validate_workspace(root: &Path) -> Result<()> {
             "use --cwd DIR to select an owner-private disposable workspace (mode 0700) outside the system tree",
         ));
     }
-    let mut stack = vec![root.to_owned()];
+    let mut stack = vec![PathBuf::new()];
     let mut remaining = 20_000usize;
-    while let Some(directory) = stack.pop() {
-        for item in fs::read_dir(directory)? {
+    while let Some(relative) = stack.pop() {
+        for item in fs::read_dir(root.join(&relative))? {
             remaining = remaining
                 .checked_sub(1)
                 .ok_or_else(|| refused("workspace exceeds the 20000-entry preflight budget"))?;
             let item = item?;
             let name = item.file_name();
-            let meta = fs::symlink_metadata(item.path())?;
+            let child = relative.join(&name);
+            let entry = openat2(
+                &directory,
+                &child,
+                OpenHow::new()
+                    .flags(OFlag::O_PATH | OFlag::O_CLOEXEC)
+                    .resolve(
+                        ResolveFlag::RESOLVE_BENEATH
+                            | ResolveFlag::RESOLVE_NO_XDEV
+                            | ResolveFlag::RESOLVE_NO_SYMLINKS,
+                    ),
+            )
+            .map_err(|error| match error {
+                nix::errno::Errno::EXDEV | nix::errno::Errno::ELOOP => {
+                    refused("disposable workspace contains a mount or link")
+                }
+                other => {
+                    crate::error::io_error("check disposable workspace entry", None, other.into())
+                }
+            })?;
+            let meta = File::from(entry).metadata()?;
             if name.as_bytes().starts_with(b".")
                 || matches!(
                     name.to_str(),
@@ -553,7 +668,6 @@ fn validate_workspace(root: &Path) -> Result<()> {
                             | "ARCHITECTURE.md"
                     )
                 )
-                || meta.dev() != metadata.dev()
                 || !(meta.is_dir() || meta.is_file() && meta.nlink() == 1)
             {
                 return Err(refused(
@@ -561,7 +675,7 @@ fn validate_workspace(root: &Path) -> Result<()> {
                 ));
             }
             if meta.is_dir() {
-                stack.push(item.path());
+                stack.push(child);
             }
         }
     }
@@ -576,7 +690,31 @@ struct Spawned {
 }
 
 fn spawn_host(profile: &Launcher, workspace: &Path) -> io::Result<Spawned> {
-    let mut child = Command::new(&profile.executable)
+    let mut command = Command::new(&profile.executable);
+    if profile.hosted_copilot {
+        for name in [
+            "COPILOT_OFFLINE",
+            "COPILOT_MODEL",
+            "COPILOT_PROVIDERS_CONFIG",
+            "COPILOT_PROVIDER_BASE_URL",
+            "COPILOT_PROVIDER_TYPE",
+            "COPILOT_PROVIDER_API_KEY",
+            "COPILOT_PROVIDER_API_KEY_COMMAND",
+            "COPILOT_PROVIDER_BEARER_TOKEN",
+            "COPILOT_PROVIDER_HEADERS",
+            "COPILOT_PROVIDER_WIRE_MODEL",
+            "COPILOT_PROVIDER_MODEL_ID",
+            "COPILOT_PROVIDER_WIRE_API",
+            "COPILOT_PROVIDER_TRANSPORT",
+            "COPILOT_PROVIDER_AZURE_API_VERSION",
+            "COPILOT_PROVIDER_MAX_PROMPT_TOKENS",
+            "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS",
+            "COPILOT_PROVIDER_VISION",
+        ] {
+            command.env_remove(name);
+        }
+    }
+    let mut child = command
         .args(&profile.arguments)
         .envs(&profile.environment)
         .current_dir(workspace)
@@ -794,5 +932,55 @@ impl Write for Pipe<'_> {
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "outer Linux namespace fixture; requires util-linux"]
+    fn refuses_same_filesystem_bind_in_disposable_workspace() {
+        const CHILD: &str = "KVIST_TEST_PRIVATE_BIND_WORKSPACE";
+        if let Some(workspace) = std::env::var_os(CHILD) {
+            let error = validate_workspace(Path::new(&workspace)).unwrap_err();
+            assert!(error.to_string().contains("mount or link"), "{error}");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let mount = workspace.join("nested");
+        let outside = temp.path().join("not-granted");
+        fs::create_dir_all(&mount).unwrap();
+        fs::set_permissions(&workspace, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir(&outside).unwrap();
+        validate_workspace(&workspace).unwrap();
+        let status = Command::new("/usr/bin/unshare")
+            .args([
+                "--user",
+                "--map-root-user",
+                "--mount",
+                "--propagation",
+                "private",
+                "/bin/sh",
+                "-ec",
+                "mount --bind \"$1\" \"$2\"; shift 2; exec \"$@\"",
+                "fixture",
+            ])
+            .arg(outside)
+            .arg(mount)
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "confined_external::tests::refuses_same_filesystem_bind_in_disposable_workspace",
+            ])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env(CHILD, workspace)
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 }

@@ -1,7 +1,9 @@
 # Sandboxed external agents in Skott: Copilot first
 
-**Status:** Original proposal, 2026-11-18. The component contracts now govern
-the queued implementation. The full Skott path has not shipped.
+**Status:** Original proposal, 2026-11-18. The Rust relay and confined ACP
+effect runtime are implemented. The [Copilot subscription qualification](#copilot-subscription-qualification)
+below records what was tested and what remains open. The component contracts
+govern current behavior.
 
 ## Scheduled delivery
 
@@ -50,10 +52,10 @@ first-class Skott interface: a shared adapter in Sav, with Skott owning the
 workspace grant, presentation and operator controls.
 
 This supports the **Copilot coding harness** without `--allow-host-execution`.
-It does **not** make a GitHub Copilot subscription a BYOK credential or bring
-GitHub-hosted features inside Galla. Investigate the official Copilot SDK
-separately if using subscription models is essential. Do not adopt Rig for
-this integration, and do not weaken the sandbox to get subscription parity.
+The [hosted provider relay](../../skott/CONTRACT.md#hosted-provider-relay)
+defines how a provider can serve subscription inference without making a
+GitHub Copilot subscription a BYOK credential or bringing GitHub services
+inside Galla. A Copilot subscription connector is not included.
 
 ## What “all effects inside Galla” means
 
@@ -69,17 +71,17 @@ This follows the [root contract](../../ROOT_CONTRACT.md) and
 [0009](../decisions/0009-brokered-model-transport-and-isolated-effects.md) and
 [0015](../decisions/0015-shared-runtime-and-run-inspection.md): model transport
 and credentials stay outside the effect sandbox; agent output is not authority.
-The host broker is a narrow exception for inference, not a way for tools to
-perform host actions. This proposal is for **Skott workspace runs**. Maerg's
+The host broker is data IPC only, not a network exception or a way for tools
+to perform host actions. This proposal is for **Skott workspace runs**. Maerg's
 protected tasks must keep rejecting external agents that cannot satisfy its
 typed broker and evidence contract.
 
 ## What existed and what was exercised at proposal time
 
-- **Skott/Sav:** Skott's [external runner](../../skott/src/external.rs) currently
-  renders a [Sav external profile](../../sav/src/registry.rs), supervises a
+- **Skott/Sav at proposal time:** Skott's [external runner](../../skott/src/external.rs)
+  rendered a [Sav external profile](../../sav/src/registry.rs), supervised a
   single unconfined host process with mandatory logs and no automatic retry,
-  and requires terminal acknowledgement. It rejects headless external runs.
+  and required terminal acknowledgement. That opaque path rejects headless external runs.
   Sav's [ACP catalog client](../../sav/src/catalog.rs) only initializes and
   opens a no-prompt session for model discovery. It does not drive turns or
   qualify isolation, and it must not be invoked implicitly on the host by a
@@ -168,8 +170,8 @@ boundary only via an explicitly granted IPC capability (for example, an
 owned descriptor to the broker; the exact mechanism belongs in Galla's
 session contract). No host loopback sharing, general HTTP proxy, host socket
 directory, or host filesystem grants for the relay. The broker binds one
-approved upstream and model server-side, constructs its own request and adds
-credentials only on the host when needed. Start by allowing only
+approved upstream and model server-side and constructs a credential-free
+request. Provider authentication belongs entirely to the provider. Allow only
 `POST /v1/chat/completions`; reject arbitrary authorities, redirects,
 authorization headers from the payload, and unrelated endpoints. Permit tool
 schemas for local calls, not provider-managed browsing, code execution or
@@ -181,11 +183,18 @@ policy.
 Treat the channel as usable by **any process in the sandbox**, regardless of
 how it's handed to Copilot. It cannot safely carry arbitrary HTTP, spawn
 commands or return credentials. Even a fixed inference endpoint can transmit
-any readable workspace data in a prompt. Default to local inference. Remote
-BYOK needs an explicit architecture decision for the opaque workspace tier
-and independent opt-in policy for provider, data scope, retention and
-spending before enabling it; no project data should be sent just to qualify
+any readable workspace data in a prompt. Never substitute a local model for
+an explicit hosted selection. No project data should be sent just to qualify
 a profile. No retries of uncertain workspace effects or whole runs.
+
+For a GitHub-hosted profile, preserve the selected provider and model in both
+execution scopes. A confined implementation may send structured model messages
+over an inference-only IPC capability, with network access on the host side
+only. Galla never provides networking outside its namespace, without exception.
+The provider must keep authentication and refresh outside Kvist and Galla.
+The built-in broker expects an inference-only service, not an ordinary host
+agent with workspace tools or an SDK callback that returns credentials.
+See [ADR 0021](../decisions/0021-provider-owned-inference-and-effect-scope.md).
 
 ### Agent protocol and Skott UX
 
@@ -220,12 +229,12 @@ a profile. No retries of uncertain workspace effects or whole runs.
 | --- | --- |
 | **Programmatic Copilot CLI only** | Smallest useful trial. No new framework. Good for batch, but subprocess JSONL does not replace session negotiation, permission handling or reliable multi-turn control. |
 | **ACP via a small Sav client or the [official Rust ACP crate](https://agentclientprotocol.com/libraries/rust)** | Preferred for full workspace UX and adding another compatible agent. Reuse Sav's profile, discovery and journal concepts; don't stretch the discovery-only client into the production engine without separate lifecycle design. Prefer the pinned ACP crate if its dependency/MSRV, framing bounds and lifecycle integrate cleanly; otherwise implement only the qualified ACP subset. Neither choice enforces effects. |
-| **Official [Copilot SDK for Rust][sdk] with a Galla-owned subprocess** | Useful for Copilot-specific events, callbacks and possibly model mediation without a loopback relay. Recent upstream Rust code documents a [model HTTP/WebSocket request handler][sdk-handler] for both GitHub Copilot API (CAPI) and BYOK traffic. Spike it with a compatible pinned runtime and Galla-owned transport. `Client::from_streams` can attach to supplied streams; independently verify whether the selected release supports registering the model handler on that path or needs a Galla-aware spawned-stdio adapter. Do not use the SDK's default in-process runtime in Skott or automatic runtime downloads. A callback that **returns** a token to the runtime is not credential isolation. Prove that login, entitlement/policy, refresh and inference work with raw and derived credentials retained on the host and no general forwarding. Inspect what responses are returned to the runtime as well as requests. No evidence yet that the normal subscription path meets that bar. If a supported host-only flow is unavailable, ship BYOK only. |
+| **Official [Copilot SDK for Rust][sdk]** | The provider runtime can reuse its own sign-in. Its [model request handler][sdk-handler] intercepts outbound requests; it does not provide an authenticated chat completion service to its caller. An agent session is not an inference-only endpoint. |
 | **Host agent with only typed tools, every tool effect delegated to Galla** | Potential route to per-action review or normal hosted authentication. Requires a runtime mode that guarantees all built-ins, shell, hooks, remote tools and other effect paths are off; optionally use a narrow custom tool surface, not a generic host MCP server. ACP permissions and documented provider filters alone do not prove this. The effect boundary can be sound, but this design does not put the whole external agent in Galla. Do not use it to qualify protected Maerg work without a separate design. |
 | **Rig library / Rig coding agent** | [Rig](https://github.com/0xPlaygrounds/rig) provides provider adapters, tool loops and a separate coding agent. It does not turn Copilot into a sandboxed process, solve subscription credential separation, or replace Galla's enforcement. ADR 0009 already removed the `rig-core` experiment. A pinned Rig CLI could later be another external payload under the same boundary; embedding Rig today duplicates Sav/Skott loop machinery and expands dependencies without solving the integration. |
 | **Copilot's own sandbox, Docker/VM, host execution, or native Skott** | A Copilot sandbox or container alone is not Galla and has a different authority model; a separately approved container/VM could be defense in depth, not a shortcut. Keep explicit host execution distinct, never a fallback. Native Skott with a local model remains the option when precise native tool control matters more than Copilot's loop. Instructions and skills alone cannot enforce the boundary. |
 
-## Delivery and effort
+## Delivery and effort (original estimates)
 
 Rough **engineering time for one engineer familiar with the code**, assuming
 a pinned Linux runtime and an available compatible local model. Ranges include
@@ -246,9 +255,8 @@ parallel session backend, not a replacement for `ModelTransport`; Skott gets
 explicit profile startup and presentation; Maerg retains its protected policy.
 No new mandatory daemon, cloud dependency, or change to native runs is needed.
 
-Before implementation, agree on the workspace tier and local-only default,
-then update the affected component intent and ordered task queues. Gate
-release on deterministic fixtures that exercise successful edits and offline
+The selected workspace scope and provider now follow ADR 0021. Gate release
+on deterministic fixtures that exercise successful edits and offline
 tests; no host file/credential/control access or general network; exact broker
 routes and budgets; malformed frames and denied callbacks; cancellation,
 orphan cleanup, backpressure, journal failure and absence of replay. Test that
@@ -258,28 +266,91 @@ against the fixture and one explicitly approved real-model run. Follow
 implementation with an independent security audit and separate source-only
 observation/source-blind compliance review.
 
-The experimental first slice is selected as a named ACP profile with
-`skott --model ID` (see [Skott's contract](../../skott/CONTRACT.md#named-acp-launcher-profiles)).
+Both hosted provider profiles and standalone launchers use `skott --model ID`
+(see [Skott's contract](../../skott/CONTRACT.md#hosted-provider-relay)).
 To qualify an installed Copilot build on an outer Linux host, build Galla and
-run the two targeted fixtures:
+run the targeted fixtures:
 
 ```sh
 cargo test -p kvist-galla --test session_mode session_round_trip_relay_and_shutdown -- --ignored
 KVIST_TEST_GALLA=/absolute/path/to/galla \
 KVIST_TEST_COPILOT_ELF=/absolute/path/to/copilot-elf \
-  cargo test -p kvist-skott --test external_agent confined_copilot_edits_and_cancels_with_local_inference -- --ignored
+  cargo test -p kvist-skott --test external_agent -- --ignored
 ```
 
 The Galla fixture checks duplex I/O, host-loopback denial, the exact relay
 route, and cleanup of a descendant that started a new session. The Skott
-fixture gives Copilot a synthetic tool call over local Chat Completions,
-checks the edit and the redacted journal, then cancels a separate run during
-inference. It needs no credentials or real model. These fixtures neither
-qualify a real-model setup nor certify the implementation for release.
+fixtures give Copilot a synthetic tool call over local Chat Completions and
+over a hosted provider socket. They check the edit, redacted journal, model
+identity, a correlated tool result and cancellation. The SDK wire probe in
+the same suite needs no model at all. These fixtures neither qualify a
+real-model setup nor certify the implementation for release.
+
+The independent source-blind comparison of the hosted slice found no
+demonstrated model substitution or host fallback. It also identified limits:
+socket ownership is not account identity, and peer-reported model state is optional.
+A later mismatch cannot undo earlier edits; a completed exchange does not
+attest the author of the final answer. Workspace preflight is not a frozen
+tree. The synthetic and network-denial fixtures do not establish live model
+entitlement, billed cost, or every limit under real provider traffic.
+
+### Copilot subscription qualification
+
+**What worked without an account.** `copilot_sdk_v4_connects_in_galla_without_inference`
+sent the [SDK v2.0.5 `connect` handshake][sdk-connect] over framed stdio to
+the installed Copilot ELF (`--server --stdio --no-auto-update`). It returned
+`ok: true`, protocol **4**, runtime **1.0.117**. The test runs in real Galla
+with a private home, no relay, no network outside Galla, and no model server.
+It does not load the SDK crate, open an agent session, check an account,
+or call a model. `hosted_copilot_uses_provider_socket_and_keeps_effects_in_galla`
+separately exercised the built-in relay and a real sandboxed `apply_patch`,
+using a synthetic Rust model peer.
+
+**What the SDK provides.** The [official spawned runtime][sdk-runtime] can use
+the existing signed-in account through its own system keychain integration.
+Kvist need not implement a password manager, ask for a token or store one.
+The remaining question is about **tools, not credential storage**. We did not
+find a documented API that takes arbitrary chat history and tool definitions
+and returns the model's completion *before* host-side agent processing.
+The SDK's default in-process runtime is an agent, `ClientMode::Empty` controls
+session defaults, and the request handler takes runtime-selected URLs and
+headers. None is a drop-in inference server. Do not start a host agent,
+forward its requests transparently, or hand credentials into Galla.
+The Rust [`copilot-api-proxy` 0.1.17][community-proxy] documents a separate
+device login and token cache, and listens on TCP. It is not qualified to reuse
+the provider's existing sign-in or to serve this private socket.
+
+**Gate for a live connector.** First identify a supported provider interface
+that reuses Copilot's own sign-in, preserves system/developer roles, supports
+the exact model and both function and free-form tools, and cannot execute
+tools, hooks or callbacks on the host. A protocol version or a tool allowlist
+does not establish this. Keep any SDK experiment outside the production
+dependency graph until it meets that gate.
+
+Then, only with the account owner's consent to send synthetic data and incur
+charges, exercise a candidate on the provider socket from an empty workspace:
+
+```sh
+work=$(mktemp -d)
+printf 'qualification-%s\n' "$(date +%s%N)" > "$work/challenge.txt"
+skott --headless --json --model gpt-6.2-sol --cwd "$work" --max-run-secs 60 \
+  'Read challenge.txt. Use apply_patch to create result.txt with exactly the same contents.'
+cmp "$work/challenge.txt" "$work/result.txt"
+```
+
+Check the `sandboxed_workspace` scope, the exact reply model, the tool-call
+ID and matching result on the next provider request. Record observations,
+not tokens or raw prompts. Repeat with the socket unavailable and with a
+wrong-model response (covered by the synthetic fixture); neither may change
+provider or scope. A live subscription run and host-side tool exclusion for
+a real connector remain **unverified**.
 
 [cli-models]: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models
 [cli-auth]: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli#offline-mode
 [cli-programmatic]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
 [cli-acp]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server
-[sdk]: https://github.com/microsoft/copilot-sdk/blob/main/rust/README.md
-[sdk-handler]: https://github.com/microsoft/copilot-sdk/blob/main/rust/src/copilot_request_handler.rs
+[sdk]: https://github.com/microsoft/copilot-sdk/blob/v2.0.5/rust/README.md
+[sdk-handler]: https://github.com/microsoft/copilot-sdk/blob/v2.0.5/rust/src/copilot_request_handler.rs
+[sdk-connect]: https://github.com/microsoft/copilot-sdk/blob/v2.0.5/rust/tests/protocol_version_test.rs
+[sdk-runtime]: https://github.com/microsoft/copilot-sdk/blob/v2.0.5/docs/setup/local-cli.md
+[community-proxy]: https://docs.rs/crate/copilot-api-proxy/0.1.17

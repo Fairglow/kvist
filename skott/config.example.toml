@@ -78,12 +78,20 @@ cadence_timeout_secs = 30
 runner = "/usr/local/bin/galla-runner"
 backend = "/usr/bin/bwrap"
 
-# Optional offline Copilot launcher. Replace the path and digest with those of
-# the installed, root-owned Copilot binary (not the npm wrapper). The shared
-# profile must use the same ID to select the hosted model in explicit host mode.
+# Hosted Copilot in either effect scope, with a single registry picker entry.
+# The relay is built in. A pin identifies the effect runtime, not a provider
+# login. Galla also needs the provider's private inference socket; a Copilot
+# subscription connector is not yet shipped. See skott/CONTRACT.md.
+# [hosted_acp.copilot]
+# executable = "/usr/path/to/the/copilot-elf"
+# sha256 = "sha256:<64 lowercase hex digits from sha256sum>"
+
+# Optional offline Copilot launcher with a separate picker ID. This is not a
+# hosted Copilot profile. Use the installed, root-owned Copilot ELF and its
+# digest, not the npm wrapper. Do not reuse a shared provider profile ID.
 # The `local` profile above must be served by a running local inference server.
-# Use `skott --model gpt-6.2-sol --cwd DIR` with an owner-private disposable DIR.
-# [external_acp."gpt-6.2-sol"]
+# Use `skott --model copilot-local --cwd DIR` with an owner-private disposable DIR.
+# [external_acp.copilot-local]
 # executable = "/usr/path/to/the/copilot-elf"
 # sha256 = "sha256:<64 lowercase hex digits from sha256sum>"
 # arguments = ["--acp", "--disable-builtin-mcps", "--disable-client-telemetry", "--allow-tool=write"]

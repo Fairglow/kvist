@@ -54,8 +54,9 @@ operators of the local CLI.
 
 Kvist is a headless, filesystem-native Rust CLI. Core project inspection and
 workflow state do not require cloud services, telemetry, credentials, or a
-runtime daemon. External model and coding-agent programs are optional
-subprocess integrations.
+runtime daemon. External models and coding agents are optional integrations.
+The provider, not Kvist, handles authentication. Selecting a model does not
+select its effect scope or grant an agent external networking.
 
 The component hierarchy maps intentionally to directories. Every component
 owns adjacent `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,

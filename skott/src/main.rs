@@ -93,7 +93,7 @@ fn run() -> skott::Result<ExitCode> {
                 reason: "cannot resolve registry; set HOME or --registry".into(),
             })?;
         let cwd = cli.cwd.clone().unwrap_or(std::env::current_dir()?);
-        sav::run_registry_setup(
+        let profile = sav::run_registry_setup(
             &mut std::io::BufReader::new(std::io::stdin().lock()),
             &mut std::io::stdout().lock(),
             &cwd,
@@ -103,6 +103,13 @@ fn run() -> skott::Result<ExitCode> {
                 ..Default::default()
             },
         )?;
+        if matches!(&profile.profile.backend, sav::registry::Backend::ExternalAgent(agent)
+            if agent.provider == sav::registry::ExternalProvider::Copilot)
+        {
+            println!(
+                "The Copilot profile is available in the agent picker. Host execution uses Copilot's own sign-in. Galla needs a [hosted_acp.copilot] runtime pin and a provider-owned inference socket. The relay is built in; a Copilot subscription connector is not yet included."
+            );
+        }
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -301,9 +308,6 @@ fn list_models(
         }
     }
     for (id, profile) in &config.external_acp {
-        if config.shared_profile(id).is_some() {
-            continue;
-        }
         println!(
             "  {:<12} external-acp {}",
             skott::error::terminal_text(id),
@@ -312,18 +316,12 @@ fn list_models(
     }
     for profile in config.shared_profiles.values() {
         if let sav::registry::Backend::ExternalAgent(agent) = &profile.profile.backend {
-            let offline = config
-                .external_acp
-                .get(&profile.name)
-                .and_then(|launcher| launcher.inference_model.as_deref());
-            let scope = if let Some(model) = offline {
-                format!(
-                    "Galla uses local profile {model}; --allow-host-execution uses hosted model"
-                )
+            let scope = if config.hosted_acp.contains_key(agent.provider.as_str()) {
+                "Galla: built-in relay, requires provider socket; --allow-host-execution: direct"
             } else if config.external_session_id(Some(&profile.name)).is_some() {
-                "selectable; hosted runs require --allow-host-execution".into()
+                "Galla requires a runtime pin and provider socket; explicit host execution available"
             } else {
-                "explicit host execution only".into()
+                "explicit host execution only"
             };
             println!(
                 "  {:<12} external-agent {}  {}  {} ({scope})",

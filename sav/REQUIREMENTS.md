@@ -361,9 +361,12 @@ host decision and selected backend.
 ### AR-REQ-ACP-SESSION
 
 The component MUST provide a bounded ACP v1 session backend that drives turns
-against an external agent (Copilot first) placed inside an externally enforced
-sandbox by the embedding host. It MUST negotiate `initialize` v1, open a
-session in the sandbox cwd with an empty MCP-server list and no client
+against an external agent (Copilot first) in the embedding host's selected
+effect scope. Sav MUST NOT select or substitute a scope, provider, or model.
+If the peer reports an active model conflicting with the host's explicit
+selection, Sav MUST fail rather than continue the session.
+It MUST negotiate `initialize` v1, open a session in that scope's cwd with an
+empty MCP-server list and no client
 filesystem, terminal, or MCP capabilities, send prompt turns, and map agent
 output, reasoning, reported usage, plans, tool updates and stop reasons into the common journal event
 stream. It MUST use bounded newline-delimited JSON framing, correlate

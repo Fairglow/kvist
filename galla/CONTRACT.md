@@ -5,8 +5,10 @@
 **Network invariant:** all launches use a private network namespace with
 sandbox-local loopback. `network.mode = "deny"` and an empty `allowed_sources`
 are the only accepted network policy. The only optional session IPC grant
-is the inference relay defined below; ACP stdio and the run-scoped shutdown
-pipe are not general network transports. This supersedes older acquisition
+is the inference relay defined below; it conveys model input/output for local
+or hosted inference outside Galla, never networking outside the namespace.
+ACP stdio and the run-scoped shutdown pipe are not general network transports.
+This supersedes older acquisition
 sections that describe a `package-sources` launch. These requests are refused
 even for previously allowed sources; there is no fallback.
 Galla also requires Linux Landlock ABI 9 or later for pathname Unix socket

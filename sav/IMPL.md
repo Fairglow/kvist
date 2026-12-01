@@ -56,3 +56,14 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 Source evidence digest: sha256:5d1e6fd9c42f0cc725487705ddcc83639b6334c9c9ae3de5e1ae0db72f7bd38e
 
 See the independent report for observations and evidence limitations.
+
+### ACP reported model identity (scoped source-only observation)
+
+When supplied an expected model, the driver checks `session/new` results
+and `config_option_update` notifications for a conflicting
+`models.currentModelId` or model option's `currentValue`. Skott supplies this
+expectation for shared profiles with an explicit non-`auto` model. A scripted
+test covers both opening-response mismatch forms and asserts that no prompt is
+sent. A mismatch reported during a turn can only stop work from that point.
+Model reporting remains optional; a matching report is a peer assertion, not
+live account or inference evidence.

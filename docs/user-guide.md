@@ -99,21 +99,22 @@ proposal errors receive focused correction before a task is blocked.
 After setup, pick the saved Copilot or Gemini profile in Skott's model menu
 or start Skott with `--model NAME`. You can open the editor without supplying
 a prompt. Skott shows reasoning, tool activity and usage as the agent reports
-them. GitHub-hosted `gpt-6.2-sol` cannot run offline. To use the **same picker
-entry** with Copilot inside Galla, add an `[external_acp."gpt-6.2-sol"]` block
-as shown in the [launcher example](../skott/CONTRACT.md#named-acp-launcher-profiles).
-Pin the installed Copilot executable with its `sha256sum`, set `inference_model`
-to a configured local Chat Completions model ID, and use an owner-private
-disposable workspace (`--cwd DIR` or `working_directory`), not the live Git
-checkout. Put the block in the **active Skott configuration** (`skott.toml`
-or the file passed to `--config`), not the shared provider registry. Skott
-does not start the local model server; it must already be running. Skott
-displays the actual local model and gives the sandbox no network access apart
-from its private inference relay. With `--allow-host-execution`, the same
-selection instead uses the original hosted account model with **HOST
-UNCONFINED** privileges.
-Setup and selection do not grant those privileges, and Skott never falls back
-to the host.
+them. GitHub-hosted `gpt-6.2-sol` always refers to the Copilot account model.
+It requires provider sign-in, not a local inference server or credentials in
+Skott. For Galla, the [built-in Rust relay](../skott/CONTRACT.md#hosted-provider-relay)
+starts on demand. Only model messages cross it; all agent tools run in Galla
+with no outside networking. Hosted runs also need a pinned effect runtime
+and a provider-owned inference service. **A Copilot subscription connector
+is not yet included**; signing in, running setup, or pinning the CLI alone
+does not enable hosted inference in Galla. No editor or relay install is needed.
+`skott --model gpt-6.2-sol --allow-host-execution` instead runs the same
+selection with **HOST UNCONFINED** privileges. Neither scope falls back.
+
+To run the Copilot CLI inside Galla with a local model, configure a
+[separate launcher ID](../skott/CONTRACT.md#named-acp-launcher-profiles)
+such as `[external_acp.copilot-local]` in the active `skott.toml`. Use a
+running local Chat Completions server and an owner-private disposable
+workspace (`--cwd DIR`), not the live Git checkout.
 
 ---
 

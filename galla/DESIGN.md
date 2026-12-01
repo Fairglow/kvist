@@ -307,8 +307,8 @@ and allows only the approved route (initially `POST /v1/chat/completions`),
 rejecting arbitrary authorities, redirects, payload-supplied authorization
 headers, and unrelated endpoints. The channel is usable by any process in the
 sandbox, so it carries only inference, not arbitrary HTTP, command spawning,
-or credentials. The relay is a narrow exception for inference, not a general
-egress path.
+or credentials. This is data IPC, not a network exception. Local and hosted
+providers outside Galla use the same boundary.
 
 ## Algorithms and decisions
 

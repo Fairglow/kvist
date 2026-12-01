@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted
+Accepted with subsequent changes. [ADR 0020](0020-native-offline-dependency-caches.md)
+supersedes the acquisition design. [ADR 0021](0021-provider-owned-inference-and-effect-scope.md)
+supersedes the model credential references below: the provider owns sign-in
+and refresh; Galla never provides outside networking.
 
 ## Context
 

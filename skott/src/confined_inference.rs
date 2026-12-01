@@ -1,8 +1,11 @@
-//! Host-only, loopback-only broker for the confined ACP session.
+//! Run-scoped host broker. The payload chooses neither provider, endpoint nor model.
+
+mod upstream;
+pub(crate) use upstream::{Upstream, checked_provider_socket};
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::SocketAddr,
     os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
@@ -23,6 +26,10 @@ pub(super) enum RelayError {
         source: io::Error,
     },
     Io(io::Error),
+    Provider {
+        provider: sav::registry::ExternalProvider,
+        source: io::Error,
+    },
 }
 
 impl From<io::Error> for RelayError {
@@ -33,11 +40,11 @@ impl From<io::Error> for RelayError {
 
 pub(super) fn serve(
     channel: UnixStream,
-    upstream: SocketAddr,
+    upstream: Upstream,
     model: &str,
     deadline: Instant,
     cancel: &CancellationToken,
-) -> Result<(), RelayError> {
+) -> Result<usize, RelayError> {
     channel.set_read_timeout(Some(Duration::from_millis(100)))?;
     channel.set_write_timeout(Some(Duration::from_millis(100)))?;
     let mut channel = BudgetIo {
@@ -46,10 +53,15 @@ pub(super) fn serve(
         cancel,
     };
     let mut remaining = 64 * 1024 * 1024;
+    let mut completions = 0;
     for _ in 0..MAX_EXCHANGES {
         let mut size = [0; 4];
-        if channel.read(&mut size[..1])? == 0 {
-            return Ok(());
+        match channel.read(&mut size[..1]) {
+            Ok(0) => return Ok(completions),
+            Err(_) if cancel.is_cancelled() => return Ok(completions),
+            result => {
+                result?;
+            }
         }
         channel.read_exact(&mut size[1..])?;
         let size = u32::from_be_bytes(size) as usize;
@@ -59,21 +71,33 @@ pub(super) fn serve(
         remaining -= size;
         let mut body = vec![0; size];
         channel.read_exact(&mut body)?;
-        match request_body(&body, model) {
+        match request_body(&body, model, matches!(upstream, Upstream::Provider(_))) {
             Some(body) => {
-                let stream = TcpStream::connect_timeout(&upstream, Duration::from_secs(2))
-                    .map_err(|source| RelayError::Connect {
-                        endpoint: upstream,
-                        source,
-                    })?;
+                let stream = upstream.connect().map_err(|source| match upstream {
+                    Upstream::Local(endpoint) => RelayError::Connect { endpoint, source },
+                    Upstream::Provider(provider) => RelayError::Provider { provider, source },
+                })?;
                 if let Err(error) =
                     exchange(&mut channel, stream, upstream, model, &body, &mut remaining)
                 {
                     if cancel.is_cancelled() {
-                        return Ok(());
+                        return Ok(completions);
                     }
-                    return Err(error.into());
+                    return Err(match upstream {
+                        Upstream::Provider(provider) => RelayError::Provider {
+                            provider,
+                            source: error,
+                        },
+                        Upstream::Local(_) => error.into(),
+                    });
                 }
+                completions += 1;
+            }
+            None if let Upstream::Provider(provider) = upstream => {
+                return Err(RelayError::Provider {
+                    provider,
+                    source: io::Error::other("invalid model or unsupported inference input"),
+                });
             }
             None => frame(
                 &mut channel,
@@ -82,10 +106,10 @@ pub(super) fn serve(
         }
         frame(&mut channel, &[])?;
     }
-    Ok(())
+    Ok(completions)
 }
 
-fn request_body(bytes: &[u8], model: &str) -> Option<Vec<u8>> {
+fn request_body(bytes: &[u8], model: &str, hosted: bool) -> Option<Vec<u8>> {
     let mut body: Value = serde_json::from_slice(bytes).ok()?;
     let fields = body.as_object_mut()?;
     if fields.get("model")?.as_str()? != model
@@ -93,12 +117,36 @@ fn request_body(bytes: &[u8], model: &str) -> Option<Vec<u8>> {
             .get("messages")?
             .as_array()?
             .iter()
-            .all(valid_message)
+            .all(|message| valid_message(message, hosted))
     {
         return None;
     }
     if let Some(tools) = fields.get_mut("tools") {
         for tool in tools.as_array_mut()? {
+            if hosted && tool["type"] == "custom" {
+                let custom = tool.get("custom")?.as_object()?;
+                let name = custom.get("name")?.as_str()?;
+                let mut definition = json!({"name":name});
+                if let Some(desc) = custom.get("description") {
+                    definition["description"] = json!(desc.as_str()?);
+                }
+                if let Some(format) = custom.get("format") {
+                    definition["format"] = match format.get("type")?.as_str()? {
+                        "text" => json!({"type":"text"}),
+                        "grammar" => {
+                            let grammar = format.get("grammar")?;
+                            let syntax = grammar.get("syntax")?.as_str()?;
+                            if !matches!(syntax, "lark" | "regex") {
+                                return None;
+                            }
+                            json!({"type":"grammar","grammar":{"syntax":syntax,"definition":grammar.get("definition")?.as_str()?}})
+                        }
+                        _ => return None,
+                    };
+                }
+                *tool = json!({"type":"custom","custom":definition});
+                continue;
+            }
             if tool["type"] != "function" {
                 return None;
             }
@@ -114,23 +162,30 @@ fn request_body(bytes: &[u8], model: &str) -> Option<Vec<u8>> {
             });
         }
     }
+    if let Some(choice) = fields.get_mut("tool_choice")
+        && !matches!(choice.as_str(), Some("auto" | "none" | "required"))
+    {
+        let kind = match choice["type"].as_str()? {
+            "function" => "function",
+            "custom" if hosted => "custom",
+            _ => return None,
+        };
+        *choice = json!({"type":kind, (kind): {"name": choice[kind]["name"].as_str()?}});
+    }
     fields.retain(|key, value| match key.as_str() {
-        "model" | "messages" | "tools" => true,
-        "tool_choice" => {
-            matches!(value.as_str(), Some("auto" | "none" | "required"))
-                || (value["type"] == "function" && value["function"]["name"].is_string())
-        }
+        "model" | "messages" | "tools" | "tool_choice" => true,
         "parallel_tool_calls" | "stream" => value.is_boolean(),
         "stream_options" => value.is_object(),
         "temperature" | "top_p" | "max_tokens" | "max_completion_tokens" => value.is_number(),
+        "reasoning_effort" => {
+            hosted
+                && matches!(
+                    value.as_str(),
+                    Some("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
+                )
+        }
         _ => false,
     });
-    if let Some(choice) = fields
-        .get_mut("tool_choice")
-        .filter(|choice| choice.is_object())
-    {
-        *choice = json!({"type": "function", "function": {"name": choice["function"]["name"]}});
-    }
     if let Some(options) = fields
         .get_mut("stream_options")
         .and_then(Value::as_object_mut)
@@ -149,7 +204,7 @@ fn request_body(bytes: &[u8], model: &str) -> Option<Vec<u8>> {
         .filter(|body| body.len() <= REQUEST_LIMIT)
 }
 
-fn valid_message(message: &Value) -> bool {
+fn valid_message(message: &Value, hosted: bool) -> bool {
     let Some(fields) = message.as_object() else {
         return false;
     };
@@ -183,12 +238,16 @@ fn valid_message(message: &Value) -> bool {
         && fields.get("tool_calls").is_none_or(|calls| {
             calls.as_array().is_some_and(|calls| {
                 calls.iter().all(|call| {
-                    call["type"] == "function"
-                        && call["id"].is_string()
-                        && call["function"]["name"].is_string()
-                        && call["function"]["arguments"].is_string()
+                    let (kind, input) = match call["type"].as_str() {
+                        Some("function") => ("function", "arguments"),
+                        Some("custom") if hosted => ("custom", "input"),
+                        _ => return false,
+                    };
+                    call["id"].is_string()
+                        && call[kind]["name"].is_string()
+                        && call[kind][input].is_string()
                         && call.as_object().is_some_and(|fields| fields.len() == 3)
-                        && call["function"]
+                        && call[kind]
                             .as_object()
                             .is_some_and(|fields| fields.len() == 2)
                 })
@@ -203,14 +262,16 @@ fn frame(output: &mut impl Write, data: &[u8]) -> io::Result<()> {
 
 fn exchange(
     channel: &mut BudgetIo<'_, UnixStream>,
-    stream: TcpStream,
-    address: SocketAddr,
+    stream: impl Read + Write,
+    upstream: Upstream,
     model: &str,
     body: &[u8],
     remaining: &mut usize,
 ) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_millis(100)))?;
-    stream.set_write_timeout(Some(Duration::from_millis(100)))?;
+    let (authority, exact_model) = match upstream {
+        Upstream::Local(address) => (address.to_string(), false),
+        Upstream::Provider(_) => ("localhost".into(), true),
+    };
     let mut stream = BudgetIo {
         stream,
         deadline: channel.deadline,
@@ -218,12 +279,17 @@ fn exchange(
     };
     write!(
         stream,
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
         body.len()
     )?;
     stream.write_all(body)?;
     let mut reader = BufReader::new(stream);
-    let Some((kind, framing)) = response_headers(&mut reader)? else {
+    let Some((kind, framing)) = response_headers(&mut reader, exact_model)? else {
+        if exact_model {
+            return Err(io::Error::other(
+                "provider rejected inference or returned an unsupported response; check provider sign-in and model availability",
+            ));
+        }
         return frame(
             channel,
             b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -238,18 +304,22 @@ fn exchange(
                 pending: 0,
                 done: false,
             });
-            forward_completion(channel, &mut input, kind, model, limit)?;
+            forward_completion(channel, &mut input, kind, model, limit, exact_model)?;
         }
         Framing::Length(length) if length <= limit => {
-            forward_completion(
-                channel,
-                &mut (&mut raw).take(length as u64),
-                kind,
-                model,
-                limit,
-            )?;
+            let mut input = (&mut raw).take(length as u64);
+            forward_completion(channel, &mut input, kind, model, limit, exact_model)?;
+            if exact_model && input.limit() != 0 {
+                let mut tail = [0; 512];
+                while input.limit() != 0 {
+                    let n = input.read(&mut tail)?;
+                    if n == 0 || !tail[..n].iter().all(u8::is_ascii_whitespace) {
+                        return Err(io::Error::other("incomplete or trailing provider response"));
+                    }
+                }
+            }
         }
-        Framing::Close => forward_completion(channel, &mut raw, kind, model, limit)?,
+        Framing::Close => forward_completion(channel, &mut raw, kind, model, limit, exact_model)?,
         Framing::Length(_) => return Err(io::Error::other("inference response budget exceeded")),
     }
     let transferred = limit + 1 - raw.limit() as usize;
@@ -267,7 +337,10 @@ enum Framing {
     Close,
 }
 
-fn response_headers(reader: &mut impl BufRead) -> io::Result<Option<(&'static str, Framing)>> {
+fn response_headers(
+    reader: &mut impl BufRead,
+    hosted: bool,
+) -> io::Result<Option<(&'static str, Framing)>> {
     let mut data = Vec::new();
     loop {
         let room = 8000_usize.saturating_sub(data.len());
@@ -282,6 +355,21 @@ fn response_headers(reader: &mut impl BufRead) -> io::Result<Option<(&'static st
     let mut lines = headers.split("\r\n");
     let status = lines.next().and_then(|line| line.split(' ').nth(1));
     if status != Some("200") {
+        if hosted {
+            return Err(io::Error::other(match status {
+                Some("401" | "403") => {
+                    "provider denied access; sign in and authorize the selected model with the provider"
+                }
+                Some("404") => {
+                    "exact model unavailable from the provider adapter; check the provider's model catalog"
+                }
+                Some("429") => {
+                    "provider inference is busy or its budget is exhausted; check the provider adapter"
+                }
+                Some("400" | "413") => "provider adapter rejected the model request format or size",
+                _ => "provider inference failed; check model access and sign-in with the provider",
+            }));
+        }
         return Ok(None);
     }
     let mut content_type = None;
@@ -309,7 +397,9 @@ fn response_headers(reader: &mut impl BufRead) -> io::Result<Option<(&'static st
                 }
                 framing = Some(Framing::Length(count));
             }
-            "content-length" | "transfer-encoding" | "content-encoding" => return Ok(None),
+            "content-type" | "content-length" | "transfer-encoding" | "content-encoding" => {
+                return Ok(None);
+            }
             _ => {}
         }
     }
@@ -325,6 +415,7 @@ fn forward_completion(
     kind: &str,
     model: &str,
     limit: usize,
+    exact_model: bool,
 ) -> io::Result<()> {
     let header = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: {kind}\r\n\r\n");
     frame(channel, header.as_bytes())?;
@@ -341,9 +432,16 @@ fn forward_completion(
     if kind == "application/json" {
         let mut bytes = Vec::new();
         input.take((limit + 1) as u64).read_to_end(&mut bytes)?;
-        return forward(&completion(&bytes, model)?);
+        let value = completion(&bytes, model, exact_model)?;
+        if exact_model {
+            let mut evidence = CompletionEvidence::default();
+            evidence.observe(&value, "message")?;
+            evidence.require_complete()?;
+        }
+        return forward(&serde_json::to_vec(&value)?);
     }
     let mut line = Vec::new();
+    let mut evidence = CompletionEvidence::default();
     loop {
         line.clear();
         let count = input.take(256 * 1024).read_until(b'\n', &mut line)?;
@@ -361,19 +459,88 @@ fn forward_completion(
             .ok_or_else(|| io::Error::other("unsupported inference event"))?
             .trim_ascii();
         if data == b"[DONE]" {
+            if exact_model {
+                evidence.require_complete()?;
+            }
             return forward(b"data: [DONE]\n\n");
         }
+        let value = completion(data, model, exact_model)?;
+        if exact_model {
+            evidence.observe(&value, "delta")?;
+        }
         let mut event = b"data: ".to_vec();
-        event.extend(completion(data, model)?);
+        serde_json::to_writer(&mut event, &value)?;
         event.extend_from_slice(b"\n\n");
         forward(&event)?;
     }
 }
 
-fn completion(bytes: &[u8], model: &str) -> io::Result<Vec<u8>> {
+#[derive(Default)]
+struct CompletionEvidence {
+    has_output: bool,
+    finished: bool,
+}
+
+impl CompletionEvidence {
+    fn observe(&mut self, value: &Value, message: &str) -> io::Result<()> {
+        let invalid = || io::Error::other("invalid provider completion choice");
+        let choices = value["choices"].as_array().ok_or_else(invalid)?;
+        if choices.is_empty() && value["usage"].is_object() {
+            return Ok(());
+        }
+        let [choice] = choices.as_slice() else {
+            return Err(invalid());
+        };
+        if self.finished || choice["index"] != 0 || !choice[message].is_object() {
+            return Err(invalid());
+        }
+        let msg = &choice[message];
+        self.has_output |= ["content", "refusal", "reasoning_content"]
+            .iter()
+            .any(|key| msg[key].as_str().is_some_and(|text| !text.is_empty()))
+            || msg["tool_calls"].as_array().is_some_and(|calls| {
+                calls.iter().any(|call| {
+                    call["function"]["name"].is_string() || call["custom"]["name"].is_string()
+                })
+            });
+        self.finished = match &choice["finish_reason"] {
+            Value::Null => false,
+            reason
+                if matches!(
+                    reason.as_str(),
+                    Some("stop" | "tool_calls" | "length" | "content_filter")
+                ) =>
+            {
+                true
+            }
+            _ => return Err(invalid()),
+        };
+        Ok(())
+    }
+
+    fn require_complete(&self) -> io::Result<()> {
+        if self.finished && self.has_output {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "provider returned no completed model output",
+            ))
+        }
+    }
+}
+
+fn completion(bytes: &[u8], model: &str, exact_model: bool) -> io::Result<Value> {
     let invalid = || io::Error::other("inference response is not a text chat completion");
     let mut value: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     let fields = value.as_object_mut().ok_or_else(invalid)?;
+    if exact_model && fields.get("model").and_then(Value::as_str) != Some(model) {
+        return Err(io::Error::other(
+            "provider response does not identify the selected model",
+        ));
+    }
+    if exact_model && fields.contains_key("error") {
+        return Err(io::Error::other("provider returned an inference error"));
+    }
     fields.retain(|key, value| match key.as_str() {
         "id" | "object" => value.is_string(),
         "created" => value.is_u64(),
@@ -419,10 +586,16 @@ fn completion(bytes: &[u8], model: &str) -> io::Result<Vec<u8>> {
                     call.retain(|key, value| match key.as_str() {
                         "index" => value.is_u64(),
                         "id" => value.is_string(),
-                        "type" => value == "function",
+                        "type" => value == "function" || (exact_model && value == "custom"),
                         "function" => value.is_object(),
+                        "custom" => exact_model && value.is_object(),
                         _ => false,
                     });
+                    if let Some(custom) = call.get_mut("custom").and_then(Value::as_object_mut) {
+                        custom.retain(|key, value| {
+                            matches!(key.as_str(), "name" | "input") && value.is_string()
+                        });
+                    }
                     if let Some(function) = call.get_mut("function").and_then(Value::as_object_mut)
                     {
                         function.retain(|key, value| {
@@ -433,7 +606,7 @@ fn completion(bytes: &[u8], model: &str) -> io::Result<Vec<u8>> {
             }
         }
     }
-    serde_json::to_vec(fields).map_err(io::Error::other)
+    Ok(value)
 }
 
 struct Chunked<'a, R> {
@@ -531,18 +704,19 @@ mod tests {
             "tools":[{"type":"function","function":{"name":"read_note","extra":"private"},"extra":"private"}],
             "max_completion_tokens":100_000,"n":500,"user":"not forwarded","stream":true,
         });
-        let forwarded: Value =
-            serde_json::from_slice(&request_body(body.to_string().as_bytes(), "pinned").unwrap())
-                .unwrap();
+        let forwarded: Value = serde_json::from_slice(
+            &request_body(body.to_string().as_bytes(), "pinned", false).unwrap(),
+        )
+        .unwrap();
         assert_eq!(forwarded["max_tokens"], 4096);
         assert_eq!(forwarded["n"], 1);
         assert!(forwarded.get("user").is_none());
         assert!(!forwarded.to_string().contains("private"));
-        assert!(request_body(body.to_string().as_bytes(), "other").is_none());
+        assert!(request_body(body.to_string().as_bytes(), "other", false).is_none());
         let mut media = body;
         media["messages"][0]["content"] =
             json!([{"type":"image_url","image_url":{"url":"https://example.invalid/"}}]);
-        assert!(request_body(media.to_string().as_bytes(), "pinned").is_none());
+        assert!(request_body(media.to_string().as_bytes(), "pinned", false).is_none());
     }
 
     #[test]
@@ -552,10 +726,10 @@ mod tests {
         assert!(endpoint("http://example.invalid:8080").is_none());
         let mut redirect =
             b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:15/\r\n\r\n".as_slice();
-        assert!(response_headers(&mut redirect).unwrap().is_none());
+        assert!(response_headers(&mut redirect, false).unwrap().is_none());
         let mut stream = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nSet-Cookie: private\r\nTransfer-Encoding: chunked\r\n\r\n".as_slice();
         assert_eq!(
-            response_headers(&mut stream).unwrap(),
+            response_headers(&mut stream, false).unwrap(),
             Some(("text/event-stream", Framing::Chunked))
         );
     }
@@ -579,6 +753,7 @@ mod tests {
             "text/event-stream",
             "pinned",
             4096,
+            false,
         )
         .unwrap();
         let forwarded = String::from_utf8_lossy(&forwarded);
@@ -586,5 +761,46 @@ mod tests {
         assert!(forwarded.contains("data: [DONE]"));
         assert!(!forwarded.contains("PRIVATE"));
         assert!(!forwarded.contains("Transfer-Encoding"));
+    }
+
+    #[test]
+    fn hosted_stream_requires_output_and_a_terminal_choice_from_the_exact_model() {
+        let chunk = |delta: Value, finish: Value, model: &str| {
+            format!(
+                "data: {}\n\n",
+                json!({"model":model,"choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
+            )
+        };
+        let answer = chunk(json!({"content":"answer"}), Value::Null, "selected");
+        let stop = chunk(json!({}), json!("stop"), "selected");
+        let done = "data: [DONE]\n\n";
+        for (stream, ok) in [
+            (format!("{answer}{stop}{done}"), true),
+            (done.to_owned(), false),
+            (format!("{stop}{done}"), false),
+            (format!("{answer}{done}"), false),
+            (format!("{answer}{stop}"), false),
+            (format!("{answer}{stop}{answer}{done}"), false),
+            (
+                format!(
+                    "{}{stop}{done}",
+                    chunk(json!({"content":"wrong"}), Value::Null, "other")
+                ),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                forward_completion(
+                    &mut Vec::new(),
+                    &mut stream.as_bytes(),
+                    "text/event-stream",
+                    "selected",
+                    4096,
+                    true
+                )
+                .is_ok(),
+                ok
+            );
+        }
     }
 }

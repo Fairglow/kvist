@@ -56,7 +56,7 @@ Source evidence digest: sha256:defd7384a3cbb3cb619cc3528d63fe710ba2a9ed3828a32b1
 
 See the independent report for observations and evidence limitations.
 
-### ACP relay connection failure and teardown
+### ACP relay connection failure and teardown (prior qualification)
 
 The relay allows two seconds to connect to the configured loopback endpoint.
 A connection failure interrupts ACP reads. Skott reports the endpoint and OS
@@ -68,3 +68,32 @@ test passed with installed Copilot and Galla. A scripted loopback HTTP
 fixture, not a real model, drove a workspace edit and verified SIGINT exit
 130. With the listener closed, Skott reported the refused endpoint and
 exited unsuccessfully within ten seconds without falling back to the host.
+
+### Shared external execution and provider relay (scoped source-only observation)
+
+Skott distinguishes profile selection from execution authority. Confined ACP
+verifies the effect executable's SHA-256 and requests a Galla session; host
+execution is explicit, not a fallback. The broker fixes the endpoint and
+model, filters Chat Completions traffic, and requests one choice of at most
+4,096 tokens. Listing does not connect. A confined hosted prompt checks the
+private provider socket before launching the effect runtime; the broker checks
+the socket again and verifies the peer UID on connection. The Galla listener
+and Skott broker are run-scoped. The broker supplies neither credentials nor
+a Copilot subscription connector.
+
+Each confined run checks workspace entries relative to an open root with
+`openat2`, rejecting links and mount crossings, including same-filesystem bind
+mounts. This is a preflight: launch uses the workspace path, not the checked
+descriptor. Hosted broker I/O errors, including timeouts, surface as provider
+failures on uncancelled runs; `EndTurn` with zero completed exchanges is
+rejected. That establishes an exchange, not that the provider authored the
+final answer. Socket peer credentials establish UID, not account identity.
+Local replies receive the configured model label without identity verification.
+
+**Attributed execution evidence, not acceptance:** the public CLI suite passed
+with Copilot and Gemini host fixtures. Installed Copilot and Galla performed a
+tool edit and cancellation with synthetic model peers; the hosted fixture saw
+the `apply_patch` result on the next inference request. Separately, the
+installed ELF returned SDK protocol 4 to a framed `connect` in Galla with no
+relay, model or account. Neither that handshake nor the tool fixture tested
+subscription inference, account entitlement or a live provider's behavior.

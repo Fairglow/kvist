@@ -1,4 +1,4 @@
-//! ACP v1 protocol driver for an already-confined, host-owned agent.
+//! ACP v1 protocol driver for an agent in the host-selected effect scope.
 
 use std::{
     collections::HashSet,
@@ -26,6 +26,8 @@ pub struct SessionRequest<'a> {
     pub cwd: &'a Path,
     /// One to 64 text prompts. An encoded request must fit one 64 KiB frame.
     pub prompts: &'a [&'a str],
+    /// Explicit provider model, checked if the peer reports its active model.
+    pub expected_model: Option<&'a str>,
     /// Shared deadline for negotiation and all prompt turns.
     pub deadline: Instant,
     /// Host cancellation for this session; it must also reach the supplied I/O.
@@ -364,6 +366,9 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 let params = frame
                     .params
                     .ok_or_else(|| invalid("ACP update has no params"))?;
+                if params["update"]["sessionUpdate"] == "config_option_update" {
+                    check_reported_model(self.request.expected_model, &params["update"])?;
+                }
                 match &mut updates {
                     Updates::Reject => {
                         return Err(invalid("ACP session update arrived during initialize"));
@@ -391,7 +396,11 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                     "ACP request {expected} failed (peer code {code})"
                 )));
             }
-            return decode_object(frame.result.ok_or_else(|| invalid("missing ACP result"))?);
+            let result = frame.result.ok_or_else(|| invalid("missing ACP result"))?;
+            if matches!(updates, Updates::Opening(_)) {
+                check_reported_model(self.request.expected_model, &result)?;
+            }
+            return decode_object(result);
         }
     }
 
@@ -541,6 +550,26 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         };
         self.emit(sink, event)
     }
+}
+
+fn check_reported_model(expected: Option<&str>, state: &Value) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let current = &state["models"]["currentModelId"];
+    if (!current.is_null() && current.as_str() != Some(expected))
+        || state["configOptions"].as_array().is_some_and(|options| {
+            options.iter().any(|option| {
+                (option["category"] == "model" || option["id"] == "model")
+                    && option["currentValue"].as_str() != Some(expected)
+            })
+        })
+    {
+        return Err(invalid(
+            "ACP agent reported a different model than the explicit selection",
+        ));
+    }
+    Ok(())
 }
 
 fn opening_update(params: Value, opening_session: &mut Option<String>) -> Result<()> {

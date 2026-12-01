@@ -388,9 +388,10 @@ Exact exported Rust APIs and CLI grammar are documented alongside delivery.
 
 The ACP session backend is a parallel external-agent path, distinct from
 `ModelTransport` and from the opaque host-acknowledged runner. It drives ACP v1
-turns against an external agent (Copilot first) that the embedding host has
-placed inside an externally enforced sandbox. It negotiates `initialize` v1,
-opens a session in the sandbox cwd with an empty MCP-server list and no client
+turns against an external agent in the effect scope selected by the embedding
+host. Sav does not select or substitute that scope, provider, or model. It
+negotiates `initialize` v1, opens a session in the selected cwd with an empty
+MCP-server list and no client
 filesystem, terminal, or MCP capabilities, sends prompt turns, and maps agent
 output, reasoning, reported usage, plans, tool updates and stop reasons into the common journal event
 stream. It uses bounded newline-delimited JSON framing and numeric response-ID
@@ -427,6 +428,7 @@ pub fn run_session(
 pub struct SessionRequest<'a> {
     pub cwd: &'a Path,
     pub prompts: &'a [&'a str],
+    pub expected_model: Option<&'a str>,
     pub deadline: Instant,
     pub cancellation: &'a CancellationToken,
 }
@@ -462,6 +464,9 @@ While `session/new` is pending, passive command, mode, configuration,
 session-info and usage notifications are accepted without being emitted.
 All must refer to the session returned by `session/new`. Other updates during
 setup, and any session update during `initialize`, fail closed.
+When an explicit model is supplied, a conflicting `models.currentModelId` or
+active model configuration option is an error, not permission to substitute
+another model. An agent need not implement model reporting.
 
 The host must provide I/O and a synchronous recorder that return within the
 shared deadline and unblock on cancellation. Sav checks both conditions at

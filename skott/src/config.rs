@@ -405,6 +405,8 @@ pub struct Config {
     pub shared_profiles: BTreeMap<String, sav::registry::ResolvedProfile>,
     /// Installed, pinned ACP launchers selectable alongside native models.
     pub external_acp: BTreeMap<String, AcpProfile>,
+    /// Pinned effect runtimes for shared providers with an inference-only host adapter.
+    pub hosted_acp: BTreeMap<String, HostedAcp>,
     /// The configuration schema version.
     pub schema_version: u32,
     /// The working directory the agent operates in.
@@ -451,6 +453,8 @@ struct RawConfig {
     #[serde(default)]
     external_acp: BTreeMap<String, AcpProfile>,
     #[serde(default)]
+    hosted_acp: BTreeMap<String, HostedAcp>,
+    #[serde(default)]
     registry: Option<RegistryConfig>,
     #[serde(default)]
     sandbox: RawSandbox,
@@ -465,7 +469,27 @@ struct RawConfig {
     theme: Option<String>,
 }
 
-/// Shell-free ACP process configuration. No host inference bridge is supplied.
+/// A provider's installed ACP effect runtime, not a second model definition.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostedAcp {
+    /// Absolute path of the system runtime visible in Galla.
+    pub executable: PathBuf,
+    /// Required SHA-256 identity of that executable.
+    pub sha256: String,
+}
+
+fn valid_runtime_pin(executable: &Path, digest: &str) -> bool {
+    executable.is_absolute()
+        && digest.strip_prefix("sha256:").is_some_and(|hex| {
+            hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+}
+
+/// Shell-free named ACP process configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AcpProfile {
@@ -479,31 +503,24 @@ pub struct AcpProfile {
     pub inference_model: Option<String>,
 }
 
-fn shared_session_backend(
-    profile: &sav::registry::ResolvedProfile,
-) -> Option<&sav::registry::ExternalAgent> {
+fn shared_session_backend<'a>(
+    profile: &'a sav::registry::ResolvedProfile,
+    hosted: &BTreeMap<String, HostedAcp>,
+) -> Option<&'a sav::registry::ExternalAgent> {
     use sav::registry::{Backend, ExternalProvider};
     match &profile.profile.backend {
         Backend::ExternalAgent(agent)
             if profile.profile.enabled
-                && matches!(
-                    agent.provider,
-                    ExternalProvider::Copilot | ExternalProvider::Gemini
-                ) =>
+                && (hosted.contains_key(agent.provider.as_str())
+                    || matches!(
+                        agent.provider,
+                        ExternalProvider::Copilot | ExternalProvider::Gemini
+                    )) =>
         {
             Some(agent)
         }
         _ => None,
     }
-}
-
-fn pairs_with_shared_copilot(
-    launcher: &AcpProfile,
-    profile: &sav::registry::ResolvedProfile,
-) -> bool {
-    launcher.inference_model.is_some()
-        && shared_session_backend(profile)
-            .is_some_and(|agent| agent.provider == sav::registry::ExternalProvider::Copilot)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -597,17 +614,30 @@ impl Config {
                     .map(|p| if p.is_absolute() { p } else { base.join(p) })
             });
             let resolved = paths.load()?;
+            if let Some((id, provider)) = resolved.profiles().find_map(|profile| {
+                let agent = shared_session_backend(profile, &raw.hosted_acp)?;
+                (raw.external_acp.contains_key(&profile.name)
+                    || raw.models.iter().any(|model| model.id == profile.name))
+                .then_some((&profile.name, agent.provider))
+            }) {
+                let label = if provider == sav::registry::ExternalProvider::Copilot {
+                    "Copilot"
+                } else {
+                    provider.as_str()
+                };
+                return Err(Error::Config {
+                    path: Some(path.display().to_string()),
+                    reason: format!(
+                        "local model or launcher ID `{id}` conflicts with a shared {label} profile; use a different local ID"
+                    ),
+                });
+            }
             let names = if registry.profiles.is_empty() {
                 resolved
                     .profiles()
                     .filter(|p| {
                         p.profile.enabled
-                            && (import_all
-                                || (shared_session_backend(p).is_some()
-                                    && !raw.models.iter().any(|model| model.id == p.name)
-                                    && raw.external_acp.get(&p.name).is_none_or(|launcher| {
-                                        pairs_with_shared_copilot(launcher, p)
-                                    })))
+                            && (import_all || shared_session_backend(p, &raw.hosted_acp).is_some())
                     })
                     .map(|p| p.name.clone())
                     .collect::<Vec<_>>()
@@ -734,26 +764,13 @@ impl Config {
 
         for (id, agent) in &raw.external_acp {
             sav::registry::validate_profile_name(id)?;
-            if !seen_ids.insert(id.clone())
-                || raw
-                    .shared_profiles
-                    .get(id)
-                    .is_some_and(|profile| !pairs_with_shared_copilot(agent, profile))
-            {
+            if !seen_ids.insert(id.clone()) || raw.shared_profiles.contains_key(id) {
                 return Err(Error::Config {
                     path: Some(path.display().to_string()),
-                    reason: format!(
-                        "external_acp.{id} must have a unique ID, or match a shared Copilot profile and specify a local inference_model"
-                    ),
+                    reason: format!("external_acp.{id} must have a unique model ID"),
                 });
             }
-            if !agent.executable.is_absolute()
-                || !agent.sha256.strip_prefix("sha256:").is_some_and(|hex| {
-                    hex.len() == 64
-                        && hex
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                })
+            if !valid_runtime_pin(&agent.executable, &agent.sha256)
                 || agent.arguments.iter().any(|arg| arg.contains('\0'))
                 || agent.environment.iter().any(|(name, value)| {
                     let mut bytes = name.bytes();
@@ -772,6 +789,21 @@ impl Config {
                     path: Some(path.to_string_lossy().into_owned()),
                     reason: format!(
                         "external_acp.{id} requires an absolute executable, lowercase sha256 digest, literal NUL-free arguments, portable environment names and NUL-free values, and an existing inference model if specified"
+                    ),
+                });
+            }
+        }
+
+        for (provider, runtime) in &raw.hosted_acp {
+            if !matches!(
+                provider.as_str(),
+                "copilot" | "gemini" | "claude" | "llama-cli" | "custom-script"
+            ) || !valid_runtime_pin(&runtime.executable, &runtime.sha256)
+            {
+                return Err(Error::Config {
+                    path: Some(path.display().to_string()),
+                    reason: format!(
+                        "hosted_acp.{provider} requires a known external provider, an absolute executable and a lowercase SHA-256 pin"
                     ),
                 });
             }
@@ -858,6 +890,7 @@ impl Config {
         Ok(Config {
             shared_profiles: raw.shared_profiles,
             external_acp: raw.external_acp,
+            hosted_acp: raw.hosted_acp,
             schema_version: SCHEMA_VERSION,
             working_directory,
             default_provider: raw.default_provider,
@@ -911,6 +944,7 @@ impl Config {
         Ok(Config {
             shared_profiles: BTreeMap::new(),
             external_acp: BTreeMap::new(),
+            hosted_acp: BTreeMap::new(),
             schema_version: SCHEMA_VERSION,
             working_directory,
             default_provider,
@@ -945,8 +979,7 @@ impl Config {
         self.external_acp.keys().map(String::as_str).chain(
             self.shared_profiles
                 .values()
-                .filter(|profile| !self.external_acp.contains_key(&profile.name))
-                .filter(|profile| shared_session_backend(profile).is_some())
+                .filter(|profile| shared_session_backend(profile, &self.hosted_acp).is_some())
                 .map(|profile| profile.name.as_str()),
         )
     }
@@ -967,7 +1000,8 @@ impl Config {
     }
 
     pub(crate) fn shared_session_backend(&self, id: &str) -> Option<&sav::registry::ExternalAgent> {
-        self.shared_profile(id).and_then(shared_session_backend)
+        self.shared_profile(id)
+            .and_then(|profile| shared_session_backend(profile, &self.hosted_acp))
     }
 
     /// The configured models for the default provider, in configuration order.

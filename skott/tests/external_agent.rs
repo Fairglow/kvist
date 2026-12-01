@@ -285,10 +285,91 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 
 #[test]
 #[ignore = "requires installed Copilot and Galla executables on an outer Linux host"]
-fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
+fn copilot_sdk_v4_connects_in_galla_without_inference() {
+    use skott::sandbox::{BuildRequest, build_request, execute};
+
+    let runtime = std::env::var("KVIST_TEST_COPILOT_ELF").expect("absolute Copilot ELF path");
+    let paths = skott::SandboxPaths {
+        runner: std::env::var("KVIST_TEST_GALLA")
+            .expect("Galla path")
+            .into(),
+        backend: "/usr/bin/bwrap".into(),
+    };
+    let work = tempfile::tempdir().unwrap();
+    let connect = r#"{"jsonrpc":"2.0","id":1,"method":"connect","params":{"supportedTaskKinds":["agent","client","shell"]}}"#;
+    fs::write(
+        work.path().join("connect.rpc"),
+        format!("Content-Length: {}\r\n\r\n{connect}", connect.len()),
+    )
+    .unwrap();
+    // Galla's one-shot mode reserves stdin. Pipe just the SDK handshake into
+    // the provider runtime, with private HOME, no inference grant and no login.
+    let argv = [
+        "/usr/bin/sh".into(),
+        "-c".into(),
+        r#"cat connect.rpc | "$1" --server --stdio --no-auto-update"#.into(),
+        "sdk-connect".into(),
+        runtime,
+    ];
+    let request = build_request(
+        &paths,
+        &BuildRequest {
+            argv: &argv,
+            working_directory: work.path(),
+            environment: [
+                ("COPILOT_OFFLINE".into(), "true".into()),
+                (
+                    "COPILOT_PROVIDER_BASE_URL".into(),
+                    "http://127.0.0.1:9/v1".into(),
+                ),
+                ("COPILOT_MODEL".into(), "fixture".into()),
+            ]
+            .into(),
+            resources: galla::protocol::Resources {
+                wall_time_ms: 10_000,
+                max_output_bytes: 16 * 1024,
+                ..skott::sandbox::default_resources()
+            },
+            ..BuildRequest::default()
+        },
+    )
+    .unwrap();
+    let result = execute(&paths, &request, &sav::CancellationToken::new()).unwrap();
+    assert!(
+        !result.failed(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let wire = std::str::from_utf8(&result.stdout).unwrap();
+    let (header, body) = wire.split_once("\r\n\r\n").expect("SDK response frame");
+    assert_eq!(header, format!("Content-Length: {}", body.len()));
+    let reply: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(reply["id"], 1);
+    assert_eq!(reply["result"]["ok"], true);
+    assert_eq!(reply["result"]["protocolVersion"], 4);
+    eprintln!(
+        "Offline SDK connect: runtime {}, protocol 4",
+        reply["result"]["version"]
+    );
+}
+
+#[test]
+#[ignore = "requires installed Copilot and Galla executables on an outer Linux host"]
+fn confined_copilot_edits_and_cancels_with_local_inference() {
+    confined_copilot_fixture(false);
+}
+
+#[test]
+#[ignore = "requires installed Copilot and Galla executables on an outer Linux host"]
+fn hosted_copilot_uses_provider_socket_and_keeps_effects_in_galla() {
+    confined_copilot_fixture(true);
+}
+
+fn confined_copilot_fixture(hosted: bool) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
+        os::unix::net::UnixListener,
         process::{Command, Stdio},
         time::Instant,
     };
@@ -305,39 +386,61 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
         fs::create_dir(path).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let config = root.path().join("skott.toml");
-    fs::write(
-        root.path().join("providers.toml"),
-        "schema_version = 1\n[profiles.\"gpt-6.2-sol\".backend]\n\
-         kind = 'external-agent'\nprovider = 'copilot'\n\
-         executable = '/missing-host-launcher'\nmodel = 'gpt-6.2-sol'\n",
-    )
-    .unwrap();
-    fs::write(
-            &config,
+    trait Peer: Read + Write {}
+    impl<T: Read + Write> Peer for T {}
+    enum Listener {
+        Local(TcpListener),
+        Hosted(UnixListener),
+    }
+    let runtime_dir = root.path().join("provider-runtime");
+    fs::create_dir(&runtime_dir).unwrap();
+    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket_path = runtime_dir.join("skott-copilot.sock");
+    let (listener, id, model, route) = if hosted {
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        fs::write(root.path().join("providers.toml"),
+            "schema_version = 1\n[profiles.\"gpt-6.2-sol\".backend]\nkind='external-agent'\nprovider='copilot'\nexecutable='/missing-host-agent'\narguments=['--allow-tool=write']\nmodel='gpt-6.2-sol'\n").unwrap();
+        (
+            Listener::Hosted(listener),
+            "gpt-6.2-sol",
+            "gpt-6.2-sol",
             format!(
-                "schema_version = 1\ndefault_provider = \"llama-server\"\n\
-                 [[models]]\nid = \"local\"\nprovider = \"llama-server\"\nmodel = \"fixture\"\n\
-                 base_url = \"http://{}\"\n[registry]\npath = 'providers.toml'\nprofiles = ['gpt-6.2-sol']\n\
-                 [sandbox]\nrunner = {runner:?}\nbackend = \"/usr/bin/bwrap\"\n\
-                 [external_acp.\"gpt-6.2-sol\"]\nexecutable = {runtime:?}\nsha256 = {digest:?}\ninference_model = \"local\"\n\
-                 arguments = [\"--acp\", \"--disable-builtin-mcps\", \"--disable-client-telemetry\", \"--allow-tool=write\"]\n",
-                listener.local_addr().unwrap()
+                "[registry]\npath='providers.toml'\n[hosted_acp.copilot]\nexecutable={runtime:?}\nsha256={digest:?}"
             ),
         )
-        .unwrap();
+    } else {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        (
+            Listener::Local(listener),
+            "copilot-local",
+            "fixture",
+            format!(
+                "[[models]]\nid='local'\nprovider='llama-server'\nmodel='fixture'\nbase_url='http://{address}'\n\
+             [external_acp.copilot-local]\nexecutable={runtime:?}\nsha256={digest:?}\ninference_model='local'\n\
+             arguments=['--acp','--disable-builtin-mcps','--disable-client-telemetry','--allow-tool=write']"
+            ),
+        )
+    };
+    let config = root.path().join("skott.toml");
+    fs::write(
+        &config,
+        format!("schema_version=1\ndefault_provider='llama-server'\n[sandbox]\nrunner={runner:?}\nbackend='/usr/bin/bwrap'\n{route}\n")
+    ).unwrap();
     let start = || {
         Command::new(env!("CARGO_BIN_EXE_skott"))
             .current_dir(root.path())
             .env("HOME", root.path())
             .env("XDG_CONFIG_HOME", root.path().join("user-config"))
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
             .args(["--headless", "--json", "--config"])
             .arg(&config)
             .args([
                 "--model",
-                "gpt-6.2-sol",
+                id,
                 "--max-results",
                 "1",
                 "--max-run-secs",
@@ -357,7 +460,17 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
     let receive = |child: &mut std::process::Child| {
         let until = Instant::now() + Duration::from_secs(22);
         let mut socket = loop {
-            if let Ok((socket, _)) = listener.accept() {
+            let socket = match &listener {
+                Listener::Local(listener) => listener.accept().and_then(|(socket, _)| {
+                    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+                    Ok(Box::new(socket) as Box<dyn Peer>)
+                }),
+                Listener::Hosted(listener) => listener.accept().and_then(|(socket, _)| {
+                    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+                    Ok(Box::new(socket) as Box<dyn Peer>)
+                }),
+            };
+            if let Ok(socket) = socket {
                 break socket;
             }
             if child.try_wait().unwrap().is_some() || Instant::now() >= until {
@@ -368,13 +481,16 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
                     .unwrap()
                     .read_to_string(&mut diagnostic)
                     .unwrap();
-                panic!("local inference never reached: {diagnostic}");
+                child
+                    .stdout
+                    .take()
+                    .unwrap()
+                    .read_to_string(&mut diagnostic)
+                    .unwrap();
+                panic!("inference adapter never reached: {diagnostic}");
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        socket
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
         let mut reader = BufReader::new(&mut socket);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -394,16 +510,16 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
         let mut payload = vec![0; length.unwrap()];
         reader.read_exact(&mut payload).unwrap();
         let payload: Value = serde_json::from_slice(&payload).unwrap();
-        assert_eq!(payload["model"], "fixture");
+        assert_eq!(payload["model"], model);
         assert!(payload["max_tokens"].as_u64().unwrap() <= 4096);
         assert!(payload.to_string().contains("Private fixture prompt"));
         (socket, payload)
     };
-    let respond = |mut socket: std::net::TcpStream, delta: Value, finish: &str| {
+    let respond = |mut socket: Box<dyn Peer>, delta: Value, finish: &str, model: &str| {
         let mut response = String::new();
         for (delta, reason) in [(delta, Value::Null), (json!({}), json!(finish))] {
             let chunk = json!({
-                "id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"fixture",
+                "id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":model,
                 "choices":[{"index":0,"delta":delta,"finish_reason":reason}]
             });
             response.push_str(&format!("data: {chunk}\n\n"));
@@ -419,27 +535,31 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
     let mut child = start();
     let (socket, payload) = receive(&mut child);
     let tools = payload["tools"].as_array().unwrap();
-    assert!(
-        tools
-            .iter()
-            .any(|tool| tool["function"]["name"] == "create"),
-        "Copilot did not advertise create; advertised names: {:?}",
-        tools
-            .iter()
-            .map(|tool| &tool["function"]["name"])
-            .collect::<Vec<_>>()
-    );
+    let edit = if hosted {
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["custom"]["name"] == "apply_patch")
+        );
+        json!({"index":0,"id":"fixture-edit","type":"custom","custom":{
+            "name":"apply_patch","input":"*** Begin Patch\n*** Add File: result.txt\n+Private fixture edit\n*** End Patch"
+        }})
+    } else {
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["function"]["name"] == "create")
+        );
+        json!({"index":0,"id":"fixture-edit","type":"function",
+            "function":{"name":"create","arguments":json!({
+                "path":"/workspace/result.txt","file_text":"Private fixture edit\n"
+            }).to_string()}})
+    };
     respond(
         socket,
-        json!({
-            "role":"assistant","tool_calls":[{
-                "index":0,"id":"fixture-edit","type":"function",
-                "function":{"name":"create","arguments":json!({
-                    "path":"/workspace/result.txt","file_text":"Private fixture edit\n"
-                }).to_string()}
-            }]
-        }),
+        json!({"role":"assistant","tool_calls":[edit]}),
         "tool_calls",
+        model,
     );
     let (socket, payload) = receive(&mut child);
     assert!(
@@ -455,6 +575,7 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
         socket,
         json!({"role":"assistant","content":"Private fixture reply"}),
         "stop",
+        model,
     );
     let result = child.wait_with_output().unwrap();
     assert!(
@@ -465,7 +586,11 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
     let events = String::from_utf8(result.stdout).unwrap();
     assert!(events.contains("run_summary"));
     assert!(events.contains("sandboxed_workspace"));
-    assert!(events.contains("Local inference model: fixture"));
+    assert!(events.contains(if hosted {
+        "Hosted copilot model (provider relay): gpt-6.2-sol"
+    } else {
+        "Local inference model: fixture"
+    }));
     assert!(events.contains("Private fixture reply"));
     assert_eq!(
         fs::read_to_string(work.join("result.txt")).unwrap(),
@@ -475,7 +600,11 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
         fs::read_to_string(fs::read_dir(&logs).unwrap().next().unwrap().unwrap().path()).unwrap();
     assert!(!journal.contains("Private fixture"));
     assert!(journal.contains("acp_tool_call"));
-    assert!(journal.contains("\"local_inference_model\":\"fixture\""));
+    assert!(journal.contains(if hosted {
+        "\"hosted_model\":\"gpt-6.2-sol\""
+    } else {
+        "\"local_inference_model\":\"fixture\""
+    }));
     let mut child = start();
     let (socket, _) = receive(&mut child);
     nix::sys::signal::kill(
@@ -497,7 +626,32 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
             .contains("\"cancelled\"")
     }));
 
-    let address = listener.local_addr().unwrap();
+    if hosted {
+        let mut child = start();
+        let (socket, _) = receive(&mut child);
+        respond(
+            socket,
+            json!({"role":"assistant","content":"wrong model answer"}),
+            "stop",
+            "wrong-model",
+        );
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("does not identify the selected model")
+        );
+        assert!(!String::from_utf8_lossy(&result.stdout).contains("wrong model answer"));
+    }
+    let endpoint = match &listener {
+        Listener::Local(listener) => format!(
+            "connect to local inference server `{}` failed",
+            listener.local_addr().unwrap()
+        ),
+        Listener::Hosted(_) => {
+            "copilot inference adapter ($XDG_RUNTIME_DIR/skott-copilot.sock)".into()
+        }
+    };
     drop(listener);
     let started = Instant::now();
     let result = start().wait_with_output().unwrap();
@@ -509,9 +663,7 @@ fn shared_copilot_edits_and_cancels_in_galla_with_local_inference() {
     let events = String::from_utf8_lossy(&result.stdout);
     assert!(!result.status.success(), "{events}");
     assert!(
-        error.contains(&format!(
-            "connect to local inference server `{address}` failed"
-        )) && error.contains("Connection refused"),
+        error.contains(&endpoint) && error.contains("Connection refused"),
         "{error}"
     );
     assert!(events.contains("sandboxed_workspace"), "{events}");

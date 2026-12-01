@@ -82,8 +82,12 @@ boundary but does not replace the maerg's narrower protected task broker:
 its selected workspace is writable, its journals are diagnostics, and its
 `--allow-host-execution` is an explicit, unconfined opt-out in either UI or
 headless Skott; it is not available for protected task execution. A confined
-ACP session may use an explicitly granted model-message relay, not host
-network access or a generic proxy.
+ACP session may use an explicitly granted model-message relay for either a
+local or a hosted provider. Only the provider communicates with its remote
+service and handles authentication; the relay conveys model inputs and
+outputs, never host networking, tokens, arbitrary requests or tool execution.
+All agent effects stay in the selected scope. Failure never selects another
+model, agent or scope ([ADR 0021](docs/decisions/0021-provider-owned-inference-and-effect-scope.md)).
 Provider libraries remain
 behind private adapters. A directory becomes a component candidate when it
 contains any member of the five-artifact set, so missing adjacent artifacts
@@ -206,7 +210,7 @@ item baselines, effects and pending commits so interruption never implies replay
 
 **Security and authority:** model tool intent and repository content are
 untrusted proposals. Kvist owns task policy, typed path and network grants,
-approved resource and credential references, execution-tier selection,
+approved resource references, execution-tier selection,
 artifact promotion, and canonical evidence. The installed sandbox runner is
 the only layer allowed to cause approved filesystem and process effects.
 Dependency acquisition is a separate bounded capability that can reach only
@@ -214,8 +218,8 @@ configured package sources and writes only explicitly granted persistent native
 dependency data and isolated workspace state. Completed downloads survive
 failure; no unapproved promotion destination is inferred. Sandbox builds and
 tests resolve from read-only native caches offline (ADR 0020), keeping every
-network toolchain operation outside the effect sandbox. Remote model credentials
-and transport remain outside the effect sandbox.
+network toolchain operation outside the effect sandbox. Remote model transport
+and credentials belong to the provider, not to Kvist or the effect sandbox.
 
 **One-way workspace isolation:** protect the host from unapproved agent
 effects, not the payload from host edits. Read-only resources remain live and

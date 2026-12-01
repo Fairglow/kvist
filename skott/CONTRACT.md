@@ -523,8 +523,8 @@ supports a terminal-owned, acknowledged **HOST UNCONFINED** opaque CLI run.
 Sav supervises its complete command once without a shell or automatic retry;
 the provider owns its internal loop. Mandatory private bounded journals support
 inspection and owner cancellation. Skott does not claim native tool, context,
-token or turn control over that CLI. Native-only overrides and headless external
-execution are refused. Protected Kvist tasks still refuse this backend.
+token or turn control over that CLI. Native-only overrides and headless runs
+are refused for the opaque backend. Protected Kvist tasks still refuse it.
 An external profile is never auto-selected from a model catalog.
 
 External-agent live steering is not implemented: agents that cannot accept a
@@ -535,13 +535,19 @@ guidance and separately authorized protected-task controls remain supported.
 
 Select a shared Copilot or Gemini profile with `--model ID` or the normal
 model picker, with or without an initial prompt. Enabled profiles saved by
-`--setup` are available even if Skott uses inline native models, unless
-explicit registry filtering or a local ID takes precedence. Skott uses the
+`--setup` are available even if Skott uses inline native models, subject to
+registry filtering. A local ID cannot override an enabled Copilot profile
+in the resolved registry, even if the profile is filtered out. Skott uses the
 configured executable and model but does not pass the one-shot argv template
-or the prompt to that executable. Selecting a profile never grants authority.
-To use hosted Copilot or Gemini, explicitly pass `--allow-host-execution`;
-without an offline launcher Skott refuses the prompt rather than starting
-the executable on the host or granting network access. To run a confined
+or the prompt to that executable. Shared Copilot launches ignore inherited
+offline, model, and custom-provider environment overrides. Selecting a profile
+never grants authority.
+`--allow-host-execution` selects where agent effects run, not the model or
+provider. Without it, a shared profile runs its provisioned ACP effect
+runtime in Galla, with only model input/output relayed to the provider.
+With it, Skott uses the shared executable and model directly on the host.
+Missing runtime, unavailable provider, authentication failure, or mismatched
+model fails the selected run; there is no fallback. To run a standalone
 external agent, configure `[external_acp.ID]` with an installed executable, literal arguments, its
 SHA-256 identity, and an approved local inference endpoint if needed.
 `--max-results N` is an optional positive count
@@ -595,7 +601,56 @@ The channel is usable by any process in the sandbox. It carries text, structured
 function definitions/calls/results and completion metadata, not media,
 arbitrary HTTP, host sockets, or credentials supplied by the harness. Text
 and tool data can contain workspace content; the configured inference server
-must be trusted to receive it. Remote inference is not enabled by this profile.
+must be trusted to receive it. For a hosted profile, the provider owns remote
+communication and all authentication; Kvist never supplies or receives a token.
+
+#### Hosted provider relay
+
+The relay is built into the Skott and Galla Rust binaries. Skott activates it
+for a confined prompt with an inference grant and stops it with the prompt.
+There is nothing to install or start for the relay itself. Listing or picking
+a model and running it directly on the host do not start a relay or probe a
+provider socket.
+
+Configure the approved effect runtime once per provider in the active Skott
+configuration. The picker ID and explicit model come from the shared registry,
+not from this table. No native model or local inference server is needed.
+
+```toml
+[hosted_acp.copilot]
+executable = "/usr/path/to/the/copilot-elf"
+sha256 = "sha256:<64 lowercase hex digits>"
+```
+
+In confined mode the executable must be a pinned system ACP runtime for that
+provider. It receives `--acp`, `--model=MODEL` and a private Chat Completions
+base URL. Copilot uses its offline custom-provider transport **inside** Galla;
+this is not a switch to local inference. Other compatible ACP adapters use
+`OPENAI_BASE_URL` and the explicit model argument. No host configuration or
+credentials enter the runtime. An opaque CLI cannot be used as an
+inference-only service.
+
+Outside Galla the selected provider serves HTTP `POST /v1/chat/completions`
+on the owner-private Unix socket `$XDG_RUNTIME_DIR/skott-PROVIDER.sock`.
+The runtime directory must be canonical, owned by the operator and private;
+the socket must be owned by the same user with no group/other access. Only
+validated text chat and function/free-form tool definitions, calls and results
+pass, not caller-chosen HTTP
+headers or routes. The provider must perform inference only, return the exact
+requested model on each completion/chunk, and leave all tool calls as data.
+It must use the provider's existing sign-in, preserve message roles and tool
+call IDs, and never invoke its own agent loop, tools, or callbacks. Kvist
+does not open a credential store, request a token or require another login.
+Model calls may send workspace content to the selected provider and incur
+charges. Socket permissions authenticate the OS user, not an account.
+
+**Copilot availability:** the transport is implemented; no subscription
+connector implementing this service is shipped. A signed-in Copilot CLI and
+a runtime pin alone are not sufficient for hosted inference in Galla. A
+missing or non-private socket is reported before starting the effect runtime;
+loss of the provider during a turn fails the run. There is no editor
+dependency, separate relay installer, or host-agent fallback. See the
+[provider qualification](../docs/proposals/sandboxed-external-agents.md#copilot-subscription-qualification).
 
 Presentation: Skott exposes the same backend in TUI and headless mode with a
 scope badge. Live events show terminal-safe answer and reasoning text,
@@ -627,39 +682,33 @@ provider = "llama-server"
 model = "local-served-model-name"
 base_url = "http://127.0.0.1:8080"
 
-[external_acp.copilot]
+[external_acp.copilot-local]
 executable = "/usr/path/to/the/copilot-elf"
 sha256 = "sha256:<64 lowercase hex digits>"
 arguments = ["--acp", "--disable-builtin-mcps", "--disable-client-telemetry", "--allow-tool=write"]
 inference_model = "local-model-id" # inline or shared native profile ID
 ```
 
-Select `--model copilot` or pick it in the UI. A sole session-capable external
-profile with no native models is selected automatically. Native and opaque
-profile IDs cannot be reused. To use one picker entry for both modes, name the
-launcher after a shared Copilot profile, for example
-`[external_acp."gpt-6.2-sol"]`, and set `inference_model` to an existing native
-model ID. Skott lists the paired ID once. Without `--allow-host-execution`, it
-runs the pinned launcher in Galla and identifies the local inference model
-in the transcript and journal; it does not run or impersonate the hosted
-model. With the flag, it runs the shared executable and hosted model directly,
-ignoring the offline launcher and its inference settings. There is no
-automatic model substitution or host fallback.
+Select `--model copilot-local` or pick it in the UI. A sole session-capable
+external profile with no native models is selected automatically. A launcher
+ID cannot reuse a configured native or imported shared profile ID, nor an
+enabled shared Copilot ID. The launcher can use its own
+configured local model, which Skott identifies in the transcript and journal.
+This does not change the provider or model of a hosted profile.
 
 `arguments` are literal strings; optional `environment` is a table
 of explicit payload values, not host environment inheritance. Do not configure
 secrets in it. Omitting `inference_model` disables the relay for a standalone launcher.
 The Copilot-compatible `inference_model` needs a
 literal loopback HTTP address and port and uses only Chat Completions.
-`skott --headless --config CONFIG --model copilot --cwd WORKSPACE PROMPT`
+`skott --headless --config CONFIG --model copilot-local --cwd WORKSPACE PROMPT`
 runs the isolated launcher with mandatory private logging. Add
 `--allow-host-execution` only to explicitly run on the host without starting
-Galla. For a standalone launcher (not paired to a shared profile), a
-configured inference endpoint is then used directly.
+Galla. For a named launcher, a configured inference endpoint is then used directly.
 Host mode can stop the launcher process group but does not contain detached
 host subprocesses.
 
-The inference server must serve the model locally, not proxy to another
+The standalone local inference server must serve the model locally, not proxy to another
 service. It must already be running; if the relay cannot connect, Skott
 ends the prompt, reports the local endpoint, and does not fall back. Supply
 an owner-private disposable workspace containing only files the agent and
@@ -795,7 +844,9 @@ struct Config {
     working_directory: PathBuf,                // required, absolute, exists
     default_provider: ModelProvider,           // required, names the provider the session falls back to; see "Model selection and activation"
     default_thinking_effort: ReasoningEffort,  // required
-    models: Vec<Model>,                        // required, >= 1, unique ids
+    models: Vec<Model>,                        // unique native ids; may be empty for an external-only config
+    external_acp: BTreeMap<String, AcpProfile>, // standalone ACP launchers
+    hosted_acp: BTreeMap<String, HostedAcp>,    // provider-indexed confined runtime pins; never a model override
     tool_policy: ToolPolicy,                   // required
     tool_profiles: BTreeMap<ToolProfile, ProfileSetting>,  // per-language gating
     sandbox: SandboxPaths,                     // required

@@ -185,16 +185,21 @@ profiles saved by setup MUST be selectable regardless of execution scope and
 MUST NOT require a prompt to open the terminal UI. Without explicit
 `--allow-host-execution`, effects MUST remain in Galla, with no host network
 access. An ACP profile MAY declare a bounded, model-message-only relay to a
-specific local inference server. Neither this grant nor sandbox-local
-networking authorizes external network access. An operator MUST be able to
-bind a pinned offline launcher and an explicit local inference model to a
-shared Copilot selection. The same selection MUST use the shared account
-model only in explicit host execution, and the confined run MUST identify
-the configured local model rather than implying it used the account model.
+local model or to a hosted provider's inference adapter on the host. Neither
+this grant nor sandbox-local networking authorizes external network access.
+The relay MUST ship as part of the Rust binaries, start only for a confined
+prompt with an inference grant, and require no separate install, editor,
+JavaScript runtime or persistent daemon. Hosted inference MUST delegate sign-in
+and refresh to the provider using its existing account; Kvist MUST NOT store
+tokens or integrate with password managers. A shared profile MUST
+retain its provider and model identity independent of execution scope. Skott
+MUST reject local definitions that reuse an enabled shared Copilot ID and
+refuse a hosted prompt when its provider cannot be reached in the selected
+scope. It MUST NOT switch to a local model or silently run on the host.
 If the relay cannot connect to the declared local server, Skott MUST identify
 the endpoint in the error without falling back to host execution.
-Explicit host execution MUST NOT start Galla
-and MUST NOT impose a default turn count. Optional `--max-results` MUST count
+Explicit host execution in either entry point MUST NOT start Galla or
+impose a default turn count. Optional `--max-results` MUST count
 successful completed answers, not model/tool turns, for either profile and
 either execution scope. An incomplete, refused, or cancelled run MUST NOT
 consume the allowance.
@@ -243,15 +248,16 @@ existing tools MUST be preserved.
 The inference boundary MUST use a run-private relay on sandbox loopback
 crossing the boundary only via an explicitly granted IPC capability. The
 broker MUST bind one approved upstream and model server-side, construct its
-own request, and add credentials only on the host when needed. It MUST allow
+own credential-free request, and never run tools on the provider's behalf. It MUST allow
 only `POST /v1/chat/completions`; it MUST reject arbitrary authorities,
 redirects, payload-supplied authorization headers, and unrelated endpoints.
 Request and response size, concurrency, idle and total time, and observable
 model usage/cost MUST be bounded. Broker lifetime and cancellation MUST be
 tied to the run. The channel MUST carry only inference, not arbitrary HTTP,
-command spawning, or credentials. Default MUST be local inference; remote
-BYOK MUST require an explicit architecture decision and independent opt-in
-policy.
+command spawning, or credentials. Hosted model I/O MUST use the exact
+selected provider and model; mismatched or unavailable responses MUST fail.
+Qualification MUST distinguish an offline protocol handshake and synthetic
+model I/O from an authorized live account and inference-only provider test.
 
 Presentation: Skott MUST expose the same backend in TUI and headless mode
 with a scope badge and a readable, bounded, redacted host-owned transcript. It
@@ -981,8 +987,8 @@ implemented and no acceptance receipt is claimed.
 
 This is an interactive workspace agent, not the maerg's
 protected-task broker. Sandboxed effects remain network-denied; host execution
-remains an explicit interactive opt-out. Headless execution MUST reject host
-opt-out and disabled recording. It MUST NOT authorize tasks, write maerg
+requires explicit opt-out. Headless execution MUST reject disabled recording.
+It MUST NOT authorize tasks, write maerg
 evidence, accept intent, or promote results.
 The UI and model instructions MUST identify the actual execution scope.
 Operational records MUST identify the scope, workspace, policy and limits

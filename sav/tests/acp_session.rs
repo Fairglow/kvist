@@ -305,8 +305,41 @@ fn request<'a>(token: &'a CancellationToken, prompts: &'a [&'a str]) -> SessionR
     SessionRequest {
         cwd: Path::new("/workspace/component"),
         prompts,
+        expected_model: None,
         deadline: Instant::now() + Duration::from_secs(30),
         cancellation: token,
+    }
+}
+
+#[test]
+fn reported_model_mismatch_stops_before_prompt_dispatch() {
+    for state in [
+        json!({"models":{"currentModelId":"unselected"}}),
+        json!({"configOptions":[{"category":"model","currentValue":"unselected"}]}),
+    ] {
+        let mut frames = fixture();
+        frames[3]["receive"]["result"]
+            .as_object_mut()
+            .unwrap()
+            .extend(state.as_object().unwrap().clone());
+        let mut written = Vec::new();
+        let cancel = CancellationToken::new();
+        let outcome = run_session(
+            Cursor::new(peer_frames(&frames)),
+            &mut written,
+            SessionRequest {
+                expected_model: Some("selected"),
+                ..request(&cancel, &[PROMPT])
+            },
+            |_| Ok(()),
+            || Ok(()),
+        );
+        assert!(outcome.unwrap_err().to_string().contains("different model"));
+        assert!(
+            !String::from_utf8(written)
+                .unwrap()
+                .contains("session/prompt")
+        );
     }
 }
 

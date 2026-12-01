@@ -618,7 +618,9 @@ process group on every outcome. It advertises no client filesystem, terminal,
 or MCP capabilities and sends an empty MCP-server list. It owns no workspace
 grant, no inference channel, and no host credentials; the embedding host
 supplies the run-scoped inference-only channel and the cancellation
-capability. ACP output is bounded and untrusted: it is mapped into the
+capability. Compare a reported current model in `session/new` or a model
+configuration update to the embedding host's explicit selection, before
+dispatching or continuing the turn. ACP output is bounded and untrusted: it is mapped into the
 journal, never treated as native tool intent or as authority for an effect.
 Unsupported reverse requests are denied; interactive permission dialogs or a
 preapproved headless policy can only narrow the sandbox grant, never widen it.

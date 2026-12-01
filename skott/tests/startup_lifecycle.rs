@@ -269,20 +269,13 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     tui.type_text(b"j\r");
     tui.wait_for("model: gpt-6.2-sol");
     tui.type_text(b"rfixture prompt\r\r");
-    tui.wait_for("gpt-6.2-sol` has no offline launcher");
+    tui.wait_for("needs [hosted_acp.copilot]");
     tui.quit();
     assert!(!launches.exists(), "selection did not authorize execution");
 
-    let config = work.join("skott.toml");
-    let inline = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
-        &config,
-        format!(
-            "{inline}\n[external_acp.\"gpt-6.2-sol\"]\n\
-             executable = '/missing-offline-launcher'\nsha256 = 'sha256:{}'\n\
-             inference_model = 'local'\n",
-            "0".repeat(64)
-        ),
+        work.join("skott.toml"),
+        "schema_version = 1\ndefault_provider = 'ollama'\n",
     )
     .unwrap();
     let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
@@ -330,6 +323,13 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     let mut headless = Command::new(env!("CARGO_BIN_EXE_skott"));
     configure(&mut headless);
     let output = headless
+        .env("COPILOT_OFFLINE", "true")
+        .env("COPILOT_MODEL", "wrong-model")
+        .env("COPILOT_PROVIDER_BASE_URL", "http://127.0.0.1:1")
+        .env(
+            "COPILOT_PROVIDERS_CONFIG",
+            work.join("unused-providers.json"),
+        )
         .args([
             "--headless",
             "--json",

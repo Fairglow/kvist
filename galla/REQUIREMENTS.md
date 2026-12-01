@@ -19,8 +19,10 @@ toolchain/grant binding, independently derived source identities,
 transport-policy value types, and bounded descriptor-relative cache
 generation construction), and enforces approved requests through
 Bubblewrap-backed Linux isolation: user, IPC, PID, UTS, cgroup, and network
-namespace boundaries, `prlimit` resource caps, source-aware network egress
-mediation, and process supervision. It never falls back to unconstrained host
+namespace boundaries, `prlimit` resource caps, unconditional network isolation,
+and process supervision. No Galla payload has outside networking. Historical
+acquisition proxy requirements below are superseded by this invariant; a
+model-only IPC capability does not alter it. Galla never falls back to unconstrained host
 execution and never reports an unconstrained request as enforced; whenever
 verified enforcement prerequisites are unavailable, every otherwise valid
 request MUST fail closed.
@@ -434,7 +436,8 @@ granted IPC capability: a run-private relay on sandbox loopback, with no host
 loopback sharing, general HTTP proxy, host socket directory, or host filesystem
 grant. The channel MUST be usable by any process in the sandbox, so it MUST
 carry only inference, not arbitrary HTTP, command spawning, or credentials.
-The relay MUST be a narrow exception for inference, not a general egress path.
+The relay MUST be data IPC only, never an exception to network isolation.
+Only the selected provider outside Galla may perform remote inference.
 One-shot v1 behavior for existing tools and verification MUST be preserved
 unchanged. Tests MUST cover launch-metadata bounds, reserved stdio, IPC
 capability grant/denial, process-group reap, cancellation, and the absence of

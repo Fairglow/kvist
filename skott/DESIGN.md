@@ -160,16 +160,22 @@ namespace. One-shot v1 behavior for existing tools is preserved.
 
 The inference boundary uses a run-private relay on sandbox loopback crossing
 the boundary only via an explicitly granted IPC capability. The broker binds
-one approved upstream and model server-side, constructs its own request, and
-adds credentials only on the host when needed. It allows only
+one approved local endpoint or provider-owned private socket and model,
+constructs its own request, and adds no credentials. The sandbox listener is
+part of Galla; Skott starts its broker as a scoped Rust thread, not an
+installed service. Neither is needed for listing or direct host execution.
+Before launching confined effects, check the selected provider socket's
+metadata without opening a connection. Recheck it and verify the peer UID on
+each connection. The provider handles existing account credentials and refresh
+outside both binaries. The broker allows only
 `POST /v1/chat/completions`; it rejects arbitrary authorities, redirects,
 payload-supplied authorization headers, and unrelated endpoints. Request and
 response size, concurrency, idle and total time, and observable model
 usage/cost are bounded. Broker lifetime and cancellation are tied to the run.
 The channel is usable by any process in the sandbox, so it carries only
-inference, not arbitrary HTTP, command spawning, or credentials. Default is
-local inference; remote BYOK requires an explicit architecture decision and
-independent opt-in policy.
+inference, not arbitrary HTTP, command spawning, or credentials. Shared
+hosted profiles derive the socket name from the selected provider and require
+an exact model on responses; the local-model route is a distinct selection.
 
 Presentation: Skott exposes the same backend in TUI and headless mode with a
 scope badge and a readable, bounded, redacted host-owned transcript. It does
@@ -482,17 +488,21 @@ opaque host runner (`external.rs`) and the native loop; it never replaces
 `ModelTransport` and never mediates effects. The embedding host (Skott) owns
 the workspace grant and the inference channel; Sav owns protocol, mapping and
 lifecycle; Galla owns the namespace and reaps its descendants.
+Immediately before each confined launch check each workspace entry relative
+to the opened root with `openat2` (no links or mount crossings, including
+same-filesystem bind mounts). This is a preflight, not a filesystem snapshot;
+concurrent host changes to the disposable workspace are unsupported.
 Shared registry Copilot/Gemini entries project into the same selector as named
 launchers. Their provider-specific session argv is built from typed executable
 and model fields (and supported effort), not by repurposing the one-shot
-prompt template. A same-name pinned local launcher can pair with a shared
-Copilot profile. Resolve scope before preparing either launcher: confined
-execution uses only the pin and explicit local inference model; host execution
-uses only the shared registry entry. Never infer a local replacement for a
-hosted model. An unpaired hosted profile fails before any confined process
-launch. On a connection failure, the run-scoped broker signals the ACP reader
-to stop polling rather than wait for retries against a closed relay. Joining
-the broker recovers the endpoint and I/O error after session cleanup.
+prompt template. Configuration rejects collisions between enabled Copilot
+registry IDs and inline native or named ACP definitions before applying the
+profile filter. Hosted entries never receive named-launcher inference settings.
+For a confined run resolve the provider's pinned effect runtime rather than
+the registry's host executable. On failure of hosted inference or a local
+connection, the run-scoped broker signals
+the ACP reader to stop polling rather than wait for retries against a closed
+relay. Joining the broker recovers the endpoint and I/O error after session cleanup.
 Cancellation and cleanup errors take precedence. There is no host fallback.
 The observation adapter correlates tool titles and terminal statuses by ACP
 ID and emits native-shaped display events without granting any native tool
@@ -1143,9 +1153,8 @@ remote MCP or native Copilot delegation. The inference relay binds one approved
 upstream and model server-side and allows only `POST /v1/chat/completions`;
 it rejects arbitrary authorities, redirects, payload-supplied authorization
 headers, and unrelated endpoints. The channel carries only inference, not
-arbitrary HTTP, command spawning, or credentials. Default is local inference;
-remote BYOK requires an explicit architecture decision and independent opt-in
-policy. Interactive permission dialogs or a preapproved headless policy can
+arbitrary HTTP, command spawning, or credentials. Provider authentication
+and communications are external to Kvist. Interactive permission dialogs or a preapproved headless policy can
 only narrow the sandbox grant.
 
 ## Terminal UI

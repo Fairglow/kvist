@@ -33,10 +33,10 @@ tasks:
     recovery_state: null
   - id: "external-session-relay-implement-code"
     item: "external-session"
-    title: "Implement the bounded local inference relay"
+    title: "Implement the bounded local and hosted inference relay"
     description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure. White-box verification: Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
-    context: "The host owns upstream configuration and relay cancellation. A fake upstream checks policy inside Galla; it is not host transport evidence. The opt-in shared_copilot_edits_and_cancels_in_galla_with_local_inference qualification also checks that a connection refusal names the local endpoint without falling back."
-    purpose: "Provide only the declared local model capability to the external agent."
+    context: "Ship the run-scoped relay inside the Rust binaries. Skott owns upstream selection and cancellation; the provider reuses its own sign-in. No separate relay install, editor or password manager integration. The opt-in Galla model fixtures and offline SDK handshake do not establish live hosted account access."
+    purpose: "Provide the selected model only: native loopback or provider-owned inference, no credentials or provider-side agent tools. Reject different model IDs and verify cancellation and sandbox effects with a provider fixture."
     expected_outcome: "The named regression passes without network or a real provider. All approved component tests pass."
     kind: implementation
     status: pending
@@ -46,7 +46,9 @@ tasks:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     regression_tests:
       - "external_session_relay_accepts_only_pinned_inference"
-      - "shared_copilot_edits_and_cancels_in_galla_with_local_inference"
+      - "confined_copilot_edits_and_cancels_with_local_inference"
+      - "hosted_copilot_uses_provider_socket_and_keeps_effects_in_galla"
+      - "copilot_sdk_v4_connects_in_galla_without_inference"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-28T11:34:38Z"
@@ -58,7 +60,7 @@ tasks:
     title: "Wire the sandboxed session into Skott"
     description: "Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Select setup-created Copilot/Gemini profiles through the normal picker and expose reported reasoning, tool lifecycle and usage through the existing presentation events. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No persisted resume, stronger authority, raw host fallback or native/opaque behavior changes. White-box verification: use fake ACP peers and a launcher to verify shared-profile selection, progress mapping and redaction, refusal without host authorization, and cleanup. No real provider or network."
     context: "Before wiring, verify Sav's ACP session and limits implementation and Galla's session runner are available through the approved build inputs. If not, report the exact missing provider/version as a dependency blocker; do not build a parallel ACP client or ship a production mock."
-    purpose: "Make the confined backend usable in both Skott entry points, including scope-specific launchers for one shared Copilot selector."
+    purpose: "Make the confined backend usable in both Skott entry points while preserving shared Copilot provider/model identity."
     expected_outcome: "The named portable regression passes with fake ACP and launcher effects; real runtime interoperability and OS cleanup remain host qualification. All approved component tests pass."
     kind: implementation
     status: pending
@@ -77,7 +79,7 @@ tasks:
   - id: "external-session-write-tests"
     item: "external-session"
     title: "Public contract: external session"
-    description: "Add contract_external_session using only the public flags and configuration. Verify named and setup-created external profile selection across UI/headless, one ID for paired sandbox and host launchers, sandbox startup refusal without host fallback, and explicit host execution without a runner. Check that reported reasoning, tool lifecycle and usage reach the standard presentation. Do not inspect or edit component internals."
+    description: "Verify named and setup-created profile selection across UI/headless, reject local reuse of a shared Copilot ID, run hosted inference through the provider relay with Galla effects, and support explicit host execution without a runner or local server. Check unavailable runtime/provider and mismatched model fail without fallback. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_external_session runs and passes with the approved component suite."
@@ -100,7 +102,7 @@ tasks:
   - id: "external-session-relay-write-tests"
     item: "external-session"
     title: "Public contract: external session relay"
-    description: "Add contract_external_session_relay using only the public interface and deterministic endpoints. Verify that only the pinned local Chat Completions model and route are reachable and that only the supported text and structured tool fields are carried either way. Do not inspect or edit component internals."
+    description: "Add contract_external_session_relay using only the public interface and deterministic endpoints. Verify that only the selected provider/model and Chat Completions route are reachable and that only supported model and tool data are carried either way. No agent or scope substitution. Do not inspect or edit component internals."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_external_session_relay runs and passes with the approved component suite."

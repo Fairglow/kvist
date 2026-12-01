@@ -30,8 +30,12 @@ constraint set injected into component work.
   distinct authority phases. Authoring receives only approved writable paths.
   Galla never permits cross-sandbox networking, including during acquisition.
   An explicitly declared inference-only IPC capability can carry structured
-  model messages through a fixed host broker. It does not expose host network
-  access, credentials, or arbitrary endpoints.
+  model messages through a fixed host broker. This is data IPC, never a
+  network exception. Local and hosted providers are independent of effect
+  scope: provider communication is outside Galla; only agent input and output
+  cross the relay. The selected provider alone owns authentication. Kvist
+  neither acquires, reads, stores, nor forwards model credentials. Never
+  substitute the selected agent, model, or execution scope on failure.
   Networked dependency acquisition must be an explicitly authorized host
   operation, separate from Galla, limited to approved dependency sources and data.
   Shared dependency mechanics reuse native caches and acquire missing locked
