@@ -462,6 +462,8 @@ the call does not expose a live prompt or steering handle.
 
 While `session/new` is pending, passive command, mode, configuration,
 session-info and usage notifications are accepted without being emitted.
+Text `agent_message_chunk` notifications are also accepted as startup
+messages, not emitted as prompt output.
 All must refer to the session returned by `session/new`. Other updates during
 setup, and any session update during `initialize`, fail closed.
 When an explicit model is supplied, a conflicting `models.currentModelId` or
@@ -493,7 +495,8 @@ retracted when the session fails.
 The wire protocol is ACP version 1 over JSON-RPC 2.0. Only one request is
 outstanding; replies must echo its numeric ID and carry either `result` or
 `error`, not both. An update is a `session/update` notification without an
-`id`, with the open `sessionId`, and may arrive only while a prompt is pending.
+`id`, with the matching `sessionId`. Except for the setup notifications
+described above, updates are accepted only while a prompt is pending.
 Unsupported reverse requests, wrong IDs, unknown update kinds, nontext agent
 output and wrong session identities fail closed. Baseline informational
 updates do not produce observations. Session and tool IDs must be nonblank,

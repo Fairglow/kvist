@@ -620,8 +620,12 @@ grant, no inference channel, and no host credentials; the embedding host
 supplies the run-scoped inference-only channel and the cancellation
 capability. Compare a reported current model in `session/new` or a model
 configuration update to the embedding host's explicit selection, before
-dispatching or continuing the turn. ACP output is bounded and untrusted: it is mapped into the
-journal, never treated as native tool intent or as authority for an effect.
+dispatching or continuing the turn. Copilot can send startup warnings as text
+`agent_message_chunk` notifications before its `session/new` response. The
+opening phase decodes and correlates these like other setup notifications but
+does not pass them to the turn recorder. ACP output is bounded and untrusted:
+it is mapped into the journal, never treated as native tool intent or as
+authority for an effect.
 Unsupported reverse requests are denied; interactive permission dialogs or a
 preapproved headless policy can only narrow the sandbox grant, never widen it.
 
@@ -647,9 +651,11 @@ a tool update and a stop reason; a turn that denies an unsupported reverse
 request; an oversized frame; a truncated stream; and cancellation mid-turn.
 They assert bounded framing, numeric ID correlation, provider-to-client
 rejection, event mapping into the journal, and handoff to the supplied
-lifecycle owner. These cases do not spawn a process: the embedding host owns
-launch and process-group reaping, which need separate host-lane tests. This
-keeps protocol verification deterministic and independent of executable
+lifecycle owner. The startup regression accepts text before the open response
+without recording it, and rejects setup text with the wrong session identity
+or an unsupported payload. These cases do not spawn a process: separate
+host-lane tests cover launch and process-group reaping. This keeps protocol
+verification deterministic and independent of executable
 setup, shell behavior and process timing. Real-model compatibility is a
 separate qualification, not a unit test.
 

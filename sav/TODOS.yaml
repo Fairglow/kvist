@@ -61,17 +61,38 @@ tasks:
       completed_at: "2026-11-30T17:15:12Z"
     blocked_reason: null
     recovery_state: null
+  - id: "acp-session-startup-text-implement-code"
+    item: "acp-session"
+    title: "Handle ACP startup text without recording a prompt answer"
+    description: "Accept Copilot-style text notifications before the session/new response under existing framing and session identity checks. Test valid startup text, mismatched session IDs and unsupported opening updates with deterministic peer records. Do not retry or change launch authority."
+    purpose: "Keep provider startup warnings from blocking the first prompt or appearing as its answer."
+    expected_outcome: "The first prompt runs after correlated startup text, only real turn output is observed, and invalid opening frames still fail before prompt dispatch."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "acp-session-limits-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+      - "CONTRACT.md#acp-v1-session-api"
+    regression_tests:
+      - "observes_only_correlated_setup_updates_while_opening"
+    timestamps:
+      created_at: "2026-12-01T20:39:15Z"
+      updated_at: "2026-12-01T20:42:36Z"
+      completed_at: "2026-12-01T20:42:36Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "acp-session-write-tests"
     item: "acp-session"
     title: "Public contract: acp session"
-    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write an independent peer script to verify negotiation, sandbox cwd, denied client capabilities, and ordered observations including reasoning, context capacity and optional token usage. Do not read implementation files or reuse white-box fixtures. No subprocess, provider or network is needed."
+    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write an independent peer script to verify negotiation, sandbox cwd, denied client capabilities, suppression of startup text, and ordered observations including reasoning, context capacity and optional token usage. Do not read implementation files or reuse white-box fixtures. No subprocess, provider or network is needed."
     context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
     purpose: "Check the promised behavior independently of implementation choices."
     expected_outcome: "contract_acp_session runs and passes with the approved component suite."
     kind: contract-test
     status: pending
     depends_on:
-      - "acp-session-limits-implement-code"
+      - "acp-session-startup-text-implement-code"
     requirements:
       - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"

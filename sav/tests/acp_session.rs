@@ -15,32 +15,72 @@ const TRANSCRIPT: &str = include_str!("fixtures/acp-v1-turn.jsonl");
 const PROMPT: &str = "Inspect the example.";
 
 #[test]
-fn observes_only_correlated_passive_updates_while_opening() {
-    let update = json!({"receive":{
-        "jsonrpc":"2.0","method":"session/update","params":{
-            "sessionId":"fixture-session","update":{
-                "sessionUpdate":"available_commands_update","availableCommands":[]
+fn observes_only_correlated_setup_updates_while_opening() {
+    let update = |data: Value| {
+        json!({"receive":{
+            "jsonrpc":"2.0","method":"session/update","params":{
+                "sessionId":"fixture-session","update":data
             }
-        }
-    }});
+        }})
+    };
     let mut frames = fixture();
-    frames.insert(3, update.clone());
-    let (result, _, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    frames.insert(
+        3,
+        update(json!({"sessionUpdate":"available_commands_update","availableCommands":[]})),
+    );
+    frames.insert(
+        4,
+        update(json!({
+            "sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":"Warning: optional connectors are unavailable."}
+        })),
+    );
+    let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
     assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
-    assert_eq!(observations.len(), 5);
+    let (_, turn_requests, turn_observations) = drive(&peer_frames(&fixture()), &[PROMPT]);
+    assert_eq!(requests, turn_requests);
+    assert_eq!(observations, turn_observations);
 
     frames[3]["receive"]["params"]["sessionId"] = json!("wrong-session");
+    let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("multiple sessions")
+    );
+    assert_eq!(requests.len(), 2);
+    assert!(observations.is_empty());
+
+    frames[4]["receive"]["params"]["sessionId"] = json!("wrong-session");
     let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
     assert!(result.unwrap_err().to_string().contains("opened session"));
     assert_eq!(requests.len(), 2);
     assert!(observations.is_empty());
 
-    frames[3] = update;
-    frames[3]["receive"]["params"]["update"] = frames[6]["receive"]["params"]["update"].clone();
-    let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
-    assert!(result.unwrap_err().to_string().contains("non-setup update"));
-    assert_eq!(requests.len(), 2);
-    assert!(observations.is_empty());
+    frames.remove(3);
+    for (payload, diagnostic) in [
+        (
+            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text"}}),
+            "malformed or unsupported",
+        ),
+        (
+            json!({"sessionUpdate":"agent_message_chunk","content":{
+                "type":"image","data":"AAAA","mimeType":"image/png"
+            }}),
+            "non-setup update",
+        ),
+        (
+            json!({"sessionUpdate":"plan","entries":[]}),
+            "non-setup update",
+        ),
+    ] {
+        frames[3] = update(payload);
+        let (result, requests, observations) = drive(&peer_frames(&frames), &[PROMPT]);
+        assert!(result.unwrap_err().to_string().contains(diagnostic));
+        assert_eq!(requests.len(), 2);
+        assert!(observations.is_empty());
+    }
 }
 
 #[test]

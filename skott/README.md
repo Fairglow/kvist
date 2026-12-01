@@ -217,10 +217,10 @@ inference service. The [Rust relay](CONTRACT.md#hosted-provider-relay) starts
 automatically; only the provider signs in or contacts GitHub. No editor,
 password manager integration or local model server is required. **No live
 Copilot subscription connector is shipped yet**: without a compatible
-provider socket this command fails. The second runs the selected agent
-directly on the host using Copilot's own sign-in. A failure
-never changes model or scope. ACP profiles support both the editor and
-`--headless`. Opaque CLIs without session/relay support remain terminal-only
+provider socket this command fails. The second drives the selected agent over
+ACP directly on the host, using Copilot's own sign-in without Galla or the
+relay. A failure never changes model or scope. ACP profiles support both the
+editor and `--headless`. Opaque CLIs without session/relay support remain terminal-only
 and require explicit host execution; they are not substitutes for ACP.
 
 ## Configuration

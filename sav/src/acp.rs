@@ -574,6 +574,7 @@ fn check_reported_model(expected: Option<&str>, state: &Value) -> Result<()> {
 
 fn opening_update(params: Value, opening_session: &mut Option<String>) -> Result<()> {
     let update: wire::SessionNotification = decode_object(params)?;
+    // Copilot sends startup warnings as agent text before the open response.
     if !matches!(
         update.update,
         wire::SessionUpdate::AvailableCommandsUpdate(_)
@@ -581,6 +582,10 @@ fn opening_update(params: Value, opening_session: &mut Option<String>) -> Result
             | wire::SessionUpdate::ConfigOptionUpdate(_)
             | wire::SessionUpdate::SessionInfoUpdate(_)
             | wire::SessionUpdate::UsageUpdate(_)
+            | wire::SessionUpdate::AgentMessageChunk(wire::ContentChunk {
+                content: wire::ContentBlock::Text(_),
+                ..
+            })
     ) {
         return Err(invalid("ACP non-setup update arrived during session/new"));
     }

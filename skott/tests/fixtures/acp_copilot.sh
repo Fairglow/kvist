@@ -19,7 +19,9 @@ fi
 [ -z "${COPILOT_OFFLINE+x}${COPILOT_MODEL+x}${COPILOT_PROVIDER_BASE_URL+x}${COPILOT_PROVIDERS_CONFIG+x}" ] || exit 27
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 IFS= read -r line && case "$line" in *'"session/new"'*) ;; *) exit 25 ;; esac
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+printf '%s\n' \
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Fixture startup warning"}}}}' \
+    '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
 IFS= read -r line && case "$line" in *'"session/prompt"'*'fixture prompt'*) ;; *) exit 26 ;; esac
 printf 'dispatched\n' >> launches
 printf '%s\n' \

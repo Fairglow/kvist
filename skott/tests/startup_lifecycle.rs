@@ -302,6 +302,7 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     ] {
         tui.wait_for(text);
     }
+    assert!(!visible_text(&tui.output).contains("Fixture startup warning"));
     tui.quit();
     assert_eq!(std::fs::read_to_string(&launches).unwrap(), "dispatched\n");
     let journal = std::fs::read_dir(&logs)
@@ -369,6 +370,7 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     assert_eq!(progress["data"]["total_tokens"], 1051);
     assert_eq!(progress["data"]["context_tokens"], 1024);
     assert_eq!(progress["data"]["context_limit"], 8192);
+    assert!(!json.contains("Fixture startup warning"));
     assert!(!json.contains("private tool arguments"));
 }
 
