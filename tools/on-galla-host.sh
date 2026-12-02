@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${1:-} == --guest ]]; then
+    [[ $# == 2 ]] || exit 2
+    mapfile -d '' -t invocation < "$2"
+    if ((${#invocation[@]} == 0)); then
+        printf '%s\n' 'Missing Galla test guest invocation.' >&2
+        exit 2
+    fi
+    env "${invocation[@]}"
+    printf 'passed\n' > "$2"
+    exit 0
+fi
+
 if (($# == 0)); then
     printf 'Usage: KVIST_GALLA=/path/to/galla bash %s command [args...]\n' "$0" >&2
     exit 2
@@ -35,9 +47,17 @@ guest_env=(
 if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then
     guest_env+=("RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN")
 fi
-exec vng --run "$KVIST_TEST_KERNEL" --append lsm=landlock \
+# virtme-ng puts its command on the kernel command line, so pass the path
+# rather than the potentially long PATH and test argv.
+invocation=$(mktemp "${RUNNER_TEMP:?Set RUNNER_TEMP for CI reports}/kvist-galla.XXXXXXXX")
+trap 'rm -f -- "$invocation"' EXIT
+printf '%s\0' "${guest_env[@]}" bash tools/on-galla-host.sh "$@" > "$invocation"
+vng --run "$KVIST_TEST_KERNEL" --append lsm=landlock \
     --memory 8G --cpus "$(nproc)" --network user --user "$(id -un)" \
     --cwd "$PWD" --rwdir "$PWD" --rwdir "$cargo_home" \
-    --rwdir "$CARGO_TARGET_DIR" \
-    --rwdir "${RUNNER_TEMP:?Set RUNNER_TEMP for CI reports}" -- \
-    env "${guest_env[@]}" bash tools/on-galla-host.sh "$@"
+    --rwdir "$CARGO_TARGET_DIR" --rwdir "$RUNNER_TEMP" -- \
+    bash tools/on-galla-host.sh --guest "$invocation"
+if ! cmp -s "$invocation" <(printf 'passed\n'); then
+    printf '%s\n' 'The Galla test guest did not report a successful test invocation.' >&2
+    exit 1
+fi
