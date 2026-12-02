@@ -2903,6 +2903,23 @@ fn execute_agent_inner(
                     progress::interrupt_batch(current, &steering, &mut conversation)?;
                     continue;
                 }
+                // An explicit marker is handled above; otherwise a final answer that plainly
+                // reports unfinished or blocked work (outside quotes/fences) is operational
+                // evidence the task is not complete, so it must not certify success.
+                let final_text = &current.turn.text;
+                if crate::authoring::explicit_incomplete_report(final_text) {
+                    return Ok(Some(TurnFailure {
+                        stop_reason: sav::runtime::StopReason::Failed,
+                        reason: format!(
+                            "agent reported incomplete or blocked work instead of completion: {}",
+                            redact_bounded(final_text, &redactions, 4096),
+                        ),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
                 break;
             }
 
