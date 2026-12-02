@@ -1,6 +1,8 @@
 use super::*;
-use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+// Allow the complete tool-bearing prompt once, but not a second reservation.
+const ONE_ATTEMPT_TOKEN_LIMIT: usize = 3000;
 
 fn prose(period: usize) -> String {
     let passage = (0..period)
@@ -121,10 +123,11 @@ fn run_controlled(
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let stopped = AtomicBool::new(false);
     thread::scope(|scope| {
-        let provider = scope.spawn(|| {
+        let stopped_ref = &stopped;
+        let provider = scope.spawn(move || {
             let mut calls = 0;
             let deadline = Instant::now() + Duration::from_secs(SCRIPTED_TIMEOUT_SECONDS);
-            while !stopped.load(Ordering::SeqCst) {
+            while !stopped_ref.load(Ordering::SeqCst) {
                 assert!(Instant::now() < deadline, "missing inference");
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -331,13 +334,15 @@ fn generation_second_correction_leaves_the_stalled_conversation_behind() {
             ),
             2 | 3 => {
                 assert!(request.to_string().contains("Old assistant approach"));
+                assert!(request.to_string().contains("retained observation"));
                 loop_response(stream, 100, false, false, false, serde_json::json!([]));
             }
             4 => {
                 correction(request, 2);
+                assert_fresh_context(request);
                 let text = request.to_string();
                 assert!(!text.contains("Old assistant approach"), "{text}");
-                assert!(text.contains("retained observation"), "{text}");
+                assert!(!text.contains("retained observation"), "{text}");
                 respond(stream, 10, 4);
             }
             _ => panic!("unexpected extra generation"),
@@ -533,16 +538,22 @@ fn generation_known_rejected_usage_exhausts_the_same_token_allowance() {
 fn generation_interrupted_unknown_usage_remains_charged_before_correction() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let token = sav::CancellationToken::new();
-    let (result, calls) = run(dir.path(), true, Some(2000), &token, |_, _, stream| {
-        assert!(loop_response(
-            stream,
-            150,
-            true,
-            true,
-            false,
-            serde_json::json!([]),
-        ));
-    });
+    let (result, calls) = run(
+        dir.path(),
+        true,
+        Some(ONE_ATTEMPT_TOKEN_LIMIT),
+        &token,
+        |_, _, stream| {
+            assert!(loop_response(
+                stream,
+                150,
+                true,
+                true,
+                false,
+                serde_json::json!([]),
+            ));
+        },
+    );
     let result = result.unwrap();
     assert_eq!(calls, 1, "interrupted reservation became a free attempt");
     assert!(!result.success);
@@ -558,7 +569,7 @@ fn generation_interrupted_unknown_usage_remains_charged_before_correction() {
 }
 
 #[test]
-fn generation_accepted_inspections_do_not_replenish_corrections_or_lose_context() {
+fn generation_accepted_inspections_do_not_replenish_corrections() {
     let dir = tempfile::tempdir_in(".").unwrap();
     fs::write(dir.path().join("first.rs"), "first completed observation").unwrap();
     fs::write(dir.path().join("second.rs"), "second completed observation").unwrap();
@@ -568,12 +579,17 @@ fn generation_accepted_inspections_do_not_replenish_corrections_or_lose_context(
         None,
         &sav::CancellationToken::new(),
         |call, request, stream| {
-            if call >= 3 {
+            if call == 3 {
                 assert!(request.to_string().contains("first completed observation"));
+            }
+            if call == 4 {
+                assert_fresh_context(request);
+                assert!(!request.to_string().contains("first completed observation"));
             }
 
             if call == 5 {
                 assert!(request.to_string().contains("second completed observation"));
+                assert!(!request.to_string().contains("first completed observation"));
             }
             if call % 2 == 1 {
                 loop_response(stream, 100, false, false, false, serde_json::json!([]));
@@ -722,7 +738,7 @@ fn generation_known_length_attempts_contribute_to_cumulative_progress() {
 
 #[test]
 fn generation_unknown_retry_permanently_marks_progress_unavailable_without_refund() {
-    for limit in [None, Some(2000)] {
+    for limit in [None, Some(ONE_ATTEMPT_TOKEN_LIMIT)] {
         let dir = tempfile::tempdir_in(".").unwrap();
         let (result, calls) = run(
             dir.path(),

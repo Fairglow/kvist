@@ -498,16 +498,20 @@ fn checkpoint_signing_policy_failure_never_advances_head() {
 
 const PROCESS_FIXTURE: &str = "task_commands::checkpoint::tests::checkpoint_subprocess_fixture";
 
-fn fixture(repo: &Repo, mode: &str) -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap());
+fn fixture_command(mode: &str, pid_path: &Path) -> Command {
+    // Reexecute the running harness even if a concurrent build replaced its path.
+    let mut command = Command::new("/proc/self/exe");
     command
         .args(["--exact", PROCESS_FIXTURE, "--nocapture"])
         .env("KVIST_CHECKPOINT_FIXTURE_MODE", mode)
-        .env(
-            "KVIST_CHECKPOINT_FIXTURE_PID",
-            repo.directory.path().join("child.pid"),
-        )
-        .current_dir(repo.directory.path());
+        .env("KVIST_CHECKPOINT_FIXTURE_PID", pid_path);
+    command
+}
+
+fn fixture(repo: &Repo, mode: &str) -> Command {
+    let root = repo.directory.path();
+    let mut command = fixture_command(mode, &root.join("child.pid"));
+    command.current_dir(root);
     command
 }
 
@@ -549,11 +553,7 @@ fn checkpoint_subprocess_fixture() {
     fs::write(&pid_path, std::process::id().to_string()).unwrap();
     if mode == "interrupt-controller" {
         let nested_pid = pid_path.with_extension("nested");
-        let mut nested = Command::new(std::env::current_exe().unwrap());
-        nested
-            .args(["--exact", PROCESS_FIXTURE, "--nocapture"])
-            .env("KVIST_CHECKPOINT_FIXTURE_MODE", "stall")
-            .env("KVIST_CHECKPOINT_FIXTURE_PID", &nested_pid);
+        let nested = fixture_command("stall", &nested_pid);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 read_pid(&nested_pid);
@@ -570,21 +570,14 @@ fn checkpoint_subprocess_fixture() {
         mode.as_str(),
         "descendant" | "orphan-stdio" | "silent-descendant"
     ) {
-        let mut nested = Command::new(std::env::current_exe().unwrap());
-        nested
-            .args(["--exact", PROCESS_FIXTURE, "--nocapture"])
-            .env(
-                "KVIST_CHECKPOINT_FIXTURE_MODE",
-                if mode == "silent-descendant" {
-                    "closed"
-                } else {
-                    "stall"
-                },
-            )
-            .env(
-                "KVIST_CHECKPOINT_FIXTURE_PID",
-                pid_path.with_extension("descendant"),
-            );
+        let mut nested = fixture_command(
+            if mode == "silent-descendant" {
+                "closed"
+            } else {
+                "stall"
+            },
+            &pid_path.with_extension("descendant"),
+        );
         #[expect(
             clippy::zombie_processes,
             reason = "The fixture must exit before its helper to exercise orphaned-group cleanup"

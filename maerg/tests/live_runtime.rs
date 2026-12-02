@@ -1,8 +1,8 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -382,6 +382,22 @@ fn accept_request(listener: &TcpListener) -> (std::net::TcpStream, serde_json::V
     }
 }
 
+fn assert_fresh_context(request: &serde_json::Value) {
+    let messages = request["messages"].as_array().expect("messages");
+    assert!(messages.iter().any(|message| {
+        message["role"] == "user"
+            && message["content"].as_str().is_some_and(|text| {
+                text.starts_with("Continue the same task from a fresh context.")
+            })
+    }));
+    assert!(
+        messages
+            .iter()
+            .all(|message| message["role"] == "system" || message["role"] == "user"),
+        "fresh context replayed the prior conversation"
+    );
+}
+
 fn respond(stream: &mut std::net::TcpStream, input: u64, output: u64) {
     respond_with_tools(stream, input, output, serde_json::json!([]));
 }
@@ -428,10 +444,17 @@ fn respond_with_tools_and_text(
 
 struct EffectGate {
     _directory: tempfile::TempDir,
+    workdir: PathBuf,
     listener: TcpListener,
     config: SandboxConfig,
     identity: maerg::sandbox::RunnerIdentity,
     probe: maerg::sandbox::SandboxProbe,
+}
+
+#[derive(Clone, Copy)]
+enum EffectFixture {
+    Apply,
+    AcknowledgeOnly,
 }
 
 impl EffectGate {
@@ -470,8 +493,8 @@ set -eu
 /bin/cat >/dev/null
 exec 3<>/dev/tcp/127.0.0.1/{}
 printf 'ready\n' >&3
-IFS= read -r -t 10 release <&3
-[ "$release" = "continue" ]
+IFS= read -r -t 10 acknowledgment <&3
+printf '%s\n' "$acknowledgment"
 "#,
                 listener.local_addr().expect("gate address").port()
             ),
@@ -497,6 +520,7 @@ IFS= read -r -t 10 release <&3
         };
         Self {
             _directory: directory,
+            workdir: workdir.to_owned(),
             listener,
             config,
             identity,
@@ -506,7 +530,7 @@ IFS= read -r -t 10 release <&3
 
     fn release(&self, before_release: impl FnOnce()) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut stream = loop {
+        let stream = loop {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -516,14 +540,45 @@ IFS= read -r -t 10 release <&3
                 Err(error) => panic!("accept effect gate: {error}"),
             }
         };
+        self.complete(stream, EffectFixture::Apply, before_release);
+    }
+
+    fn complete(
+        &self,
+        mut stream: TcpStream,
+        fixture: EffectFixture,
+        before_release: impl FnOnce(),
+    ) {
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .expect("gate deadline");
         let mut ready = [0; 6];
         stream.read_exact(&mut ready).expect("effect started");
         assert_eq!(&ready, b"ready\n");
+        let mut staged = fs::read_dir(self.workdir.join(".kvist/authoring"))
+            .expect("staging")
+            .map(|entry| entry.expect("staging entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"));
+        let intent = staged.next().expect("staged effect");
+        assert!(staged.next().is_none(), "multiple staged effects");
+        let acknowledgment = match fixture {
+            EffectFixture::Apply => maerg::authoring::apply::apply_intent(&self.workdir, &intent)
+                .expect("apply staged effect"),
+            EffectFixture::AcknowledgeOnly => {
+                let intent: maerg::authoring::StagedIntent =
+                    serde_json::from_slice(&fs::read(intent).expect("read intent"))
+                        .expect("staged intent");
+                serde_json::json!({
+                    "result":"applied",
+                    "call_id":intent.call_id,
+                    "tool":intent.tool,
+                    "destination":intent.destination,
+                })
+                .to_string()
+            }
+        };
         before_release();
-        stream.write_all(b"continue\n").expect("release effect");
+        writeln!(stream, "{acknowledgment}").expect("release effect with acknowledgment");
     }
 }
 
@@ -904,19 +959,22 @@ fn resilience_pseudo_read_errors_have_failed_outcomes_and_no_progress() {
         .join(" ");
     let (result, _) = resilience_run_with_text(dir.path(), &passage, |index, request| {
         if index > 1 {
-            let content = request["messages"]
-                .as_array()
-                .expect("messages")
+            let messages = request["messages"].as_array().expect("messages");
+            let content = messages
                 .iter()
                 .rev()
                 .find(|message| message["role"] == "tool")
-                .and_then(|message| message["content"].as_str())
-                .expect("tool outcome");
-            assert!(
-                content.contains("status=Some(1)")
-                    || (content.contains("status=None") && content.contains("not executed")),
-                "{content}"
-            );
+                .and_then(|message| message["content"].as_str());
+            if let Some(content) = content {
+                assert!(
+                    content.contains("status=Some(1)")
+                        || (content.contains("status=None") && content.contains("not executed")),
+                    "{content}"
+                );
+            } else {
+                assert_fresh_context(request);
+                assert!(request.to_string().contains("Recovery 2/2"));
+            }
         }
         if index <= 6 {
             read_call(&format!("src/missing{index}.rs"))
@@ -925,6 +983,11 @@ fn resilience_pseudo_read_errors_have_failed_outcomes_and_no_progress() {
         }
     });
     assert!(!result.success, "novel errors are not observation progress");
+    assert!(
+        result.stderr.contains("Generation stalled"),
+        "{}",
+        result.stderr
+    );
     let journal = fs::read_dir(dir.path().join(".kvist/runs"))
         .expect("runs")
         .map(|entry| entry.expect("entry").path())
@@ -1308,18 +1371,7 @@ fn protected_run_continues_beyond_64_generations() {
                                     }}
                                 }]),
                             );
-                            gate.release(|| {
-                                let staged = fs::read_dir(dir.path().join(".kvist/authoring"))
-                                    .expect("staging")
-                                    .map(|entry| entry.expect("entry").path())
-                                    .find(|path| {
-                                        path.extension()
-                                            .is_some_and(|extension| extension == "json")
-                                    })
-                                    .expect("staged effect");
-                                maerg::authoring::apply::apply_intent(dir.path(), &staged)
-                                    .expect("actual authorized revision");
-                            });
+                            gate.release(|| {});
                         } else {
                             respond(&mut stream, 10, 4);
                             return inference;

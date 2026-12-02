@@ -383,23 +383,41 @@ fn phase3_five_duplicate_batch_calls_get_one_steering_message_and_pairing_per_ba
     assert_eq!(calls, 11);
     let corrections = recoveries(dir.path());
     assert_eq!(corrections.len(), 10);
+    let mut refocused = 0;
     for (index, correction) in corrections.iter().enumerate() {
         assert_eq!(correction["data"]["attempt"], index + 1);
         let feedback = correction["data"]["feedback"].as_str().expect("feedback");
-        assert!(
-            requests[index + 1]["messages"]
+        let request = &requests[index + 1];
+        let count_feedback = |request: &serde_json::Value| {
+            request["messages"]
                 .as_array()
                 .expect("messages")
                 .iter()
-                .any(|message| message["role"] == "user" && message["content"] == feedback),
-            "next request did not receive correction {}",
-            index + 1
-        );
+                .filter(|message| message["role"] == "user" && message["content"] == feedback)
+                .count()
+        };
+        let count = count_feedback(request);
+        if count == 0 {
+            assert_fresh_context(request);
+            let messages = request["messages"].as_array().expect("messages");
+            let handoff = messages
+                .iter()
+                .filter_map(|message| message["content"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(handoff.contains(r#""path":"src/page.rs""#));
+            assert!(handoff.contains("take one concrete, authorized step"));
+            assert!(!handoff.contains("observed page"));
+            refocused += 1;
+        } else {
+            assert_eq!(count, count_feedback(&requests[index]) + 1);
+        }
         assert_eq!(
             correction["data"]["notice"].is_string(),
             (index + 1).is_power_of_two()
         );
     }
+    assert_eq!(refocused, 1);
 
     let journal = events(dir.path());
     let mut results = std::collections::BTreeMap::<String, usize>::new();
@@ -434,7 +452,7 @@ fn phase3_five_duplicate_batch_calls_get_one_steering_message_and_pairing_per_ba
 fn with_effects(
     workdir: &Path,
     answer: impl FnMut(usize, &serde_json::Value) -> (serde_json::Value, String) + Send,
-    mut execute: impl FnMut() + Send,
+    fixture: EffectFixture,
 ) -> (maerg::agent::AgentRunResult, usize, usize) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let gate = EffectGate::new(workdir);
@@ -444,16 +462,9 @@ fn with_effects(
             let mut dispatched = 0;
             while !stopped.load(Ordering::SeqCst) {
                 match gate.listener.accept() {
-                    Ok((mut stream, _)) => {
-                        stream
-                            .set_read_timeout(Some(Duration::from_secs(3)))
-                            .expect("gate deadline");
-                        let mut ready = [0; 6];
-                        stream.read_exact(&mut ready).expect("effect started");
-                        assert_eq!(&ready, b"ready\n");
-                        execute();
+                    Ok((stream, _)) => {
+                        gate.complete(stream, fixture, || {});
                         dispatched += 1;
-                        stream.write_all(b"continue\n").expect("release");
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(1));
@@ -490,7 +501,7 @@ fn phase3_successful_runner_claim_without_revision_does_not_allow_repeated_effec
                 },
             )
         },
-        || {},
+        EffectFixture::AcknowledgeOnly,
     );
     assert!(
         !result.success,
@@ -527,18 +538,7 @@ fn phase3_actual_changed_state_allows_verification_of_the_same_effect_intent() {
                 format!("changed state verification {index}"),
             )
         },
-        || {
-            let staged = fs::read_dir(dir.path().join(".kvist/authoring"))
-                .expect("staging")
-                .map(|entry| entry.expect("entry").path())
-                .find(|path| {
-                    path.extension()
-                        .is_some_and(|extension| extension == "json")
-                })
-                .expect("staged effect");
-            maerg::authoring::apply::apply_intent(dir.path(), &staged)
-                .expect("actual bound effect");
-        },
+        EffectFixture::Apply,
     );
     assert!(result.success, "{}", result.stderr);
     assert_eq!(calls, 4);
