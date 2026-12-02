@@ -796,6 +796,38 @@ fn toolchain_root_for_executable(config: &SandboxConfig, executable_path: &str) 
         .to_owned())
 }
 
+/// Toolchain roots the runner accepts as a *recognized* read-only system
+/// grant (its `is_system_grant` rule): the destination must be exactly one of
+/// these, bound at the same source. The runner already binds the whole system
+/// layout read-only, so it skips re-binding a recognized system grant.
+const SYSTEM_TOOLCHAIN_ROOTS: [&str; 2] = ["/usr", "/usr/local"];
+/// The host system prefixes the runner binds read-only for every request
+/// (`galla`'s `add_host_system_layout` / `reserved_launch_path`). A toolchain
+/// root strictly inside one of these is already reachable in the sandbox, so
+/// it must not be re-granted.
+const RESERVED_SYSTEM_PREFIXES: [&str; 5] = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
+
+/// Whether a derived toolchain root may be emitted as an explicit read-only
+/// toolchain grant, mirroring the runner's reserved-layout and system-grant
+/// rules. A root equal to a recognized system grant (`/usr`, `/usr/local`) is
+/// emitted as before (the runner skips it, since that layout is already bound);
+/// a root strictly inside the bound system layout is *not* emitted, because it
+/// is already reachable and the runner would refuse it as an overlap of the
+/// reserved layout; any other root (for example an `/opt` or `~/.rustup`
+/// install) is emitted normally.
+fn may_emit_toolchain_grant(destination: &str) -> bool {
+    if SYSTEM_TOOLCHAIN_ROOTS.contains(&destination) {
+        return true;
+    }
+    let inside_layout = RESERVED_SYSTEM_PREFIXES.iter().any(|prefix| {
+        destination == *prefix
+            || destination
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+    });
+    !inside_layout
+}
+
 /// Resolves a bare program name against an explicit `PATH` value, returning the
 /// first entry that is a regular, non-symlink, executable file.
 fn resolve_in_path(config: &SandboxConfig, program: &str, path_value: &str) -> Result<PathBuf> {
@@ -1441,13 +1473,15 @@ fn execute_with_timeout_inner(
             })?
             .as_bytes(),
     );
-    grants.push(SandboxGrant {
-        source: toolchain_root.clone(),
-        destination: toolchain_root.clone(),
-        access: "read-only",
-        purpose: "toolchain",
-        identity: toolchain_identity.clone(),
-    });
+    if may_emit_toolchain_grant(&toolchain_root) {
+        grants.push(SandboxGrant {
+            source: toolchain_root.clone(),
+            destination: toolchain_root.clone(),
+            access: "read-only",
+            purpose: "toolchain",
+            identity: toolchain_identity.clone(),
+        });
+    }
 
     let mut environment = request.environment;
     if let Some(rust) = &rust {
