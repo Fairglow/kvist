@@ -1,8 +1,18 @@
 <!-- kvist-requirements-version: 1 -->
 
-# Skott — Requirements
+# Skott Requirements
 
-## RUN-REQ-KRONA-WORKSPACE
+## Purpose and scope
+
+`skott` is the interactive agent runner shell and execution engine for Krona (`kvist`) and headless automation for Bark (`kvist shell`). It owns multi-tab workspace orchestration, terminal layout, composer input routing, model stream presentation, and sandboxed child execution.
+
+## Stakeholders and concerns
+
+Krona operators, headless automation scripts, and workspace reviewers requiring responsive, non-blocking conversational control over sandboxed task runs.
+
+## Functional requirements
+
+### RUN-REQ-KRONA-WORKSPACE
 
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
 MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
@@ -20,7 +30,7 @@ MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
 - Staged action descriptors from Sovra and delivery slices from Forma MUST be presented
   in a dedicated confirmation panel for explicit human acceptance prior to execution.
 
-## RUN-REQ-BARK-INTEGRATION
+### RUN-REQ-BARK-INTEGRATION
 
 `skott` MUST support invocation and coordination with Bark (`kvist shell`):
 
@@ -30,7 +40,7 @@ MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
 - In-process and IPC inspection handles MUST expose structured task progress, tool
   dispatches, and terminal dispositions to Bark queue managers.
 
-## RUN-REQ-SOVRA-FORMA-INTERACTION
+### RUN-REQ-SOVRA-FORMA-INTERACTION
 
 When an executing task encounters a decision point, ambiguity, or design conflict:
 
@@ -42,7 +52,7 @@ When an executing task encounters a decision point, ambiguity, or design conflic
   slices formulated by Forma (`forma.lifecycle/v1`) from `.kvist/proposals/`, applying
   scoped requirements diffs and ordered task operations.
 
-## RUN-REQ-BLAD-INTEGRATION
+### RUN-REQ-BLAD-INTEGRATION
 
 All Markdown parsing, styled terminal output, code highlighting, diff visualization, and
 tool execution presentation MUST be delegated to Blad (`kvist-blad`):
@@ -56,7 +66,7 @@ tool execution presentation MUST be delegated to Blad (`kvist-blad`):
 - Transcripts and replay views MUST omit vertical scrollbars, preserving terminal
   selection buffers free of column artifacts.
 
-## RUN-REQ-XDG-CONFIGURATION
+### RUN-REQ-XDG-CONFIGURATION
 
 `skott` MUST resolve configuration strictly through the 5-file XDG hierarchy:
 
@@ -75,7 +85,7 @@ Configuration resolution MUST follow strict descending precedence: CLI flags >
 environment variables > project-private overrides > project contract > user configuration >
 system configuration > compiled defaults.
 
-## RUN-REQ-RUNTIME-STATE-ROUTING
+### RUN-REQ-RUNTIME-STATE-ROUTING
 
 Execution state MUST be routed according to execution scope to preserve zero-pollution:
 
@@ -90,7 +100,7 @@ Execution state MUST be routed according to execution scope to preserve zero-pol
   - Transcripts & History: `$XDG_DATA_HOME/kvist/`
   - Syntax & Toolchain Caches: `$XDG_CACHE_HOME/kvist/`
 
-## RUN-REQ-ROLES-INTEGRATION
+### RUN-REQ-ROLES-INTEGRATION
 
 `skott` MUST enforce boundaries across the four operational roles:
 
@@ -103,7 +113,7 @@ Execution state MUST be routed according to execution scope to preserve zero-pol
 - `security-reviewer`: Verification specialist executing independent, fresh-context review
   phases on completed implementations, evaluating security, tests, and contract adherence.
 
-## RUN-REQ-NATIVE-SOURCE-ADMISSION
+### RUN-REQ-NATIVE-SOURCE-ADMISSION
 
 Explicit `--vendor --check` MUST retain process-free canonical catalogue checks.
 When native Git or alternate-source mappings cannot be established cheaply, it MUST
@@ -112,7 +122,7 @@ installed host Cargo. This operator check MAY update native Cargo administration
 cached sources, but MUST NOT acquire missing dependencies, compile, resolve a lock, or
 mint a receipt. Missing sources and unsafe source mappings MUST fail clearly.
 
-## RUN-REQ-NATIVE-CARGO-CACHE
+### RUN-REQ-NATIVE-CARGO-CACHE
 
 Workspace Rust execution MUST reuse the explicitly selected host Cargo cache
 (`CARGO_HOME`, otherwise `HOME/.cargo`) through the shared dependency provider.
@@ -122,7 +132,7 @@ The host home, credentials, and configuration MUST NOT be exposed. Cargo adminis
 writes MUST use private sandbox scratch (`/tmp/cargo-home`). Missing sources MUST produce
 offline Cargo-local diagnostics without disabling the compiler or independent tools.
 
-## RUN-REQ-LIVE-WORKSPACE
+### RUN-REQ-LIVE-WORKSPACE
 
 Native file operations MUST accept arbitrarily large regular source files using bounded
 working memory, without whole-file allocations or arbitrary size rejections.
@@ -132,7 +142,7 @@ with truthful offsets and coverage metadata. Mutation MUST preserve unrelated by
 modes, atomic publication, exact matching, and protection against lost concurrent edits.
 Changed installed tools and native cache roots MUST refresh automatically at the next tool.
 
-## RUN-REQ-OFFLINE-DEPENDENCIES
+### RUN-REQ-OFFLINE-DEPENDENCIES
 
 `skott --vendor` MUST provision existing locked Rust dependencies through the common
 dependency library without requiring model configuration or project artifacts.
@@ -142,7 +152,7 @@ Available native registry and Git roots MUST be read-only at `/rust/cargo-regist
 `/rust/cargo-git`. Workspace Cargo MUST remain offline, writing target artifacts to
 `/workspace/target`.
 
-## RUN-REQ-STANDALONE-BOOTSTRAP
+### RUN-REQ-STANDALONE-BOOTSTRAP
 
 `skott` MUST run against ordinary directories without Kvist project artifacts.
 Missing configuration MUST explain how to create configuration and reuse shared provider
@@ -150,7 +160,7 @@ profiles. Configuration creation via `skott --init-config` MUST be explicit, off
 private, atomic, and no-clobber; it MUST NOT start providers, tools, or the terminal UI.
 Generated configurations MUST leave the workspace unpinned.
 
-## RUN-REQ-SHARED-RUNTIME
+### RUN-REQ-SHARED-RUNTIME
 
 `skott` MUST consume Sav's shared registry, resolver, and native execution mechanisms.
 TUI and headless execution MUST retain equivalent authority and runtime behavior.
@@ -159,7 +169,7 @@ Native and external-agent backends MUST be visibly distinct.
 via `skott --attach JOURNAL` without requiring provider configuration or owning the run.
 Detaching the viewer MUST NOT cancel execution.
 
-## RUN-REQ-EXTERNAL-SESSION
+### RUN-REQ-EXTERNAL-SESSION
 
 `skott` MUST support running external coding agents (including GitHub Copilot CLI and Gemini)
 inside Galla Bubblewrap sandboxes driven through Sav's ACP session backend.
@@ -170,7 +180,7 @@ Inference MUST be mediated by a run-private relay broker on sandbox loopback all
 MUST NOT expose host tokens, credentials, or arbitrary network access.
 External tool observations MUST NOT be treated as native tool execution or effect evidence.
 
-## RUN-REQ-PROMPT-STEERING
+### RUN-REQ-PROMPT-STEERING
 
 When a user submits a prompt while an autonomous task is running, the submission MUST be
 treated as steering guidance for the active task rather than a replacement task.
@@ -181,7 +191,7 @@ The steering message MUST be delivered to the model at the next safe interruptio
 MUST NOT be interrupted.
 Rapid consecutive steering submissions MUST be delivered in submission order.
 
-## RUN-REQ-RESPONSIVE-LIFECYCLE
+### RUN-REQ-RESPONSIVE-LIFECYCLE
 
 Interactive startup MUST render an editable prompt before provider discovery, toolchain
 preparation, or model budget discovery completes.
@@ -191,7 +201,7 @@ Startup MUST report concise toolchain availability and model status.
 Quit MUST restore the terminal before waiting for owned workers, cancelling discovery and
 provider waits cleanly.
 
-## RUN-REQ-RUST-SANDBOX-CHAIN
+### RUN-REQ-RUST-SANDBOX-CHAIN
 
 Rust workspace preparation MUST expose the usable selected toolchain and valid installed
 registrations within the sandbox. Exposed targets MUST use sandbox-native paths.
@@ -201,7 +211,7 @@ persist across invocations.
 Cargo administrative state and selection settings MUST remain private invocation scratch
 under `/tmp`. The sandbox MUST deny network access.
 
-## RUN-REQ-SCOPE-PREFLIGHT
+### RUN-REQ-SCOPE-PREFLIGHT
 
 Sandbox request preparation MUST NOT recursively inventory the writable scope or reject
 unrelated links as mount-origin authority.
@@ -210,7 +220,7 @@ all preflight stages.
 Cancellation, explicit-origin confinement, and fail-before-dispatch behavior MUST be
 preserved.
 
-## RUN-REQ-RESILIENCE
+### RUN-REQ-RESILIENCE
 
 The native execution path MUST use Sav's bounded repetition and recovery mechanisms:
 
@@ -223,7 +233,7 @@ The native execution path MUST use Sav's bounded repetition and recovery mechani
 - Context compaction MUST preserve all outstanding human goals and system instructions,
   compacting complete tool-call/result groups near 75% of context capacity.
 
-## RUN-REQ-MODEL-SELECTION
+### RUN-REQ-MODEL-SELECTION
 
 Interactive model selection MUST prefer a model the default provider already has loaded
 over a statically configured one, so an already-active model starts with no load or
@@ -236,7 +246,7 @@ Interactive selection precedence MUST be:
 4. The default provider's configured default model (`is_default = true`).
 5. Deferred interactive selection (TUI) or fast diagnostic failure (headless).
 
-## RUN-REQ-REVIEW
+### RUN-REQ-REVIEW
 
 When enabled, a completed headless implementation run MUST be followed by an independent
 review run executed under the `security-reviewer` role before the process returns:
@@ -252,7 +262,7 @@ review run executed under the `security-reviewer` role before the process return
   test execution permitted inside the sandbox.
 - The review MUST emit a versioned machine-readable summary alongside the final assessment.
 
-## RUN-REQ-AUTHORITY
+### RUN-REQ-AUTHORITY
 
 `skott` is an interactive workspace agent runner and Krona engine:
 
@@ -264,7 +274,7 @@ review run executed under the `security-reviewer` role before the process return
 - Plain text answers and diagnostics MUST escape terminal control sequences other than LF
   and tab.
 
-## RUN-REQ-TOOLS
+### RUN-REQ-TOOLS
 
 The agent MUST be provided with a closed, deterministic tool set:
 
@@ -277,3 +287,12 @@ The agent MUST be provided with a closed, deterministic tool set:
 - `edit_file`: Exact single-occurrence replacement with optional `expected_sha256` guard.
 - `append_file`, `apply_patch`: Precise text mutations preserving unrelated bytes,
   permissions, and newline conventions.
+
+## Quality requirements and constraints
+
+- Interactive terminal responsiveness: Input handling and cursor navigation latency must remain under 16ms.
+- Memory isolation: Independent session tabs must maintain disjoint conversation histories and memory contexts.
+
+## Acceptance and traceability
+
+- Requirements trace to ROOT_CONTRACT.md and ARCHITECTURE.md.

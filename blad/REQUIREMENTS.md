@@ -73,3 +73,12 @@ Blad operates as both a standalone, zero-setup CLI utility and an embedded Rust 
 - **Memory safety:** Bounded memory utilization during streaming; streaming ring buffer limits prevent runaway process growth.
 - **Portability:** Built for standard Linux terminal environments using pure Rust terminal rendering without external C dependencies or dynamic web engines.
 - **Zero pollution:** Executing Blad in standalone mode on arbitrary system paths must never create `.kvist/` directories or write ephemeral state outside standard XDG directories.
+
+## Acceptance and traceability
+
+- Polyglot document detection and rendering assertions cover R-001 through R-006.
+- Copy-paste cleanliness tests assert that no vertical scrollbar characters or border glyphs appear on the right edge, covering R-007.
+- Viewport position reporting tests verify the status line indicator format, covering R-008.
+- Structured tool call and CLI equivalency tests verify R-009 and R-010.
+- Library embedding contract tests verify Ratatui buffer rendering and event forwarding, covering R-019 and R-020.
+- Standalone zero-setup and XDG configuration tests verify R-021 through R-023.

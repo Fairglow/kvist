@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:b327fe249425ec5ca79c45ab6206c3b42baa918430b8fc3528ce79acbbe224e5"
-  contract_revision: "sha256:02d1b3d1883dd74983d8a97ffd42046d5ec62ca4ab111c9ebe51d3cf80ee3a54"
-  design_revision: "sha256:83f088e37507d7519416a9db6015e1bdec545af6b0de7730838d8405a8d59926"
+  requirements_revision: "sha256:03e368ab88e22a487b8012da26b3f8e4ebe6d5d4924061f38246d3e1d5aeb3ca"
+  contract_revision: "sha256:c44a307a5c79d1d6861cf53a93e2813d1b800649d0e9d3b4f0ba5ce3024c4570"
+  design_revision: "sha256:9e22b0967102b8141d54b1e452f370d488f6e1f22ac29a062cea59a07b0681f8"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-29T15:36:20Z"
+    checked_at: "2026-12-02T16:15:24Z"
     stale_since: null
     causes: []
 tasks:
@@ -3125,5 +3125,636 @@ tasks:
       created_at: "2026-11-10T21:00:00Z"
       updated_at: "2026-11-16T12:15:46Z"
       completed_at: "2026-11-16T12:15:46Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-source-implement-code"
+    item: "polyglot-source-viewing"
+    title: "implement_code: support source code viewing with syntect autodetection"
+    description: "In src/syntax.rs and src/display.rs, integrate syntect language detection by extension and shebang line, with left-margin line numbering and soft wrapping."
+    context: "Blad is Kvist's polyglot terminal viewer for code and documentation."
+    purpose: "Provide native syntax highlighting across Rust, Python, Go, TypeScript, TOML, and JSON files."
+    expected_outcome: "Source files render with thematic syntax highlighting and line numbers."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+    required_read_paths:
+      - "src/display.rs"
+      - "src/syntax.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-source-contract-tests"
+    item: "polyglot-source-viewing"
+    title: "Public contract: polyglot source code detection and rendering"
+    description: "Assert that various source languages are detected and styled correctly through the public CLI and viewer."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of polyglot-source-viewing under contract."
+    expected_outcome: "Integration tests confirm syntax highlighting across languages without escape corruption."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-polyglot-source-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+    regression_tests:
+      - "test_polyglot_source_detection_and_highlighting"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-source-source-review"
+    item: "polyglot-source-viewing"
+    title: "Independent source review: polyglot-source-viewing"
+    description: "Review source and test implementations for polyglot-source-viewing against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for polyglot-source-viewing is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-polyglot-source-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-source-security-audit"
+    item: "polyglot-source-viewing"
+    title: "security_audit: verify polyglot-source-viewing security invariants"
+    description: "Audit polyglot-source-viewing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for polyglot-source-viewing passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-polyglot-source-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-source-compliance-review"
+    item: "polyglot-source-viewing"
+    title: "compliance_review: verify polyglot-source-viewing specification conformance"
+    description: "Verify clean-slate conformance of polyglot-source-viewing against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for polyglot-source-viewing confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-polyglot-source-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-diff-log-implement-code"
+    item: "diff-and-log-viewing"
+    title: "implement_code: support unified diffs and structured log files"
+    description: "In src/syntax.rs, parse unified diff headers and apply color-coded additions/deletions. Parse structured logs with severity coloring."
+    context: "Operators review git diffs and runtime logs directly in Blad tabs."
+    purpose: "Present diffs and logs with dedicated, high-signal highlighting."
+    expected_outcome: "Unified diffs and log files render with colored semantic spans."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-004"
+    required_read_paths:
+      - "src/syntax.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-diff-log-contract-tests"
+    item: "diff-and-log-viewing"
+    title: "Public contract: unified diff and log rendering"
+    description: "Assert that unified diffs and log lines are correctly tokenized and highlighted."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of diff-and-log-viewing under contract."
+    expected_outcome: "Diff and log fixtures pass with expected ANSI styling."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-diff-log-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-004"
+    regression_tests:
+      - "test_diff_and_log_highlighting"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-diff-log-source-review"
+    item: "diff-and-log-viewing"
+    title: "Independent source review: diff-and-log-viewing"
+    description: "Review source and test implementations for diff-and-log-viewing against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for diff-and-log-viewing is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-diff-log-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-004"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-diff-log-security-audit"
+    item: "diff-and-log-viewing"
+    title: "security_audit: verify diff-and-log-viewing security invariants"
+    description: "Audit diff-and-log-viewing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for diff-and-log-viewing passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-diff-log-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-004"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-diff-log-compliance-review"
+    item: "diff-and-log-viewing"
+    title: "compliance_review: verify diff-and-log-viewing specification conformance"
+    description: "Verify clean-slate conformance of diff-and-log-viewing against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for diff-and-log-viewing confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-diff-log-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-004"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-clean-viewport-implement-code"
+    item: "clean-viewport-location"
+    title: "implement_code: omit vertical scrollbar and format status line window location"
+    description: "In src/display.rs, ensure viewports terminate in whitespace without vertical scrollbars, and format location as `[ <percentage>%] L<start>-<end>/<total> <STATUS>`."
+    context: "Scrollbar glyphs pollute clipboard when selecting multi-line text with terminal mouse."
+    purpose: "Guarantee clean terminal copy-pasting and consistent viewing coordinates."
+    expected_outcome: "Right-edge vertical scrollbar is omitted and status line displays window position."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+    required_read_paths:
+      - "src/display.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-clean-viewport-contract-tests"
+    item: "clean-viewport-location"
+    title: "Public contract: clean viewport copy-paste and status location"
+    description: "Assert that rendered viewports contain no scrollbar glyphs and status line matches specification."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of clean-viewport-location under contract."
+    expected_outcome: "Viewport buffers contain whitespace margins and correct location formatting."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-clean-viewport-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+    regression_tests:
+      - "test_clean_viewport_selection_and_location"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-clean-viewport-source-review"
+    item: "clean-viewport-location"
+    title: "Independent source review: clean-viewport-location"
+    description: "Review source and test implementations for clean-viewport-location against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for clean-viewport-location is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-clean-viewport-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-clean-viewport-security-audit"
+    item: "clean-viewport-location"
+    title: "security_audit: verify clean-viewport-location security invariants"
+    description: "Audit clean-viewport-location for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for clean-viewport-location passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-clean-viewport-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-clean-viewport-compliance-review"
+    item: "clean-viewport-location"
+    title: "compliance_review: verify clean-viewport-location specification conformance"
+    description: "Verify clean-slate conformance of clean-viewport-location against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for clean-viewport-location confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-clean-viewport-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-tool-inspection-implement-code"
+    item: "tool-call-inspection"
+    title: "implement_code: format agent tool calls and deterministic CLI headers"
+    description: "In src/syntax.rs and src/display.rs, format JSON tool arguments/results and render box headers showing equivalent deterministic CLI commands."
+    context: "Krona inspects agent tool invocations in embedded Blad tabs."
+    purpose: "Provide transparent tool execution inspection with CLI command mapping."
+    expected_outcome: "Tool payloads render with pretty-printed JSON, diffs, and CLI equivalency headers."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-009"
+      - "REQUIREMENTS.md#R-010"
+    required_read_paths:
+      - "src/display.rs"
+      - "src/syntax.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-tool-inspection-contract-tests"
+    item: "tool-call-inspection"
+    title: "Public contract: tool call formatting and CLI mapping"
+    description: "Assert that MCP tool records render with JSON highlighting and equivalent CLI command lines."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of tool-call-inspection under contract."
+    expected_outcome: "Tool inspection fixtures verify formatting and command headers."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-tool-inspection-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-009"
+      - "REQUIREMENTS.md#R-010"
+    regression_tests:
+      - "test_tool_call_inspection_and_cli_mapping"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-tool-inspection-source-review"
+    item: "tool-call-inspection"
+    title: "Independent source review: tool-call-inspection"
+    description: "Review source and test implementations for tool-call-inspection against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for tool-call-inspection is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-tool-inspection-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-009"
+      - "REQUIREMENTS.md#R-010"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-tool-inspection-security-audit"
+    item: "tool-call-inspection"
+    title: "security_audit: verify tool-call-inspection security invariants"
+    description: "Audit tool-call-inspection for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for tool-call-inspection passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-tool-inspection-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-009"
+      - "REQUIREMENTS.md#R-010"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-tool-inspection-compliance-review"
+    item: "tool-call-inspection"
+    title: "compliance_review: verify tool-call-inspection specification conformance"
+    description: "Verify clean-slate conformance of tool-call-inspection against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for tool-call-inspection confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-tool-inspection-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-009"
+      - "REQUIREMENTS.md#R-010"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-library-v1-implement-code"
+    item: "document-viewer-library"
+    title: "implement_code: export DocumentViewer library API for Ratatui embedding"
+    description: "In src/lib.rs and src/viewer.rs, export DocumentViewer, Viewport, ViewerOptions, and EventOutcome for in-process embedding."
+    context: "Skott embeds Blad directly into Krona tabs F2-F11 without subprocesses or PTYs."
+    purpose: "Provide zero-overhead library embedding into terminal host viewports."
+    expected_outcome: "DocumentViewer renders directly to provided Ratatui buffers and handles forwarded events."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-019"
+      - "REQUIREMENTS.md#R-020"
+    required_read_paths:
+      - "src/lib.rs"
+      - "src/viewer.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-library-v1-contract-tests"
+    item: "document-viewer-library"
+    title: "Public contract: DocumentViewer library embedding contract"
+    description: "Verify DocumentViewer rendering and event handling when embedded in an external Ratatui buffer."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of document-viewer-library under contract."
+    expected_outcome: "Library embedding fixtures pass with correct sub-viewport clipping and event propagation."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-library-v1-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-019"
+      - "REQUIREMENTS.md#R-020"
+    regression_tests:
+      - "test_document_viewer_library_embedding"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-library-v1-source-review"
+    item: "document-viewer-library"
+    title: "Independent source review: document-viewer-library"
+    description: "Review source and test implementations for document-viewer-library against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for document-viewer-library is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-library-v1-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-019"
+      - "REQUIREMENTS.md#R-020"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-library-v1-security-audit"
+    item: "document-viewer-library"
+    title: "security_audit: verify document-viewer-library security invariants"
+    description: "Audit document-viewer-library for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for document-viewer-library passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-library-v1-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-019"
+      - "REQUIREMENTS.md#R-020"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-library-v1-compliance-review"
+    item: "document-viewer-library"
+    title: "compliance_review: verify document-viewer-library specification conformance"
+    description: "Verify clean-slate conformance of document-viewer-library against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for document-viewer-library confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-library-v1-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-019"
+      - "REQUIREMENTS.md#R-020"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-implement-code"
+    item: "standalone-xdg-config"
+    title: "implement_code: load XDG configuration and themes in standalone mode"
+    description: "In src/main.rs, resolve configuration from $XDG_CONFIG_HOME/kvist/config.toml and themes from $XDG_CONFIG_HOME/kvist/themes/<name>.toml with zero directory pollution."
+    context: "Blad operates standalone on arbitrary files without requiring a project root."
+    purpose: "Support user XDG themes and zero-setup execution."
+    expected_outcome: "Standalone invocations apply XDG configuration without creating .kvist/ directories."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-021"
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    required_read_paths:
+      - "src/main.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-contract-tests"
+    item: "standalone-xdg-config"
+    title: "Public contract: standalone XDG configuration loading"
+    description: "Assert that standalone Blad resolves themes from XDG directories and creates no local artifacts."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of standalone-xdg-config under contract."
+    expected_outcome: "Zero pollution test passes and XDG theme values are honored."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-xdg-config-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-021"
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    regression_tests:
+      - "test_standalone_xdg_configuration_loading"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-source-review"
+    item: "standalone-xdg-config"
+    title: "Independent source review: standalone-xdg-config"
+    description: "Review source and test implementations for standalone-xdg-config against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for standalone-xdg-config is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-xdg-config-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-021"
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-security-audit"
+    item: "standalone-xdg-config"
+    title: "security_audit: verify standalone-xdg-config security invariants"
+    description: "Audit standalone-xdg-config for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for standalone-xdg-config passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-xdg-config-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-021"
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-compliance-review"
+    item: "standalone-xdg-config"
+    title: "compliance_review: verify standalone-xdg-config specification conformance"
+    description: "Verify clean-slate conformance of standalone-xdg-config against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for standalone-xdg-config confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-xdg-config-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-021"
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null

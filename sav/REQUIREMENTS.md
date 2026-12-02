@@ -29,6 +29,10 @@ Within Kvist, `sav` serves as the primary execution engine consumed by:
 (front-end guide), `developer`, `architect`, and `security-reviewer`.
 Embedding hosts supply authority through narrow, typed interfaces.
 
+## Stakeholders and concerns
+
+Operators, task runners, and Krona tabs requiring responsive model transport.
+
 ## Architectural and Integration Requirements
 
 ### SAV-REQ-CONFIG-HIERARCHY
@@ -119,7 +123,7 @@ Cargo and Clippy wrappers MUST consume an optional caller-staged fixed read-only
 absence of this file, wrappers MUST retain native offline cache resolution.
 The embedding host validates and stages the file; `sav` only supplies the fixed wrapper.
 
-## Functional Requirements
+## Functional requirements
 
 ### AR-REQ-PROVIDER-CONTEXT
 
@@ -357,7 +361,7 @@ Third-party provider libraries MAY implement private adapters but MUST NOT repla
 canonical component types, host policy, authorization, tool execution, evidence, or
 public serialized state.
 
-## Quality Requirements and Constraints
+## Quality requirements and constraints
 
 - **Platform Target**: Linux is the sole supported executable target.
 - **Language Standards**: Rust 1.95 (MSRV) and edition 2024. Safe Rust is strictly
@@ -375,3 +379,8 @@ public serialized state.
 - **Network Isolation**: Local HTTP transports allow only numeric loopback endpoints
   (`127.0.0.1`, `::1`) with explicit ports. Proxies, redirects, TLS, and DNS names are
   rejected.
+
+## Acceptance and traceability
+
+- Model transport and streaming assertions verify AR-REQ-MODEL-TRANSPORT.
+- XDG provider resolution and concurrency limits verify SAV-REQ-CONFIG-HIERARCHY and SAV-REQ-SUBSYSTEM-INTEGRATION.

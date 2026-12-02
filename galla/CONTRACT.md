@@ -18,7 +18,7 @@ RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as
 described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in
 all capitals.
 
-## Boundary and Ownership
+## Boundary and ownership
 
 - **Component ID:** `galla`
 - **Contract IDs:** `galla.protocol/v1`, `galla.cli/v1`
@@ -41,7 +41,7 @@ tests), `architect` (interface analysis), and `security-reviewer` (boundary
 qualification). It does not authorize grants, transition tasks, promote output,
 or mint Kvist evidence.
 
-## Configuration and Runtime State Alignment
+### Configuration and Runtime State Alignment
 
 ### XDG 5-File Configuration Hierarchy
 
@@ -68,7 +68,7 @@ Galla processes log and state outputs according to scope:
   to `$XDG_STATE_HOME/kvist/` (logs, locks) and `$XDG_DATA_HOME/kvist/` (sessions, transcripts).
   Arbitrary working directories never receive uncoordinated `.kvist/` trees.
 
-## Provided Interfaces
+## Provided interfaces
 
 The executable is named `galla`. It provides three protocol modes and an
 exec mode:
@@ -113,7 +113,7 @@ exec mode:
   - `--node`: Mounts host npm cache at `$HOME/.npm`.
   - `--python`: Mounts host uv cache at `$HOME/.cache/uv`.
 
-## Enforcement Status
+### Enforcement Status
 
 Standard system trees, including sbin paths, are live read-only views. Host
 edits are legitimate inputs; executable names do not grant host privileges.
@@ -133,7 +133,11 @@ inputs are rejected. Direct writable file grants are rejected on pinned device/i
 equality. Known code-path ancestor selector slots are protected through canonical
 parent origins and symlink targets.
 
-## Data and Schemas
+## Required interfaces
+
+None. Galla interfaces directly with the Linux kernel via Bubblewrap and Landlock without cross-component service dependencies.
+
+## Data and schemas
 
 The canonical request and probe shapes are version 1, defined by the runner's
 typed Rust parser in `src/protocol.rs`. The closed request models:
@@ -160,7 +164,7 @@ Non-normative JSON Schemas are published in:
 - `schema/kvist-sandbox-request-v1.schema.json`
 - `schema/kvist-sandbox-probe-v1.schema.json`
 
-## Behavioral Guarantees
+## Behavioral guarantees
 
 ### Native Cargo Source Mode
 
@@ -202,7 +206,7 @@ admission, headers (16 KiB limit, 5s deadline), upstream establishment (5s deadl
 and inactivity (30s deadline) are strictly bounded. Transport failures close
 streams cleanly without payload plaintext injection.
 
-## Errors and Failure Semantics
+## Errors and failure semantics
 
 Galla reserves `/.galla-sandbox` as a read-only namespace-local marker in every
 execution phase. Inside a marked sandbox, all protocol modes return status 3
@@ -216,7 +220,7 @@ emits nothing on stdout, and exits nonzero:
 - Valid requests with unavailable enforcement prerequisites exit status 3.
 - Process-limit termination exits status 3 with `galla: process count limit exceeded`.
 
-## Security and Authority
+## Security and authority
 
 The runner is a separate trust boundary. It validates all request input
 independently and must be installed as a regular non-link file outside the
@@ -225,7 +229,7 @@ via Bubblewrap according to validated request constraints. Host credentials,
 ambient configurations, and network endpoints remain inaccessible to sandboxed
 payloads.
 
-## Compatibility and Verification
+## Compatibility and verification
 
 - `cargo test --offline --locked -p kvist-galla` runs portable test suites.
 - `bash tools/test-galla-host.sh` runs the mandatory host conformance lane on

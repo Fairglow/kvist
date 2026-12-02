@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:4d45278df9831f8b2e331b40fd6e945df03fa94e4cefd69bbdefedf83f0be59f"
-  contract_revision: "sha256:372402dbddd7d5d13417cc6bc3a3d5be20a690846e378d40c953421823060fc2"
-  design_revision: "sha256:ba7d8582ec6bd207eaec27d90c5853058673255b6b0c71145b5e409271bc26c9"
+  requirements_revision: "sha256:5c1349b2f267bf651b97ae8daf44d675da0573acca21edfe7d0ec45e5bbd88eb"
+  contract_revision: "sha256:5e0a9bc3b117e17b96caa1fc74f64411849289f2935fc42a541788c4eac8af7d"
+  design_revision: "sha256:9c144aaf03dc63231e2d91394b82f755b931a14311c31942a448e85bb360baa5"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-30T19:42:49Z"
+    checked_at: "2026-12-02T16:15:31Z"
     stale_since: null
     causes: []
 tasks:
@@ -60,7 +60,8 @@ tasks:
     expected_outcome: "An independent audit of the namespace and IPC boundary with any gaps or unqualified host combinations reported."
     kind: security-audit
     status: pending
-    depends_on: ["deny-egress-contract-test"]
+    depends_on:
+      - "deny-egress-contract-test"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PROTOCOL-BOUNDARY"
     timestamps:
@@ -77,7 +78,8 @@ tasks:
     expected_outcome: "An independent compliance comparison of the execution evidence with the accepted Galla intent, with discrepancies preserved for human arbitration."
     kind: compliance-review
     status: pending
-    depends_on: ["deny-egress-security-audit"]
+    depends_on:
+      - "deny-egress-security-audit"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PROTOCOL-BOUNDARY"
     timestamps:
@@ -2317,5 +2319,103 @@ tasks:
       created_at: "2026-11-23T19:15:21Z"
       updated_at: "2026-11-28T13:40:30Z"
       completed_at: "2026-11-28T13:40:30Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "galla-runtime-routing-implement-code"
+    item: "galla-runtime-state-routing"
+    title: "implement_code: implement scope-aware runner log routing and zero directory pollution"
+    description: "In src/main.rs, route sandbox execution logs to <project>/.kvist/logs/galla.log in projects and $XDG_STATE_HOME/kvist/logs/ in standalone execution."
+    context: "Runner logs must never create .kvist/ in random working directories."
+    purpose: "Ensure scope-aware log storage and non-polluting standalone execution."
+    expected_outcome: "Runner logs route according to workspace scope."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    required_read_paths:
+      - "src/main.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "galla-runtime-routing-contract-tests"
+    item: "galla-runtime-state-routing"
+    title: "Public contract: Galla scope-aware log routing"
+    description: "Assert that standalone galla runs write logs to XDG state directories and never create .kvist/."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of galla-runtime-state-routing under contract."
+    expected_outcome: "Zero pollution tests verify log destination for standalone runner execution."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "galla-runtime-routing-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    regression_tests:
+      - "test_galla_scope_aware_log_routing"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "galla-runtime-routing-source-review"
+    item: "galla-runtime-state-routing"
+    title: "Independent source review: galla-runtime-state-routing"
+    description: "Review source and test implementations for galla-runtime-state-routing against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for galla-runtime-state-routing is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "galla-runtime-routing-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "galla-runtime-routing-security-audit"
+    item: "galla-runtime-state-routing"
+    title: "security_audit: verify galla-runtime-state-routing security invariants"
+    description: "Audit galla-runtime-state-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for galla-runtime-state-routing passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "galla-runtime-routing-source-review"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "galla-runtime-routing-compliance-review"
+    item: "galla-runtime-state-routing"
+    title: "compliance_review: verify galla-runtime-state-routing specification conformance"
+    description: "Verify clean-slate conformance of galla-runtime-state-routing against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for galla-runtime-state-routing confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "galla-runtime-routing-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null

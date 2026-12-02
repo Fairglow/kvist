@@ -7,7 +7,7 @@ RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as
 described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in
 all capitals.
 
-## Purpose and Scope
+## Purpose and scope
 
 `kvist-roetter` is the shared, headless Rust library providing reusable
 dependency catalogue, provisioning, and offline-readiness mechanics across Kvist.
@@ -36,7 +36,7 @@ The library grants no subprocess, sandbox, model-tool, human-approval, or canoni
 authority of its own. It enforces offline readiness and bounded inspection without
 attesting per-file content integrity or source origin.
 
-## Stakeholders and Concerns
+## Stakeholders and concerns
 
 - **Krona and Bark Consumers**: Require a single authoritative Rust provisioning
   and readiness implementation with no duplicated authority.
@@ -48,7 +48,7 @@ attesting per-file content integrity or source origin.
   and explicit failure semantics so catalogue presence is never mistaken for
   provenance or immutable readiness.
 
-## Functional Requirements
+## Functional requirements
 
 ### DEP-REQ-RUST
 
@@ -160,7 +160,7 @@ Tests MUST cover failed publication, concurrent writers, malicious inputs,
 metadata failures, configurable bounds, reader/writer exclusion, lock drift,
 process failures, and native offline consumers.
 
-## Quality Requirements and Constraints
+## Quality requirements and constraints
 
 - **Language and Toolchain**: Rust stable edition 2024 with MSRV Rust 1.95.
 - **Deterministic and Bounded**: Inspection MUST be bounded, deterministic, and
@@ -173,7 +173,7 @@ process failures, and native offline consumers.
   for parsing, `sha2`/`hex` for identity hashing, `toml` for parsing, and `nix`
   for safe descriptor and file locking operations.
 
-## Acceptance and Traceability
+## Acceptance and traceability
 
 Acceptance is established by test suite coverage and verified offline behavior:
 

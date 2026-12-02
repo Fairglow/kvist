@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:687849949879f71be1f955fbc5aadda077938e74957b9d4ad2d1149bf5aac727"
-  contract_revision: "sha256:873f0a0de9b18eb0c36fa1955a6bd8f095d51eca7184bed5c69852e932a8e6e5"
-  design_revision: "sha256:2cbafc2b4655d9965eb5210ffbb7718a0f26a8406fdb9806b4f4f1f53b356a07"
+  requirements_revision: "sha256:953c4e01e2e01f5f6f900ca3c1771bc28abb14bf8f28c6a1340a22459e8a53b3"
+  contract_revision: "sha256:771beabfccaadc26fed5e845071a2f8e9ca9205d74ef4558469de5e8c8ca36cb"
+  design_revision: "sha256:6aefb842afef4f1f4403524a2e208226b575b86f8e119fb8e82f2c92f72624f4"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-18T22:40:45Z"
+    checked_at: "2026-12-02T16:15:42Z"
     stale_since: null
     causes: []
 tasks:
@@ -315,5 +315,103 @@ tasks:
       created_at: "2026-11-06T19:53:37Z"
       updated_at: "2026-11-06T23:37:01Z"
       completed_at: "2026-11-06T23:37:01Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "roetter-xdg-cache-implement-code"
+    item: "roetter-xdg-cache-routing"
+    title: "implement_code: route standalone toolchains and cache staging to XDG cache directories"
+    description: "In src/limits.rs and src/fs.rs, resolve cache storage to $XDG_CACHE_HOME/kvist/toolchains/ and locks to $XDG_STATE_HOME/kvist/ when outside a project."
+    context: "Standalone toolchain downloads and native cache roots must follow XDG standards."
+    purpose: "Provide clean XDG cache root resolution for standalone runs."
+    expected_outcome: "Standalone cache staging routes to $XDG_CACHE_HOME without local directory creation."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
+    required_read_paths:
+      - "src/limits.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "roetter-xdg-cache-contract-tests"
+    item: "roetter-xdg-cache-routing"
+    title: "Public contract: Roetter XDG cache root resolution"
+    description: "Assert that standalone dependency inspection uses XDG cache directories."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of roetter-xdg-cache-routing under contract."
+    expected_outcome: "Cache inspection fixtures verify XDG root paths."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "roetter-xdg-cache-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
+    regression_tests:
+      - "test_roetter_xdg_cache_root_resolution"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "roetter-xdg-cache-source-review"
+    item: "roetter-xdg-cache-routing"
+    title: "Independent source review: roetter-xdg-cache-routing"
+    description: "Review source and test implementations for roetter-xdg-cache-routing against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for roetter-xdg-cache-routing is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "roetter-xdg-cache-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "roetter-xdg-cache-security-audit"
+    item: "roetter-xdg-cache-routing"
+    title: "security_audit: verify roetter-xdg-cache-routing security invariants"
+    description: "Audit roetter-xdg-cache-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for roetter-xdg-cache-routing passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "roetter-xdg-cache-source-review"
+    requirements:
+      - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "roetter-xdg-cache-compliance-review"
+    item: "roetter-xdg-cache-routing"
+    title: "compliance_review: verify roetter-xdg-cache-routing specification conformance"
+    description: "Verify clean-slate conformance of roetter-xdg-cache-routing against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for roetter-xdg-cache-routing confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "roetter-xdg-cache-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null

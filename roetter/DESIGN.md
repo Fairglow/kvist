@@ -2,7 +2,7 @@
 
 # Shared Dependencies Design
 
-## Design Overview
+## Design overview
 
 `kvist-roetter` provides reusable dependency catalogue inspection, native Cargo
 cache preparation, offline readiness gates, and directory export primitives.
@@ -31,7 +31,7 @@ native Cargo home without copying or hashing package contents. A separate
 directory export transaction provides isolated `.kvist/vendored/` trees when
 explicitly configured.
 
-## Internal Structure
+## Internal structure
 
 | Module               | Responsibility                                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -44,9 +44,9 @@ explicitly configured.
 | `src/integrity.rs`   | Metadata presence checks, locked checksum validation, and archive verification                                    |
 | `src/lib.rs`         | Public library API exports and error definitions                                                                  |
 
-## Native Cache Preparation
+### Native Cache Preparation
 
-### Pure Catalogue Inspection
+#### Pure Catalogue Inspection
 
 `rust::cache::view` inspects native registry index, archive, and expanded source
 directories relative to the operator-selected Cargo home:
@@ -58,7 +58,7 @@ directories relative to the operator-selected Cargo home:
 - Sources lacking trustworthy cheap mapping yield `UnsupportedCacheSource`,
   preserving honest boundaries without false readiness claims.
 
-### Configured Admission via Sandboxed Metadata
+#### Configured Admission via Sandboxed Metadata
 
 When cheap mapping is unavailable, `rust::cache::admit_with` verifies locked
 sources via bounded native metadata execution in a private Galla sandbox:
@@ -73,7 +73,7 @@ sources via bounded native metadata execution in a private Galla sandbox:
   classifies as `VendoringIncomplete`, permitting one acquisition. Other failures
   propagate as errors without triggering downloads.
 
-### Descriptor Anchoring and Advisory Locking
+#### Descriptor Anchoring and Advisory Locking
 
 - Projects and Cargo homes are anchored with non-following descriptors (`O_PATH | O_DIRECTORY | O_NOFOLLOW`).
 - `registry` and `git` selectors in the Cargo home may be symlinks to shared native
@@ -85,7 +85,7 @@ sources via bounded native metadata execution in a private Galla sandbox:
 - On successful validation or acquisition, writes an atomic minimal receipt to
   `<project>/.kvist/cargo-cache.json` containing only `schema_version` and `lockfile_digest`.
 
-## Explicit Directory Export
+### Explicit Directory Export
 
 When directory export is configured:
 
@@ -101,7 +101,7 @@ When directory export is configured:
 6. Readers acquire shared advisory locks via `rust::read_lease`, preventing
    concurrent replacement while tools or builds are active.
 
-## Interactions and State
+## Interactions and state
 
 Roetter aligns with Kvist's scope-aware storage routing:
 
@@ -119,7 +119,14 @@ Roetter aligns with Kvist's scope-aware storage routing:
 Configuration resolves through the standard 5-file XDG hierarchy, loading vendor
 limits from project `kvist.toml` or `.kvist/config.toml`.
 
-## Failure and Recovery
+## Algorithms and decisions
+
+- **Checksum verification**: Sparse crates.io registry files are validated against
+  `Cargo.lock` SHA-256 digests.
+- **Atomic replacement**: Staged vendor directories are finalized using atomic rename
+  operations under exclusive locks.
+
+## Failure and recovery
 
 - **Explicit Errors**: Missing lockfiles, malformed metadata, unsafe paths,
   lock drift, and busy operation locks return typed errors.
@@ -130,7 +137,7 @@ limits from project `kvist.toml` or `.kvist/config.toml`.
 - **Atomic State**: Receipts and resolver configurations update atomically;
   intermediate multi-file inconsistencies fail readiness checks cleanly.
 
-## Security and Resource Design
+## Security and resource design
 
 - **Untrusted Inputs**: All lockfile, metadata, and filesystem entries are treated
   as untrusted. Paths are checked for traversal and symbolic links are rejected
@@ -142,7 +149,7 @@ limits from project `kvist.toml` or `.kvist/config.toml`.
 - **Minimal Metadata**: Receipts record only schema version and lockfile digest;
   host file paths, timestamps, credentials, and source inventories are excluded.
 
-## Verification Strategy
+## Verification strategy
 
 - **Unit Regressions**: Validate sparse crates.io catalogue inspection, TOML
   source-replacement generation, path normalization, and limit parsing.

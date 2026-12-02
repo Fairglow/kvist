@@ -2,7 +2,22 @@
 
 # Galla Design
 
-## Unconditional Network Isolation
+## Design overview
+
+Galla enforces isolated Linux execution for approved Kvist task requests. It
+operates as the execution boundary for:
+
+- **Krona (`kvist`)**: The primary multi-tab conversational workspace TUI,
+  supervising developer tasks, tests, and tool actions.
+- **Bark (`kvist shell`)**: The deterministic CLI shell executing batch scripts
+  and repro commands.
+- **Sovra**: The decision engine subsystem scheduling paused tasks deterministically.
+- **Forma**: The proposal lifecycle subsystem validating architectural changes
+  in `.kvist/proposals/`.
+- **Blad**: The extended polyglot terminal viewer for markdown, code (syntect),
+  diffs, and tool inspection, with no vertical scrollbar.
+
+### Unconditional Network Isolation
 
 Galla establishes private user, network, and related namespaces, drops all
 capabilities, and disables nested user namespaces for every sandbox. Before
@@ -19,22 +34,9 @@ egress. The ACP session mode provides an optional run-private inference socketpa
 serving `127.0.0.1:27453` inside the namespace for model inference; this channel
 carries only structured inference payloads (e.g., chat completions), never
 general network traffic or host command spawning.
+diffs, and tool inspection, with no vertical scrollbar, rendering sandbox outputs
+across Krona tabs and Bark.
 
-## Design Overview
-
-Galla enforces isolated Linux execution for approved Kvist task requests. It
-operates as the execution boundary for:
-
-- **Krona (`kvist`)**: The primary multi-tab conversational workspace TUI,
-  supervising developer tasks, tests, and tool actions.
-- **Bark (`kvist shell`)**: The deterministic CLI shell executing batch scripts
-  and repro commands.
-- **Sovra**: The decision engine subsystem scheduling paused tasks deterministically.
-- **Forma**: The proposal lifecycle subsystem validating architectural changes
-  in `.kvist/proposals/`.
-- **Blad**: The extended polyglot terminal viewer for markdown, code (syntect),
-  diffs, and tool inspection, with no vertical scrollbar, rendering sandbox outputs
-  across Krona tabs and Bark.
 - **Roles**: Enforces boundaries for `navigator` (front-end guide in Krona),
   `developer` (implementation, tests, defect repair), `architect` (interface
   validation), and `security-reviewer` (boundary qualification).
@@ -46,7 +48,7 @@ live read-only. Ordinary grant nodes are walked with `openat(O_PATH | O_DIRECTOR
 and bound from file descriptors via `--bind-fd` and `--ro-bind-fd`, consuming
 descriptors before payload launch.
 
-## Internal Structure
+## Internal structure
 
 | Path                   | Responsibility                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -98,7 +100,7 @@ phase. Before probe, request, or session handling, Galla checks this marker with
 `symlink_metadata`. If present, execution terminates immediately with status 3
 and a clear diagnostic that nesting is invalid.
 
-## Interactions and State
+## Interactions and state
 
 Galla operates statelessly: it parses a bounded request, executes it in a
 Bubblewrap sandbox, cleans up the process tree, and exits. It integrates with
@@ -134,7 +136,15 @@ controlling terminal. The host terminal is set to raw mode while relaying input,
 window-size changes (`SIGWINCH`), and job-control signals. When streams are
 redirected, null payload stdin and separate bounded streams are maintained.
 
-## Failure and Recovery
+## Algorithms and decisions
+
+- **Bubblewrap Argument Synthesis**: Bounded linear traversal constructs Bubblewrap
+  arguments deterministically, ensuring that read-only masks always precede writable
+  overlays.
+- **Fail-Closed Validation**: Every request attribute is checked before resource
+  allocation; any missing prerequisite or unapproved flag halts execution immediately.
+
+## Failure and recovery
 
 All requests either complete within bounded resources, fail validation with status 2,
 or fail closed with status 3 when enforcement prerequisites are missing. Galla creates
@@ -142,7 +152,7 @@ no uncoordinated disk artifacts; native acquired dependencies remain directly in
 their approved persistent roots. Process-group termination reaps all spawned children
 on timeout or signal receipt.
 
-## Security and Resource Design
+## Security and resource design
 
 - **No Shell Execution**: Payloads and tools are executed directly via `execve`
   with explicit argv arrays.
@@ -155,7 +165,7 @@ on timeout or signal receipt.
   existing ordinary `.kvist/vendored` nodes read-only to prevent tampering with
   shared dependencies.
 
-## Verification Strategy
+## Verification strategy
 
 - **Unit and Scaffold Tests**: Validate protocol parsing, schema conformance,
   canonical serialization, and rejection of malformed or out-of-bound inputs.

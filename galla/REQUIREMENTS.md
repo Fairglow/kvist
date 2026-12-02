@@ -7,7 +7,7 @@ RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as
 described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in
 all capitals.
 
-## Purpose and Scope
+## Purpose and scope
 
 `galla` is the independently installed Linux sandbox enforcement component for
 approved Kvist task grants. The component parses and validates the version-one
@@ -40,7 +40,7 @@ unconstrained host execution and never reports an unconstrained request as
 enforced; whenever verified enforcement prerequisites are unavailable, every
 request MUST fail closed.
 
-## Stakeholders and Concerns
+## Stakeholders and concerns
 
 - **Krona and Bark Integrators**: Require a standalone executable boundary that
   agrees on bounded version-one wire contracts for one-shot execution and ACP sessions.
@@ -51,7 +51,7 @@ request MUST fail closed.
 - **Operators**: Require an honest distinction between verified enforcement
   capabilities and failed probes, with clear non-secret diagnostics.
 
-## Functional Requirements
+## Functional requirements
 
 ### SR-REQ-NATIVE-CARGO-CACHE
 
@@ -205,7 +205,7 @@ authority. Wall-time, process, and output limits MUST apply. Redirected commands
 and protocol modes MUST retain null payload stdin and separate bounded output
 streams.
 
-## Quality Requirements and Constraints
+## Quality requirements and constraints
 
 - **Language and Platform**: Rust stable edition 2024 with MSRV 1.95. Linux-only
   execution.
@@ -217,7 +217,7 @@ streams.
 - **Minimal Dependencies**: Restricted to `nix`, `rustix`, `serde`, `serde_json`,
   `sha2`, and `hex`. No background daemons, credential stores, or shells are used.
 
-## Acceptance and Traceability
+## Acceptance and traceability
 
 Acceptance is established by passing local test suites, independent public-contract
 tests, security verification, and compliance review:

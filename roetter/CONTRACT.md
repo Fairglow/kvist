@@ -12,7 +12,7 @@ RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as
 described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in
 all capitals.
 
-## Boundary and Ownership
+## Boundary and ownership
 
 - **Component ID:** `roetter`
 - **Contract IDs:** `roetter.library/v1`
@@ -36,9 +36,9 @@ invariants for the four core Kvist roles:
 dependency graph changes in Forma proposals), and `security-reviewer` (verifying
 offline isolation and checksum integrity).
 
-## Configuration and Runtime State Alignment
+### Configuration and Runtime State Alignment
 
-### XDG 5-File Configuration Hierarchy
+#### XDG 5-File Configuration Hierarchy
 
 Dependency policies resolve through the standard 5-file hierarchy:
 
@@ -50,7 +50,7 @@ Dependency policies resolve through the standard 5-file hierarchy:
 4. `.kvist/config.toml`: Project-private developer overrides, local and gitignored.
 5. `themes/`: Shared theme definitions (`themes/<name>.toml`) for Krona, Blad, and Bark.
 
-### Scope-Aware Runtime State Routing
+#### Scope-Aware Runtime State Routing
 
 Storage of cache metadata, receipts, and locks routes based on project bounds:
 
@@ -67,9 +67,11 @@ Storage of cache metadata, receipts, and locks routes based on project bounds:
   - Session metadata: `$XDG_DATA_HOME/kvist/`
     Standalone executions never create uncoordinated `.kvist/` directories in arbitrary working directories.
 
-## Rust API
+## Provided interfaces
 
-### Native Offline Cache (Default Mode)
+### Rust API (`roetter::rust`)
+
+#### Native Offline Cache (Default Mode)
 
 `rust::cache::home() -> Result<PathBuf>` selects explicit absolute `CARGO_HOME`,
 otherwise absolute `HOME/.cargo`. Invalid explicit selection fails rather than
@@ -187,7 +189,16 @@ Common host paths are `<project>/.kvist/vendored/`, `<project>/.kvist/vendor.jso
 `<project>/.kvist/sandbox-cargo/config.toml`, and `<project>/.kvist/vendor-operation.lock`.
 The receipt (`VendorManifest`) contains only `schema_version` and `lockfile_digest`.
 
-## Behavioral Guarantees
+## Required interfaces
+
+None. Roetter inspects local filesystem caches and invokes Cargo toolchain commands without cross-component service dependencies.
+
+## Data and schemas
+
+- `CacheView`: Encapsulates paths to `cargo_home`, optional registry, and git cache directories.
+- `VendorManifest`: JSON receipt with `schema_version` (1) and `lockfile_digest` (sha256).
+
+## Behavioral guarantees
 
 Inspection is bounded, deterministic, process-free, write-free, and network-free.
 Catalogue presence is not content integrity, immutable readiness, or source
@@ -195,7 +206,7 @@ provenance attestation. Missing locks, malformed or unsupported metadata, unsafe
 paths, lock drift, occupied operation locks, and failed processes are explicit
 errors, never a successful empty registry. Readiness is bound to the locked graph.
 
-## Errors and Failure Semantics
+## Errors and failure semantics
 
 The `Error` type provides distinct domains:
 
@@ -209,7 +220,7 @@ The `Error` type provides distinct domains:
 Unknown exits, timeouts, I/O errors, configuration, and lock failures are never
 reclassified as missing sources.
 
-## Security and Authority
+## Security and authority
 
 Model and filesystem input is treated as untrusted. Catalogue identities,
 package names and versions, metadata paths, and regular files are validated
@@ -219,7 +230,7 @@ refused as data targets. The library does not grant host configuration or
 source authority to agent execution; sandbox command authority remains strictly
 with Galla.
 
-## Verification
+## Compatibility and verification
 
 Contract verification is enforced by the component's Rust test suite:
 

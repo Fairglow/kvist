@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:ece5ee18277fd1fab3b4b85a55dfb95e2966a0b8b8a4bc79521d9594f47f0634"
-  contract_revision: "sha256:b3db4e2ade81d017ba59354452d634a52c3d5b9d0ea0979705c3b97f6d693332"
-  design_revision: "sha256:6dd456664e682076e560b43f514b73ded8c6b96584da0bbeb4e293bb03a68e83"
+  requirements_revision: "sha256:01d6920040ea58d475ae4387c56daeda17236d533392728495500e04d7283457"
+  contract_revision: "sha256:297430bd79201e5bd3780197a512e83ca6ea5efa56c222760d117d7ae33022d4"
+  design_revision: "sha256:add5980abf5f300ef3e3dd0945604086bb96ae81a73a1af440d6d28a1cec6ebe"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-30T19:43:01Z"
+    checked_at: "2026-12-02T16:15:50Z"
     stale_since: null
     causes: []
 tasks:
@@ -4597,5 +4597,995 @@ tasks:
       created_at: "2026-11-18T14:00:00Z"
       updated_at: "2026-11-18T14:00:00Z"
       completed_at: "2026-11-18T14:00:00Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-slots-implement-code"
+    item: "krona-slot-tab-manager"
+    title: "implement_code: implement Krona multi-tab slot allocator F1-F11 with LRU demotion"
+    description: "In src/session/, implement slot allocator reserving F1 for Navigator conversation, F2-F11 for Blad/observers/sessions, and F12 for tab manager with LRU demotion and fallback bindings."
+    context: "Krona provides the primary multi-tab conversational workspace in Skott."
+    purpose: "Manage multi-tab workspace slots with deterministic keyboard switching."
+    expected_outcome: "Tab allocator assigns slots F1-F11, handles LRU overflow, and responds to fallback keys."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    required_read_paths:
+      - "src/session.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-slots-contract-tests"
+    item: "krona-slot-tab-manager"
+    title: "Public contract: Krona slot allocation and LRU demotion"
+    description: "Assert that tab slots F1-F11 are allocated deterministically and overflow moves to F12 picker."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-slot-tab-manager under contract."
+    expected_outcome: "Slot allocation fixtures pass with verified LRU demotion behavior."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-slots-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    regression_tests:
+      - "test_krona_slot_allocation_and_lru_demotion"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-slots-source-review"
+    item: "krona-slot-tab-manager"
+    title: "Independent source review: krona-slot-tab-manager"
+    description: "Review source and test implementations for krona-slot-tab-manager against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-slot-tab-manager is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-slots-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-slots-security-audit"
+    item: "krona-slot-tab-manager"
+    title: "security_audit: verify krona-slot-tab-manager security invariants"
+    description: "Audit krona-slot-tab-manager for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-slot-tab-manager passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-slots-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-slots-compliance-review"
+    item: "krona-slot-tab-manager"
+    title: "compliance_review: verify krona-slot-tab-manager specification conformance"
+    description: "Verify clean-slate conformance of krona-slot-tab-manager against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-slot-tab-manager confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-slots-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-tab-strip-implement-code"
+    item: "krona-tab-strip-ux"
+    title: "implement_code: render integrated Tab Strip replacing top transcript border"
+    description: "In src/tui/render.rs, replace the static top border with an interactive Tab Strip showing active highlight and real-time status indicators (idle, thinking, tool, task, input, decision, queued)."
+    context: "Operators need glanceable visibility into concurrent tab activities."
+    purpose: "Provide real-time status indicators and active tab framing."
+    expected_outcome: "Tab Strip renders slot badges, titles, and live status indicators across all active tabs."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    required_read_paths:
+      - "src/tui/render.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-tab-strip-contract-tests"
+    item: "krona-tab-strip-ux"
+    title: "Public contract: Krona Tab Strip status rendering"
+    description: "Assert that Tab Strip renders active tab highlight and live activity indicators correctly."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-tab-strip-ux under contract."
+    expected_outcome: "TUI buffer rendering tests verify Tab Strip layout and status badges."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-tab-strip-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    regression_tests:
+      - "test_krona_tab_strip_status_rendering"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-tab-strip-source-review"
+    item: "krona-tab-strip-ux"
+    title: "Independent source review: krona-tab-strip-ux"
+    description: "Review source and test implementations for krona-tab-strip-ux against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-tab-strip-ux is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-tab-strip-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-tab-strip-security-audit"
+    item: "krona-tab-strip-ux"
+    title: "security_audit: verify krona-tab-strip-ux security invariants"
+    description: "Audit krona-tab-strip-ux for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-tab-strip-ux passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-tab-strip-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-tab-strip-compliance-review"
+    item: "krona-tab-strip-ux"
+    title: "compliance_review: verify krona-tab-strip-ux specification conformance"
+    description: "Verify clean-slate conformance of krona-tab-strip-ux against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-tab-strip-ux confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-tab-strip-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-clean-transcript-implement-code"
+    item: "krona-clean-transcript"
+    title: "implement_code: omit transcript vertical scrollbar and consolidate window location footer"
+    description: "In src/tui/render.rs, disable the right-edge vertical scrollbar by default (scrollbar = false) and report window location in the status bar matching Blad."
+    context: "Vertical scrollbars pollute terminal mouse text selection."
+    purpose: "Enable clean multi-line terminal copy-pasting without border characters."
+    expected_outcome: "Transcript panel has natural whitespace margins and footer displays window location."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    required_read_paths:
+      - "src/tui/render.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-clean-transcript-contract-tests"
+    item: "krona-clean-transcript"
+    title: "Public contract: Krona clean transcript copy-paste"
+    description: "Assert that transcript viewports omit vertical scrollbars and display window location."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-clean-transcript under contract."
+    expected_outcome: "Rendered transcript buffers contain zero scrollbar glyphs on the right edge."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-clean-transcript-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    regression_tests:
+      - "test_krona_clean_transcript_copy_paste"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-clean-transcript-source-review"
+    item: "krona-clean-transcript"
+    title: "Independent source review: krona-clean-transcript"
+    description: "Review source and test implementations for krona-clean-transcript against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-clean-transcript is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-clean-transcript-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-clean-transcript-security-audit"
+    item: "krona-clean-transcript"
+    title: "security_audit: verify krona-clean-transcript security invariants"
+    description: "Audit krona-clean-transcript for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-clean-transcript passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-clean-transcript-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-clean-transcript-compliance-review"
+    item: "krona-clean-transcript"
+    title: "compliance_review: verify krona-clean-transcript specification conformance"
+    description: "Verify clean-slate conformance of krona-clean-transcript against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-clean-transcript confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-clean-transcript-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-thinking-toggles-implement-code"
+    item: "krona-reasoning-toggles"
+    title: "implement_code: implement auto-compact thinking visibility modes"
+    description: "In src/tui/, implement thinking visibility modes: auto-compact (streaming live, collapsing on completion), collapsed, expanded, and hidden."
+    context: "Reasoning deliberation tokens bloat transcripts unless compacted."
+    purpose: "Provide dynamic feedback during reasoning while keeping completed transcripts compact."
+    expected_outcome: "Thinking blocks stream live and automatically collapse into a single summary line."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    required_read_paths:
+      - "src/tui/app.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-thinking-toggles-contract-tests"
+    item: "krona-reasoning-toggles"
+    title: "Public contract: Krona auto-compact thinking modes"
+    description: "Assert that thinking blocks stream live and collapse upon receiving response text."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-reasoning-toggles under contract."
+    expected_outcome: "Thinking state machine tests verify live streaming and automatic compaction."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-thinking-toggles-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    regression_tests:
+      - "test_krona_auto_compact_thinking_modes"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-thinking-toggles-source-review"
+    item: "krona-reasoning-toggles"
+    title: "Independent source review: krona-reasoning-toggles"
+    description: "Review source and test implementations for krona-reasoning-toggles against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-reasoning-toggles is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-thinking-toggles-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-thinking-toggles-security-audit"
+    item: "krona-reasoning-toggles"
+    title: "security_audit: verify krona-reasoning-toggles security invariants"
+    description: "Audit krona-reasoning-toggles for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-reasoning-toggles passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-thinking-toggles-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-thinking-toggles-compliance-review"
+    item: "krona-reasoning-toggles"
+    title: "compliance_review: verify krona-reasoning-toggles specification conformance"
+    description: "Verify clean-slate conformance of krona-reasoning-toggles against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-reasoning-toggles confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-thinking-toggles-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-interleaving-implement-code"
+    item: "krona-command-interleaving"
+    title: "implement_code: support non-blocking composer command interleaving during tool execution"
+    description: "In src/tui/app.rs, keep the composer interactive while tools execute, allowing instant ':' commands, steering injection, and clean cancellation via Esc."
+    context: "Freezing the terminal during tool execution degrades responsiveness."
+    purpose: "Enable fluid operator steering and deterministic command execution during long turns."
+    expected_outcome: "Composer accepts input during tool execution, processing commands or buffering prompts."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-PROMPT-STEERING"
+      - "REQUIREMENTS.md#RUN-REQ-RESPONSIVE-LIFECYCLE"
+    required_read_paths:
+      - "src/tui/app.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-interleaving-contract-tests"
+    item: "krona-command-interleaving"
+    title: "Public contract: Krona non-blocking composer interleaving"
+    description: "Assert that composer handles ':' commands, Esc aborts, and buffered prompts while tools run."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-command-interleaving under contract."
+    expected_outcome: "Concurrency tests verify non-blocking composer operation during tool latency."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-interleaving-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-PROMPT-STEERING"
+      - "REQUIREMENTS.md#RUN-REQ-RESPONSIVE-LIFECYCLE"
+    regression_tests:
+      - "test_krona_nonblocking_composer_interleaving"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-interleaving-source-review"
+    item: "krona-command-interleaving"
+    title: "Independent source review: krona-command-interleaving"
+    description: "Review source and test implementations for krona-command-interleaving against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-command-interleaving is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-interleaving-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-PROMPT-STEERING"
+      - "REQUIREMENTS.md#RUN-REQ-RESPONSIVE-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-interleaving-security-audit"
+    item: "krona-command-interleaving"
+    title: "security_audit: verify krona-command-interleaving security invariants"
+    description: "Audit krona-command-interleaving for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-command-interleaving passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-interleaving-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-PROMPT-STEERING"
+      - "REQUIREMENTS.md#RUN-REQ-RESPONSIVE-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-interleaving-compliance-review"
+    item: "krona-command-interleaving"
+    title: "compliance_review: verify krona-command-interleaving specification conformance"
+    description: "Verify clean-slate conformance of krona-command-interleaving against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-command-interleaving confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-interleaving-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-PROMPT-STEERING"
+      - "REQUIREMENTS.md#RUN-REQ-RESPONSIVE-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-navigator-implement-code"
+    item: "krona-navigator-role"
+    title: "implement_code: wire navigator agent role for front-end conversational workspace"
+    description: "In src/agent/, configure the navigator role profile ([agent.roles.navigator]) for conversational exploration, status reading, and ActionDescriptor staging."
+    context: "The navigator drives Krona F1 as an advisory guide without direct execution authority."
+    purpose: "Provide fast, responsive conversational guidance isolated from task sandboxes."
+    expected_outcome: "Navigator role executes conversational turns and stages ActionDescriptors for human confirmation."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-ROLES-INTEGRATION"
+    required_read_paths:
+      - "src/agent.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-navigator-contract-tests"
+    item: "krona-navigator-role"
+    title: "Public contract: Krona navigator role isolation"
+    description: "Assert that navigator role cannot execute mutations directly and stages ActionDescriptors."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-navigator-role under contract."
+    expected_outcome: "Role qualification tests verify navigator tool constraints and authority boundaries."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-navigator-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-ROLES-INTEGRATION"
+    regression_tests:
+      - "test_krona_navigator_role_isolation"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-navigator-source-review"
+    item: "krona-navigator-role"
+    title: "Independent source review: krona-navigator-role"
+    description: "Review source and test implementations for krona-navigator-role against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-navigator-role is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-navigator-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-ROLES-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-navigator-security-audit"
+    item: "krona-navigator-role"
+    title: "security_audit: verify krona-navigator-role security invariants"
+    description: "Audit krona-navigator-role for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-navigator-role passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-navigator-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-ROLES-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-navigator-compliance-review"
+    item: "krona-navigator-role"
+    title: "compliance_review: verify krona-navigator-role specification conformance"
+    description: "Verify clean-slate conformance of krona-navigator-role against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-navigator-role confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-navigator-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-ROLES-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-mcp-bridge-implement-code"
+    item: "krona-mcp-bridge"
+    title: "implement_code: integrate Maerg MCP stdio client and ActionDescriptor confirmation panel"
+    description: "In src/mcp/, connect to Maerg over stdio JSON-RPC, parse ActionDescriptors, and display trusted host confirmation prompt for operator keystroke dispatch."
+    context: "Model tools must not execute mutations; only the trusted host dispatches confirmed actions."
+    purpose: "Enforce human-in-the-loop confirmation for all Sovra resolutions and Forma delivery slices."
+    expected_outcome: "Host displays visual confirmation panel and dispatches cli_invocation directly."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-AUTHORITY"
+      - "REQUIREMENTS.md#RUN-REQ-SOVRA-FORMA-INTERACTION"
+    required_read_paths:
+      - "src/tui/app.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-mcp-bridge-contract-tests"
+    item: "krona-mcp-bridge"
+    title: "Public contract: Krona MCP ActionDescriptor confirmation"
+    description: "Assert that ActionDescriptors render in host panel and execute only upon physical operator confirmation."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-mcp-bridge under contract."
+    expected_outcome: "Host action panel tests verify keystroke binding and trusted CLI dispatch."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-mcp-bridge-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-AUTHORITY"
+      - "REQUIREMENTS.md#RUN-REQ-SOVRA-FORMA-INTERACTION"
+    regression_tests:
+      - "test_krona_mcp_action_descriptor_confirmation"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-mcp-bridge-source-review"
+    item: "krona-mcp-bridge"
+    title: "Independent source review: krona-mcp-bridge"
+    description: "Review source and test implementations for krona-mcp-bridge against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-mcp-bridge is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-mcp-bridge-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-AUTHORITY"
+      - "REQUIREMENTS.md#RUN-REQ-SOVRA-FORMA-INTERACTION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-mcp-bridge-security-audit"
+    item: "krona-mcp-bridge"
+    title: "security_audit: verify krona-mcp-bridge security invariants"
+    description: "Audit krona-mcp-bridge for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-mcp-bridge passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-mcp-bridge-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-AUTHORITY"
+      - "REQUIREMENTS.md#RUN-REQ-SOVRA-FORMA-INTERACTION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-mcp-bridge-compliance-review"
+    item: "krona-mcp-bridge"
+    title: "compliance_review: verify krona-mcp-bridge specification conformance"
+    description: "Verify clean-slate conformance of krona-mcp-bridge against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-mcp-bridge confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-mcp-bridge-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-AUTHORITY"
+      - "REQUIREMENTS.md#RUN-REQ-SOVRA-FORMA-INTERACTION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-blad-embed-implement-code"
+    item: "krona-blad-embedding"
+    title: "implement_code: embed Blad polyglot DocumentViewer into Krona tabs F2-F11"
+    description: "In src/tui/, embed DocumentViewer from blad.library/v1 into tab views, routing sub-viewport coordinates and forwarding navigation events."
+    context: "Operators view specs, source code, and tool records in native Blad tabs."
+    purpose: "Embed Blad directly into Ratatui viewports without spawning PTYs."
+    expected_outcome: "Blad tabs render styled text and Mermaid diagrams within designated sub-viewports."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    required_read_paths:
+      - "src/tui/render.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-blad-embed-contract-tests"
+    item: "krona-blad-embedding"
+    title: "Public contract: Krona Blad sub-viewport rendering"
+    description: "Assert that Blad tabs render styled content and forward events within allocated viewports."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-blad-embedding under contract."
+    expected_outcome: "Sub-viewport rendering tests verify layout clipping and event forwarding."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-blad-embed-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    regression_tests:
+      - "test_krona_blad_subviewport_rendering"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-blad-embed-source-review"
+    item: "krona-blad-embedding"
+    title: "Independent source review: krona-blad-embedding"
+    description: "Review source and test implementations for krona-blad-embedding against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-blad-embedding is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-blad-embed-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-blad-embed-security-audit"
+    item: "krona-blad-embedding"
+    title: "security_audit: verify krona-blad-embedding security invariants"
+    description: "Audit krona-blad-embedding for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-blad-embedding passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-blad-embed-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-blad-embed-compliance-review"
+    item: "krona-blad-embedding"
+    title: "compliance_review: verify krona-blad-embedding specification conformance"
+    description: "Verify clean-slate conformance of krona-blad-embedding against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-blad-embedding confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-blad-embed-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BLAD-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-xdg-config-implement-code"
+    item: "krona-xdg-config"
+    title: "implement_code: implement 5-file XDG configuration resolution in Skott"
+    description: "In src/config.rs, resolve providers from $XDG_CONFIG_HOME/kvist/providers.toml or /etc/kvist/providers.toml and UI preferences from config.toml."
+    context: "Skott operates with decoupled providers and shared user/system themes."
+    purpose: "Support centralized provider configuration and custom theme discovery."
+    expected_outcome: "Skott resolves providers and themes across the 5-file XDG hierarchy."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-XDG-CONFIGURATION"
+    required_read_paths:
+      - "src/config.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-xdg-config-contract-tests"
+    item: "krona-xdg-config"
+    title: "Public contract: Krona XDG configuration cascade"
+    description: "Assert that Skott loads providers from XDG files and applies user UI preferences."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-xdg-config under contract."
+    expected_outcome: "Configuration cascade tests verify provider discovery and theme loading."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-xdg-config-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-XDG-CONFIGURATION"
+    regression_tests:
+      - "test_krona_xdg_configuration_cascade"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-xdg-config-source-review"
+    item: "krona-xdg-config"
+    title: "Independent source review: krona-xdg-config"
+    description: "Review source and test implementations for krona-xdg-config against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-xdg-config is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-xdg-config-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-XDG-CONFIGURATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-xdg-config-security-audit"
+    item: "krona-xdg-config"
+    title: "security_audit: verify krona-xdg-config security invariants"
+    description: "Audit krona-xdg-config for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-xdg-config passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-xdg-config-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-XDG-CONFIGURATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-xdg-config-compliance-review"
+    item: "krona-xdg-config"
+    title: "compliance_review: verify krona-xdg-config specification conformance"
+    description: "Verify clean-slate conformance of krona-xdg-config against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-xdg-config confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-xdg-config-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-XDG-CONFIGURATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-runtime-state-implement-code"
+    item: "krona-runtime-state"
+    title: "implement_code: implement scope-aware session state, bookmarks, and log routing"
+    description: "In src/session/, route project sessions to <project>/.kvist/sessions/ and standalone sessions to $XDG_STATE_HOME/kvist/ with atomic bookmark replacement."
+    context: "Session state must never pollute arbitrary directories in standalone mode."
+    purpose: "Provide resilient session continuity and scope-aware storage."
+    expected_outcome: "Session metadata and bookmarks are stored atomically according to project scope."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-RUNTIME-STATE-ROUTING"
+    required_read_paths:
+      - "src/session.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-runtime-state-contract-tests"
+    item: "krona-runtime-state"
+    title: "Public contract: Krona scope-aware state routing"
+    description: "Assert that project sessions route to .kvist/ and standalone sessions route to XDG state directories."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of krona-runtime-state under contract."
+    expected_outcome: "Zero pollution tests verify standalone storage and crash recovery."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "krona-runtime-state-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-RUNTIME-STATE-ROUTING"
+    regression_tests:
+      - "test_krona_scope_aware_state_routing"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-runtime-state-source-review"
+    item: "krona-runtime-state"
+    title: "Independent source review: krona-runtime-state"
+    description: "Review source and test implementations for krona-runtime-state against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for krona-runtime-state is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "krona-runtime-state-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-RUNTIME-STATE-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-runtime-state-security-audit"
+    item: "krona-runtime-state"
+    title: "security_audit: verify krona-runtime-state security invariants"
+    description: "Audit krona-runtime-state for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for krona-runtime-state passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "krona-runtime-state-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-RUNTIME-STATE-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-runtime-state-compliance-review"
+    item: "krona-runtime-state"
+    title: "compliance_review: verify krona-runtime-state specification conformance"
+    description: "Verify clean-slate conformance of krona-runtime-state against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for krona-runtime-state confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "krona-runtime-state-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-RUNTIME-STATE-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null

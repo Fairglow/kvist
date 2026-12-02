@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:33ca3699f677f06a8f1bdcfd3a67880040b8a24719fb3faea0391961caba17ec"
-  contract_revision: "sha256:1cd81a4da35b3b99fd2e6f9e4dfe297edc7f8d6fd33072e93a5b5b7e4e56f5db"
-  design_revision: "sha256:524c47ff4e074a521cd2f929662ab073af3e4dff60ded418a84652fbb11852ef"
+  requirements_revision: "sha256:ab9b6589e00eee856033d2bf7e8f296bee94ea59e83b54e213ccfd7f67faa341"
+  contract_revision: "sha256:d622e83ef7b11f2e5aecc9fdb915268985f21b54383116f2467ab7252f153279"
+  design_revision: "sha256:b119ed730542726ce689972c1d2857396dbae002c6c5d5bf97d8f0dbe7be78d7"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-30T19:42:57Z"
+    checked_at: "2026-12-02T16:15:47Z"
     stale_since: null
     causes: []
 tasks:
@@ -3332,6 +3332,398 @@ tasks:
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
       updated_at: "2026-11-27T10:59:04Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-xdg-providers-implement-code"
+    item: "sav-xdg-providers"
+    title: "implement_code: load decoupled providers from XDG and system providers.toml"
+    description: "In src/registry.rs and src/registry_toml.rs, load provider definitions from $XDG_CONFIG_HOME/kvist/providers.toml and /etc/kvist/providers.toml."
+    context: "Providers are decoupled from project repositories and shared across projects."
+    purpose: "Enable centralized provider configuration and multi-user machine sharing."
+    expected_outcome: "Sav resolves model endpoints from user/system providers.toml without project duplication."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
+    required_read_paths:
+      - "src/registry.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-xdg-providers-contract-tests"
+    item: "sav-xdg-providers"
+    title: "Public contract: Sav decoupled XDG providers loading"
+    description: "Assert that Sav loads provider endpoints from user and system XDG locations."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of sav-xdg-providers under contract."
+    expected_outcome: "Registry loading tests verify provider resolution and fallback precedence."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sav-xdg-providers-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
+    regression_tests:
+      - "test_sav_decoupled_xdg_providers_loading"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-xdg-providers-source-review"
+    item: "sav-xdg-providers"
+    title: "Independent source review: sav-xdg-providers"
+    description: "Review source and test implementations for sav-xdg-providers against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for sav-xdg-providers is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sav-xdg-providers-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-xdg-providers-security-audit"
+    item: "sav-xdg-providers"
+    title: "security_audit: verify sav-xdg-providers security invariants"
+    description: "Audit sav-xdg-providers for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for sav-xdg-providers passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "sav-xdg-providers-source-review"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-xdg-providers-compliance-review"
+    item: "sav-xdg-providers"
+    title: "compliance_review: verify sav-xdg-providers specification conformance"
+    description: "Verify clean-slate conformance of sav-xdg-providers against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for sav-xdg-providers confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "sav-xdg-providers-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-concurrency-implement-code"
+    item: "sav-concurrency-budget"
+    title: "implement_code: implement provider concurrency tracking and FIFO request queueing"
+    description: "In src/direct_transport.rs, track active requests per provider against max_concurrent_requests and queue excess requests in FIFO order with status reporting."
+    context: "Multiple Krona tabs issuing concurrent requests must not exceed provider rate limits."
+    purpose: "Prevent provider saturation and report queue status to tabs."
+    expected_outcome: "Concurrent model requests exceeding provider capacity queue gracefully."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
+    required_read_paths:
+      - "src/direct_transport.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-concurrency-contract-tests"
+    item: "sav-concurrency-budget"
+    title: "Public contract: Sav provider concurrency queueing"
+    description: "Assert that requests exceeding max_concurrent_requests queue in FIFO order."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of sav-concurrency-budget under contract."
+    expected_outcome: "Concurrency stress tests verify request queueing without dropping connections."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sav-concurrency-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
+    regression_tests:
+      - "test_sav_provider_concurrency_queueing"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-concurrency-source-review"
+    item: "sav-concurrency-budget"
+    title: "Independent source review: sav-concurrency-budget"
+    description: "Review source and test implementations for sav-concurrency-budget against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for sav-concurrency-budget is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sav-concurrency-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-concurrency-security-audit"
+    item: "sav-concurrency-budget"
+    title: "security_audit: verify sav-concurrency-budget security invariants"
+    description: "Audit sav-concurrency-budget for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for sav-concurrency-budget passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "sav-concurrency-source-review"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-concurrency-compliance-review"
+    item: "sav-concurrency-budget"
+    title: "compliance_review: verify sav-concurrency-budget specification conformance"
+    description: "Verify clean-slate conformance of sav-concurrency-budget against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for sav-concurrency-budget confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "sav-concurrency-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-navigator-role-implement-code"
+    item: "sav-navigator-role"
+    title: "implement_code: support navigator role profile and low-latency thinking effort"
+    description: "In src/catalog.rs and src/profile.rs, support the navigator role profile with conversational reasoning parameters and streaming response reserve."
+    context: "The navigator role requires low turn latency and reliable tool calling."
+    purpose: "Provide tuned model parameters for Krona front-end guidance."
+    expected_outcome: "Sav configures and executes model requests for the navigator role."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
+    required_read_paths:
+      - "src/catalog.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-navigator-role-contract-tests"
+    item: "sav-navigator-role"
+    title: "Public contract: Sav navigator role configuration"
+    description: "Assert that navigator role requests apply correct model profile and thinking parameters."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of sav-navigator-role under contract."
+    expected_outcome: "Role profile tests verify parameter binding and response streaming."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sav-navigator-role-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
+    regression_tests:
+      - "test_sav_navigator_role_configuration"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-navigator-role-source-review"
+    item: "sav-navigator-role"
+    title: "Independent source review: sav-navigator-role"
+    description: "Review source and test implementations for sav-navigator-role against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for sav-navigator-role is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sav-navigator-role-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-navigator-role-security-audit"
+    item: "sav-navigator-role"
+    title: "security_audit: verify sav-navigator-role security invariants"
+    description: "Audit sav-navigator-role for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for sav-navigator-role passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "sav-navigator-role-source-review"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-navigator-role-compliance-review"
+    item: "sav-navigator-role"
+    title: "compliance_review: verify sav-navigator-role specification conformance"
+    description: "Verify clean-slate conformance of sav-navigator-role against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for sav-navigator-role confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "sav-navigator-role-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-runtime-routing-implement-code"
+    item: "sav-runtime-routing"
+    title: "implement_code: route standalone model journals and logs to XDG directories"
+    description: "In src/observation/, route standalone diagnostic journals and trajectory logs to $XDG_STATE_HOME/kvist/logs/ with secret sanitization."
+    context: "Standalone tool runs must not create .kvist/ directories in arbitrary paths."
+    purpose: "Ensure scope-aware journal storage and zero directory pollution."
+    expected_outcome: "Standalone journals route to XDG state directories and secrets are sanitized."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
+    required_read_paths:
+      - "src/observation.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-runtime-routing-contract-tests"
+    item: "sav-runtime-routing"
+    title: "Public contract: Sav standalone journal routing"
+    description: "Assert that standalone model runs store journals in XDG directories without local pollution."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of sav-runtime-routing under contract."
+    expected_outcome: "Zero pollution tests verify journal storage and credential redaction."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sav-runtime-routing-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
+    regression_tests:
+      - "test_sav_standalone_journal_routing"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-runtime-routing-source-review"
+    item: "sav-runtime-routing"
+    title: "Independent source review: sav-runtime-routing"
+    description: "Review source and test implementations for sav-runtime-routing against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for sav-runtime-routing is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sav-runtime-routing-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-runtime-routing-security-audit"
+    item: "sav-runtime-routing"
+    title: "security_audit: verify sav-runtime-routing security invariants"
+    description: "Audit sav-runtime-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for sav-runtime-routing passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "sav-runtime-routing-source-review"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-runtime-routing-compliance-review"
+    item: "sav-runtime-routing"
+    title: "compliance_review: verify sav-runtime-routing specification conformance"
+    description: "Verify clean-slate conformance of sav-runtime-routing against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for sav-runtime-routing confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "sav-runtime-routing-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

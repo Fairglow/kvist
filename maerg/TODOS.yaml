@@ -1,391 +1,15 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:efef83cae0831017d43b92eb0de1d8b14707b6b6ffc2e569a3df5c6de6f9ac35"
-  contract_revision: "sha256:f96a476eac9933daad986c58a4ee973b51141c23b5d07cbeea58d8f5d3682944"
-  design_revision: "sha256:6af6a02b9ca215459ce2da31159e2f4433d54589395236b8900b0f8a9464221d"
+  requirements_revision: "sha256:0c9c27ac9855b56836e385a29ead626331d88497fbbb6cdd122ca64eac9fc8d8"
+  contract_revision: "sha256:1c8f43b824052d660e2ff89bf334a8589681ffef83c93adee827af3244385e9b"
+  design_revision: "sha256:7bfbb6effacbcb5a20d4f2b5288a94f7be84bcb5ee1a767966c40a222b418d0d"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-29T23:28:34Z"
+    checked_at: "2026-12-02T16:15:36Z"
     stale_since: null
     causes: []
 tasks:
-  - id: "gren-projection-implement-code"
-    item: "gren"
-    title: "implement_code: project a read-only decision inbox"
-    description: "Start in src/bark/tui/workspace.rs from the fixture in tests/tui_workspace.rs. Expose a private inbox projection for current awaiting-decision rows; keep Split and existing notices. No details, model calls, writes, or application. White-box verification: Start at tests/tui_workspace.rs. Add one synthetic two-component fixture containing awaiting-decision and blocked tasks. Check that the ordinary workspace exposes a stable ordered list of only the awaiting decisions. No real model, retained .kvist journal reads, approval, or background viewer."
-    context: "Use the existing project and queue readers rather than parsing presentation output."
-    purpose: "Expose a deterministic cross-component list."
-    expected_outcome: "gren_inbox_projects_only_awaiting_decisions passes; blocked tasks are absent and incomplete discovery is distinguishable from an empty inbox. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on: []
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-    regression_tests:
-      - "gren_inbox_projects_only_awaiting_decisions"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-30T19:47:07Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
-  - id: "gren-reader-implement-code"
-    item: "gren"
-    title: "implement_code: build the decision browser and Blad background viewport"
-    description: "Start with gren_reader_keeps_inbox_selection. Load validated revision-bound options, evidence and exact resolve-plan links on demand; retain structured alternatives at producers where currently flattened. Wire bounded refresh, stable selection, filter, contextual help, resize, keyboard routing and full-area embedded Blad rendering without replacing Split. No apply, dismiss or discussion. White-box verification: Start at tests/tui_workspace.rs. Extend the synthetic inbox fixture with bounded current, stale and missing detail evidence. Open a row, inspect background in the reader, and back out. Do not exercise approvals, discussion, or execution."
-    context: "Reading background should not send the operator to a separate process or cost their place."
-    purpose: "Make the decision and consequences quick to scan, with detail on demand."
-    expected_outcome: "The operator can inspect choices and rendered background, then back out without losing selection or changing workspace focus or draft. Empty, filtered, partial and missing-evidence states are distinguishable. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-projection-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-    regression_tests:
-      - "gren_reader_keeps_inbox_selection"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-apply-implement-code"
-    item: "gren"
-    title: "implement_code: prepare, review and apply the exact choice without starting a run"
-    description: "Start at tests/tui_workspace.rs with gren_apply_does_not_start_tasks. Exercise an exact apply-only confirmation, including Esc and stale or partial results. Reuse native guards, then refresh after the durable result. No dismissal, background run reconciliation or discussion. White-box verification: Start at tests/tui_workspace.rs. Confirm a synthetic frozen apply plan; include Esc and stale or interrupted input as negative cases. Do not cover dismissal, busy targets or discussion."
-    context: "Option selection is advisory until the operator approves the exact frozen plan."
-    purpose: "Remove command and token handling without conflating review, approval or execution."
-    expected_outcome: "A prepared plan can be reviewed and applied offline in Sovra with no copied tokens. Prerequisites and resumed work appear in the ordinary queue without runner or commit calls. Stale and partial results are not success. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-reader-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-    regression_tests:
-      - "gren_apply_does_not_start_tasks"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-dismiss-implement-code"
-    item: "gren"
-    title: "implement_code: dismiss an exact decision and return only its task to pending"
-    description: "Start at tests/tui_workspace.rs with gren_dismiss_returns_only_selected_task_to_pending. Exercise Esc and stale identity as negative cases. Bind the guarded dismissal to the affected pause and retain history. Do not withdraw tasks, start a run, or implement cross-component deferral. White-box verification: Start at tests/tui_workspace.rs. Confirm dismissal of one synthetic pause with retained evidence and an unrelated task; check that Esc has no effect. No task withdrawal, run or discussion."
-    context: "Ignoring an unnecessary decision is neither deferring the question nor withdrawing the task."
-    purpose: "Dismiss false alarms without losing work or evidence."
-    expected_outcome: "The selected task remains pending with its dependencies intact and historical evidence retained. Unrelated queue state is unchanged, and Esc, stale identity and unresolved effects cannot dismiss the task. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-apply-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-    regression_tests:
-      - "gren_dismiss_returns_only_selected_task_to_pending"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-concurrency-implement-code"
-    item: "gren"
-    title: "implement_code: retain exact decisions and apply them without pausing work"
-    description: "Start at tests/tui_workspace.rs with gren_reconciles_exact_deferred_approval. Use a supervised fixture held open while an available peer resolves and a busy target defers. Cover restart, drift, recovery fences and interrupted acknowledgment. Do not implement discussion or cut over the workspace. White-box verification: Start at tests/tui_workspace.rs with a supervised fixture held open. Resolve an available peer while the busy target retains its exact approval; reconcile only that approval after release. Include restart, input drift, recovery fences and interrupted acknowledgment. No discussion or menu changes."
-    context: "The continuous executor holds a component-scoped lock across tasks; the workspace's global running flag is not an admission rule."
-    purpose: "Let the operator continue deciding without waiting for the run, without bypassing authority or freshness."
-    expected_outcome: "A second component resolves while the run is active. A busy target records approval and stays awaiting decision until safe apply. Restart, input drift, recovery fences and interrupted acknowledgment do not replay uncertain operations or approve a later pause. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-apply-implement-code"
-      - "gren-dismiss-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-    regression_tests:
-      - "gren_reconciles_exact_deferred_approval"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-discuss-implement-code"
-    item: "gren"
-    title: "implement_code: embed scoped, tool-free Skott discussion"
-    description: "Start at tests/tui_workspace.rs with gren_discussion_drops_replies_for_old_decisions; use a delayed fake model. Route the scoped tool-free transcript, cancellation and retention by decision identity. Do not change running-task controls, approval, or workspace cutover. White-box verification: Start at tests/tui_workspace.rs. Hold a fake advice response open while switching decisions, then deliver it and assert it never crosses decision revisions or prevents another approval. No real model, steering, or menu changes."
-    context: "The ordinary Skott workspace and protected task steering have different authority from decision advice."
-    purpose: "Let the operator clarify issues and tradeoffs while work continues."
-    expected_outcome: "An operator can ask about one choice and return to it during a run. A slow answer cannot block approval elsewhere. Responses cannot cross decision revisions, steer or cancel running work, mutate task state, or authorize a plan. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-concurrency-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-    regression_tests:
-      - "gren_discussion_drops_replies_for_old_decisions"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-workspace-implement-code"
-    item: "gren"
-    title: "implement_code: switch the workspace from Split to Sovra and simplify notices"
-    description: "Start at tests/tui_workspace.rs with gren_is_reachable_during_a_run. Verify F3 and F6, then replace Split and shorten ordinary decision notices; update workspace help. Do not change explicit CLI inspection, durable evidence, old transcripts or recovery diagnostics. White-box verification: Start at tests/tui_workspace.rs. Exercise F3/F6 during a fake run and assert the workspace leads to Sovra with a concise Kvist notice. Do not alter explicit CLI inspection, transcripts or recovery diagnostics."
-    context: "The current workspace views and detailed Kvist decision presentation stay available until cutover."
-    purpose: "Make live decision making discoverable without duplicating Sovra's content or losing noninteractive inspection."
-    expected_outcome: "The complete inbox flow is reachable from both workspace views during a run. New ordinary Kvist notices omit choices and background only after Sovra can show them; explicit CLI inspection, durable evidence, old transcripts and recovery diagnostics are unchanged. All approved component tests pass."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "gren-concurrency-implement-code"
-      - "gren-discuss-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
-    regression_tests:
-      - "gren_is_reachable_during_a_run"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-write-tests"
-    item: "gren"
-    title: "Public contract: gren"
-    description: "Add a case named contract_gren to the external test suite. Using only the public interface and deterministic fixtures, verify that the workspace exposes only actionable awaiting decisions in stable order. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-workspace-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-    regression_tests:
-      - "contract_gren"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
-  - id: "gren-reader-write-tests"
-    item: "gren"
-    title: "Public contract: gren reader"
-    description: "Add a case named contract_gren_reader to the external test suite. Using only the public interface and deterministic fixtures, verify that a decision remains selected when its detail view is reopened. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren_reader runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-    regression_tests:
-      - "contract_gren_reader"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-apply-write-tests"
-    item: "gren"
-    title: "Public contract: gren apply"
-    description: "Add a case named contract_gren_apply to the external test suite. Using only the public interface and deterministic fixtures, verify that applying an approved decision does not start execution without an explicit request. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren_apply runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-reader-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-    regression_tests:
-      - "contract_gren_apply"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-dismiss-write-tests"
-    item: "gren"
-    title: "Public contract: gren dismiss"
-    description: "Add a case named contract_gren_dismiss to the external test suite. Using only the public interface and deterministic fixtures, verify that dismissing a decision returns only that task to the ready queue. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren_dismiss runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-apply-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-    regression_tests:
-      - "contract_gren_dismiss"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-concurrency-write-tests"
-    item: "gren"
-    title: "Public contract: gren concurrency"
-    description: "Add a case named contract_gren_concurrency to the external test suite. Using only the public interface and deterministic fixtures, verify that decision approval checks the exact retained revision. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren_concurrency runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-dismiss-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-    regression_tests:
-      - "contract_gren_concurrency"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-discuss-write-tests"
-    item: "gren"
-    title: "Public contract: gren discuss"
-    description: "Add a case named contract_gren_discuss to the external test suite. Using only the public interface and deterministic fixtures, verify that a late discussion response is not attributed to a different decision. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren_discuss runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-concurrency-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
-    regression_tests:
-      - "contract_gren_discuss"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-workspace-write-tests"
-    item: "gren"
-    title: "Public contract: gren workspace"
-    description: "Add a case named contract_gren_workspace to the external test suite. Using only the public interface and deterministic fixtures, verify that the decision inbox is available during a run. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_gren_workspace runs and passes with the approved component suite."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "gren-discuss-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
-    regression_tests:
-      - "contract_gren_workspace"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-source-review"
-    item: "gren"
-    title: "Independent source review: gren"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
-    kind: source-review
-    status: pending
-    depends_on:
-      - "gren-workspace-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
-    timestamps:
-      created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-security-audit"
-    item: "gren"
-    title: "security_audit: assess Sovra's terminal, advisory and durable write boundaries"
-    description: "Independently examine artifact and terminal handling, exact approval binding, dismissal provenance, restart recovery, action routing and the tool-free discussion adapter."
-    context: "Decision content is untrusted; keeping Sovra active during runs must not grant writes into a live component."
-    purpose: "Find gaps between displayed intent, human authorization and actual effects before acceptance."
-    expected_outcome: "Record findings and coverage gaps for human arbitration, citing evidence for untrusted input, misleading approvals, concurrency, and absence of execution authority."
-    kind: security-audit
-    status: pending
-    depends_on:
-      - "gren-source-review"
-      - "gren-workspace-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "gren-compliance-review"
-    item: "gren"
-    title: "compliance_review: compare independently observed Sovra behavior with approved intent"
-    description: "Have a clean-slate observer derive IMPL.md from source and test evidence. Separately compare the record, terminal walkthrough and tests with approved intent without access to source."
-    context: "Implementation evidence and human acceptance are separate from implementation success."
-    purpose: "Verify the delivered workflow against approved clauses without self-certification."
-    expected_outcome: "Record supported clauses, discrepancies and unverified behavior separately. Walk prepared-plan, clarification, dismissal, concurrent deferral and empty-inbox cases, plus the Kvist notice cutover."
-    kind: compliance-review
-    status: pending
-    depends_on:
-      - "gren-security-audit"
-    requirements:
-      - "REQUIREMENTS.md#REQ-SOVRA-ACTIONS"
-      - "REQUIREMENTS.md#REQ-SOVRA-CONCURRENT"
-      - "REQUIREMENTS.md#REQ-SOVRA-DISCUSSION"
-      - "REQUIREMENTS.md#REQ-SOVRA-INBOX"
-      - "REQUIREMENTS.md#REQ-SOVRA-READER"
-      - "REQUIREMENTS.md#REQ-SOVRA-WORKSPACE"
-    timestamps:
-      created_at: "2026-11-26T08:24:16Z"
-      updated_at: "2026-11-26T08:24:16Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
   - id: "task-planning-implement-code"
     item: "task-planning"
     title: "Stage and schedule new component work"
@@ -9120,6 +8744,594 @@ tasks:
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
       updated_at: "2026-11-29T22:49:15Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-mcp-stdio-implement-code"
+    item: "maerg-mcp-stdio-adapter"
+    title: "implement_code: implement non-blocking stdio MCP server adapter"
+    description: "In src/mcp/, implement JSON-RPC stdio server exposing kvist.*, sovra.*, and forma.* tools with non-blocking snapshot reads and standard error codes."
+    context: "Krona in Skott communicates with Maerg via private stdio MCP connection."
+    purpose: "Provide typed workspace and decision projections over MCP without holding exclusive locks."
+    expected_outcome: "Stdio MCP server handles status, task_get, run_get, and document_resolve requests."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    required_read_paths:
+      - "src/task_queue.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-mcp-stdio-contract-tests"
+    item: "maerg-mcp-stdio-adapter"
+    title: "Public contract: Maerg stdio MCP server protocol"
+    description: "Assert that Maerg MCP server protocol responds to schema-validated tool calls over stdio."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of maerg-mcp-stdio-adapter under contract."
+    expected_outcome: "MCP protocol integration fixtures pass with non-blocking read concurrency."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-mcp-stdio-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    regression_tests:
+      - "test_maerg_stdio_mcp_server_protocol"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-mcp-stdio-source-review"
+    item: "maerg-mcp-stdio-adapter"
+    title: "Independent source review: maerg-mcp-stdio-adapter"
+    description: "Review source and test implementations for maerg-mcp-stdio-adapter against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for maerg-mcp-stdio-adapter is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-mcp-stdio-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-mcp-stdio-security-audit"
+    item: "maerg-mcp-stdio-adapter"
+    title: "security_audit: verify maerg-mcp-stdio-adapter security invariants"
+    description: "Audit maerg-mcp-stdio-adapter for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for maerg-mcp-stdio-adapter passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-mcp-stdio-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-mcp-stdio-compliance-review"
+    item: "maerg-mcp-stdio-adapter"
+    title: "compliance_review: verify maerg-mcp-stdio-adapter specification conformance"
+    description: "Verify clean-slate conformance of maerg-mcp-stdio-adapter against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for maerg-mcp-stdio-adapter confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-mcp-stdio-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sovra-decision-implement-code"
+    item: "sovra-decision-subsystem"
+    title: "implement_code: implement Sovra decision engine and ActionDescriptor staging"
+    description: "In src/task_commands/decisions/, implement sovra.list, sovra.get, sovra.compare, sovra.prepare_resolution, and sovra.preview_dismissal returning ActionDescriptors, with Forma linkage and queued approvals."
+    context: "Sovra is Maerg's decision engine subsystem managing paused tasks awaiting human input."
+    purpose: "Provide decision discovery, trade-off comparisons, and exact plan staging for Krona."
+    expected_outcome: "Sovra tools return structured ActionDescriptors and coordinate with Forma proposals."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    required_read_paths:
+      - "src/task_commands/decisions.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sovra-decision-contract-tests"
+    item: "sovra-decision-subsystem"
+    title: "Public contract: Sovra decision engine and ActionDescriptor staging"
+    description: "Assert that sovra.* tools project open decisions, compare options, and stage resolution plans."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of sovra-decision-subsystem under contract."
+    expected_outcome: "Decision staging fixtures verify ActionDescriptor payloads and CLI execution mapping."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sovra-decision-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    regression_tests:
+      - "test_sovra_inbox_and_resolution_staging"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sovra-decision-source-review"
+    item: "sovra-decision-subsystem"
+    title: "Independent source review: sovra-decision-subsystem"
+    description: "Review source and test implementations for sovra-decision-subsystem against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for sovra-decision-subsystem is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sovra-decision-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sovra-decision-security-audit"
+    item: "sovra-decision-subsystem"
+    title: "security_audit: verify sovra-decision-subsystem security invariants"
+    description: "Audit sovra-decision-subsystem for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for sovra-decision-subsystem passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "sovra-decision-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sovra-decision-compliance-review"
+    item: "sovra-decision-subsystem"
+    title: "compliance_review: verify sovra-decision-subsystem specification conformance"
+    description: "Verify clean-slate conformance of sovra-decision-subsystem against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for sovra-decision-subsystem confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "sovra-decision-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "forma-proposal-implement-code"
+    item: "forma-proposal-subsystem"
+    title: "implement_code: implement Forma proposal lifecycle and delivery slicing"
+    description: "In src/proposals/, implement forma.list, forma.get, forma.prepare_draft, and forma.preview_delivery under .kvist/proposals/<id>/, mapping delivery slices to NewWorkPlans."
+    context: "Forma governs architectural direction and new-work intake."
+    purpose: "Track proposal lifecycle and materialize exact delivery slices with 5-phase quality gates."
+    expected_outcome: "Forma tools manage proposal drafts, metadata schemas, and delivery slice plans."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-FORMA-PROPOSAL-LIFECYCLE"
+    required_read_paths:
+      - "src/task_commands/decisions/planning.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "forma-proposal-contract-tests"
+    item: "forma-proposal-subsystem"
+    title: "Public contract: Forma proposal store and delivery slicing"
+    description: "Assert that Forma stores proposals under .kvist/proposals/ and materializes valid NewWorkPlans."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of forma-proposal-subsystem under contract."
+    expected_outcome: "Proposal lifecycle fixtures pass with verified revision hashing and delivery slicing."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "forma-proposal-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-FORMA-PROPOSAL-LIFECYCLE"
+    regression_tests:
+      - "test_forma_proposal_store_and_delivery_slicing"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "forma-proposal-source-review"
+    item: "forma-proposal-subsystem"
+    title: "Independent source review: forma-proposal-subsystem"
+    description: "Review source and test implementations for forma-proposal-subsystem against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for forma-proposal-subsystem is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "forma-proposal-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-FORMA-PROPOSAL-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "forma-proposal-security-audit"
+    item: "forma-proposal-subsystem"
+    title: "security_audit: verify forma-proposal-subsystem security invariants"
+    description: "Audit forma-proposal-subsystem for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for forma-proposal-subsystem passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "forma-proposal-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-FORMA-PROPOSAL-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "forma-proposal-compliance-review"
+    item: "forma-proposal-subsystem"
+    title: "compliance_review: verify forma-proposal-subsystem specification conformance"
+    description: "Verify clean-slate conformance of forma-proposal-subsystem against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for forma-proposal-subsystem confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "forma-proposal-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-FORMA-PROPOSAL-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "bark-shell-implement-code"
+    item: "bark-deterministic-shell"
+    title: "implement_code: consolidate Bark deterministic CLI shell and completions"
+    description: "In src/bark/, maintain Reedline command completion, history, status, and run controls without embedded TUI Split views."
+    context: "Bark provides the headless and deterministic CLI shell for automation and scripts."
+    purpose: "Provide fast, model-independent shell automation."
+    expected_outcome: "Bark shell executes deterministic commands with dynamic tab completion."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    required_read_paths:
+      - "src/bark/state.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "bark-shell-contract-tests"
+    item: "bark-deterministic-shell"
+    title: "Public contract: Bark deterministic CLI shell and completions"
+    description: "Assert that Bark executes commands and completions deterministically without model dependencies."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of bark-deterministic-shell under contract."
+    expected_outcome: "CLI command integration tests pass with structured output formatting."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "bark-shell-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    regression_tests:
+      - "test_bark_deterministic_cli_and_completions"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "bark-shell-source-review"
+    item: "bark-deterministic-shell"
+    title: "Independent source review: bark-deterministic-shell"
+    description: "Review source and test implementations for bark-deterministic-shell against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for bark-deterministic-shell is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "bark-shell-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "bark-shell-security-audit"
+    item: "bark-deterministic-shell"
+    title: "security_audit: verify bark-deterministic-shell security invariants"
+    description: "Audit bark-deterministic-shell for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for bark-deterministic-shell passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "bark-shell-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "bark-shell-compliance-review"
+    item: "bark-deterministic-shell"
+    title: "compliance_review: verify bark-deterministic-shell specification conformance"
+    description: "Verify clean-slate conformance of bark-deterministic-shell against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for bark-deterministic-shell confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "bark-shell-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-xdg-config-implement-code"
+    item: "unified-xdg-config-hierarchy"
+    title: "implement_code: implement 5-file XDG configuration resolution hierarchy"
+    description: "In src/config.rs, implement cascading configuration resolution: CLI > Env > .kvist/config.toml > kvist.toml > $XDG_CONFIG_HOME/kvist/ > /etc/kvist/ > defaults."
+    context: "Providers and credentials are decoupled from project repositories."
+    purpose: "Enable multi-user machine sharing and zero-setup tool runs."
+    expected_outcome: "Maerg resolves providers from user/system files and merges project role bindings."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-XDG-CONFIGURATION-HIERARCHY"
+    required_read_paths:
+      - "src/config.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-xdg-config-contract-tests"
+    item: "unified-xdg-config-hierarchy"
+    title: "Public contract: Maerg XDG configuration cascade"
+    description: "Assert that configuration cascades cleanly across CLI, project, user, and system layers."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of unified-xdg-config-hierarchy under contract."
+    expected_outcome: "Cascading resolution fixtures verify precedence and provider decoupling."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-xdg-config-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-XDG-CONFIGURATION-HIERARCHY"
+    regression_tests:
+      - "test_maerg_xdg_configuration_cascade"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-xdg-config-source-review"
+    item: "unified-xdg-config-hierarchy"
+    title: "Independent source review: unified-xdg-config-hierarchy"
+    description: "Review source and test implementations for unified-xdg-config-hierarchy against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for unified-xdg-config-hierarchy is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-xdg-config-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-XDG-CONFIGURATION-HIERARCHY"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-xdg-config-security-audit"
+    item: "unified-xdg-config-hierarchy"
+    title: "security_audit: verify unified-xdg-config-hierarchy security invariants"
+    description: "Audit unified-xdg-config-hierarchy for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for unified-xdg-config-hierarchy passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-xdg-config-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-XDG-CONFIGURATION-HIERARCHY"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-xdg-config-compliance-review"
+    item: "unified-xdg-config-hierarchy"
+    title: "compliance_review: verify unified-xdg-config-hierarchy specification conformance"
+    description: "Verify clean-slate conformance of unified-xdg-config-hierarchy against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for unified-xdg-config-hierarchy confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-xdg-config-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-XDG-CONFIGURATION-HIERARCHY"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-runtime-state-implement-code"
+    item: "scope-aware-runtime-routing"
+    title: "implement_code: implement scope-aware runtime state and log routing"
+    description: "In src/logging.rs and src/task_queue.rs, route project state to <project>/.kvist/logs|sessions|transcripts and standalone runs to $XDG_STATE_HOME and $XDG_DATA_HOME with 5 MiB rotating logs."
+    context: "Runtime state must never pollute arbitrary directories in standalone mode."
+    purpose: "Ensure scope-aware storage and bounded rotating logs."
+    expected_outcome: "Diagnostic logs and session metadata route according to project bounds."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SCOPE-AWARE-RUNTIME-ROUTING"
+    required_read_paths:
+      - "src/logging.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-runtime-state-contract-tests"
+    item: "scope-aware-runtime-routing"
+    title: "Public contract: Maerg scope-aware log and session routing"
+    description: "Assert that project runs keep state in .kvist/ while standalone runs route to XDG directories."
+    context: "Independent public contract test outside the component boundary."
+    purpose: "Verify public behavior of scope-aware-runtime-routing under contract."
+    expected_outcome: "Zero pollution test passes for standalone runs and project logs rotate at 5 MiB."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-runtime-state-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SCOPE-AWARE-RUNTIME-ROUTING"
+    regression_tests:
+      - "test_maerg_scope_aware_log_and_session_routing"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-runtime-state-source-review"
+    item: "scope-aware-runtime-routing"
+    title: "Independent source review: scope-aware-runtime-routing"
+    description: "Review source and test implementations for scope-aware-runtime-routing against engineering quality, style, and memory safety standards."
+    context: "Independent code review phase following passing contract tests."
+    purpose: "Ensure maintainability, clean abstractions, and code health."
+    expected_outcome: "Source code for scope-aware-runtime-routing is approved with zero unhandled diagnostics or style defects."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-runtime-state-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SCOPE-AWARE-RUNTIME-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-runtime-state-security-audit"
+    item: "scope-aware-runtime-routing"
+    title: "security_audit: verify scope-aware-runtime-routing security invariants"
+    description: "Audit scope-aware-runtime-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
+    context: "Independent security audit phase following source review."
+    purpose: "Verify security invariants and zero credential leakage."
+    expected_outcome: "Security audit for scope-aware-runtime-routing passes with confirmed boundary enforcement and secret sanitization."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-runtime-state-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SCOPE-AWARE-RUNTIME-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-runtime-state-compliance-review"
+    item: "scope-aware-runtime-routing"
+    title: "compliance_review: verify scope-aware-runtime-routing specification conformance"
+    description: "Verify clean-slate conformance of scope-aware-runtime-routing against component requirements and parent contract."
+    context: "Final compliance gate before promoting feature slice."
+    purpose: "Attest formal specification compliance."
+    expected_outcome: "Compliance review for scope-aware-runtime-routing confirms exact adherence to requirements with traceable evidence."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-runtime-state-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SCOPE-AWARE-RUNTIME-ROUTING"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T16:00:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

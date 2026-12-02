@@ -31,9 +31,6 @@ The `blad` executable provides:
 - `blad --theme <THEME>` — Specify active color theme.
 - `blad --dump` — Render formatted text directly to standard output without starting an interactive viewer.
 - `blad --version` / `-V` — Display package version without opening files.
-- `blad list [--limit <N>]` — List recorded session transcripts and metadata.
-- `blad session <ID-OR-PATH>` — View a specific session transcript or snapshot.
-- `blad export <ID> [--output <FILE>]` — Export a session transcript to a combined Markdown document.
 
 Piping data into `blad` via standard input when connected to a terminal automatically engages the streaming pager. When standard output is redirected or piped, Blad defaults to plain-text rendering equivalent to `--dump`.
 
@@ -76,7 +73,17 @@ impl DocumentViewer {
 
 The host application retains ownership of the primary terminal event loop and allocates sub-viewports to `DocumentViewer`. Global host shortcuts (such as `F1`–`F12`, `Ctrl+Tab`, or host command prefixes) MUST NOT be consumed by `handle_event`.
 
-## Presentation and Ergonomics Contract
+## Required interfaces
+
+None. Blad operates as an independent, self-contained terminal rendering library without cross-component service dependencies.
+
+## Data and schemas
+
+- **`Viewport`**: Defines terminal rectangular boundaries (`top`, `left`, `width`, `height`).
+- **`ViewerOptions`**: Defines viewer appearance and wrapping configuration.
+- **`EventOutcome`**: Tri-state event response for keyboard and mouse routing.
+
+## Behavioral guarantees
 
 1. **Absence of vertical scrollbars:**
    Rendered viewports MUST NOT draw a right-edge vertical scrollbar (`█`, `│`, or equivalent column glyphs). The rightmost cell of each rendered line MUST terminate in natural whitespace. This guarantees that multi-line mouse selection inside a terminal emulator copies unmodified text without scrollbar characters or border corruption.
@@ -91,47 +98,17 @@ The host application retains ownership of the primary terminal event loop and al
    - Tool arguments MUST be displayed with syntax-highlighted JSON formatting.
    - Code edits and patches MUST be displayed with unified diff syntax highlighting.
    - For all Kvist MCP tool operations (`kvist.*`, `sovra.*`, `forma.*`), the viewer MUST display a header containing the exact deterministic CLI equivalent command.
+4. **Document highlighting:**
+   Blad classifies and styles documents using `syntect` with the following precedence: explicit flag > file extension > shebang line > plain text fallback.
 
-## Document Highlighting and Detection
+## Errors and failure semantics
 
-Blad classifies and styles documents using `syntect` with the following precedence:
+Malformed documents or unrecognized syntax tags fall back gracefully to unstyled plain text without aborting or corrupting the terminal buffer. File I/O errors are reported as structured `std::io::Error` values.
 
-| Document Kind            | Detection Method                                                                                    | Syntax Engine                                                                             |
-| ------------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| **Markdown**             | File extension `.md`, shebang, or explicit `--syntax markdown`                                      | CommonMark renderer with inline math, tables, YAML/TOML frontmatter, and Mermaid diagrams |
-| **Source code**          | Extension matching via `find_syntax_by_extension`, shebang matching via `find_syntax_by_first_line` | `syntect` syntax set with theme styling                                                   |
-| **Unified diff / Patch** | File extension `.diff`/`.patch` or header match (`diff --git`, `--- a/`, `+++ b/`, `@@`)            | Diff syntax highlighting (`+` green, `-` red, `@@` cyan)                                  |
-| **Log files**            | File extension `.log` or ISO timestamp/level pattern match                                          | Log syntax highlighting (severity coloring and dimmed timestamps)                         |
-| **Plain text**           | Fallback when no match is detected                                                                  | Unstyled text with soft wrapping and line numbering                                       |
+## Security and authority
 
-## Configuration and State Routing
+Blad operates strictly with read-only authority. Standalone execution never writes to disk or mutates workspace files. It never opens network connections or evaluates remote code.
 
-Blad complies strictly with the Kvist unified configuration hierarchy and scope-aware runtime state routing:
+## Compatibility and verification
 
-### Configuration Resolution
-
-Configuration values merge in descending order:
-
-1. Command-line flags (`--theme`, `--line-numbers`, `--syntax`).
-2. Environment variables (`KVIST_THEME`, `KVIST_CONFIG`).
-3. Project override: `<project_root>/.kvist/config.toml` (when inside a project).
-4. Project contract: `<project_root>/kvist.toml` (when inside a project).
-5. User configuration: `$XDG_CONFIG_HOME/kvist/config.toml` (defaults to `~/.config/kvist/config.toml`).
-6. System configuration: `/etc/kvist/config.toml` (and `$XDG_CONFIG_DIRS/kvist/config.toml`).
-7. Compiled-in defaults.
-
-Theme files are resolved from `$XDG_CONFIG_HOME/kvist/themes/<name>.toml` and `/etc/kvist/themes/<name>.toml`.
-
-### Runtime State Routing
-
-- **Standalone execution:** Blad MUST NOT create or mutate `.kvist/` directories when executed outside a project root. Syntax indexes and compilation caches are stored in `$XDG_CACHE_HOME/kvist/syntax_cache/`.
-- **Project execution:** Diagnostic logs are directed to `<project_root>/.kvist/logs/blad.log`.
-
-## Verification and Conformance
-
-Contract conformance is verified through automated test suites:
-
-- Polyglot document detection and rendering assertions across all supported formats.
-- Copy-paste cleanliness assertions verifying absence of scrollbar glyphs across viewports.
-- Library embedding verification rendering into Ratatui test buffers.
-- Unified configuration merging and zero-pollution checks during standalone execution.
+Contract conformance is verified through automated polyglot test suites, copy-paste cleanliness tests asserting the absence of scrollbar characters, library embedding tests with external viewports, and unified configuration merging tests.
