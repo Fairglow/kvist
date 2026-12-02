@@ -33,6 +33,9 @@ pub enum Error {
         "provider serving context exceeded; use a larger serving window or reduce irreducible task input"
     )]
     ModelContextExceeded,
+    /// An advertised window has no room for input at the selected output reserve.
+    #[error("the {limit}-token serving context must exceed the {reserve}-token response reserve")]
+    ServingReserve { limit: usize, reserve: u32 },
     /// A request and its generation reserve do not fit, even after compaction
     /// removed every reducible turn.
     #[error(

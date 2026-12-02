@@ -353,6 +353,18 @@ pub enum KvistError {
         #[source]
         source: sav::Error,
     },
+    /// The selected model cannot supply the working context required for a role run.
+    #[error(
+        "model `{model}` at `{endpoint}` has an effective context of {limit} tokens ({provenance}); \
+         role execution requires at least {minimum}. Increase the serving window or select a suitable profile"
+    )]
+    AgentContextTooSmall {
+        model: String,
+        endpoint: String,
+        limit: usize,
+        provenance: &'static str,
+        minimum: usize,
+    },
     /// Required run evidence could not be completed; effects are retained.
     #[error("could not complete required agent evidence: {reason}")]
     AgentEvidenceFailed {

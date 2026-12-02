@@ -69,22 +69,15 @@ impl<'a> LocatorIndex<'a> {
                             .trim_end_matches('#')
                             .trim();
                         insert(&mut headings, slug(heading), index + 1);
-                    } else if !line.code && !line.comment {
-                        let text = line
-                            .text
-                            .trim()
-                            .trim_start_matches("- ")
-                            .trim_start_matches('*');
-                        if let Some((id, _)) = text.split_once(':') {
-                            let id = id.trim().trim_matches(['*', '`']);
-                            if id.contains('-')
-                                && id.bytes().all(|b| {
-                                    b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-'
-                                })
-                            {
-                                insert(&mut clauses, slug(id), index + 1);
-                            }
-                        }
+                    } else if !line.code
+                        && !line.comment
+                        && let Some(id) = Self::clause_id(line.text)
+                        && id.contains('-')
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+                    {
+                        insert(&mut clauses, slug(id), index + 1);
                     }
                 }
                 for (id, line) in clauses {
@@ -94,6 +87,22 @@ impl<'a> LocatorIndex<'a> {
             })
             .collect();
         Self { sources }
+    }
+
+    fn clause_id(text: &str) -> Option<&str> {
+        let text = text.trim();
+        if let Some((number, label)) = text.split_once(". ")
+            && !number.is_empty()
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+            && let Some((label, _)) = label.trim_start().strip_prefix("**")?.split_once("**")
+        {
+            return label.strip_suffix(':')?.split_ascii_whitespace().next();
+        }
+        let (id, _) = text
+            .trim_start_matches("- ")
+            .trim_start_matches('*')
+            .split_once(':')?;
+        Some(id.trim().trim_matches(['*', '`']))
     }
 
     pub(crate) fn resolve(&self, reference: &str) -> Option<usize> {
@@ -146,6 +155,19 @@ mod tests {
         ] {
             assert_eq!(index.resolve(invalid), None);
         }
+    }
+
+    #[test]
+    fn resolves_numbered_blad_requirement_labels_not_ordinary_prose() {
+        let index = LocatorIndex::new([(
+            "REQUIREMENTS.md",
+            "7. **R-007 Omission of vertical scrollbar:** Keep the edge clear.\n\
+                 8. **R-008 Window location indicator:** Format the footer.\n\
+                 9. R-009 is mentioned in prose: not a label.\n",
+        )]);
+        assert_eq!(index.resolve("REQUIREMENTS.md#R-007"), Some(1));
+        assert_eq!(index.resolve("REQUIREMENTS.md#R-008"), Some(2));
+        assert_eq!(index.resolve("REQUIREMENTS.md#R-009"), None);
     }
 
     #[test]

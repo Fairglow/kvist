@@ -214,6 +214,23 @@ The system MUST enforce four explicit, bounded roles for all model interactions:
    `providers.toml`. Each role binding MAY specify reasoning effort
    (`none`, `low`, `medium`, `high`) and custom timeout/output bounds.
 
+### REQ-ROLE-CONTEXT
+
+1. **Capacity selection**: Before a native role session generates, query the
+   selected model's serving capacity. Retry unavailable discovery once before
+   falling back to the selected profile's hint, then to a local working budget
+   if no hint exists. Report the attempts and effective budget provenance.
+2. **Minimum**: Native authoring and review for the developer, architect, and
+   security-reviewer roles MUST NOT proceed with an effective window below
+   65,536 tokens, including after a capacity refresh. The navigator is exempt.
+   A capacity rejection stops continuous scheduling without blocking
+   independent tasks. Free-form prompts delegated to Skott and non-role repair
+   assistance use separate runtime policies.
+3. **Focused authoring**: Resolve selected requirement locators and check
+   required existing inputs before inference. On repeated inspections without
+   progress, preserve bounded relevant observations and direct the agent to a
+   concrete next step or a specific blocker. Never require an uninformed edit.
+
 ### REQ-ARTIFACT-MODEL
 
 The system MUST manage project and component intent documents according to

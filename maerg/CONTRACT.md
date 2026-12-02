@@ -306,6 +306,14 @@ tasks:
    - If an agent task execution fails or terminates abruptly, the task state
      transitions to `awaiting-decision` or reverts to `ready`, preserving the
      retained log digest in an attempt record.
+4. **Model Capacity**:
+   - Native authoring and review always query the selected model. Two unavailable
+     queries are required before using a configured context hint or, without a
+     hint, an explicitly provisional local budget. Invalid metadata, authorization
+     failure, and cancellation are not fallback conditions.
+   - The navigator is exempt from the 65,536-token minimum. Other roles stop
+     on a smaller effective window, including a smaller provider refresh;
+     batch scheduling stops and independent tasks are not marked blocked.
 
 ## Security and authority
 

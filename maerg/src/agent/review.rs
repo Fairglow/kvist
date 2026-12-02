@@ -111,6 +111,8 @@ impl ReviewReport {
 pub(crate) struct ReviewSession<'a> {
     profile: &'a AgentProfile,
     choice: ModelChoice,
+    context: Option<sav::runtime::ContextManager>,
+    post_load_probe_pending: bool,
     task_id: String,
     budget: TurnBudget,
     tokens: TokenBudget,
@@ -247,6 +249,8 @@ impl<'a> ReviewSession<'a> {
             decision_support,
             profile,
             choice,
+            context: None,
+            post_load_probe_pending: false,
             task_id: task.to_owned(),
             budget: TurnBudget::new(Duration::from_secs(
                 profile
@@ -465,43 +469,6 @@ impl<'a> ReviewSession<'a> {
         })
     }
 
-    /// Minimum output headroom reserved when sizing a request.
-    fn input_reserve(&self) -> u32 {
-        let native = self.choice.native.as_ref();
-        native
-            .and_then(|model| model.response_reserve)
-            .unwrap_or_else(|| {
-                native
-                    .and_then(|model| model.context_limit)
-                    .map_or(8192, |context| (context / 4).clamp(1, 8192) as u32)
-            })
-    }
-
-    /// Generation output-token limit (`max_output_tokens`) for one review request.
-    ///
-    /// Reasoning models consume output tokens for both thinking and the final JSON
-    /// report, while stopping immediately at EOS when finished. When `response_reserve`
-    /// is not explicitly pinned, allow up to 32,768 output tokens (or the remaining
-    /// configured context window when `context_limit` is known).
-    fn output_reserve(&self, estimated_input: usize) -> u32 {
-        const DEFAULT_REVIEW_OUTPUT_TOKENS: u32 = 32_768;
-        let native = self.choice.native.as_ref();
-        if let Some(explicit) = native.and_then(|model| model.response_reserve) {
-            return explicit;
-        }
-        match native.and_then(|model| model.context_limit) {
-            Some(context) => {
-                let min_reserve = (context / 4).clamp(1, 8192);
-                let remaining = context.saturating_sub(estimated_input);
-                remaining
-                    .max(min_reserve)
-                    .min(DEFAULT_REVIEW_OUTPUT_TOKENS as usize)
-                    .clamp(1, 1_048_576) as u32
-            }
-            None => DEFAULT_REVIEW_OUTPUT_TOKENS,
-        }
-    }
-
     fn request_single(
         &mut self,
         phase: &'static str,
@@ -511,20 +478,9 @@ impl<'a> ReviewSession<'a> {
     ) -> Result<ReviewReport> {
         let native = self.choice.native.clone();
         let native = native.as_ref();
-        let (provider, endpoint, model) = match native {
-            Some(native) => (
-                native.provider,
-                native.base_url.clone(),
-                native.model.clone(),
-            ),
-            None => (
-                provider_from_command(&self.choice.command),
-                extract_loopback_endpoint(&self.choice.command)?,
-                extract_provider_model(&self.choice.command)
-                    .unwrap_or_else(|| self.choice.model.clone()),
-            ),
-        };
-        let min_input_reserve = self.input_reserve();
+        let capacity_model = self.choice.capacity_model()?;
+        let endpoint = &capacity_model.base_url;
+        let min_input_reserve = capacity_model.response_reserve.unwrap_or(8192);
         let decision_support = phase.starts_with("decision-");
         let may_pause = matches!(
             phase,
@@ -709,7 +665,7 @@ impl<'a> ReviewSession<'a> {
             output_schema["properties"]["decision"] = decision::schema();
         }
         let mut request = ModelRequest {
-            model,
+            model: capacity_model.model.clone(),
             messages: vec![
                 sav::ModelMessage::System(system_prompt),
                 sav::ModelMessage::User(evidence),
@@ -724,25 +680,40 @@ impl<'a> ReviewSession<'a> {
             output_schema: Some(output_schema),
             max_output_tokens: Some(min_input_reserve),
         };
+        if self.context.is_none() {
+            let (context, _) = startup::model_context(
+                &capacity_model,
+                &request,
+                &self.budget,
+                &self.cancellation,
+                &self.live,
+                &self.redactions,
+            )?;
+            self.post_load_probe_pending = context.capacity_source() != "provider";
+            self.context = Some(context);
+        }
+        let context = self
+            .context
+            .as_ref()
+            .ok_or_else(|| KvistError::AgentEvidenceFailed {
+                reason: "independent review has no resolved context budget".into(),
+            })?;
+        let mut limit = context.limit_tokens();
+        let mut provenance = context.capacity_source();
         let mut estimated_input = sav::runtime::context::estimate_request(&request);
-        if native
-            .and_then(|model| model.context_limit)
-            .is_some_and(|limit| estimated_input.saturating_add(min_input_reserve as usize) > limit)
-        {
+        if estimated_input.saturating_add(min_input_reserve as usize) > limit {
             return Err(KvistError::AgentEvidenceFailed {
                 reason: if decision_support {
-                    "advisory request exceeds configured model context; shorten the guidance or select a larger configured context. No input was silently truncated."
+                    "advisory request exceeds the effective model context; shorten the guidance or select a larger profile. No input was silently truncated."
                 } else {
-                    "independent review evidence exceeds configured model context; use a larger profile or split the component; no evidence was truncated"
+                    "independent review evidence exceeds the effective model context; use a larger profile or split the component; no evidence was truncated"
                 }.into(),
             });
         }
-        let reserve = self.output_reserve(estimated_input);
-        let mut max_context_reserve = native
-            .and_then(|model| model.context_limit)
-            .map_or(1_048_576, |limit| {
-                limit.saturating_sub(estimated_input).min(1_048_576) as u32
-            });
+        let mut max_context_reserve = limit.saturating_sub(estimated_input) as u32;
+        let reserve = capacity_model
+            .response_reserve
+            .unwrap_or(max_context_reserve.min(32_768));
         let mut current_reserve = reserve;
         if self.min_reserve > current_reserve {
             let promoted = self.min_reserve.min(max_context_reserve);
@@ -762,8 +733,7 @@ impl<'a> ReviewSession<'a> {
                     "phase":phase, "estimated_input_tokens":estimated_input,
                     "response_reserve":current_reserve, "remaining_seconds":self.budget.remaining().as_secs_f64(),
                     "max_response_bytes":self.profile.max_output_bytes,
-                    "context_limit":native.and_then(|model| model.context_limit),
-                    "context_provenance":if native.and_then(|model| model.context_limit).is_some() {"configured"} else {"provisional"},
+                    "context_limit":limit,"context_provenance":provenance,
                 },
             });
             self.live.record(&limits, true)?;
@@ -785,13 +755,13 @@ impl<'a> ReviewSession<'a> {
                             native.transport_bounded(deadline, self.profile.max_output_bytes)?
                         }
                         None => DirectModelTransport::new(
-                            provider,
-                            &endpoint,
+                            capacity_model.provider,
+                            endpoint,
                             deadline,
                             self.profile.max_output_bytes,
                         )?,
                     };
-                    probe_gateway_reachable(&endpoint, &self.budget, &self.cancellation)?;
+                    probe_gateway_reachable(endpoint, &self.budget, &self.cancellation)?;
                     Ok(transport)
                 },
                 &request,
@@ -806,7 +776,7 @@ impl<'a> ReviewSession<'a> {
                     live: Some(&self.live),
                     phase,
                     model: &self.choice.model,
-                    endpoint: &endpoint,
+                    endpoint,
                     redactions: &self.redactions,
                 },
                 &mut self.tokens,
@@ -827,10 +797,7 @@ impl<'a> ReviewSession<'a> {
                         );
                     }
                     estimated_input = sav::runtime::context::estimate_request(&request);
-                    if let Some(context) = native.and_then(|model| model.context_limit) {
-                        max_context_reserve =
-                            context.saturating_sub(estimated_input).min(1_048_576) as u32;
-                    }
+                    max_context_reserve = limit.saturating_sub(estimated_input) as u32;
                     current_reserve = current_reserve.min(max_context_reserve);
                     request.max_output_tokens = Some(current_reserve);
                     if current_reserve == 0 || self.tokens.preflight(&request).is_err() {
@@ -849,6 +816,27 @@ impl<'a> ReviewSession<'a> {
                     );
                     continue;
                 }
+                Err(
+                    error @ (KvistError::Sav(ModelError::ModelContextExceeded)
+                    | KvistError::AgentModelRequestFailed {
+                        source: ModelError::ModelContextExceeded,
+                        ..
+                    }),
+                ) => {
+                    self.post_load_probe_pending = false;
+                    if let Some(context) = self.context.as_mut() {
+                        startup::reprobe_capacity(
+                            &capacity_model,
+                            context,
+                            min_input_reserve,
+                            &self.budget,
+                            &self.cancellation,
+                            &self.live,
+                            "overflow",
+                        )?;
+                    }
+                    return Err(error);
+                }
                 result => result?,
             };
             let reasoning_bytes = turn.reasoning.as_ref().map_or(0, String::len);
@@ -859,6 +847,22 @@ impl<'a> ReviewSession<'a> {
                 "tool_count":turn.tool_intents.len(), "usage":turn.usage,
             }))?;
             self.tokens.check()?;
+            if std::mem::take(&mut self.post_load_probe_pending)
+                && let Some(context) = self.context.as_mut()
+            {
+                startup::reprobe_capacity(
+                    &capacity_model,
+                    context,
+                    min_input_reserve,
+                    &self.budget,
+                    &self.cancellation,
+                    &self.live,
+                    "post_load",
+                )?;
+                limit = context.limit_tokens();
+                provenance = context.capacity_source();
+                max_context_reserve = limit.saturating_sub(estimated_input) as u32;
+            }
             if matches!(turn.finish_reason, sav::FinishReason::Length)
                 && attempts < retry_policy.max_attempts
                 && !self.cancellation.is_cancelled()
@@ -1500,6 +1504,17 @@ mod tests {
                 }
                 let head = String::from_utf8_lossy(&buf[..header_end]);
                 if head.starts_with("GET ") {
+                    let body = if head.starts_with("GET /models ") {
+                        r#"{"data":[{"id":"thinking-model"}]}"#
+                    } else {
+                        r#"{"default_generation_settings":{"n_ctx":163840}}"#
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .expect("capacity response");
                     continue;
                 }
                 let content_length = head

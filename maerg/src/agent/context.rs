@@ -37,6 +37,7 @@ pub(super) struct TaskContext {
     pub(super) message_bytes: usize,
     pub(super) requires_net_edit: bool,
     pub(super) required_read_paths: Vec<String>,
+    pub(super) refocus_brief: String,
 }
 
 impl TaskContext {
@@ -65,6 +66,7 @@ struct TaskBrief {
     definition: serde_json::Value,
     requires_net_edit: bool,
     required_read_paths: Vec<String>,
+    refocus_brief: String,
 }
 
 fn invalid(reason: impl Into<String>) -> KvistError {
@@ -330,6 +332,9 @@ pub(super) fn system_context(
         system: prompt,
         documents,
         requires_net_edit,
+        refocus_brief: brief
+            .as_ref()
+            .map_or_else(String::new, |brief| brief.refocus_brief.clone()),
         required_read_paths: brief.map_or_else(Vec::new, |brief| brief.required_read_paths),
     })
 }
@@ -438,6 +443,28 @@ fn selected_task(
             })
         })
         .collect();
+    let refocus_clauses: Vec<_> = links
+        .iter()
+        .take(4)
+        .filter_map(|link| {
+            let text = documents
+                .get(link.path.as_str())?
+                .lines()
+                .nth(link.line - 1)?;
+            let end = text.floor_char_boundary(text.len().min(384));
+            Some(serde_json::json!({
+                "path":link.path,"line":link.line,"excerpt":&text[..end]
+            }))
+        })
+        .collect();
+    let next_step = task
+        .description
+        .floor_char_boundary(task.description.len().min(1024));
+    let refocus_brief = serde_json::json!({
+        "task":task.id,"starting_guidance":&task.description[..next_step],
+        "requirement_excerpts":refocus_clauses
+    })
+    .to_string();
     let definition = serde_json::json!({
         "schema_version":queue.schema_version,
         "projection":"selected_task_definition",
@@ -458,5 +485,6 @@ fn selected_task(
         requires_net_edit: !task.regression_tests.is_empty()
             || task.kind == crate::task_queue::TaskKind::ContractTest,
         required_read_paths: task.required_read_paths.clone(),
+        refocus_brief,
     })
 }

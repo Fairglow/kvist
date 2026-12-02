@@ -4710,7 +4710,7 @@ fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
     let list: Vec<String> = roots.iter().map(|root| format!("`{root}/`")).collect();
     format!(
         "\nAuthoring Scope:\n\
-         - Call `list_files` and `read_file` first to inspect existing files (such as `Cargo.toml`, `src/...`, and `tests/...`) before creating or modifying files.\n\
+         - Start with the brief's named symbol or fixture. Use focused `read_file` ranges before editing; use `list_files` only when the relevant path is unknown.\n\
          - Prefer `edit_file` for targeted changes to existing files; never overwrite an existing module with a stub.\n\
          - You may only create or modify files under {} within this component, using \
          component-relative destinations (for example `src/main.rs`).\n\

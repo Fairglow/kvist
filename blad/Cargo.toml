@@ -26,6 +26,10 @@ include = [
 name = "blad"
 path = "src/main.rs"
 
+[[test]]
+name = "kvist-contract"
+path = "../tests/blad/contract.rs"
+
 [lib]
 name = "blad"
 path = "src/lib.rs"

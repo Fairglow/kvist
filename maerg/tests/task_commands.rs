@@ -2711,7 +2711,7 @@ fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
                     "large-write",
                     "write_file",
                     serde_json::json!({"destination":"tests/must_not_write.rs",
-                    "content":"x".repeat(90_000)}),
+                    "content":"x".repeat(250_000)}),
                 )]
             };
             serde_json::json!({
@@ -2732,7 +2732,7 @@ fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
     fs::write(
         &registry,
         format!(
-            "{}\ncontext_limit = 32768\n",
+            "{}\ncontext_limit = 65536\n",
             fs::read_to_string(&registry).unwrap()
         ),
     )
@@ -2796,7 +2796,7 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
                     "role":"assistant","content":"","tool_calls":[{
                         "id":"large-write","type":"function","function":{
                             "name":"write_file","arguments":serde_json::json!({
-                                "destination":"tests/must_not_write.rs","content":"x".repeat(90_000)
+                                "destination":"tests/must_not_write.rs","content":"x".repeat(250_000)
                             }).to_string()
                         }
                     }]
@@ -2816,7 +2816,7 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
     fs::write(
         &registry,
         format!(
-            "{}\ncontext_limit = 32768\n",
+            "{}\ncontext_limit = 65536\n",
             fs::read_to_string(&registry).unwrap()
         ),
     )
@@ -2885,7 +2885,7 @@ fn workspace_authoring_does_not_preload_large_task_prose_during_preflight() {
     fs::write(
         &registry,
         format!(
-            "{}\ncontext_limit = 4096\n",
+            "{}\ncontext_limit = 65536\n",
             fs::read_to_string(&registry).unwrap()
         ),
     )
@@ -4597,7 +4597,7 @@ fn decision_options_requests_excerpts_without_sending_large_intent() {
     fs::write(&design_path, &design).unwrap();
     let registry = project.path().join("providers.toml");
     let content = fs::read_to_string(&registry).unwrap();
-    fs::write(&registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
+    fs::write(&registry, format!("{content}\ncontext_limit = 65536\n")).unwrap();
     let output = run_kvist(&project, &["decision", ".", "options"]);
     assert!(
         output.status.success(),
@@ -4642,7 +4642,7 @@ fn component_intent_review_pages_snapshots_and_binds_unread_changes() {
     let project = continuous_project(&gateway.endpoint, "manual");
     let registry = project.path().join("providers.toml");
     let content = fs::read_to_string(&registry).unwrap();
-    fs::write(registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
+    fs::write(registry, format!("{content}\ncontext_limit = 65536\n")).unwrap();
     let design_path = project.path().join("src/DESIGN.md");
     let design = format!(
         "{}\n{}\nREVIEWED_CLAUSE\n\nThe host preserves the original.\n",
@@ -6346,7 +6346,7 @@ fn continuous_run_keeps_large_review_inputs_compact_at_both_context_sizes() {
         },
         std::time::Duration::ZERO,
     );
-    for context in [32768, 131072] {
+    for context in [65536, 131072] {
         review_sizes.lock().unwrap().clear();
         let project = continuous_project(&gateway.endpoint, "manual");
         let source = "pub fn observed_marker() {}\n".repeat(9000);
@@ -6762,6 +6762,58 @@ fn wait_cancelled_task(child: &mut std::process::Child) -> std::process::ExitSta
 
 #[test]
 #[cfg(target_os = "linux")]
+fn independent_review_refuses_a_small_window_discovered_after_model_load() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let inference = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = inference.clone();
+    let gateway = MockGateway::serve_with_status(
+        move |request| {
+            if request.starts_with(b"GET /models ") {
+                if count.load(Ordering::SeqCst) == 0 {
+                    (503, "{}".into())
+                } else {
+                    (
+                        200,
+                        r#"{"data":[{"id":"cold-model","meta":{"n_ctx":8192}}]}"#.into(),
+                    )
+                }
+            } else {
+                assert!(request.starts_with(b"POST "));
+                count.fetch_add(1, Ordering::SeqCst);
+                (
+                    200,
+                    gateway_text_body(r#"{"report":"Audit complete.","decision_required":false}"#),
+                )
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    for task in &mut queue.tasks[..2] {
+        task.status = maerg::task_queue::TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+    let output = run_kvist(&project, &["task", "run", ".", "one-security-audit"]);
+    assert!(!output.status.success(), "{output:?}");
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("8192"), "{diagnostic}");
+    assert!(diagnostic.contains("65536"), "{diagnostic}");
+    assert!(diagnostic.contains("scheduling stopped"), "{diagnostic}");
+    assert_eq!(inference.load(Ordering::SeqCst), 1);
+    let queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        queue.tasks[2].status,
+        maerg::task_queue::TaskStatus::Pending
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn independent_review_redacts_escaped_secrets_from_stream_logs_and_reports() {
     let secret = "private \"key\"\nsecond line";
     let response = serde_json::json!({
@@ -6779,7 +6831,11 @@ fn independent_review_redacts_escaped_secrets_from_stream_logs_and_reports() {
     );
     body.push_str("data: [DONE]\n\n");
     let gateway = MockGateway::serve_raw(
-        move |_| {
+        move |request| {
+            if request.starts_with(b"GET ") {
+                return "HTTP/1.1 404 Fixture\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                    .into();
+            }
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len(),
@@ -7107,7 +7163,7 @@ fn task_run_runtime_budgets_allow_large_wire_responses_and_text_deltas() {
                 let (content_type, body) = if request.starts_with(b"GET /props?") {
                     (
                         "application/json",
-                        r#"{"default_generation_settings":{"n_ctx":32768}}"#.to_owned(),
+                        r#"{"default_generation_settings":{"n_ctx":65536}}"#.to_owned(),
                     )
                 } else if streaming {
                     let comment = format!(": {}\n\n", "padding".repeat(512));
@@ -7224,14 +7280,8 @@ fn task_run_skips_unavailable_capacity_and_retries_inference_without_replaying_t
     let gateway = MockGateway::serve_with_status(
         move |request| {
             if request.starts_with(b"GET /props?") {
-                if counts.0.fetch_add(1, Ordering::SeqCst) < 3 {
-                    (503, "{}".into())
-                } else {
-                    (
-                        200,
-                        r#"{"default_generation_settings":{"n_ctx":32768}}"#.into(),
-                    )
-                }
+                counts.0.fetch_add(1, Ordering::SeqCst);
+                (503, "{}".into())
             } else if request.starts_with(b"GET /models") {
                 // Count the /models probe as a capacity probe too
                 counts.0.fetch_add(1, Ordering::SeqCst);
@@ -7250,8 +7300,8 @@ fn task_run_skips_unavailable_capacity_and_retries_inference_without_replaying_t
     assert!(output.status.success(), "{diagnostic}");
     assert_eq!(
         capacity.load(Ordering::SeqCst),
-        2,
-        "optional metadata must not consume inference retries (one /models probe + one /props?model= probe)"
+        4,
+        "two discovery attempts, each with a catalog and a selected-model probe"
     );
     assert_eq!(
         inference.load(Ordering::SeqCst),
@@ -7288,7 +7338,7 @@ fn interrupted_stream_discards_provisional_output_and_incomplete_tool_proposals_
                 return "HTTP/1.1 404 Fixture\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string();
             }
             let body = if request.starts_with(b"GET /props?") {
-                r#"{"default_generation_settings":{"n_ctx":32768}}"#.to_owned()
+                r#"{"default_generation_settings":{"n_ctx":65536}}"#.to_owned()
             } else if count.fetch_add(1, Ordering::SeqCst) == 0 {
                 let delta = serde_json::json!({"model":"cold-model","choices":[{"index":0,"delta":{
                     "content":"provisional ",
@@ -7590,7 +7640,7 @@ fn explicit_task_stops_for_finalization_without_running_followups() {
             } else if request.starts_with(b"GET /props?") {
                 (
                     200,
-                    r#"{"default_generation_settings":{"n_ctx":32768}}"#.into(),
+                    r#"{"default_generation_settings":{"n_ctx":65536}}"#.into(),
                 )
             } else {
                 (200, gateway_text_body("reviewable result"))

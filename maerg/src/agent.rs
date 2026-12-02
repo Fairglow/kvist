@@ -142,6 +142,7 @@ struct RunTurn {
 struct ModelChoice {
     /// Pinned shared backend; absent only for explicit local command overrides.
     native: Option<sav::registry::NativeModel>,
+    context_hint: Option<usize>,
     /// Resolved provider model identifier.
     model: String,
     /// Command template for the selected model.
@@ -150,6 +151,27 @@ struct ModelChoice {
     system_prompt: Option<String>,
     /// True when the model performs no work (a no-op placeholder).
     is_none: bool,
+}
+
+impl ModelChoice {
+    fn capacity_model(&self) -> Result<sav::registry::NativeModel> {
+        if let Some(native) = &self.native {
+            return Ok(native.clone());
+        }
+        let endpoint = extract_loopback_endpoint(&self.command).map_err(|source| {
+            KvistError::AgentCommandNotModelGateway {
+                model_name: self.model.clone(),
+                reason: source.to_string(),
+            }
+        })?;
+        let mut native = sav::registry::NativeModel::new(
+            provider_from_command(&self.command),
+            endpoint,
+            extract_provider_model(&self.command).unwrap_or_else(|| self.model.clone()),
+        );
+        native.context_limit = self.context_hint;
+        Ok(native)
+    }
 }
 
 /// Selects the model identity, command template, and system prompt for one invocation.
@@ -182,6 +204,7 @@ fn select_model_choice(
         }
         return Ok(ModelChoice {
             native: Some(native.clone()),
+            context_hint: native.context_limit,
             model: native.model.clone(),
             command: String::new(),
             system_prompt: profile
@@ -198,6 +221,7 @@ fn select_model_choice(
         if let Some(first) = profile.models.first() {
             ModelChoice {
                 native: None,
+                context_hint: first.context_window,
                 model: first.name.clone(),
                 command: first.command.clone(),
                 system_prompt: first.system_prompt.clone(),
@@ -206,6 +230,7 @@ fn select_model_choice(
         } else if !profile.command_template.is_empty() {
             ModelChoice {
                 native: None,
+                context_hint: None,
                 model: model_name.to_owned(),
                 command: profile.command_template.clone(),
                 system_prompt: None,
@@ -226,6 +251,7 @@ fn select_model_choice(
     } else if let Some(found) = profile.models.iter().find(|model| model.name == model_name) {
         ModelChoice {
             native: None,
+            context_hint: found.context_window,
             model: found.name.clone(),
             command: found.command.clone(),
             system_prompt: found.system_prompt.clone(),
@@ -236,6 +262,7 @@ fn select_model_choice(
     {
         ModelChoice {
             native: None,
+            context_hint: None,
             model: model_name.to_owned(),
             command: profile.command_template.clone(),
             system_prompt: None,
@@ -1757,15 +1784,11 @@ fn execute_agent_inner(
             "Task brief and original instructions: {} bytes (8 KiB limit; tool schemas and framing separate).",
             task_context.message_bytes
         );
+        let capacity_model = choice.capacity_model()?;
         let mut conversation = sav::runtime::AgentSession::new(
             sav::runtime::ModelIdentity {
                 id: choice.model.clone(),
-                model: choice
-                    .native
-                    .as_ref()
-                    .map(|native| native.model.clone())
-                    .or_else(|| extract_provider_model(&choice.command))
-                    .unwrap_or_else(|| choice.model.clone()),
+                model: capacity_model.model.clone(),
             },
             effort,
             tools,
@@ -1778,15 +1801,14 @@ fn execute_agent_inner(
             })
         })?;
         let (mut context, mut reserve) = startup::model_context(
-            choice.native.as_ref(),
+            &capacity_model,
             &initial_request,
             budget,
             cancellation,
             &live,
             &redactions,
         )?;
-        let mut post_load_probe_pending =
-            choice.native.is_some() && context.capacity_source() != "provider";
+        let mut post_load_probe_pending = context.capacity_source() != "provider";
         let remaining = budget.model_deadline(cancellation)?;
         let request_deadline = choice.native.as_ref().map_or(remaining, |native| {
             remaining.min(Duration::from_secs(native.deadline_secs))
@@ -1898,6 +1920,7 @@ fn execute_agent_inner(
                     &live,
                     &mut conversation,
                     execution_prompt,
+                    &task_context.refocus_brief,
                     &redactions,
                 )?;
                 if action == progress::Refocus::Exhausted {
@@ -2114,23 +2137,16 @@ fn execute_agent_inner(
                         return Ok(Some(context_deferred(reason)));
                     };
                     progress_since_rollover = false;
-                    let fresh = conversation.next_request().ok_or_else(|| {
-                        KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
-                            reason: "protected conversation lost its model selector".into(),
-                        })
-                    })?;
-                    if let Some(native) = choice.native.as_ref() {
-                        let remaining = budget.model_deadline(cancellation)?;
-                        let transport =
-                            native.transport_bounded(remaining, profile.max_output_bytes)?;
-                        reserve = context.refresh_serving(
-                            &transport,
-                            &fresh.model,
-                            cancellation,
-                            remaining,
-                            reserve,
-                        )?;
-                    }
+                    reserve = startup::reprobe_capacity(
+                        &capacity_model,
+                        &mut context,
+                        reserve,
+                        budget,
+                        cancellation,
+                        &live,
+                        "overflow",
+                    )?;
+                    post_load_probe_pending = false;
                     budget.model_deadline(cancellation)?;
                     live.record(&serde_json::json!({"type":"context_rollover","data":{
                         "previous_generation":generations, "completed_turns":history.turns,
@@ -2275,19 +2291,16 @@ fn execute_agent_inner(
                 continue;
             }
             sav::runtime::validate_turn(&turn)?;
-            if post_load_probe_pending
-                && context.capacity_source() != "provider"
-                && !turn.tool_intents.is_empty()
-                && let Some(native) = choice.native.as_ref()
-            {
+            if post_load_probe_pending && !turn.tool_intents.is_empty() {
                 post_load_probe_pending = false;
                 reserve = startup::reprobe_capacity(
-                    native,
+                    &capacity_model,
                     &mut context,
                     reserve,
                     budget,
                     cancellation,
                     &live,
+                    "post_load",
                 )?;
             }
             let turn_index = history.turns;
@@ -2765,6 +2778,7 @@ fn execute_agent_inner(
                     focus.note_read(
                         &read.path,
                         parse_read_line_range(&redacted_content),
+                        &redacted_content,
                         &redactions,
                     );
                 }
@@ -3526,11 +3540,13 @@ mod tests {
                 Model {
                     name: "alpha".to_owned(),
                     command: "command-alpha".to_owned(),
+                    context_window: None,
                     system_prompt: Some("sys-alpha".to_owned()),
                 },
                 Model {
                     name: "beta".to_owned(),
                     command: "command-beta".to_owned(),
+                    context_window: None,
                     system_prompt: None,
                 },
             ],
@@ -4036,6 +4052,7 @@ mod tests {
             models: vec![Model {
                 name: "default".to_owned(),
                 command: command.to_owned(),
+                context_window: None,
                 system_prompt: None,
             }],
             default_model: "default".to_owned(),
@@ -4066,6 +4083,7 @@ mod tests {
             native: None,
             model: "claude-default".to_owned(),
             command: "claude --non-interactive --message '{prompt}'".to_owned(),
+            context_hint: None,
             system_prompt: None,
             is_none: false,
         };
@@ -4109,6 +4127,7 @@ mod tests {
             native: None,
             model: "none".to_owned(),
             command: "none".to_owned(),
+            context_hint: None,
             system_prompt: None,
             is_none: true,
         };

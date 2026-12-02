@@ -191,6 +191,7 @@ fn execute_agent_runs_the_model_turn_on_the_host_and_captures_the_response() {
         models: vec![Model {
             name: "default".to_owned(),
             command,
+            context_window: None,
             system_prompt: None,
         }],
         default_model: "default".to_owned(),
@@ -280,6 +281,7 @@ fn execute_agent_surfaces_a_proposed_decision_and_pauses() {
         models: vec![Model {
             name: "default".to_owned(),
             command,
+            context_window: None,
             system_prompt: None,
         }],
         default_model: "default".to_owned(),
@@ -421,6 +423,7 @@ fn execute_agent_redacts_the_decision_patch_in_the_recorded_evidence() {
         models: vec![Model {
             name: "default".to_owned(),
             command,
+            context_window: None,
             system_prompt: None,
         }],
         default_model: "default".to_owned(),

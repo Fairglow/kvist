@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:0c9c27ac9855b56836e385a29ead626331d88497fbbb6cdd122ca64eac9fc8d8"
-  contract_revision: "sha256:1c8f43b824052d660e2ff89bf334a8589681ffef83c93adee827af3244385e9b"
-  design_revision: "sha256:7bfbb6effacbcb5a20d4f2b5288a94f7be84bcb5ee1a767966c40a222b418d0d"
+  requirements_revision: "sha256:5ad5ee121aa6fffa283710e6f3499939626bfb5e420713d3afa94528ae540f94"
+  contract_revision: "sha256:5d26b5bc952bc5cc395d9e76c38a2e0d203216e0289d87834e7e92aa84f1b491"
+  design_revision: "sha256:80fbb1955ff55b8df2e792553eed426bee5e57105896183e4cfa3a745088ee2a"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-02T16:15:36Z"
+    checked_at: "2026-12-02T22:44:14Z"
     stale_since: null
     causes: []
 tasks:
@@ -8547,24 +8547,25 @@ tasks:
     recovery_state: null
   - id: "protected-authoring-context-recovery-implement-code"
     item: "protected-authoring-context-recovery"
-    title: "Repair capacity fallback and repeated investigation"
-    description: "Reprobe unconfirmed capacity even with a hint. Warn below the recommendation, return exact clause and page locators, and retain bounded file locators at refocus."
-    context: "The Sav acp-session run used a 26214-token hint after a metadata timeout and never attempted an edit. Patch and focused offline regressions are present; preserve the failed attempt and do not duplicate the patch."
-    purpose: "Prevent stale hints and misleading read cursors from keeping authoring in an investigation loop."
-    expected_outcome: "A loaded provider can replace the hint; bounded reads and refocus report accurate locations without replaying effects."
+    title: "Enforce role capacity and refocus on evidence"
+    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Resolve numbered requirement links and retain bounded, redacted excerpts and the next step when refocusing."
+    context: "Two Blad tasks stalled in read-only investigation. The later task-planning run compacted repeatedly under a command-profile default of 8192 tokens. Preserve prior attempts and enforce the approved broker scope."
+    purpose: "Keep capacity and incomplete task input failures separate from model behavior."
+    expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. Refocus carries the selected task and useful observations without replay."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
+      - "independent_review_refuses_a_small_window_discovered_after_model_load"
       - "large_read_preview_carries_a_cursor_without_shortening_the_trajectory"
       - "persistent_read_loop_refocuses_with_recent_locators_without_replaying_results"
+      - "subminimum_capacity_stops_before_authoring_dispatch"
       - "unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
-      updated_at: "2026-11-29T17:50:35Z"
+      updated_at: "2026-12-02T22:44:14Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8572,7 +8573,7 @@ tasks:
   - id: "protected-authoring-context-recovery-write-tests"
     item: "protected-authoring-context-recovery"
     title: "Public contract: protected authoring context recovery"
-    description: "Use a deterministic loopback provider and public Kvist diagnostics to verify a hint is replaced after inference and a short page advances without skipping lines."
+    description: "Use a deterministic loopback provider and public diagnostics to verify the two-attempt fallback, configured hint precedence, and rejection of a too-small window before tool dispatch."
     context: "Use the public contract and external test directory only; do not inspect component source."
     purpose: "Verify the operator-visible behavior independently."
     expected_outcome: "The fixture and approved suite pass without a real model."
@@ -8581,13 +8582,12 @@ tasks:
     depends_on:
       - "protected-authoring-context-recovery-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
       - "contract_protected_authoring_context_recovery"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
-      updated_at: "2026-11-29T17:24:41Z"
+      updated_at: "2026-12-02T22:44:14Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8603,8 +8603,7 @@ tasks:
     depends_on:
       - "protected-authoring-context-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
       updated_at: "2026-11-29T17:24:41Z"
@@ -8623,8 +8622,7 @@ tasks:
     depends_on:
       - "protected-authoring-context-recovery-source-review"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
       updated_at: "2026-11-29T17:24:41Z"
@@ -8643,8 +8641,7 @@ tasks:
     depends_on:
       - "protected-authoring-context-recovery-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
       updated_at: "2026-11-29T17:24:41Z"

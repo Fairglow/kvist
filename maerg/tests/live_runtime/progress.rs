@@ -195,11 +195,16 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
                     .find(|line| line.starts_with("[{"))
                     .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
                     .expect("recent refocus locators");
-                assert_eq!(
-                    locators,
-                    serde_json::json!([{"path":"src/page.rs","lines":[1,1]}])
+                assert_eq!(locators.as_array().unwrap().len(), 1);
+                assert_eq!(locators[0]["path"], "src/page.rs");
+                assert_eq!(locators[0]["lines"], serde_json::json!([1, 1]));
+                assert!(
+                    locators[0]["excerpt"]
+                        .as_str()
+                        .unwrap()
+                        .contains("// retained observation")
                 );
-                assert!(!text.contains("retained observation"));
+                assert!(text.contains("first assertion that would"));
                 assert!(!text.contains("Use the result already in context"));
                 assert!(!messages.iter().any(|m| m["role"] == "tool"));
                 let trajectory = fs::read_dir(&runs)
@@ -406,8 +411,8 @@ fn phase3_five_duplicate_batch_calls_get_one_steering_message_and_pairing_per_ba
                 .collect::<Vec<_>>()
                 .join("\n");
             assert!(handoff.contains(r#""path":"src/page.rs""#));
-            assert!(handoff.contains("take one concrete, authorized step"));
-            assert!(!handoff.contains("observed page"));
+            assert!(handoff.contains("smallest justified edit"));
+            assert!(handoff.contains("observed page"));
             refocused += 1;
         } else {
             assert_eq!(count, count_feedback(&requests[index]) + 1);

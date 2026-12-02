@@ -170,7 +170,8 @@ pub(crate) fn error_stop(error: &crate::KvistError) -> StopReason {
         crate::KvistError::Runtime(sav::runtime::Error::RunBudget { resource, .. }) => {
             StopReason::Limit(*resource)
         }
-        crate::KvistError::Runtime(sav::runtime::Error::ContextBudget { .. }) => {
+        crate::KvistError::Runtime(sav::runtime::Error::ContextBudget { .. })
+        | crate::KvistError::AgentContextTooSmall { .. } => {
             StopReason::Limit(BudgetResource::Context)
         }
         crate::KvistError::Sav(source)

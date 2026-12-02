@@ -3130,10 +3130,10 @@ tasks:
   - id: "blad-polyglot-source-implement-code"
     item: "polyglot-source-viewing"
     title: "implement_code: support source code viewing with syntect autodetection"
-    description: "In src/syntax.rs and src/display.rs, integrate syntect language detection by extension and shebang line, with left-margin line numbering and soft wrapping."
-    context: "Blad is Kvist's polyglot terminal viewer for code and documentation."
+    description: "Start at src/markdown.rs::syntax_assets. Write a white-box test for explicit syntax overriding file extension, then create src/syntax.rs as the shared document highlighter and wire it into file display. Reuse the existing syntect dependency and preserve Markdown behavior."
+    context: "src/syntax.rs is a new output, not an existing input. Inspect the current language lookup before adding another cache or theme path."
     purpose: "Provide native syntax highlighting across Rust, Python, Go, TypeScript, TOML, and JSON files."
-    expected_outcome: "Source files render with thematic syntax highlighting and line numbers."
+    expected_outcome: "A Rust file is styled by extension, an extensionless Python script by shebang, and an unknown file as inert plain text. Explicit syntax wins; wrapping and optional left-margin line numbers remain available."
     kind: implementation
     status: pending
     depends_on: []
@@ -3141,12 +3141,14 @@ tasks:
       - "REQUIREMENTS.md#R-002"
       - "REQUIREMENTS.md#R-005"
       - "REQUIREMENTS.md#R-006"
+    regression_tests:
+      - "explicit_syntax_overrides_file_extension"
     required_read_paths:
       - "src/display.rs"
-      - "src/syntax.rs"
+      - "src/markdown.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T22:34:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3239,21 +3241,25 @@ tasks:
   - id: "blad-diff-log-implement-code"
     item: "diff-and-log-viewing"
     title: "implement_code: support unified diffs and structured log files"
-    description: "In src/syntax.rs, parse unified diff headers and apply color-coded additions/deletions. Parse structured logs with severity coloring."
-    context: "Operators review git diffs and runtime logs directly in Blad tabs."
+    description: "Start at the document classification in src/syntax.rs from polyglot source viewing. Add one fixture containing a unified-diff header, hunk, addition, and deletion; then extend the same renderer for log levels and ISO timestamps. Keep plain and Markdown routing intact."
+    context: "Consume the shared highlighter after its implementation creates src/syntax.rs."
     purpose: "Present diffs and logs with dedicated, high-signal highlighting."
-    expected_outcome: "Unified diffs and log files render with colored semantic spans."
+    expected_outcome: "A diff hunk and its added and deleted lines have distinct styles; a timestamped WARN log line dims the timestamp and styles the severity without changing the source text."
     kind: implementation
     status: pending
-    depends_on: []
+    depends_on:
+      - "blad-polyglot-source-implement-code"
     requirements:
       - "REQUIREMENTS.md#R-003"
       - "REQUIREMENTS.md#R-004"
+    regression_tests:
+      - "diff_hunk_and_changes_get_distinct_styles"
+      - "log_timestamp_and_severity_get_distinct_styles"
     required_read_paths:
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T22:34:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3341,36 +3347,60 @@ tasks:
     recovery_state: null
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"
-    title: "implement_code: omit vertical scrollbar and format status line window location"
-    description: "In src/display.rs, ensure viewports terminate in whitespace without vertical scrollbars, and format location as `[ <percentage>%] L<start>-<end>/<total> <STATUS>`."
-    context: "Scrollbar glyphs pollute clipboard when selecting multi-line text with terminal mouse."
-    purpose: "Guarantee clean terminal copy-pasting and consistent viewing coordinates."
-    expected_outcome: "Right-edge vertical scrollbar is omitted and status line displays window position."
+    title: "implement_code: omit the vertical scrollbar"
+    description: "Start at src/viewport.rs::compose. Add a white-box case that renders more content rows than fit and inspects the final visual cell on each body row. Then remove the scrollbar overlay while preserving the whitespace margin. Do not change footer formatting in this phase."
+    context: "compose replaces the rightmost padding cell with a thumb or track. Use the existing viewport tests and terminal cell-width helpers."
+    purpose: "Remove scrollbar glyphs from terminal copy-paste."
+    expected_outcome: "Scrolling a tall document leaves the rightmost body cell whitespace at the top and after scrolling, without clipping the last visible text cell."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#R-007"
+    regression_tests:
+      - "scrolling_keeps_the_rightmost_body_cell_blank"
+    required_read_paths:
+      - "src/viewport.rs"
+    timestamps:
+      created_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T22:34:42Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-viewport-location-implement-code"
+    item: "clean-viewport-location"
+    title: "implement_code: report viewport position in the footer"
+    description: "Start at src/display.rs::viewer_session where footer is computed before constructing the frame. Test top, middle and bottom positions for a multi-page document, then format the location according to the Window location indicator in CONTRACT.md. Preserve search and stream notices."
+    context: "The scrollbar omission is a separate phase. Derive line bounds from the visible body, not the header or footer rows."
+    purpose: "Keep viewing coordinates visible without a scrollbar."
+    expected_outcome: "A multi-page document shows the bracketed percentage, 1-based visible range and TOP, SCROLL or BOTTOM as applicable."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "blad-clean-viewport-implement-code"
+    requirements:
       - "REQUIREMENTS.md#R-008"
+    regression_tests:
+      - "footer_displays_top_middle_and_bottom_locations"
     required_read_paths:
       - "src/display.rs"
     timestamps:
-      created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      created_at: "2026-12-02T22:34:42Z"
+      updated_at: "2026-12-02T22:34:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "blad-clean-viewport-contract-tests"
     item: "clean-viewport-location"
     title: "Public contract: clean viewport copy-paste and status location"
-    description: "Assert that rendered viewports contain no scrollbar glyphs and status line matches specification."
+    description: "Open a document taller than the viewport and check the visible body right edge and the exact bottom status format before and after navigation. Use documented CLI behavior only."
     context: "Independent public contract test outside the component boundary."
     purpose: "Verify public behavior of clean-viewport-location under contract."
     expected_outcome: "Viewport buffers contain whitespace margins and correct location formatting."
     kind: contract-test
     status: pending
     depends_on:
-      - "blad-clean-viewport-implement-code"
+      - "blad-viewport-location-implement-code"
     requirements:
       - "REQUIREMENTS.md#R-007"
       - "REQUIREMENTS.md#R-008"
@@ -3445,22 +3475,25 @@ tasks:
   - id: "blad-tool-inspection-implement-code"
     item: "tool-call-inspection"
     title: "implement_code: format agent tool calls and deterministic CLI headers"
-    description: "In src/syntax.rs and src/display.rs, format JSON tool arguments/results and render box headers showing equivalent deterministic CLI commands."
-    context: "Krona inspects agent tool invocations in embedded Blad tabs."
+    description: "Start with a render fixture for a structured tool call. Use src/syntax.rs for the JSON arguments and diff payload, with stdout and stderr separately labelled. Add a header using the canonical CLI equivalent from the approved tool record or mapping; never execute the command or guess a mapping that is not available."
+    context: "This phase reuses the source and patch renderers. Ask for the exact canonical mapping if a required Kvist operation has no approved source for it."
     purpose: "Provide transparent tool execution inspection with CLI command mapping."
-    expected_outcome: "Tool payloads render with pretty-printed JSON, diffs, and CLI equivalency headers."
+    expected_outcome: "A known Kvist tool record renders the exact CLI header, indented JSON, a styled file patch, and distinct stdout and stderr sections."
     kind: implementation
     status: pending
-    depends_on: []
+    depends_on:
+      - "blad-diff-log-implement-code"
     requirements:
       - "REQUIREMENTS.md#R-009"
       - "REQUIREMENTS.md#R-010"
+    regression_tests:
+      - "known_tool_record_renders_canonical_cli_and_payloads"
     required_read_paths:
       - "src/display.rs"
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T22:34:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3549,22 +3582,27 @@ tasks:
   - id: "blad-library-v1-implement-code"
     item: "document-viewer-library"
     title: "implement_code: export DocumentViewer library API for Ratatui embedding"
-    description: "In src/lib.rs and src/viewer.rs, export DocumentViewer, Viewport, ViewerOptions, and EventOutcome for in-process embedding."
-    context: "Skott embeds Blad directly into Krona tabs F2-F11 without subprocesses or PTYs."
+    description: "Start at src/lib.rs and the exact blad.library/v1 signatures in CONTRACT.md. Write a white-box render test with sentinel cells outside a nonzero-origin Ratatui sub-viewport, then create src/viewer.rs and export the approved API. Test one forwarded scroll event and one ignored F-key."
+    context: "src/viewer.rs is a new output; tests/viewer.rs already exercises the standalone terminal viewer. Reuse local rendering where practical; do not start a terminal loop or inspect host internals. Use the approved dependency request path if Ratatui is not declared."
     purpose: "Provide zero-overhead library embedding into terminal host viewports."
-    expected_outcome: "DocumentViewer renders directly to provided Ratatui buffers and handles forwarded events."
+    expected_outcome: "Rendering updates only the supplied Ratatui rectangle; scrolling changes the location and a host F-key is ignored."
     kind: implementation
     status: pending
-    depends_on: []
+    depends_on:
+      - "blad-polyglot-source-implement-code"
+      - "blad-viewport-location-implement-code"
     requirements:
       - "REQUIREMENTS.md#R-019"
       - "REQUIREMENTS.md#R-020"
+    regression_tests:
+      - "viewer_renders_inside_an_offset_rectangle"
+      - "viewer_scrolls_but_ignores_host_function_keys"
     required_read_paths:
       - "src/lib.rs"
-      - "src/viewer.rs"
+      - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T22:34:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3653,10 +3691,10 @@ tasks:
   - id: "blad-xdg-config-implement-code"
     item: "standalone-xdg-config"
     title: "implement_code: load XDG configuration and themes in standalone mode"
-    description: "In src/main.rs, resolve configuration from $XDG_CONFIG_HOME/kvist/config.toml and themes from $XDG_CONFIG_HOME/kvist/themes/<name>.toml with zero directory pollution."
-    context: "Blad operates standalone on arbitrary files without requiring a project root."
+    description: "Start at src/main.rs::render_options. Add a white-box resolver test with isolated user and system fixture roots before wiring TOML config and named themes into render options. Check that absent config preserves defaults and that an explicit CLI theme still takes precedence."
+    context: "src/theme_file.rs currently handles explicit JSON files; preserve that interface. Use the user and system paths in R-022/R-023 without probing unrelated project files. Use the approved dependency request path if a TOML parser is needed."
     purpose: "Support user XDG themes and zero-setup execution."
-    expected_outcome: "Standalone invocations apply XDG configuration without creating .kvist/ directories."
+    expected_outcome: "A standalone invocation in a temporary directory honors a valid XDG theme. With no config it succeeds using existing defaults; neither invocation creates .kvist or writes config files."
     kind: implementation
     status: pending
     depends_on: []
@@ -3664,11 +3702,14 @@ tasks:
       - "REQUIREMENTS.md#R-021"
       - "REQUIREMENTS.md#R-022"
       - "REQUIREMENTS.md#R-023"
+    regression_tests:
+      - "xdg_theme_resolution_preserves_defaults_and_explicit_override"
     required_read_paths:
       - "src/main.rs"
+      - "src/theme_file.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-02T22:34:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -94,7 +94,7 @@ impl LiveRun {
                     | "context_compaction"
                     | "context_rollover"
                     | "task_refocus"
-                    | "capacity_below_recommended"
+                    | "capacity_rejected"
                     | "control"
             )
         ) || (event["type"] == "tool_recovery" && event["data"]["notice"].is_string())

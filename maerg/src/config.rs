@@ -95,6 +95,9 @@ pub struct Model {
     pub name: String,
     /// The command template for this model, with `{prompt}`, `{context_files}`, etc.
     pub command: String,
+    /// Advisory serving-context hint for a command-backed model.
+    #[serde(default)]
+    pub context_window: Option<usize>,
     /// A system prompt injected at the start of the message.
     pub system_prompt: Option<String>,
 }
@@ -291,6 +294,7 @@ impl RoleConfig {
             models: vec![Model {
                 name: profile.clone(),
                 command: command_template,
+                context_window: None,
                 system_prompt: None,
             }],
             default_model: profile,
@@ -423,6 +427,7 @@ impl AgentConfig {
                 Model {
                     name: name.clone(),
                     command: cmd,
+                    context_window: prof.context_window,
                     system_prompt: prof.system_prompt.clone(),
                 }
             })
@@ -2389,6 +2394,7 @@ fn parse_agent_models(config_path: &Path, value: &toml::Value) -> Result<Vec<Mod
         parsed.push(Model {
             name: name.to_owned(),
             command: command.to_owned(),
+            context_window: None,
             system_prompt,
         });
     }

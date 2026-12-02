@@ -264,11 +264,14 @@ impl ContextManager {
             } else {
                 reserve
             };
-            if !(2..=1_048_576).contains(&limit) || limit <= reserve as usize {
+            if !(2..=1_048_576).contains(&limit) {
                 return Err(Error::Config {
                     path: None,
-                    reason: "serving context must exceed the selected response reserve".into(),
+                    reason: "serving context is outside the runtime's supported range".into(),
                 });
+            }
+            if limit <= reserve as usize {
+                return Err(Error::ServingReserve { limit, reserve });
             }
             if self.limit_tokens != limit {
                 self.limit_tokens = limit;

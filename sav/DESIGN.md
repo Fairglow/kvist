@@ -25,6 +25,9 @@ Sav manages per-provider request queues. When active requests reach `max_concurr
 ## Failure and recovery
 
 Endpoint disconnections trigger bounded exponential backoff retries when configured; persistent failures return typed errors.
+Capacity refresh distinguishes an out-of-range provider value from a valid
+window that cannot fit the output reserve. Only a usable window replaces the
+current context bounds.
 
 ## Security and resource design
 

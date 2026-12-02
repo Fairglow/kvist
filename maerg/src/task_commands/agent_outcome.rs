@@ -82,6 +82,7 @@ impl AgentAttempt<'_> {
         };
         let reason = self.cause(prior_cause, &stderr);
         let cancelled_review = matches!(&execution, Err(KvistError::ReviewCancelled { .. }));
+        let capacity_rejected = matches!(&execution, Err(KvistError::AgentContextTooSmall { .. }));
         let cancelled = cancelled_review
             || sequence.is_some_and(|sequence| {
                 sequence.cancellation().is_cancelled()
@@ -91,6 +92,7 @@ impl AgentAttempt<'_> {
                 crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
             });
         let deferred = cancelled_review
+            || capacity_rejected && can_defer && !cancelled
             || can_defer
                 && !cancelled
                 && (execution
@@ -153,6 +155,16 @@ impl AgentAttempt<'_> {
             )
         })?;
         match execution {
+            _ if capacity_rejected && deferred => {
+                self.disposition(TaskStatus::Pending, &reason)?;
+                Err(KvistError::TaskRunFailed {
+                    task_id: self.task_id.to_owned(),
+                    reason: format!(
+                        "{reason}\nAttempt `{}` is reconciled to pending; scheduling stopped.",
+                        self.attempt_id
+                    ),
+                })
+            }
             _ if cancelled_review => {
                 self.disposition(TaskStatus::Pending, &reason)?;
                 Err(KvistError::TaskRunFailed {

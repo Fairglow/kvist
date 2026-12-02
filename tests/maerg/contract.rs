@@ -1,5 +1,8 @@
 //! Public Maerg contract integration cases.
 
+#[cfg(target_os = "linux")]
+mod protected_authoring;
+
 #[test]
 fn task_queue_uses_implementation_then_contract_tests() {
     let task = |id, kind, depends_on| {

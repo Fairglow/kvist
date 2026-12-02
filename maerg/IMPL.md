@@ -43,6 +43,23 @@
 ## Conclusion
 The only directly observed source-level behavior is in two truncated Rust test excerpts. The compliance and security Markdown files contain assertions and method descriptions, but the underlying implementation source, full test files, test results, and intent artifacts are missing. Therefore no verified source compliance conclusion can be drawn from the supplied evidence.
 
+### Source-only observation: role capacity and refocus
+
+`agent::startup::model_context` probes the selected serving model under a
+bounded deadline and retries once on unavailable metadata. It prefers a
+provider result, then a configured hint, then a provisional local budget.
+Non-optional errors stop discovery. `check_capacity` rejects effective windows
+below 65,536 tokens, including after refresh. Tool-free review fits evidence
+without truncation and refreshes on overflow or after the first response if
+startup was unconfirmed. Free-form Skott delegation does not use this path.
+
+`AgentAttempt::record` retains the outcome and reconciles an eligible capacity
+rejection to `Pending` with a scheduling-stop error.
+`agent::progress::Refocus` restarts the same attempt at most twice, preserving
+the selected task and requirement brief with bounded recent read locations and
+excerpts. Prior tool proposals are not replayed. These are source observations,
+not test results or acceptance.
+
 ## Observed requirements and constraints
 
 Only source/test evidence was supplied. This is observation, not acceptance.

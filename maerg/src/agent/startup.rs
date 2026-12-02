@@ -1,88 +1,74 @@
 use sav::{CancellationToken, ModelRequest, registry::NativeModel, runtime::ContextManager};
 use serde_json::json;
 
-use super::{LiveRun, TurnBudget, is_retryable_transport_error, redact_bounded};
+use super::{LiveRun, TurnBudget, redact_bounded};
 use crate::{KvistError, Result};
 use std::time::Duration;
 
-const RECOMMENDED_CONTEXT_TOKENS: usize = 65_536;
+const MIN_CONTEXT_TOKENS: usize = 65_536;
+const CAPACITY_ATTEMPTS: u8 = 2;
 
 fn capacity_deadline(budget: &TurnBudget) -> Duration {
     Duration::from_secs(1).min(budget.remaining() / 10)
 }
 
-fn warn_small_capacity(live: &LiveRun, limit: usize, source: &str) -> Result<()> {
-    if limit < RECOMMENDED_CONTEXT_TOKENS {
-        let advice = if source == "configuration" {
-            "Check context_limit in the selected registry; use the actual per-request serving window."
-        } else {
-            "Increase the per-request serving window or select a model with a larger window."
+fn check_capacity(
+    native: &NativeModel,
+    live: &LiveRun,
+    limit: usize,
+    provenance: &'static str,
+) -> Result<()> {
+    if limit < MIN_CONTEXT_TOKENS {
+        let error = KvistError::AgentContextTooSmall {
+            model: native.model.clone(),
+            endpoint: native.base_url.clone(),
+            limit,
+            provenance,
+            minimum: MIN_CONTEXT_TOKENS,
         };
-        let notice = format!(
-            "Warning: native context budget is {limit} tokens ({source}), below the recommended {RECOMMENDED_CONTEXT_TOKENS}. {advice}"
-        );
         live.record(
-            &json!({"type":"capacity_below_recommended","data":{
-                "context_limit":limit,"source":source,
-                "recommended_minimum":RECOMMENDED_CONTEXT_TOKENS,"notice":notice
+            &json!({"type":"capacity_rejected","data":{
+                "context_limit":limit,"source":provenance,
+                "minimum":MIN_CONTEXT_TOKENS,"notice":error.to_string()
             }}),
             true,
         )?;
-        if !live.presenting() {
-            eprintln!("{notice}");
-        }
+        return Err(error);
     }
     Ok(())
 }
 
 pub(super) fn model_context(
-    native: Option<&NativeModel>,
+    native: &NativeModel,
     initial_request: &ModelRequest,
     budget: &TurnBudget,
     cancellation: &CancellationToken,
     live: &LiveRun,
     redactions: &[String],
 ) -> Result<(ContextManager, u32)> {
-    budget.model_deadline(cancellation)?;
-    let mut known_limit = native.and_then(|model| model.context_limit);
-    let mut source = if known_limit.is_some() {
-        "configuration"
-    } else if native.is_none() {
-        "default"
-    } else {
-        "provisional"
-    };
-    if let Some(native) = native {
+    let mut provider_limit = None;
+    for attempt in 1..=CAPACITY_ATTEMPTS {
+        budget.model_deadline(cancellation)?;
         let deadline = capacity_deadline(budget);
         let transport = native.transport_bounded(deadline, 1024 * 1024)?;
         live.record(
             &json!({"type":"capacity_probe","data":{
                 "model":native.model,"endpoint":native.base_url,
-                "deadline_ms":deadline.as_millis(),"optional":true
+                "deadline_ms":deadline.as_millis(),"optional":true,
+                "phase":"startup","attempt":attempt,"max_attempts":CAPACITY_ATTEMPTS,
+                "configured_hint":native.context_limit
             }}),
             true,
         )?;
-        eprintln!(
-            "Checking optional serving-capacity metadata (at most 1s); inference does not require it."
-        );
-        let unavailable = match transport.context_limit(&native.model, cancellation) {
+        let result = transport.context_limit(&native.model, cancellation);
+        budget.model_deadline(cancellation)?;
+        let reason = match result {
             Ok(Some(limit)) => {
-                known_limit = Some(limit);
-                source = "provider";
-                None
+                provider_limit = Some(limit);
+                break;
             }
-            Ok(None) => Some("selected-model serving capacity was not advertised".to_owned()),
-            Err(error)
-                if is_retryable_transport_error(&error)
-                    || matches!(
-                        error,
-                        sav::Error::ModelProviderStatus {
-                            status: 404 | 405 | 501
-                        }
-                    ) =>
-            {
-                Some(error.to_string())
-            }
+            Ok(None) => "selected-model serving capacity was not advertised".to_owned(),
+            Err(error) if error.is_optional_capacity_unavailable() => error.to_string(),
             Err(error) => {
                 return Err(KvistError::AgentModelRequestFailed {
                     reason: format!(
@@ -93,20 +79,25 @@ pub(super) fn model_context(
                 });
             }
         };
-        // A metadata timeout is optional; cancellation or an expired task is not.
-        budget.model_deadline(cancellation)?;
-        if let Some(reason) = unavailable {
-            let fallback = known_limit.map_or_else(
+        let action = if attempt < CAPACITY_ATTEMPTS {
+            "retry discovery"
+        } else if native.context_limit.is_some() {
+            "use configured hint"
+        } else {
+            "use provisional working budget"
+        };
+        live.record(
+            &json!({"type":"capacity_unavailable","data":{
+                "reason":redact_bounded(&reason,redactions,1024),
+                "attempt":attempt,"action":action
+            }}),
+            true,
+        )?;
+        if attempt == CAPACITY_ATTEMPTS {
+            let fallback = native.context_limit.map_or_else(
                 || "using a provisional local budget; set context_limit to the actual serving window if known".into(),
-                |limit| format!("using the selected registry's configured {limit}-token hint"),
+                |limit| format!("using the selected profile's configured {limit}-token hint"),
             );
-            live.record(
-                &json!({"type":"capacity_unavailable","data":{
-                    "reason":redact_bounded(&reason,redactions,1024),
-                    "action":if known_limit.is_some() {"use configured hint"} else {"use provisional working budget"}
-                }}),
-                true,
-            )?;
             eprintln!(
                 "{}",
                 redact_bounded(
@@ -120,42 +111,42 @@ pub(super) fn model_context(
         }
     }
 
+    let known_limit = provider_limit.or(native.context_limit);
+    let source = if provider_limit.is_some() {
+        "provider"
+    } else if native.context_limit.is_some() {
+        "configuration"
+    } else {
+        "provisional"
+    };
     let reserve = native
-        .and_then(|model| model.response_reserve)
-        .unwrap_or_else(|| {
-            if native.is_none() {
-                1024
-            } else {
-                known_limit.map_or(8192, |limit| (limit / 4).clamp(1, 8192) as u32)
-            }
-        });
+        .response_reserve
+        .unwrap_or_else(|| known_limit.map_or(8192, |limit| (limit / 4).clamp(1, 8192) as u32));
     let mut initial_request = initial_request.clone();
     initial_request.max_output_tokens = Some(reserve);
     let estimated_input = sav::runtime::context::estimate_request(&initial_request);
     let limit = match known_limit {
         Some(limit) => limit,
-        None if native.is_none() => sav::runtime::DEFAULT_CONTEXT_TOKENS,
         None => provisional_limit(estimated_input, reserve)?,
     };
     live.record(
         &json!({"type":"model_budget","data":{
             "context_limit":limit,"response_reserve":reserve,"source":source,
             "serving_capacity_known":source == "provider",
+            "configured_hint":native.context_limit,
             "estimated_initial_input_tokens":estimated_input,
             "remaining_ms":budget.remaining_limit().map(|left| left.as_millis())
         }}),
         true,
     )?;
+    check_capacity(native, live, limit, source)?;
     let mut context = ContextManager::new(limit, 4);
-    if let Some(native) = native {
-        warn_small_capacity(live, limit, source)?;
-        context.set_serving_policy(
-            native.context_limit.map(|limit| (limit, "configuration")),
-            source,
-            native.response_reserve.is_none(),
-            false,
-        );
-    }
+    context.set_serving_policy(
+        native.context_limit.map(|limit| (limit, "configuration")),
+        source,
+        native.response_reserve.is_none(),
+        false,
+    );
     Ok((context, reserve))
 }
 
@@ -166,6 +157,7 @@ pub(super) fn reprobe_capacity(
     budget: &TurnBudget,
     cancellation: &CancellationToken,
     live: &LiveRun,
+    phase: &'static str,
 ) -> Result<u32> {
     budget.model_deadline(cancellation)?;
     let deadline = capacity_deadline(budget);
@@ -174,25 +166,29 @@ pub(super) fn reprobe_capacity(
     live.record(
         &json!({"type":"capacity_probe","data":{
             "model":native.model,"endpoint":native.base_url,
-            "deadline_ms":deadline.as_millis(),"optional":true,"phase":"post_load"
+            "deadline_ms":deadline.as_millis(),"optional":true,"phase":phase
         }}),
         true,
     )?;
-    let reserve =
-        context.refresh_serving(&transport, &native.model, cancellation, deadline, reserve)?;
+    let refreshed =
+        context.refresh_serving(&transport, &native.model, cancellation, deadline, reserve);
     budget.model_deadline(cancellation)?;
+    if let Err(sav::runtime::Error::ServingReserve { limit, .. }) = &refreshed {
+        check_capacity(native, live, *limit, "provider")?;
+    }
+    let reserve = refreshed?;
     let limit = context.limit_tokens();
     let source = context.capacity_source();
     live.record(
         &json!({"type":"capacity_refresh","data":{
             "previous_context_limit":previous,"context_limit":limit,
-            "response_reserve":reserve,"source":source
+            "response_reserve":reserve,"source":source,"phase":phase
         }}),
         true,
     )?;
     live.present(&json!({"type":"workspace_context","data":{"limit":limit,"source":source}}));
+    check_capacity(native, live, limit, source)?;
     if source == "provider" {
-        warn_small_capacity(live, limit, source)?;
         eprintln!("Serving capacity confirmed after inference: {limit} tokens.");
     } else {
         eprintln!(
@@ -213,7 +209,7 @@ fn provisional_limit(estimated_input: usize, reserve: u32) -> Result<usize> {
         }
         .into());
     }
-    Ok(required.max(RECOMMENDED_CONTEXT_TOKENS))
+    Ok(required.max(MIN_CONTEXT_TOKENS))
 }
 
 #[cfg(test)]
@@ -255,7 +251,7 @@ mod tests {
                 token.cancel();
             }
             let error = model_context(
-                Some(&native),
+                &native,
                 &request("task".into()),
                 &TurnBudget::new(Duration::ZERO),
                 &token,
@@ -271,7 +267,7 @@ mod tests {
         }
         live.finish("failed").unwrap();
         let error = model_context(
-            Some(&native),
+            &native,
             &request("task".into()),
             &TurnBudget::new(Duration::from_secs(5)),
             &CancellationToken::new(),
@@ -304,7 +300,7 @@ mod tests {
         );
         let before = initial.clone();
         let error = model_context(
-            Some(&native),
+            &native,
             &initial,
             &TurnBudget::new(Duration::from_secs(5)),
             &CancellationToken::new(),
@@ -325,29 +321,5 @@ mod tests {
         );
         assert!(provisional_limit(1_048_576 - 16384 + 1, 8192).is_err());
         assert!(provisional_limit(usize::MAX, 8192).is_err());
-    }
-
-    #[test]
-    fn explicit_endpoint_context_and_reserve_defaults_are_unchanged() {
-        let directory = tempfile::tempdir().unwrap();
-        let live = LiveRun::create(
-            &directory.path().join("events.jsonl"),
-            "fixture",
-            "fixture",
-            "fixture",
-            &[],
-        )
-        .unwrap();
-        let (context, reserve) = model_context(
-            None,
-            &request("task".into()),
-            &TurnBudget::new(Duration::from_secs(5)),
-            &CancellationToken::new(),
-            &live,
-            &[],
-        )
-        .unwrap();
-        assert_eq!(context.limit_tokens(), 8192);
-        assert_eq!(reserve, 1024);
     }
 }

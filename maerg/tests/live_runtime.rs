@@ -30,6 +30,7 @@ fn profile(endpoint: &str) -> AgentProfile {
         models: vec![Model {
             name: "fixture".into(),
             command,
+            context_window: None,
             system_prompt: None,
         }],
         default_model: "fixture".into(),
@@ -117,7 +118,7 @@ fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
                     endpoint,
                     "fixture".into(),
                 );
-                native.context_limit = Some(4096);
+                native.context_limit = Some(65536);
                 native
             })),
             source: workdir.join("providers.toml"),
@@ -171,7 +172,7 @@ fn protected_guidance_interrupts_a_quiet_generation_without_replacing_the_task()
     let (started_tx, started_rx) = mpsc::channel();
     let provider = thread::spawn(move || {
         let mut inference = 0;
-        loop {
+        'requests: loop {
             let (mut stream, _) = listener.accept().expect("accept");
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
@@ -186,6 +187,14 @@ fn protected_guidance_interrupts_a_quiet_generation_without_replacing_the_task()
                 bytes.extend_from_slice(&chunk[..count]);
                 if let Some(split) = bytes.windows(4).position(|tail| tail == b"\r\n\r\n") {
                     let header = String::from_utf8_lossy(&bytes[..split]).to_ascii_lowercase();
+                    if header.starts_with("get ") {
+                        write!(
+                            stream,
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                        )
+                        .expect("metadata unavailable");
+                        continue 'requests;
+                    }
                     let length = header
                         .lines()
                         .find_map(|line| line.strip_prefix("content-length:").map(str::trim))
@@ -671,7 +680,7 @@ fn resilience_run_with_limit(
             }
             calls
         });
-        let mut selected = shared_profile(&endpoint, 32768);
+        let mut selected = shared_profile(&endpoint, 65536);
         selected.timeout_seconds = Some(SCRIPTED_TIMEOUT_SECONDS);
         selected.token_limit = token_limit;
         let no_effect_config = SandboxConfig {
@@ -1384,7 +1393,7 @@ fn protected_run_continues_beyond_64_generations() {
                 }
             }
         });
-        let mut selected = shared_profile(&endpoint, 8192);
+        let mut selected = shared_profile(&endpoint, 65536);
         selected.timeout_seconds = Some(604_800);
         let result = execute_agent(
             &selected,
@@ -1544,7 +1553,7 @@ fn approved_context_is_read_on_demand_with_native_and_explicit_endpoints() {
             respond(&mut stream, 20, 4);
         });
         let mut selected = if shared {
-            shared_profile(&endpoint, 8192)
+            shared_profile(&endpoint, 65536)
         } else {
             profile(&endpoint)
         };
@@ -1623,7 +1632,7 @@ fn steering_retains_whole_run_usage_and_cumulative_token_limit() {
                     }
                 }
             });
-            let mut selected = shared_profile(&endpoint, 8192);
+            let mut selected = shared_profile(&endpoint, 65536);
             // This tests accounting, not durable-recording latency under parallel load.
             selected.timeout_seconds = Some(60);
             selected.token_limit = limited.then_some(7000);
@@ -1687,7 +1696,7 @@ fn steering_before_usage_is_reported_keeps_unknown_attempt_separate() {
         assert!(request.to_string().contains("continue"));
         respond(&mut stream, 10, 4);
     });
-    let mut selected = shared_profile(&endpoint, 8192);
+    let mut selected = shared_profile(&endpoint, 65536);
     selected.timeout_seconds = Some(60);
     selected.token_limit = Some(7000);
     let result = maerg::agent::execute_agent_controlled(
@@ -1731,7 +1740,7 @@ fn forbidden_native_endpoint_is_refused_before_liveness_connect() {
     listener.set_nonblocking(true).expect("nonblocking");
     let endpoint = format!("http://{}", listener.local_addr().expect("address"));
     let result = execute_agent(
-        &shared_profile(&endpoint, 8192),
+        &shared_profile(&endpoint, 65536),
         &SandboxConfig {
             runner: "/usr/bin/true".into(),
             backend: "/usr/bin/true".into(),
@@ -1788,7 +1797,7 @@ fn cancelled_generation_keeps_earlier_turn_evidence_and_usage() {
                 }
             }
         });
-        let mut selected = shared_profile(&endpoint, 8192);
+        let mut selected = shared_profile(&endpoint, 65536);
         selected.timeout_seconds = Some(60);
         let error = maerg::agent::execute_agent_controlled(
             &selected,
@@ -1851,7 +1860,7 @@ fn oversized_task_brief_refuses_before_contacting_the_provider() {
         listener.set_nonblocking(true).expect("nonblocking");
         let endpoint = format!("http://{}", listener.local_addr().expect("address"));
         let selection = if shared {
-            shared_profile(&endpoint, 8192)
+            shared_profile(&endpoint, 65536)
         } else {
             profile(&endpoint)
         };

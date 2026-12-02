@@ -39,6 +39,8 @@ None. Sav connects directly to local or network model endpoints.
 ## Errors and failure semantics
 
 Connection failures, timeouts, and model errors emit structured diagnostics without terminating the host process.
+When a serving-capacity refresh cannot fit the selected output reserve, the
+runtime error identifies both token counts without replacing the current budget.
 
 ## Security and authority
 

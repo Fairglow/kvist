@@ -381,13 +381,16 @@ host preparation with a monotonic clock and attach it to successful compaction
 events; preparation time includes request fitting and isn't presented as llama
 evaluation. Measuring timings adds no requests or server process.
 
-Use one optional startup capacity probe, clipped to the smaller of one second
-and 10% of remaining task time. Reuse transport transient-error classification
-plus unsupported-route statuses 404/405/501; only these and absent capacity can
-select fallback operation. Propagate malformed input, cancellation, expired
-task time and required-recording failures. Estimate the initial complete
-canonical request with its output cap before choosing the provisional working
-budget with a 65,536-token floor and a bounded 8192-token history allowance.
+Use two startup capacity attempts if the first is unavailable, each clipped
+to the smaller of one second and 10% of remaining task time. Use the same
+provider model and endpoint as inference, including for loopback command
+profiles. Reuse transport transient-error classification plus unsupported-route
+statuses 404/405/501; only these and absent capacity can select fallback.
+Propagate malformed input, cancellation, expired task time and required-recording
+failures. A provider answer takes precedence over the configured hint;
+the hint takes precedence over a provisional budget. Estimate the initial
+complete canonical request with its output cap before choosing the provisional
+working budget with a 65,536-token floor and an 8192-token history allowance.
 Reject provisional input/reserve/headroom totals
 above 1048576 rather than silently losing headroom at the ceiling; ordinary
 preflight still rejects irreducible overflow for known limits. Record provenance
@@ -399,11 +402,14 @@ On the first valid response with tool intents, refresh any still-unconfirmed
 window once using Sav's same-model refresh under the startup time bound. Do so
 before sizing tool results or dispatching calls. Reuse the existing conversation
 and accounting; record the probe and outcome, and update the live budget
-presentation. Warn on effective native budgets below 65,536 tokens with the
-budget provenance; never substitute the recommendation for a hint or report.
-Do not start a new metadata request for a terminal plain answer
-or after the optional post-load probe is spent. The existing provider-overflow
-recovery remains independent. No capacity is cached across attempts.
+presentation. Reject effective budgets below 65,536 tokens for the developer,
+architect, and security-reviewer, including before authoring tool dispatch
+after a refresh. Stop the batch and retain the attempt and any confirmed
+effects. Tool-free review resolves capacity on its first request and refreshes
+once before using an answer if startup was unconfirmed, or on provider
+overflow; it does not share the authoring conversation. Authoring does not
+recheck for a terminal plain answer. The existing provider-overflow recovery
+remains independent. No capacity is cached across attempts.
 
 Long-running protected authoring removes only the hard-coded generation
 counter cutoff. `TurnBudget` and optional token accounting remain authoritative
@@ -933,10 +939,14 @@ recording a task-local blocker; this does not change decision, review or
 verification-repair authority. The refocus tracker also counts its fresh
 contexts until a confirmed file change or new operator guidance; exhaust the
 allowance with a reconciled task-local stop rather than another restart. Carry
-at most six distinct recently read file locators across a refocus restart, using
-the delivered numbered range when available and no file contents, tool
-proposals, or host journal paths. A locator is a breadcrumb, not proof of
-current file contents. Use a typed
+at most six distinct recently read file locators across a refocus restart.
+Preserve bounded redacted excerpts from focused ranges, the selected task's
+starting guidance, and exact requirement locators/excerpts, including numbered
+requirement labels. Retained excerpts are observations, not authority or edit
+preconditions. Do not retain tool proposals or host journal paths. Steer sooner
+after repeated tool activity, asking for one justified test or edit, one
+focused inspection, or a specific blocker rather than more broad exploration.
+Use a typed
 transient model error after retry exhaustion to defer the task through the
 same durable pending disposition as context exhaustion. Record focused
 correction and withhold the entire rejected proposal group before deciding
