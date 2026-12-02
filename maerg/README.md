@@ -538,7 +538,7 @@ The `[sandbox] runner` value is a machine-local absolute path, so a fresh host
 or a fresh checkout has no runner at that path until it is installed. The
 runner is the `galla` enforcement binary, built from the `kvist-galla` package
 and copied to the configured path. The tracked `kvist.toml.example` uses
-`/home/stefan/.kvist/bin/galla`; set `runner` in your local `kvist.toml` to
+`/opt/target/release/galla-runner`; set `runner` in your local `kvist.toml` to
 your own absolute, user-owned destination outside the project root and the
 selected VCS worktree. The host needs working Bubblewrap and Linux Landlock
 ABI 9 or later.
@@ -547,7 +547,7 @@ ABI 9 or later.
 # Build the runner from the `kvist-galla` package (release build).
 cargo build --release -p kvist-galla
 
-# Install the runner bytes at the configured [sandbox] runner path.
+# If [sandbox] runner names ~/.kvist/bin/galla as an absolute path:
 install -d "$HOME/.kvist/bin"
 cp "${CARGO_TARGET_DIR:-target}/release/galla" "$HOME/.kvist/bin/galla"
 ```

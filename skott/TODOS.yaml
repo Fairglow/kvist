@@ -40,8 +40,8 @@ tasks:
     status: completed
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
       - "CONTRACT.md#sandboxed-external-agent-session-proposal-sandboxed-external-agents"
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     regression_tests:
       - "setup_external_profile_opens_the_normal_picker_and_streams_progress"
     timestamps:
@@ -60,8 +60,8 @@ tasks:
     status: completed
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#quality-requirements-and-constraints"
       - "CONTRACT.md#runsummary"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     regression_tests:
       - "worker_stops_after_model_retry_budget_and_accepts_a_new_prompt"
     timestamps:
@@ -105,10 +105,10 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     regression_tests:
-      - "external_session_relay_accepts_only_pinned_inference"
       - "confined_copilot_edits_and_cancels_with_local_inference"
-      - "hosted_copilot_uses_provider_socket_and_keeps_effects_in_galla"
       - "copilot_sdk_v4_connects_in_galla_without_inference"
+      - "external_session_relay_accepts_only_pinned_inference"
+      - "hosted_copilot_uses_provider_socket_and_keeps_effects_in_galla"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-28T11:34:38Z"

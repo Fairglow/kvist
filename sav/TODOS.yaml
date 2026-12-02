@@ -92,8 +92,8 @@ tasks:
     depends_on:
       - "acp-session-limits-implement-code"
     requirements:
-      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
     regression_tests:
       - "observes_only_correlated_setup_updates_while_opening"
     timestamps:
@@ -114,8 +114,8 @@ tasks:
     depends_on:
       - "acp-session-startup-text-implement-code"
     requirements:
-      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
     regression_tests:
       - "acp_session_answers_reverse_requests_without_granting_or_replaying"
     timestamps:
@@ -136,8 +136,8 @@ tasks:
     depends_on:
       - "acp-session-deny-callbacks-implement-code"
     requirements:
-      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
     regression_tests:
       - "acp_session_answers_reverse_requests_without_granting_or_replaying"
       - "acp_session_ignores_only_well_formed_optional_notifications"

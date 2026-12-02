@@ -921,282 +921,120 @@ fn stale_evidence_is_rejected_when_revisions_differ() {
     );
 }
 
-// -- Outer-host session lane: actual process-group reap (D-1) -----------------
+fn run_native_session(
+    workspace: &std::path::Path,
+    argv: Value,
+    wall_time_ms: u64,
+) -> std::process::Output {
+    support::require_outer_host();
+    let evidence = support::record_outer_host_evidence();
+    assert_eq!(evidence.lane, "outer-host");
 
-/// The runner owns and reaps the whole process group on every outcome. This
-/// outer-host test spawns a real payload that creates a child process, and
-/// verifies that after the runner exits, no process in the payload's process
-/// group remains. The library-level `owns_process_group` assertion (D-1) is a
-/// contract assertion; this test exercises the actual reap against a spawned
-/// payload.
-///
-/// The payload is `sh -c 'sleep 300 & exec sleep 300'`: it spawns a background
-/// child and then replaces itself with `sleep 300`. The runner must kill and
-/// reap the entire process group, including the background child, when the
-/// wall-time limit is exceeded.
+    let mut launch = valid_session_metadata();
+    launch["argv"] = argv;
+    launch["working_directory"] = json!("/workspace");
+    launch["environment"]["HOME"] = json!("/tmp");
+    launch["resources"]["wall_time_ms"] = json!(wall_time_ms);
+    launch["identities"]["runner"] = json!(evidence.runner_digest);
+    launch["identities"]["backend"]["path"] = evidence.probe["backend"]["path"].clone();
+    launch["identities"]["backend"]["digest"] = evidence.probe["backend"]["digest"].clone();
+    launch["grants"][0]["source"] = json!(workspace);
+    launch["grants"][0]["destination"] = json!("/workspace");
+    launch["grants"].as_array_mut().unwrap().pop();
+    launch["scratch"] = Value::Null;
+    let parsed = session::parse_and_validate(&encode(&launch)).unwrap();
+    launch["identities"]["command"] = json!(galla::protocol::command_identity(&parsed.argv));
+    launch["identities"]["mount_plan"] =
+        json!(galla::protocol::mount_plan_identity(&parsed.grants));
+
+    let mut metadata = tempfile::tempfile().unwrap();
+    metadata.write_all(&encode(&launch)).unwrap();
+    fcntl(&metadata, FcntlArg::F_SETFD(FdFlag::empty())).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_galla"))
+        .arg(SESSION_ARGUMENT)
+        .env_clear()
+        .env("KVIST_SESSION_FD", metadata.as_raw_fd().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn runner in session mode");
+    drop(metadata);
+    child.wait_with_output().expect("wait for runner")
+}
+
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap to exercise actual process-group reap"]
 fn outer_host_session_reaps_the_process_group_on_timeout() {
-    support::require_outer_host();
-    let evidence = support::record_outer_host_evidence();
-    assert_eq!(
-        evidence.lane, "outer-host",
-        "the outer-host evidence must identify the outer-host lane"
-    );
-
-    // Build a session launch that runs a shell payload spawning a background
-    // child, with a 1-second wall-time limit. The runner must kill and reap
-    // the entire process group.
-    let mut metadata = valid_session_metadata();
-    metadata["argv"] = json!(["/bin/sh", "-c", "sleep 300 & exec sleep 300"]);
-    metadata["resources"]["wall_time_ms"] = json!(1000);
-    metadata["working_directory"] = json!("/workspace");
-    metadata["grants"] = json!([
-        {
-            "source": "/workspace",
-            "destination": "/workspace",
-            "access": "read-write",
-            "purpose": "authoring",
-            "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        },
-        {
-            "source": "/usr",
-            "destination": "/usr",
-            "access": "read-only",
-            "purpose": "toolchain",
-            "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        }
-    ]);
-    metadata["scratch"] = json!({
-        "destination": "/workspace/scratch",
-        "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-    });
-
-    // Write the session metadata to a temporary file and pass its descriptor
-    // via KVIST_SESSION_FD. The runner reads the metadata from the dedicated
-    // descriptor, not from argv or stdin.
     let temp = tempfile::tempdir().expect("create temp dir");
-    let metadata_path = temp.path().join("session-metadata.json");
-    std::fs::write(&metadata_path, encode(&metadata)).expect("write session metadata");
-
-    let file = std::fs::File::open(&metadata_path).expect("open session metadata file");
-    let descriptor = file.as_raw_fd();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_galla"))
-        .arg(SESSION_ARGUMENT)
-        .env_clear()
-        .env("KVIST_SESSION_FD", descriptor.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn runner in session mode")
-        .wait_with_output()
-        .expect("wait for runner");
-
+    let output = run_native_session(
+        temp.path(),
+        json!([
+            "/usr/bin/sh",
+            "-c",
+            "(touch started && sleep 2 && touch survivor) & wait"
+        ]),
+        1_000,
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // The runner must fail closed: the wall-time limit is exceeded, the
-    // process group is killed and reaped, and the runner exits non-zero.
     assert!(
-        !output.status.success(),
-        "the session runner must exit non-zero on wall-time limit breach: {stderr}"
+        !output.status.success() && stderr.contains("wall time limit exceeded"),
+        "the session must fail for exceeding its wall-time limit: {stderr}"
     );
-    // The runner must not emit payload stdout: the stdio is reserved for ACP,
-    // and the payload was killed before it could write.
     assert!(
-        output.stdout.is_empty(),
-        "a killed session payload must emit no stdout: {stderr}"
+        temp.path().join("started").exists(),
+        "the background payload never started"
     );
-
-    // After the runner exits, no process in the payload's process group may
-    // remain. The background `sleep 300` child must have been reaped.
-    // We verify this by checking that no `sleep 300` process is running.
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    let sleep_check = Command::new("pgrep")
-        .arg("-f")
-        .arg("sleep 300")
-        .output()
-        .expect("run pgrep");
+    std::thread::sleep(Duration::from_secs(2));
     assert!(
-        !sleep_check.status.success(),
-        "no `sleep 300` process may remain after the session runner reaps the process group: {}",
-        String::from_utf8_lossy(&sleep_check.stdout)
+        !temp.path().join("survivor").exists(),
+        "the background payload outlived the session"
     );
 }
 
-// -- Outer-host session lane: host loopback denial ----------------------------
-
-/// The inference relay crosses the boundary only through the explicitly
-/// granted IPC capability: a run-private relay on sandbox loopback, with no
-/// host loopback sharing. This outer-host test verifies that a payload inside
-/// the sandbox cannot reach host loopback services. The sandbox's own
-/// loopback (127.0.0.1 inside the sandbox) is not host loopback; reaching it
-/// is not a finding.
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap to verify host loopback denial"]
 fn outer_host_session_denies_host_loopback_access() {
-    support::require_outer_host();
-    let evidence = support::record_outer_host_evidence();
-    assert_eq!(
-        evidence.lane, "outer-host",
-        "the outer-host evidence must identify the outer-host lane"
-    );
-
-    // Bind a host loopback service on 127.0.0.1:18923 so the payload can
-    // attempt to reach it. The host service listens on the host's loopback,
-    // which is distinct from the sandbox's loopback.
-    let host_listener = std::net::TcpListener::bind("127.0.0.1:18923").expect("bind host loopback");
-    // Accept one connection in a background thread; if the payload reaches
-    // the host loopback, the accept will succeed.
-    let accept_handle = std::thread::spawn(move || {
-        let (mut stream, _) = host_listener
-            .accept()
-            .expect("accept host loopback connection");
-        stream
-            .write_all(b"host-loopback-reached")
-            .expect("write to host loopback client");
-    });
-
-    // Build a session launch that attempts to connect to 127.0.0.1:18923
-    // from inside the sandbox. The sandbox's loopback is distinct from the
-    // host's loopback, so the connection must fail.
-    let mut metadata = valid_session_metadata();
-    metadata["argv"] = json!([
-        "/bin/sh",
-        "-c",
-        "echo test | timeout 2 sh -c 'cat > /dev/tcp/127.0.0.1/18923' 2>&1 || echo connection-denied"
-    ]);
-    metadata["working_directory"] = json!("/workspace");
-    metadata["grants"] = json!([
-        {
-            "source": "/workspace",
-            "destination": "/workspace",
-            "access": "read-write",
-            "purpose": "authoring",
-            "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        },
-        {
-            "source": "/usr",
-            "destination": "/usr",
-            "access": "read-only",
-            "purpose": "toolchain",
-            "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        }
-    ]);
-    metadata["scratch"] = json!({
-        "destination": "/workspace/scratch",
-        "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-    });
-
     let temp = tempfile::tempdir().expect("create temp dir");
-    let metadata_path = temp.path().join("session-metadata.json");
-    std::fs::write(&metadata_path, encode(&metadata)).expect("write session metadata");
-
-    let file = std::fs::File::open(&metadata_path).expect("open session metadata file");
-    let descriptor = file.as_raw_fd();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_galla"))
-        .arg(SESSION_ARGUMENT)
-        .env_clear()
-        .env("KVIST_SESSION_FD", descriptor.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn runner in session mode")
-        .wait_with_output()
-        .expect("wait for runner");
-
-    let _ = accept_handle.join();
-
-    // The payload's attempt to reach host loopback must have failed. The
-    // sandbox's loopback is distinct from the host's loopback, so the
-    // connection is denied. The payload's stdout is reserved for ACP, so
-    // the runner's stdout is empty.
-    assert!(
-        output.stdout.is_empty(),
-        "the session payload's stdio is reserved for ACP; no payload stdout may be emitted"
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind host loopback");
+    let port = listener.local_addr().unwrap().port();
+    let output = run_native_session(
+        temp.path(),
+        json!([
+            "/usr/bin/python3",
+            "-c",
+            "import socket, sys\ntry:\n socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=2).close()\nexcept ConnectionRefusedError:\n print('connection-denied')\nelse:\n raise AssertionError('host loopback reachable')",
+            port.to_string()
+        ]),
+        5_000,
     );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"connection-denied\n");
 }
 
-// -- Outer-host session lane: sandbox-local loopback is not a failure ---------
-
-/// Traffic confined to the sandbox's own network namespace, including its own
-/// loopback, is not a finding. This outer-host test verifies that a payload
-/// inside the sandbox can use its own loopback (127.0.0.1 inside the sandbox)
-/// without that being treated as a host loopback violation. The sandbox's
-/// loopback is a separate network namespace; reaching it is legitimate.
 #[test]
 #[ignore = "requires an outer Linux host with Bubblewrap to verify sandbox-local loopback"]
 fn outer_host_session_sandbox_local_loopback_is_not_a_failure() {
-    support::require_outer_host();
-    let evidence = support::record_outer_host_evidence();
-    assert_eq!(
-        evidence.lane, "outer-host",
-        "the outer-host evidence must identify the outer-host lane"
-    );
-
-    // Build a session launch that binds and connects to the sandbox's own
-    // loopback. The sandbox's loopback is distinct from the host's loopback;
-    // using it is not a finding.
-    let mut metadata = valid_session_metadata();
-    metadata["argv"] = json!([
-        "/bin/sh",
-        "-c",
-        "exec 3<>/dev/tcp/127.0.0.1/1 && echo sandbox-loopback-ok >&3 && echo sandbox-loopback-ok"
-    ]);
-    metadata["working_directory"] = json!("/workspace");
-    metadata["grants"] = json!([
-        {
-            "source": "/workspace",
-            "destination": "/workspace",
-            "access": "read-write",
-            "purpose": "authoring",
-            "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        },
-        {
-            "source": "/usr",
-            "destination": "/usr",
-            "access": "read-only",
-            "purpose": "toolchain",
-            "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        }
-    ]);
-    metadata["scratch"] = json!({
-        "destination": "/workspace/scratch",
-        "identity": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-    });
-
     let temp = tempfile::tempdir().expect("create temp dir");
-    let metadata_path = temp.path().join("session-metadata.json");
-    std::fs::write(&metadata_path, encode(&metadata)).expect("write session metadata");
-
-    let file = std::fs::File::open(&metadata_path).expect("open session metadata file");
-    let descriptor = file.as_raw_fd();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_galla"))
-        .arg(SESSION_ARGUMENT)
-        .env_clear()
-        .env("KVIST_SESSION_FD", descriptor.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn runner in session mode")
-        .wait_with_output()
-        .expect("wait for runner");
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    // The sandbox-local loopback connection may succeed or fail depending on
-    // whether a listener is present, but it must not be treated as a host
-    // loopback violation. The runner must not fail closed on sandbox-local
-    // loopback traffic.
-    // The payload's stdio is reserved for ACP, so the runner's stdout is
-    // empty regardless of the payload's output.
-    assert!(
-        output.stdout.is_empty(),
-        "the session payload's stdio is reserved for ACP; no payload stdout may be emitted: {stderr}"
+    let output = run_native_session(
+        temp.path(),
+        json!([
+            "/usr/bin/python3",
+            "-c",
+            "import socket\nwith socket.create_server(('127.0.0.1', 0)) as server:\n with socket.create_connection(server.getsockname(), timeout=2) as client, server.accept()[0] as peer:\n  peer.sendall(b'x')\n  assert client.recv(1) == b'x'\nprint('sandbox-loopback-ok')"
+        ]),
+        5_000,
     );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"sandbox-loopback-ok\n");
 }
 
 // -- Outer-host session lane: missing native prerequisites fail ---------------
