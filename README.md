@@ -3,160 +3,204 @@
 [![Rust](https://github.com/Fairglow/kvist/actions/workflows/rust.yml/badge.svg)](https://github.com/Fairglow/kvist/actions/workflows/rust.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
-Kvist is a filesystem-native, architecture-driven tool for human-directed AI
-development. The project is still a work in progress; [Status](#status)
-describes what is ready today. Its durable hierarchy is `VISION.md` ->
-`ARCHITECTURE.md` -> per-component `REQUIREMENTS.md` + `CONTRACT.md` +
-`DESIGN.md` -> `TODOS.yaml` -> `IMPL.md`. Its current interface is
-Markdown-first, with an interactive terminal workspace launched by bare
-`kvist` and the same commands available for headless use. Graphical and editor
-integrations are planned without changing that model. [Krona](docs/proposals/skott-kvist-mcp.md)
-is the proposed primary interactive workspace, based on the Skott TUI;
-Bark and the headless CLI remain the deterministic alternatives. Kvist
-currently builds and runs on Linux only. macOS and
-Windows support is intentionally deferred until native maintainers and test
-environments can validate their execution boundaries.
-The product vision is defined in [`VISION.md`](VISION.md), the approved system
-structure in [`ARCHITECTURE.md`](ARCHITECTURE.md), detailed strategy in
+Kvist is a filesystem-native, architecture-driven workspace for human-directed
+AI development. Its durable hierarchy is `VISION.md` -> `ARCHITECTURE.md` ->
+per-component `REQUIREMENTS.md` + `CONTRACT.md` + `DESIGN.md` -> `TODOS.yaml`
+-> `IMPL.md`.
+
+Kvist provides two native operator interfaces:
+
+- **Krona (`kvist`)**: The primary multi-tab conversational workspace TUI.
+  The operator steers the project in natural language with the `navigator`
+  guide, reviews proposals, compares decisions, monitors background task
+  execution across tabs, and inspects project artifacts.
+- **Bark (`kvist shell`)**: The deterministic CLI shell. It provides
+  model-independent command execution, command completion, sticky component
+  scoping, execution history, and direct headless scriptability.
+
+Architectural changes are governed by **Forma** through `.kvist/proposals/`,
+and workflow pauses and trade-offs are arbitrated deterministically by
+**Sovra**. All terminal viewing—Markdown, source code with syntect highlighting,
+unified diffs, logs, and structured tool parameter/result inspections—is
+powered by **Blad** with no vertical scrollbar.
+
+Kvist builds and runs on Linux. The product vision is defined in
+[`VISION.md`](VISION.md), the system structure in
+[`ARCHITECTURE.md`](ARCHITECTURE.md), detailed strategy in
 [`KVIST_Architectural_Specification_Full.md`](KVIST_Architectural_Specification_Full.md),
 and the standards posture in [`docs/standards.md`](docs/standards.md).
 
-## Status
-
-Kvist is a work in progress. Several parts build and run today, and the
-`kvist` CLI already enforces queue ordering and durable transitions, but the
-project as a whole is not yet ready for production use.
-
-The only component that is ready and released is **blad**, the terminal
-Markdown viewer and streaming pager for skott session transcripts and
-standalone files. It is published on crates.io as
-[`kvist-blad`](https://crates.io/crates/kvist-blad). The remaining components
-(`maerg`, `sav`, `galla`, and `skott`) are still under active development. See
-[Intended lifecycle and current scope](#intended-lifecycle-and-current-scope)
-for what the CLI does and does not yet automate.
-
 ## Why Kvist
 
-AI coding tools are increasingly capable at producing code. The harder problem
-is keeping product intent, architecture, authority, and evidence coherent as
-those tools act. Important decisions can otherwise remain in chat history,
-context can cross component boundaries without review, and successful
-execution can be mistaken for correctness.
+AI coding tools are capable of producing code, but maintaining product intent,
+architectural boundaries, authority, and verification evidence across iterations
+is difficult without structure. Uncontrolled context drifts across component
+boundaries, and execution success is often mistaken for correctness.
 
-Kvist provides a durable control layer around AI-assisted development. It does
-not try to replace coding agents or model frameworks. It gives them explicit,
-version-controlled work to perform; limits the context and authority they
-receive; and keeps intended behavior separate from independently observed
-implementation evidence.
+Kvist establishes a durable control layer around AI-assisted development. It
+does not replace coding models or toolchains; it bounds them with explicit,
+version-controlled specifications, limits their context and mutation
+authority, and keeps intended behavior strictly separate from independently
+observed implementation evidence.
 
-The human remains the architect and final arbiter. Agents may propose,
-implement, document, and review, but an agent does not approve product intent
-or certify its own work. When evidence and intent disagree, Kvist preserves the
-discrepancy for a person to resolve rather than silently choosing a side.
+The human operator remains the architect and final arbiter:
 
-This makes Kvist most relevant to teams that value architectural continuity,
-inspectable state, bounded execution, and reviewable evidence more than
-unrestricted autonomy. See [Why Kvist](docs/why-kvist.md) for a grounded
-comparison with coding agents, specification kits, agent frameworks,
-sandboxes, and governance tools.
+- Agents propose, implement, document, and review within bounded roles.
+- Agents never approve product intent or certify their own work.
+- Discrepancies between evidence and intent are preserved for human decision
+  rather than silently resolved.
 
-The [security-first runner guide](docs/runner-hardening.md)
-documents the implemented improvements, native-helper installation, headless
-llama-server usage, authority limits and independent qualification record.
+See [Why Kvist](docs/why-kvist.md) for a detailed comparison with coding
+agents, specification kits, agent frameworks, sandboxes, and governance tools.
+The [security-first runner guide](docs/runner-hardening.md) documents
+the Linux isolation boundary, native-helper installation, local model
+integration, authority limits, and qualification records.
 
-## Components
+## Core Architecture and Subsystems
 
-Kvist is one Cargo workspace of five peer components. The root manifest
-(`Cargo.toml`) builds them all; each component owns a directory with the
-five-artifact intent set (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`,
-`TODOS.yaml`, `IMPL.md`) and its own README. The approved decomposition is
-the canonical component table in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+### Krona (`kvist`)
 
-| Component | Directory  | Package        | Binary         | Role                                                                                                         | Status                    |
-| --------- | ---------- | -------------- | -------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| **maerg** | `maerg/`   | `kvist-maerg`  | `kvist`        | The CLI and workflow engine: project artifacts, discovery, status, queues, task lifecycle, policy, evidence. | In progress (alpha state) |
-| **sav**   | `sav/`     | `kvist-sav`    | `sav`          | Provider-neutral prompt acquisition, command rendering, process supervision, profiles, model transport.      | In progress (beta state) |
-| **galla** | `galla/`   | `kvist-galla`  | `galla`        | Independent Linux enforcement boundary: request validation and Bubblewrap isolation.                         | In progress (beta state)  |
-| **skott** | `skott/`   | `kvist-skott`  | `skott`        | Interactive/headless sandboxed workspace agent shell.                                                        | In progress (beta state)  |
-| **blad**  | `blad/`    | `kvist-blad`   | `blad`         | Terminal Markdown viewer and streaming pager for skott session transcripts and standalone files.             | Released (`kvist-blad`)   |
-| **roetter** | `roetter/` | `kvist-roetter` | *(library)*    | Shared locked dependency acquisition and offline readiness.                                                  | In progress (beta state)  |
+Krona is Kvist's primary interactive conversational workspace TUI. Launched
+by invoking bare `kvist` in a terminal, Krona provides a multi-tab interface:
 
-**Dependency direction.** `maerg` (the `kvist` CLI) depends on `sav` as a
-library and speaks to `galla` only through the versioned sandbox protocol.
-`skott` depends on `sav`, `galla`, and `blad` (its Markdown renderer). `blad`
-has no runtime dependency on the other workspace components. `galla` is an
-independent enforcement boundary: nothing imports its types, and it receives
-no maerg authority. The maerg and the
-installed runner communicate only through the versioned protocol, so the
-enforcement boundary stays independently installed and separately approved.
+- **Conversation & Guidance**: Natural language project navigation guided by
+  the `navigator` role.
+- **Blad Tabs**: Embedded polyglot artifact viewing for Markdown, syntax-highlighted
+  source code, diffs, and logs.
+- **Task Supervision**: Live inspection and controls for background sandboxed runs.
+- **Human Approvals**: Explicit, reviewable action cards for decisions and proposals;
+  models never self-approve.
 
-**Standalone use.** `skott` and `blad` are standalone binaries that do not
-require the `kvist` CLI. `skott` is a self-contained agent shell driven by its
-own TOML configuration; `blad` opens Markdown files directly, with an opt-in
-`sessions` Cargo feature for skott transcript commands. Kvist's all-feature
-build recipes include that feature. Both can also be launched from Kvist
-(`kvist prompt` runs `skott`; `blad` views the resulting transcripts). `sav` and `galla` are
-reusable libraries with their own CLIs (`sav`, `galla`) and are
-usable independently of the `kvist` CLI. `roetter` is a shared library that
-owns locked dependency acquisition and offline readiness; it has no binary.
+### Bark (`kvist shell`)
 
-Component specifics — what each is, its purpose, and how to build and run it —
-live in the component READMEs:
+Bark is the deterministic CLI shell for operator control. Opened via
+`kvist shell` or used non-interactively via subcommands:
+
+- Fast, model-independent execution of all Kvist operations.
+- Shell completions, persistent history, and sticky component navigation.
+- Scriptable automation and headless CI workflows.
+
+### Sovra: Decision Engine
+
+Sovra is the decision engine subsystem handling paused tasks (`awaiting-decision`).
+When execution reaches a branching choice, conflicting requirement, or human
+gate:
+
+- Discovers open questions across the project without mutating state.
+- Formulates comparable choices with concrete, revision-bound consequences.
+- Emits typed action descriptors to Krona and Bark.
+- Applies choices deterministically upon human confirmation to schedule
+  dependent tasks.
+
+### Forma: Proposal Lifecycle
+
+Forma is the proposal lifecycle subsystem governing architectural and contract
+evolution. Material changes—such as altering public interfaces, system
+topology, or authority boundaries—flow through `.kvist/proposals/`:
+
+- **Draft & Review**: Captures proposals with frozen revisions and advisory
+  AI review.
+- **Human Acceptance**: Explicit operator disposition approving direction before
+  implementation work is admitted.
+- **Delivery Planning**: Generates exact intent edits and traceable TODO queue
+  tasks.
+
+### Blad: Extended Polyglot Terminal Viewer
+
+Blad is Kvist's extended terminal viewer and streaming pager, available as a
+standalone binary (`blad`) and embedded directly into Krona and Bark:
+
+- **Polyglot Syntax Highlighting**: Uses a vendored `syntect` engine for Rust,
+  Python, Go, TypeScript, TOML, JSON, and common formats.
+- **Unified Diff and Patch Rendering**: Color-coded line additions, deletions,
+  and hunk navigation.
+- **Tool Inspection**: Formatted display of structured tool inputs, execution
+  payloads, and standard streams.
+- **Clean Presentation**: Word wrapping, non-blocking search, clean copy-paste,
+  and no vertical scrollbar.
+
+## Agent Roles
+
+Kvist structures model interactions into four bounded, explicit roles:
+
+| Role                    | Scope and Responsibility                                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **`navigator`**         | Front-end guide in Krona; handles project discovery, status queries, proposal drafting, and decision exploration with the operator. |
+| **`developer`**         | Implementation and white-box test generation within isolated, directory-scoped component sandboxes.                                 |
+| **`architect`**         | System-wide structural analysis, contract definition, cross-component interface validation, and proposal authoring.                 |
+| **`security-reviewer`** | Specialist security audits, permission analysis, isolation boundary verification, and credential protection.                        |
+
+## Workspace Components
+
+Kvist is organized as a Cargo workspace of focused components:
+
+| Component   | Directory  | Package         | Binary      | Role                                                                                         |
+| ----------- | ---------- | --------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| **maerg**   | `maerg/`   | `kvist-maerg`   | `kvist`     | Workflow engine, host of Sovra and Forma subsystems, task queues, policy, and evidence.      |
+| **skott**   | `skott/`   | `kvist-skott`   | `skott`     | Interactive conversational engine powering Krona tabs and agent execution.                   |
+| **blad**    | `blad/`    | `kvist-blad`    | `blad`      | Extended polyglot terminal viewer and streaming pager with syntect syntax highlighting.      |
+| **sav**     | `sav/`     | `kvist-sav`     | `sav`       | Provider-neutral prompt acquisition, process supervision, profiles, and model transport.     |
+| **galla**   | `galla/`   | `kvist-galla`   | `galla`     | Independent Linux enforcement boundary with Bubblewrap isolation and brokered inference IPC. |
+| **roetter** | `roetter/` | `kvist-roetter` | _(library)_ | Shared locked dependency acquisition and offline readiness caching.                          |
+
+Component details and developer contracts are documented in their respective
+directories:
 [`maerg/README.md`](maerg/README.md),
-[`sav/README.md`](sav/README.md),
-[`galla/README.md`](galla/README.md),
-[`skott/README.md`](skott/README.md), and
-[`blad/README.md`](blad/README.md).
+[`skott/README.md`](skott/README.md),
+[`blad/README.md`](blad/README.md),
+[`sav/README.md`](sav/README.md), and
+[`galla/README.md`](galla/README.md).
 
-The `kvist` command-line reference — the full command contract, configuration
-and platform policy, sandboxed task execution, the artifact and TODO-queue
-formats, and the task execution boundary — is documented in the
-[`maerg/README.md`](maerg/README.md), since `maerg` is the component that
-builds the `kvist` binary.
+## Configuration Architecture
 
-## License and contributions
+Kvist consolidates configuration into an XDG-compliant 5-file hierarchy:
 
-Kvist and the in-repository `sav` crate are copyright (C) 2026
-Stefan Lindblad and licensed under the
+| File                     | Scope                                                                    | VCS Status       | Purpose                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **`providers.toml`**     | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | LLM providers, base URLs, credentials, context bounds, and profiles. Decoupled from projects and shared across users. |
+| **`config.toml`**        | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | Operator preferences, themes, scrollbar behavior, thinking mode, and default role bindings.                           |
+| **`kvist.toml`**         | Project root (`<project>/kvist.toml`)                                    | Committed to Git | Team contract: component roots, test policies, sandbox mounts, and role-to-profile bindings.                          |
+| **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`)                         | Gitignored       | Developer-private local project overrides (temporary model or profile choices).                                       |
+| **`themes/<name>.toml`** | System (`/etc/kvist/themes/`) or User (`$XDG_CONFIG_HOME/kvist/themes/`) | Never committed  | Custom theme definitions shared identically across Krona, Blad, and Bark.                                             |
+
+## Runtime State and Storage Routing
+
+Kvist applies scope-aware routing to isolate project data from standalone operations:
+
+- **Managed Project Bounds (`<project_root>/.kvist/`)**:
+  - `logs/`: Rotating diagnostic logs (`kvist.log`, `sav.log`, `galla.log`).
+  - `sessions/`: Active session descriptors, tab metadata, and observer PIDs.
+  - `transcripts/`: Human-readable CommonMark transcripts and segment files.
+- **Standalone Execution (XDG Base Directories)**:
+  - `$XDG_STATE_HOME/kvist/`: Runtime logs and ephemeral socket locks.
+  - `$XDG_DATA_HOME/kvist/`: Command history and standalone session transcripts.
+  - `$XDG_CACHE_HOME/kvist/`: Toolchain distributions and syntax highlighting caches.
+
+Standalone tool invocations never create unmanaged `.kvist/` directories in the
+current working directory.
+
+## Development Lifecycle
+
+Kvist follows a disciplined lifecycle: structure precedes syntax.
+
+1. **Intent**: The operator approves `VISION.md`, `ARCHITECTURE.md`, and
+   component `REQUIREMENTS.md`, `CONTRACT.md`, and `DESIGN.md`.
+2. **Proposals**: Material changes flow through Forma in `.kvist/proposals/`
+   for explicit review and acceptance before queue entry.
+3. **Queue**: `TODOS.yaml` tracks ordered implementation tasks: white-box
+   tests, public-contract tests, code quality review, security audit, and
+   independent compliance review.
+4. **Decisions**: Paused tasks are resolved through Sovra with deterministic
+   action plans.
+5. **Independent Evidence**: A clean-slate documenter derives `IMPL.md` from
+   code and tests without reading intent documents; a separate reviewer
+   verifies compliance against requirements and contracts.
+
+## License
+
+Kvist is copyright (C) 2026 Stefan Lindblad and licensed under the
 [GNU Affero General Public License, version 3 or later](LICENSE).
 
-The AGPL permits personal, open-source, and commercial use under its terms.
-Organizations that need to distribute, embed, modify, or operate Kvist without
-AGPL obligations may request separate commercial terms as described in
-[`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md). No permission beyond the
-AGPL is granted unless both parties execute a separate written agreement.
-
-External code contributions are not accepted at this stage. Bug reports,
-use-case feedback, and design discussion remain welcome. See
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## Intended lifecycle and current scope
-
-Kvist's direction remains structure before syntax. The human architect starts
-with `VISION.md`, approves `ARCHITECTURE.md`, decomposes the system into
-components, and approves each component's requirements, consumer contract, and
-private design. A designer derives the traceable queue from those documents.
-Tests precede implementation, followed by security audit. New ideas enter
-that flow through discussion, a reviewed proposal where the change is
-material, human acceptance, and exact-preview approval of the resulting
-intent and queue changes; see
-[Forma: proposal lifecycle and new-work intake](docs/proposals/proposal-lifecycle.md)
-for the whole flow, including the retirement of obsolete work. See
-[Sovra](docs/proposals/decision-engine.md) for the proposed conversational
-path to review and resolve decisions about paused work.
-
-A clean-slate documenter then derives `IMPL.md` from source and test evidence
-without reading any intent artifact, queue, prior record, architecture/root
-intent, prior review, chat history, or Git history. A different source-blind
-reviewer compares the fresh record and test evidence with `REQUIREMENTS.md`,
-`CONTRACT.md`, and `DESIGN.md`. The implementer cannot self-certify.
-`IMPL.md` is not user documentation; public integration material belongs under
-`docs/`.
-
-The CLI currently enforces queue ordering, continuous execution, and staged
-deterministic human decision application. Project-level interview and
-acceptance workflows, editor integration, and daemon, LSP, or web UI flows
-remain planned rather than current interfaces. See
-[`GUIDE.md`](GUIDE.md) for the accurate manual workflow and
-[`KVIST_Architectural_Specification_Full.md`](KVIST_Architectural_Specification_Full.md)
-for the enduring architecture and phased direction.
+Commercial licensing terms for organizations requiring distribution or
+integration without AGPL obligations are described in
+[`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md).

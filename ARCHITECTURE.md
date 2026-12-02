@@ -2,323 +2,372 @@
 
 # Project Architecture
 
-## Scope, stakeholders, and concerns
+## Scope, Stakeholders, and Concerns
 
-The system of interest is the local `kvist` CLI, its reusable `sav`
-component, its shared headless `dependencies` provisioning component,
-its independently installed `galla` enforcement component,
-its standalone sandboxed workspace-agent `skott` component,
-and the durable project artifacts they read or write. The human architect is
-the approval and arbitration authority. External coding agents, models,
-version-control tools, editors, package sources, and operating-system isolation
-services are adjacent systems and are never assumed trustworthy merely because
-the user selected them.
+The Kvist system encompasses the primary conversational workspace **Krona**
+(`kvist`), the deterministic shell **Bark** (`kvist shell`), the decision engine
+subsystem **Sovra**, the proposal lifecycle subsystem **Forma**, the polyglot
+terminal viewer **Blad**, the core engine **Maerg**, the shared model and runtime
+broker **Sav**, the Linux sandbox runner **Galla**, the offline dependency
+catalogue **Dependencies**, and the durable project artifacts maintained under
+version control.
 
-The architecture addresses bounded context, architectural drift, durable
-provenance, deterministic local operation, untrusted repository input,
-subprocess authority, independent review, and future interoperability. Hosted
-model infrastructure and provider-specific agent internals are outside the
-trusted core.
+The human architect is the principal authority for system structure, intent,
+and acceptance. AI assistance is structured across four bounded roles:
 
-## Architectural drivers and constraints
+- `navigator`: Front-end guide driving Krona's primary conversational workspace,
+  triaging open blockers, and guiding decision resolution.
+- `developer`: Implementation agent authoring source code and white-box unit tests.
+- `architect`: Structural designer defining component boundaries, authoring
+  Forma proposals, and specifying requirements and contracts.
+- `security-reviewer`: Independent specialist auditing code diffs, verifying
+  tool constraints, checking public contracts, and verifying sandbox isolation.
 
-- Product intent and architecture MUST be approved before component
-  implementation work.
-- Component requirements, contracts, and designs MUST have distinct authority.
-- The target workflow MUST provide advisory review of controlled intent before
-  acceptance when review is required, while preserving explicit opt-out and
-  exception paths.
-- Review findings and severity MUST NOT block acceptance or determine
-  compliance.
-- Component boundaries MUST map to filesystem directories with adjacent
-  durable artifacts.
-- A consumer MUST NOT need a provider's design or implementation to use its
-  contract.
-- Core inspection and workflow operations MUST remain local and deterministic.
-- Filesystem, Markdown, YAML, TOML, schemas, paths, environment values,
-  subprocess output, and imported artifacts are untrusted input.
-- External commands MUST be invoked without a shell and effectful task
-  execution requires an independently installed approved enforcement boundary.
-- Galla MUST isolate every payload's network from the host and other sandboxes.
-  Private loopback and local IPC inside one sandbox are allowed. There are no
-  acquisition, inference or debug exceptions. Separate approved host acquisition MAY
-  incrementally fill approved native dependency stores so sandbox builds and
-  tests resolve offline ([ADR 0020](docs/decisions/0020-native-offline-dependency-caches.md)).
-  Preparation is language-aware (Rust, Python/`uv`, Node/`npm`/yarn/pnpm,
-  Go, Conan/vcpkg), consolidated through a shared dependency library, Rust
-  first. Cache availability is not application per-file integrity attestation;
-  portable directory vendoring is an explicit export, not routine preparation.
-- Linux is the only executable target until other backends have independent
-  native tests.
+External models, providers, version-control tools, editors, and operating-system
+facilities are untrusted adjacent systems. Kvist enforces explicit, inspectable
+boundaries between human intent, agent execution, and system state.
 
-## Component model
+## Architectural Drivers and Constraints
 
-| Stable ID        | Path              | Responsibility                                                                                                                                  | Provides                                                             | Requires                                                                                    |
-| ---------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `kvist.maerg`   | `maerg/`         | Project artifacts, component discovery, validation, status, queues, policy, task lifecycle, context selection, evidence, and CLI dispatch       | `kvist.cli/v1`, `kvist.artifacts/v1`, `kvist.host-authority/planned` | `dependencies.library/v1`, `sav.library/v1`, `blad.library/v1`, `galla.protocol/v1`, operating-system and VCS services |
-| `sav`  | `sav/`  | Provider-neutral prompt acquisition, command rendering, process supervision, profiles, model transport, and reusable bounded runtime mechanisms | `sav.library/v1`, `sav.cli/v1`                   | Host authority interfaces and operating-system process/network services                     |
-| `galla` | `galla/` | Strict request validation and Linux Bubblewrap enforcement for approved task grants                                                             | `galla.protocol/v1`, `galla.cli/v1`                | Bubblewrap, Linux kernel isolation, and operating-system process/filesystem services        |
-| `dependencies` | `dependencies/` | Shared locked dependency catalogue, explicit provisioning and offline readiness; no task/model authority | `dependencies.library/v1` | `sav.library/v1`, host package managers and filesystem services |
-| `skott` | `skott/` | Interactive/headless workspace agent, request budgets, native file tools and private operational journals; no task approval or canonical evidence | `skott.library/v1`, `skott.cli/v1` | `dependencies.library/v1`, `sav.library/v1`, `blad.library/v1`, `galla.protocol/v1`, installed Linux enforcement |
-| `blad` | `blad/` | Terminal Markdown rendering: tables, diagrams, math, code highlighting, and themes. A pure string-in/writer-out renderer plus an interactive viewer; owns no session or workflow state | `blad.library/v1`, `blad.cli/v1` | Operating-system terminal and filesystem services |
+- **Human Authority:** Product intent, architectural changes, and component
+  deliveries require explicit human confirmation. Advisory reviews inform the
+  architect but never unilaterally determine acceptance or compliance.
+- **Dual Interface Model:** Krona (`kvist`) provides a multi-tab conversational
+  TUI for project navigation, while Bark (`kvist shell`) provides a
+  model-independent, deterministic command shell with completion, help, and
+  scripting capabilities.
+- **Distinct Artifact Authority:** Every component boundary maps to a filesystem
+  directory containing adjacent durable artifacts: `REQUIREMENTS.md` (outcomes),
+  `CONTRACT.md` (consumer interface), `DESIGN.md` (internal realization),
+  `TODOS.yaml` (task queues), and `IMPL.md` (independently observed behavior).
+- **Decision and Proposal Governance:** Sovra manages paused tasks and deterministic
+  scheduling; Forma manages architectural proposals under `.kvist/proposals/`
+  through structured, staged delivery slices.
+- **Polyglot Presentation:** Blad renders Markdown, code syntax highlighting
+  via `syntect`, unified diffs, and MCP tool inspections with deterministic CLI
+  equivalency headers and no vertical scrollbar.
+- **Decoupled XDG Configuration:** A 5-file configuration hierarchy decouples
+  model endpoints and credentials from project repositories, enabling system-wide
+  provider sharing in `/etc/kvist/` and zero-setup standalone execution.
+- **Scope-Aware Runtime State:** Project workspace state is strictly confined to
+  `<project>/.kvist/logs|sessions|transcripts`. Standalone invocations strictly
+  route to XDG Base Directories (`$XDG_STATE_HOME`, `$XDG_DATA_HOME`,
+  `$XDG_CACHE_HOME`), preserving a zero-pollution guarantee.
+- **Hermetic Sandbox Execution:** Linux Bubblewrap (`galla`) isolates task
+  execution from the host network and file system. Builds and test suites resolve
+  offline from approved, read-only native dependency caches.
 
-The repository layout places the root Rust workspace manifest at the project
-root (`/Cargo.toml`), with `maerg/`, `sav/`, `dependencies/`, `galla/`, `skott/`, and `blad/`
-as top-level peer components. Maerg and Skott depend on `dependencies` for
-shared Rust provisioning; that library depends on Sav, never a frontend.
-Both reuse native Cargo registry/Git data without copying packages, with small
-lock-bound preparation metadata and optional common acquisition limits.
-Package-manager administrative state is private and writable; approved cache
-data is read-only in effects. Skott does not require a frozen lock/resource view
-(ADR 0019). Cargo owns native archive verification, not an additional
-application inventory. Existing portable vendor/export helpers remain explicit
-and separate (ADR 0020).
-`kvist.maerg` depends on `sav` as a
-Rust library and on `blad` for Markdown rendering in its interactive TUI, while
-`galla` is an independent execution boundary.
-Neither child imports Kvist maerg types. The maerg and installed runner
-communicate only through the versioned protocol. The workspace agent uses that
-boundary but does not replace the maerg's narrower protected task broker:
-its selected workspace is writable, its journals are diagnostics, and its
-`--allow-host-execution` is an explicit, unconfined opt-out in either UI or
-headless Skott; it is not available for protected task execution. A confined
-ACP session may use an explicitly granted model-message relay for either a
-local or a hosted provider. Only the provider communicates with its remote
-service and handles authentication; the relay conveys model inputs and
-outputs, never host networking, tokens, arbitrary requests or tool execution.
-All agent effects stay in the selected scope. Failure never selects another
-model, agent or scope ([ADR 0021](docs/decisions/0021-provider-owned-inference-and-effect-scope.md)).
-Provider libraries remain
-behind private adapters. A directory becomes a component candidate when it
-contains any member of the five-artifact set, so missing adjacent artifacts
-remain diagnosable. It is complete only when it owns all five. Sub-components,
-when created, are nested directly within their parent component directory.
+## Component Model
 
-## Interactions and dependency rules
+| Stable ID      | Path                                 | Responsibility                                                                                                                                                      | Provides                                | Requires                                                                            |
+| -------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------- |
+| `krona`        | `skott/` (mode `krona`), bin `kvist` | Primary multi-tab conversational workspace TUI; tab orchestration (`F1`–`F11`), navigator conversation, run observers, repro tabs                                   | `krona.workspace/v1`                    | `sav.library/v1`, `blad.library/v1`, `maerg.engine/v1`                              |
+| `bark`         | `maerg/src/bark/`, `kvist shell`     | Deterministic CLI shell; command completion, settings overlays, offline inspection, and script execution                                                            | `bark.shell/v1`, `kvist.cli/v1`         | `maerg.engine/v1`, `blad.library/v1`                                                |
+| `sovra`        | `maerg/src/sovra/`                   | Decision engine subsystem; paused task triaging, choice evaluation, structured option comparison, and deterministic resolution staging                              | `sovra.engine/v1`, `sovra.tools/v1`     | `maerg.engine/v1`, `sav.library/v1`                                                 |
+| `forma`        | `maerg/src/forma/`                   | Proposal lifecycle subsystem; architectural change governance via `.kvist/proposals/`, staged delivery slices, requirements diffs                                   | `forma.lifecycle/v1`, `forma.tools/v1`  | `maerg.engine/v1`                                                                   |
+| `blad`         | `blad/`                              | Polyglot terminal viewer; Markdown rendering, `syntect` code highlighting, diffs, tool inspection with deterministic CLI equivalency headers, no vertical scrollbar | `blad.viewer/v1`, `blad.cli/v1`         | Terminal and operating system services                                              |
+| `maerg`        | `maerg/`                             | Core project engine; component discovery, artifact validation, status, task queues, context selection, canonical evidence, and CLI dispatch                         | `maerg.engine/v1`, `kvist.artifacts/v1` | `dependencies.library/v1`, `sav.library/v1`, `blad.library/v1`, `galla.protocol/v1` |
+| `sav`          | `sav/`                               | Shared agent runtime; provider-neutral model transport, profile resolution, process supervision, streaming framing, and tool brokering                              | `sav.library/v1`, `sav.cli/v1`          | Host process, filesystem, and network services                                      |
+| `galla`        | `galla/`                             | Strict request validation and Linux Bubblewrap isolation runner for approved task execution grants                                                                  | `galla.protocol/v1`, `galla.runner/v1`  | Linux Bubblewrap and kernel namespaces                                              |
+| `dependencies` | `dependencies/`                      | Shared locked dependency catalogue, explicit provisioning, and offline readiness with read-only native caches                                                       | `dependencies.library/v1`               | Host package managers and filesystem services                                       |
 
-The approved consolidation direction is
-[ADR 0015](docs/decisions/0015-shared-runtime-and-run-inspection.md):
-Sav supplies shared provider/profile resolution and native runtime mechanisms;
-Skott supplies interactive/headless presentation and independent run inspection.
-Maerg retains protected task authority and evidence, and Galla enforcement.
-An external-agent backend is not a native model transport. Live observers do
-not own execution, and controls never broaden an approved task grant.
-Implementation status is recorded in local queues and source-derived records,
-not inferred from this architectural decision.
+The root workspace manifest (`/Cargo.toml`) integrates all components as
+top-level peers. The engine and workspace interfaces consume `sav` as a library
+for model interaction and runtime mechanisms, while `galla` acts as an
+isolated process boundary via a versioned protocol.
 
-1. The architect approves `VISION.md`, this architecture, and global
-   `ROOT_CONTRACT.md`. Advisory review for these project-level artifacts is
-   planned but needs a project-level acceptance surface; it is not enforced by
-   current component commands.
-2. `kvist component new` creates adjacent requirements, contract, and design
-   templates for an approved component boundary.
-3. The architect approves those documents; a designer derives a traceable
-   task plan. A bounded advisory review covers the
-   exact digests of the three documents and the canonical task-definition
-   projection. The human acknowledges the feedback or records an exact-digest
-   exception before acceptance when required. An explicit [new-work plan](docs/task-authoring.md)
-   can combine local intent changes and queue additions in one exact approval.
-4. Task authoring receives local component artifacts plus read-only sandbox
-   mounts for `ROOT_CONTRACT.md` and the immediate parent `CONTRACT.md`.
-   Explicit provider contracts are the only additional cross-component
-   behavioral context; provider designs and implementations remain excluded.
-   Explicitly human-approved Rust build-resource context may expose declared
-   workspace/path dependency source read-only without adding it to implicit
-   agent prompts or granting peer writes (ADR 0014).
-   Verification is a separate request and may read approved provider source
-   and workspace metadata needed by build tools without adding it to agent
-   context or write authority.
-5. Implementation includes white-box tests. A separate public-contract test
-   author receives approved public intent and an external test directory, not
-   component source or private fixtures. Verification compiles and runs both
-   suites using the approved offline toolchain. A contract failure holds the
-   item for separately scheduled development. Fresh, read-only source-quality
-   and specialist security reviews follow successful verification in that
-   order, before compliance. Material findings hold progression for human
-   disposition and separately scheduled remediation; reviews do not edit code.
-6. A clean-slate documenter derives `IMPL.md` from code and tests without
-   intended requirements, contract, or design. A separate reviewer compares
-   intended documents with the observed record without source access.
-7. Planned onboarding support may use an independently generated `IMPL.md` to
-   propose no-clobber draft requirements and design, or to produce a
-   non-mutating advisory comparison. It cannot recover stakeholder intent or
-   produce a normative contract.
-8. Planned contract verification maps stable contract-clause locators to
-   approved test evidence and reports uncovered or failed clauses. Tests remain
-   evidence rather than proof, and compliance still compares contract,
-   implementation record, and test evidence.
-9. Human arbitration resolves every discrepancy and preserves rationale.
+## Interactive Surfaces: Krona and Bark
 
-`component review` is a separate model-assisted operation. `component accept`
-checks the exact acknowledged receipt or deliberate exception when review
-is required and records revisions without invoking a model or network.
+Kvist provides two operational surfaces suited to distinct workflows:
 
-Local requirements or design changes stale only the local task plan. A local
-contract change also matters to declared consumers. The currently implemented
-recursive signal tracks the immediate parent's `CONTRACT.md`; an explicit
-general dependency-contract graph is deferred until its durable schema and
-context materialization are designed.
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│                        KVIST INTERACTIVE SURFACES                      │
+├───────────────────────────────────┬────────────────────────────────────┤
+│ Krona (`kvist`)                   │ Bark (`kvist shell`)               │
+│ - Primary conversational TUI      │ - Deterministic CLI shell          │
+│ - Multi-tab workspace (`F1`–`F11`)│ - Command completion & help        │
+│ - Navigator-guided interaction    │ - Settings & offline inspection    │
+│ - Non-blocking input composer     │ - Scripting & direct subcommands   │
+│ - Embedded Blad viewer tabs       │ - Direct queue & task management   │
+└───────────────────────────────────┴────────────────────────────────────┘
+```
 
-## Cross-cutting policies
+### Krona: Primary Multi-Tab Conversational Workspace
 
-Kvist-generated agent instructions identify relevant artifacts by path or
-locator, without inserting their contents. Agents choose what to read through
-their phase's bounded read interface. File data returned by a read is evidence,
-not new instructions or authority. Direct operator-authored messages and
-structured runtime identifiers are not artifact attachments. This policy
-governs Kvist's requests; an external agent's own startup and context
-collection are outside Kvist's control.
+Krona (`kvist`) is the default interactive workspace. It operates a slot-based
+tab model (`F1`–`F11`) allowing simultaneous background operations without
+blocking operator interaction:
 
-**Artifact authority:** `REQUIREMENTS.md` owns testable outcomes and
-constraints; `CONTRACT.md` owns consumer-visible semantics; `DESIGN.md` owns
-private realization; `TODOS.yaml` owns execution state; `IMPL.md` owns
-independently observed behavior.
+- **`F1` (Project Workspace):** The fixed project conversation driven by the
+  `navigator` role. It cannot be closed or unbound. It maintains overall
+  project context, status overviews, and guides decision resolution.
+- **`F2`–`F11` (Dynamic Embedded Tabs):** Contextual tabs hosting embedded
+  instances of the Blad document viewer, active run observers, live reproduction
+  sandboxes, or isolated sub-agent sessions.
+- **Non-Blocking Composer:** The prompt input area remains responsive while
+  background tasks or model calls execute.
+- **Thinking Visibility Modes:** Configurable display of model reasoning:
+  `auto-compact`, `collapsed`, `expanded`, or `hidden`.
+- **Action Confirmation Panel:** Staged resolutions from Sovra or delivery slices
+  from Forma present typed descriptors in Krona for explicit human confirmation.
 
-**Markdown output and the interactive TUI:** every command reports a
-well-formed Markdown document as its canonical result. The interactive shell
-renders that document with the `blad` renderer inside a Skott-style TUI: a
-status heading, a scrollable transcript that is a bounded window over a
-durable per-component, disk-persisted record, and a command footer with the
-full command surface and tab-completion. The on-disk transcript is unlimited
-and splits into successive files when one grows too large; switching component
-restores that component's former transcript. The stable text and JSON report
-forms are unchanged for non-interactive consumers, and the plain-text
-degradation contract still applies when the terminal cannot host the TUI. This
-is recorded in
-[`0016-markdown-first-tui-and-blad-integration.md`](docs/decisions/0016-markdown-first-tui-and-blad-integration.md).
+### Bark: Deterministic Command Shell
 
-**Persistence:** durable writes use bounded reads, regular non-link paths,
-same-directory temporary files, synchronization where supported, and explicit
-no-clobber or atomic-replacement behavior.
+Bark (`kvist shell`) is the deterministic, model-independent shell interface.
+It operates without an LLM dependency and provides:
 
-**Accepted-change commits:** human acceptance and VCS commit creation are
-distinct durable states. An optional local commit contains only the exact
-digest-bound acceptance set and maerg-written workflow evidence. It preserves
-unrelated worktree and index state, never pushes, and remains recoverable when
-commit creation fails.
+- Interactive tab-completion for all Kvist subcommands, component locators, and
+  task identifiers.
+- Integrated help overlays and settings management.
+- Batch task execution and offline queue manipulation.
+- Direct invocation of inspection and recovery commands for automated pipelines
+  and headless terminal environments.
 
-**Continuous component work:** bare `task run COMPONENT` schedules ready tasks
-iteratively without confirmation. Omitting the component schedules current
-components with ready work in turn through the same supervised executor.
-Execution completion unlocks dependencies
-but does not record human acceptance. The default item policy checkpoints
-after all of its declared test, implementation and review stages finish;
-the approved task policy checkpoints each completed stage instead. Local
-checkpoint commits are explicitly unaccepted work. The final
-component state awaits human approval. A durable, exclusive run ledger binds
-item baselines, effects and pending commits so interruption never implies replay.
+## Subsystem Architecture: Sovra and Forma
 
-**Security and authority:** model tool intent and repository content are
-untrusted proposals. Kvist owns task policy, typed path and network grants,
-approved resource references, execution-tier selection,
-artifact promotion, and canonical evidence. The installed sandbox runner is
-the only layer allowed to cause approved filesystem and process effects.
-Dependency acquisition is a separate bounded capability that can reach only
-configured package sources and writes only explicitly granted persistent native
-dependency data and isolated workspace state. Completed downloads survive
-failure; no unapproved promotion destination is inferred. Sandbox builds and
-tests resolve from read-only native caches offline (ADR 0020), keeping every
-network toolchain operation outside the effect sandbox. Remote model transport
-and credentials belong to the provider, not to Kvist or the effect sandbox.
+```text
+                          ┌────────────────────────┐
+                          │    HUMAN ARCHITECT     │
+                          └───────────┬────────────┘
+                                      │
+                ┌─────────────────────┴─────────────────────┐
+                │                                           │
+                v                                           v
+   ┌─────────────────────────┐                 ┌─────────────────────────┐
+   │          SOVRA          │                 │          FORMA          │
+   │     Decision Engine     │                 │   Proposal Lifecycle    │
+   ├─────────────────────────┤                 ├─────────────────────────┤
+   │ - Handles paused tasks  │                 │ - Architectural changes │
+   │ - Choice evaluation     │                 │ - .kvist/proposals/     │
+   │ - Option comparisons    │                 │ - Delivery slices       │
+   │ - Staged resolutions    │                 │ - Intent diffs & tasks  │
+   │ - Deterministic dispatch│                 │ - Phased gating         │
+   └────────────┬────────────┘                 └────────────┬────────────┘
+                │                                           │
+                v                                           v
+   ┌─────────────────────────────────────────────────────────────────────┐
+   │                     MAERG / TASK EXECUTION ENGINE                   │
+   └─────────────────────────────────────────────────────────────────────┘
+```
 
-**One-way workspace isolation:** protect the host from unapproved agent
-effects, not the payload from host edits. Read-only resources remain live and
-changed topology/configuration refreshes automatically. Bounded streaming,
-result pages and process budgets replace general workspace file-size quotas.
-Enforcement never scans/deletes operator files to enforce payload limits.
-Protected workflow provenance remains separate. See
-[ADR 0019](docs/decisions/0019-one-way-workspace-isolation.md).
+### Sovra: Decision Engine Subsystem
 
-**Compatibility:** every machine-consumed artifact declares an independent
-format version. Unknown or invalid semantics fail explicitly. The unreleased
-sandbox protocol remains version 1 but its old shape is replaced rather than
-recognized or migrated. No compatibility or migration behavior is retained
-before the first usable release.
+Sovra handles non-trivial decisions arising during task execution. When an agent
+pauses a task due to an ambiguity, missing prerequisite, or design conflict:
 
-**Traceability:** queue tasks link to durable `SOURCE#LOCATOR` identifiers.
-Machine-readable schemas, when useful, are referenced by exact path and
-dialect/version from the provider-owned contract rather than copied into
-Markdown.
+1. **Triaging:** Sovra registers the pause in the project decision queue.
+2. **Options Evaluation:** Sovra extracts or requests structured choices
+   (`sovra.get`, `sovra.compare`).
+3. **Resolution Staging:** Sovra prepares an exact, frozen `ActionDescriptor`
+   (`sovra.prepare_resolution`) specifying the exact queue and artifact edits.
+4. **Deterministic Confirmation:** The operator reviews and confirms the staged
+   descriptor through Krona or Bark. Sovra applies the edits deterministically
+   and unblocks execution.
 
-**Advisory review evidence:** the initial gate covers the local
-`REQUIREMENTS.md`, `CONTRACT.md`, and `DESIGN.md` plus a canonical task
-projection containing authored task-definition fields but excluding
-`component` metadata and per-task lifecycle state. Versioned reports and
-Kvist-minted receipts live under the component's `.kvist/reviews/`. They are
-VCS-trackable but are outside the five-artifact set, do not trigger component
-candidacy or staleness, are not task context, and are not compliance evidence.
-A receipt binds exact target digests and scope to execution evidence, reviewer
-and authoring context identity when known, provider/profile/model/tool
-identity, Kvist version, timestamp, a redacted bounded report digest and path,
-and human acknowledgement or exception. Model output cannot mint a receipt.
-Raw transcripts and secrets are not retained.
+### Forma: Proposal Lifecycle Subsystem
 
-The review context is limited to the local intent set and canonical task
-projection, `ROOT_CONTRACT.md`, and the immediate parent `CONTRACT.md`.
-Separate authoring and reviewing contexts are preferred; recorded provenance
-does not prove independence or review quality. With no configured agent, a
-required review never passes implicitly: the human records an explicit
-exception.
+Forma governs architectural changes and major work intake via versioned
+proposals stored in `.kvist/proposals/` (`PRP-XXX`). It enforces a rigorous
+lifecycle:
 
-## Views and diagrams
+1. **Draft:** Authoring of problem statement, scope, alternatives, and non-goals.
+2. **In Review:** Freezing of proposal revisions for advisory review.
+3. **Accepted / Rejected:** Disposition recorded with explicit human rationale.
+   Acceptance validates direction without mutating active components.
+4. **Delivery Prepared:** Forma materializes delivery slices containing scoped
+   document diffs (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`) and ordered
+   task operations (additions, updates, retirements) in `TODOS.yaml`.
+5. **Scheduled / In Delivery:** Delivery slices are staged and executed through
+   Maerg in dependency order.
+6. **Delivered / Withdrawn / Superseded:** Formal closure with verification
+   evidence.
 
-The component table is the canonical static decomposition view. The lifecycle
-sequence above is the canonical workflow view. Detailed authority and model
-transport views for the child runtime live in
-[`docs/architecture.md`](docs/architecture.md).
-Selection guidance for native, Rig-run, containerized Rig-agent, and external
-agent drivers lives in
-[`docs/runtime-selection.md`](docs/runtime-selection.md).
-Shared offline dependency ownership is recorded in
-[`ADR 0017`](docs/decisions/0017-shared-offline-dependencies.md).
+## Polyglot Terminal Presentation: Blad
 
-Future diagrams should use C4-compatible context, container, component, and
-dynamic concepts only when they answer a named stakeholder concern. Diagram
-elements must use the stable IDs in this document and provider contracts.
+Blad is the universal terminal viewer across Kvist. It operates as an embedded
+view in Krona tabs (`F2`–`F11`) and as a standalone CLI tool (`blad`):
 
-## Decisions, risks, and traceability
+- **Document Viewing:** Renders Markdown documents with full fidelity, including
+  tables, blockquotes, and embedded diagrams.
+- **Syntax Highlighting:** High-performance polyglot code highlighting powered by
+  `syntect`, leveraging local XDG-cached syntax databases.
+- **Diff Rendering:** Structured visual presentation of unified diffs with clear
+  additions, deletions, and hunk context.
+- **Tool Inspection:** Displays agent tool executions with highlighted JSON
+  parameters, separated stdout/stderr streams, and deterministic CLI
+  equivalency headers (`kvist.*`, `sovra.*`, `forma.*`) that show the exact
+  terminal command equivalent to the tool call.
+- **Scrollbar Policy:** Blad omits vertical scrollbars by default, ensuring that
+  terminal selections and copy-paste buffers remain free of trailing column
+  artifacts.
 
-Architecturally significant decisions are recorded under `docs/decisions/`
-using immutable numbered ADRs when the decision has material structural,
-security, compatibility, cost, or reversibility consequences. This artifact
-model is recorded in
-[`0001-separate-component-intent.md`](docs/decisions/0001-separate-component-intent.md).
-The nonbinding review gate and its separation from compliance are recorded in
-[`0002-advisory-document-review.md`](docs/decisions/0002-advisory-document-review.md).
-Native cache-backed offline builds are recorded in
-[`0020-native-offline-dependency-caches.md`](docs/decisions/0020-native-offline-dependency-caches.md),
-superseding the directory-vendor default in ADR 0011. Rust uses its locked
-native cache, private Cargo administrative state and read-only source grants;
-other backends retain their native stores and necessary installation artifacts.
-Readiness and exact package integrity are distinct. Portable exports remain
-explicit. Acquisition transport, persistent source authority, lock coordination
-and network-denied consumers are security-sensitive integration boundaries.
-The Markdown-first output and the Blad-rendered interactive TUI are recorded in
-[`0016-markdown-first-tui-and-blad-integration.md`](docs/decisions/0016-markdown-first-tui-and-blad-integration.md):
-every command reports a well-formed Markdown document, the interactive shell
-renders it with the `blad` renderer in a Skott-style TUI with a durable
-per-component transcript, a settings menu, and a whole-component run command,
-while the stable text and JSON report forms remain unchanged for scripts.
+## Configuration Architecture: 5-File XDG Hierarchy
 
-The immediate prerequisite risks are repository-layout migration, explicit
-attempt recovery, the production Bubblewrap runner, typed sandbox grants,
-mediated dependency acquisition, offline vendored builds, supervised
-finalization, and exact accepted-change Git commits. Continuous supervised
-work is permitted inside existing approved scopes; autonomous acceptance and
-unattended promotion remain disabled. Jujutsu commit automation, advisory-review and
-project-level acceptance automation, remote model brokering, observed-intent
-proposal and comparison, contract-clause traceability, general cross-component
-contract graph resolution, schema-compatibility analysis, architecture-model
-interchange, and automated materialization of explicitly declared provider
-contracts remain deferred. Deferral must not discard stable IDs, exact schema
-versions, dependency direction, or revision provenance needed to implement the
-remaining capabilities later.
+Configuration is organized into a strict 5-file hierarchy that decouples provider
+infrastructure from versioned project repositories:
 
-## Standards and interoperability
+| File                     | Scope                                                                    | VCS Status       | Purpose                                                                               |
+| ------------------------ | ------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------- |
+| **`providers.toml`**     | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | LLM providers, endpoints, API keys, context limits, and profile definitions.          |
+| **`config.toml`**        | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | UI settings (theme, scrollbar, thinking mode, tool view), keybindings, default roles. |
+| **`kvist.toml`**         | Project root (`<project>/kvist.toml`)                                    | Committed to Git | Team contract: component root, sandbox mounts, test policy, role-to-profile bindings. |
+| **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`)                         | Gitignored       | Developer-private local project overrides (e.g. temporary profile or role bindings).  |
+| **`themes/<name>.toml`** | System (`/etc/kvist/themes/`) or User (`$XDG_CONFIG_HOME/kvist/themes/`) | Never committed  | Custom theme definitions shared identically across Krona, Blad, and Bark.             |
 
-Kvist follows a tailored ISO/IEC/IEEE 42010-inspired architecture description,
-uses arc42 as a content checklist, uses selective C4-compatible views, and uses
-BCP 14 language for normative requirements. Interface-specific standards are
-preferred over a universal Kvist IDL. Exact adoption, exclusions, evidence,
-and deferred interchange work are recorded in
-[`docs/standards.md`](docs/standards.md).
+### Multi-User System Sharing in `/etc/kvist/`
+
+On shared development servers or local GPU workstations, system administrators
+define shared endpoints and profiles in `/etc/kvist/providers.toml` (e.g. local
+`llama-server` or `vLLM` clusters). All local users and projects inherit these
+profiles automatically with zero manual setup. Users can selectively extend or
+override profiles in `$XDG_CONFIG_HOME/kvist/providers.toml`.
+
+### Cascading Resolution Order
+
+Configuration values resolve in strict descending order of precedence:
+
+1. CLI Arguments (`--theme`, `--profile`, `--model`)
+2. Environment Variables (`KVIST_THEME`, `KVIST_PROVIDER`, `XDG_*`)
+3. Project Private Overrides (`<project>/.kvist/config.toml`)
+4. Project Contract (`<project>/kvist.toml`)
+5. User Global Configuration (`$XDG_CONFIG_HOME/kvist/`)
+6. System-Wide Configuration (`/etc/kvist/` or `$XDG_CONFIG_DIRS/kvist/`)
+7. Built-in Compiled Defaults
+
+## Runtime State and Scope-Aware Routing
+
+Kvist segregates execution state based on execution context to maintain a strict
+zero-pollution invariant:
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│                        RUNTIME STATE ROUTING                           │
+└────────────────────────────────────┬───────────────────────────────────┘
+                                     │
+                     Is launch directory inside a
+                     managed Kvist project root?
+                                     │
+                    ┌────────────────┴────────────────┐
+                    │                                 │
+                   YES                                NO
+                    │                                 │
+                    v                                 v
+      ┌───────────────────────────┐     ┌───────────────────────────┐
+      │   Project Workspace Scope │     │     User Standalone Scope │
+      │   (<project_root>/.kvist/)│     │        (XDG Directories)  │
+      └─────────────┬─────────────┘     └─────────────┬─────────────┘
+                    │                                 │
+    ┌───────────────┼───────────────┐ ┌───────────────┼───────────────┐
+    │               │               │ │               │               │
+    v               v               v v               v               v
+.kvist/logs/  .kvist/sessions/ .kvist/ $XDG_STATE_   $XDG_DATA_   $XDG_CACHE_
+- kvist.log   - session.json   transcripts/ HOME/kvist/ HOME/kvist/ HOME/kvist/
+- sav.log     - bookmarks.json - seg-01.md  - logs/     - history/  - toolchains/
+- galla.log   - observer.json  - history.json- sessions/- transcripts/- syntax/
+```
+
+### Managed Project Scope (`<project>/.kvist/`)
+
+When executing inside a recognized project workspace:
+
+- **Logs (`.kvist/logs/<component>.log`):** Bounded rolling diagnostic logs for
+  `kvist`, `sav`, `galla`, and `skott`.
+- **Sessions (`.kvist/sessions/`):**
+  - `session.json`: Active Krona tab descriptors, focused slots, and observer PIDs.
+  - `bookmarks.json`: Project navigation bookmarks across restarts.
+  - `locks/`: Non-blocking file locks (`run.lock`, `component.lock`).
+- **Transcripts (`.kvist/transcripts/`):**
+  - Segmented Markdown transcripts (`segment-001.md`).
+  - Command input history (`history.json`) for Bark and Krona composer recall.
+
+All contents under `.kvist/` are gitignored.
+
+### Standalone User Scope (XDG Base Directories)
+
+When tools are invoked outside a managed project (e.g. `blad /tmp/diff.patch` or
+`kvist --version`):
+
+- **Zero-Pollution Invariant:** Standalone tools **never create a `.kvist/`
+  directory** in arbitrary paths.
+- **State (`$XDG_STATE_HOME/kvist/`):** Standalone logs, ephemeral session state,
+  and global bookmarks.
+- **Data (`$XDG_DATA_HOME/kvist/`):** Line-oriented command history and standalone
+  transcripts.
+- **Cache (`$XDG_CACHE_HOME/kvist/`):** Pre-compiled `syntect` syntax caches and
+  downloaded toolchains.
+
+## Agent Roles and Component Lifecycle
+
+Kvist defines four distinct operational roles bound to specific tasks in
+`kvist.toml`:
+
+- **`navigator`:** Front-end conversational agent driving Krona (`F1`). Inspects
+  project status, guides users through available commands, and prepares decision
+  contexts for Sovra.
+- **`developer`:** Implementation specialist assigned to component tasks. Operates
+  within Galla sandboxes to write source code and white-box test suites.
+- **`architect`:** Systems design specialist. Authors Forma proposals, defines
+  component boundaries, and authors initial `REQUIREMENTS.md`, `CONTRACT.md`,
+  and `DESIGN.md` documents.
+- **`security-reviewer`:** Independent verification specialist. Performs
+  read-only security audits, verifies tool call constraints, and validates
+  external contract tests prior to compliance sign-off.
+
+### End-to-End Component Lifecycle
+
+```text
+ 1. System Intent     Human architect approves VISION.md, ARCHITECTURE.md,
+                      ROOT_CONTRACT.md, and Forma proposals in .kvist/proposals/
+          │
+          v
+ 2. Boundary Init     `kvist component new` creates REQUIREMENTS.md, CONTRACT.md,
+                      and DESIGN.md templates adjacent in component directory
+          │
+          v
+ 3. Advisory Review   Advisory review evaluates intent bundle; architect acknowledges
+                      feedback or records an exact exception before acceptance
+          │
+          v
+ 4. Task Authoring    Designer populates TODOS.yaml with tasks linking to stable
+                      requirement identifiers (SOURCE#LOCATOR)
+          │
+          v
+ 5. Implementation    `developer` executes tasks in Galla Bubblewrap sandbox;
+                      resolves dependencies offline from read-only native caches
+          │
+          v
+ 6. Decision Pause    If blocked, Sovra evaluates choices, stages an ActionDescriptor,
+                      and resumes upon human confirmation
+          │
+          v
+ 7. Verification      Five-phase gate: white-box tests, independent public-contract
+                      tests, source quality review, security review, compliance
+          │
+          v
+ 8. Evidence Derive   Clean-slate observer derives IMPL.md from code and tests
+                      without access to intended design
+          │
+          v
+ 9. Arbitration       Human architect arbitrates any discrepancies between
+                      intended contract and observed IMPL.md
+```
+
+## Cross-Cutting Policies and Security
+
+- **Artifact Authority:** Requirements govern required outcomes; contracts
+  govern external consumer guarantees; designs govern internal realization;
+  task queues govern execution state; implementation records capture observed
+  reality.
+- **One-Way Workspace Isolation:** Sandboxes protect the host system and
+  unrelated workspace areas from unapproved agent effects. Payloads cannot alter
+  host configuration, network state, or external repositories.
+- **Strict Network Denial:** Galla disables networking for task execution. Model
+  inference is mediated exclusively through Sav's bounded model transport,
+  ensuring credentials and API keys remain unexposed to the payload.
+- **Atomic Persistence:** All durable state updates use atomic file replacements
+  with non-blocking lock validation (`run.lock`). Interrupted writes leave the
+  previous valid state intact.
+- **Traceability:** Every task in `TODOS.yaml` links directly to a verifiable
+  clause in `REQUIREMENTS.md` or `CONTRACT.md` using stable `SOURCE#LOCATOR`
+  references.

@@ -5,123 +5,126 @@
 ## Purpose
 
 Kvist restores engineering discipline and human authority to AI-assisted
-software development. Instead of treating an agent conversation as the durable
-source of truth, Kvist makes product intent, architecture, component
+software development. Instead of treating an ephemeral agent conversation as
+the durable source of truth, Kvist makes product intent, architecture, component
 requirements, consumer contracts, internal designs, execution plans, and
 independent implementation evidence explicit version-controlled artifacts.
 
-The human remains the principal architect and final approver. Agents can
-propose, design, implement, document, and review work, but they do so through
-bounded roles and inspectable state.
+The human remains the principal architect and final approver. AI assistance is
+structured through bounded roles (`navigator`, `developer`, `architect`,
+`security-reviewer`) operating within inspectable, deterministic environments.
 
-## Outcomes and stakeholders
+Kvist delivers this discipline through two complementary interfaces:
+**Krona** (`kvist`), the primary multi-tab conversational workspace TUI, and
+**Bark** (`kvist shell`), the deterministic command-line shell. Work execution
+is governed by **Sovra**, the decision engine subsystem handling paused tasks
+and deterministic scheduling, and **Forma**, the proposal lifecycle subsystem
+handling architectural changes via `.kvist/proposals/`. All terminal output,
+code, diffs, and tool inspection are presented through **Blad**, an extended
+polyglot terminal viewer designed without a vertical scrollbar for clean
+terminal copy-paste operations.
 
-Kvist is intended for developers and architects who need AI assistance without
-accepting architectural drift, hidden context, unreviewed product decisions, or
-self-certified implementations.
+## Outcomes and Stakeholders
+
+Kvist is built for developers, architects, and security reviewers who require
+AI assistance without accepting architectural drift, hidden context, unreviewed
+product decisions, or self-certified implementations.
 
 Successful use produces:
 
-- a product vision approved before architecture;
-- a Markdown-first interactive workspace: every command reports a well-formed
-  Markdown document that the terminal renders with full fidelity (tables,
-  diagrams, math, code) through the `blad` renderer, in a Skott-style TUI with a
-  status heading, a scrollable per-component transcript persisted to disk, a
-  command footer with full tab-completion, a settings menu, and a whole-component
-  run that iterates tasks to completion or an explicit blocker or decision;
-- an explicit component hierarchy with narrow dependency direction;
-- testable requirements separated from consumer contracts and internal design;
-- an advisory AI review opportunity for controlled intent before
-  acceptance, with visible acknowledgement or deliberate exception;
-- task queues traceable to stable requirement and contract identifiers;
-- bounded agent execution with explicit authority;
-- builds and tests that resolve locked dependencies offline from approved native
-  caches mounted read-only, with explicit missing-only acquisition and no routine
-  source duplication or file-checksum inventory; portable, version-controlled
-  vendor exports remain a deliberate separate capability (ADR 0020);
-- implementation records derived independently from source;
-- uncertain no-clobber intent proposals and comparisons derived from observed
-  records without claiming to recover stakeholder intent;
-- contract clauses traceable to approved test evidence without treating tests
-  as proof; and
-- discrepancies retained for human arbitration.
+- **Human-Approved Architecture:** Product vision and system architecture
+  approved by the human architect before component design or implementation.
+- **Krona Conversational Workspace (`kvist`):** A multi-tab terminal workspace
+  providing a dedicated project conversation guided by the `navigator` role,
+  alongside embedded document viewers, execution observers, and reproduction tabs.
+- **Bark Deterministic Shell (`kvist shell`):** A model-independent command
+  shell providing command completion, offline inspection, settings management,
+  and batch execution.
+- **Sovra Decision Engine:** Structured triaging, comparative analysis, and
+  deterministic resolution for paused tasks, keeping execution predictable and
+  operator-supervised.
+- **Forma Proposal Lifecycle:** Rigorous lifecycle tracking for architectural
+  changes via `.kvist/proposals/`, turning design concepts into reviewed,
+  staged delivery plans without destabilizing the main line.
+- **Blad Polyglot Viewer:** High-fidelity terminal rendering for Markdown,
+  code syntax highlighting via `syntect`, unified diffs, and agent tool
+  inspection with deterministic CLI equivalency headers and no vertical
+  scrollbar.
+- **Decoupled XDG Configuration:** A 5-file configuration hierarchy separating
+  provider endpoints and credentials from project repositories, supporting
+  system-wide model sharing via `/etc/kvist/` and zero-setup standalone tools.
+- **Scope-Aware Runtime State:** Strict separation of project runtime state
+  (`<project>/.kvist/logs|sessions|transcripts`) from standalone user runs
+  governed by XDG Base Directories (`$XDG_STATE_HOME`, `$XDG_DATA_HOME`,
+  `$XDG_CACHE_HOME`).
+- **Bounded Roles:** Clear operational boundaries for `navigator` (front-end
+  guidance), `developer` (code and white-box test implementation), `architect`
+  (system structure and Forma proposals), and `security-reviewer` (specialist
+  audits and sandbox verification).
+- **Hermetic Sandbox Execution:** Linux Bubblewrap (`galla`) isolation
+  denying network access during task execution and resolving dependencies
+  offline from approved, read-only native caches.
+- **Independent Compliance Evidence:** Clean-slate implementation records
+  (`IMPL.md`) derived independently from source code and verified against
+  contracts by separate evaluators.
 
 The primary stakeholders are the human architect, component designers,
-implementers, integrators, security reviewers, compliance reviewers, and
-operators of the local CLI.
+implementers, security reviewers, compliance reviewers, and operators.
 
-## Scope and non-goals
+## Scope and Non-Goals
 
-Kvist is a headless, filesystem-native Rust CLI. Core project inspection and
-workflow state do not require cloud services, telemetry, credentials, or a
-runtime daemon. External models and coding agents are optional integrations.
-The provider, not Kvist, handles authentication. Selecting a model does not
-select its effect scope or grant an agent external networking.
+Kvist is a filesystem-native Rust workspace toolchain. Core project
+inspection, artifact validation, and workflow state run entirely locally
+without external daemons or telemetry. Model providers handle inference and
+authentication; selecting a provider never grants ambient host or network
+authority to an agent.
 
-The component hierarchy maps intentionally to directories. Every component
-owns adjacent `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,
-`IMPL.md`, and implementation files.
+Every component maps to a dedicated filesystem directory containing adjacent
+durable artifacts: `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,
+and `IMPL.md`.
 
 Kvist is not intended to:
 
 - autonomously choose product direction or silently resolve ambiguity;
-- let an AI review finding, score, or severity decide acceptance or compliance;
-- use peer implementations as implicit component context;
-- make Markdown a substitute for executable tests or native interface schemas;
-- claim that an external agent's internal tool loop is an authorization
-  boundary;
-- infer compliance from implementation success; or
-- provide nominal platform support without native testing.
+- allow AI review findings or scores to unilaterally decide acceptance;
+- leak private component internals to peer components or across boundaries;
+- treat conversational agent transcripts as durable architectural authority;
+- substitute Markdown descriptions for executable tests and formal schemas;
+- grant network access to task execution environments; or
+- clutter directories during standalone runs outside managed projects.
 
-Linux is the only supported executable platform while the project is developed
-and tested by a Linux-only team. Other platforms remain planned behind explicit
-replaceable boundaries.
+Linux is the native execution platform, leveraging kernel namespaces and
+Bubblewrap for strict process and filesystem isolation.
 
-The initial enforceable advisory-review target is the local component intent
-bundle—`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, and a canonical projection
-of task definitions from `TODOS.yaml`. Generated intent drafts are included.
-It does not govern every Markdown file.
-Project-level vision, architecture, root-contract, ADR, and referenced
-native-schema review needs a later project-level acceptance surface.
-Kvist-generated evidence, including `IMPL.md`, compliance and review reports,
-status, and attempt logs, is exempt.
+## Principles and Priorities
 
-## Principles and priorities
-
-1. **Human authority before autonomy.** Product and architecture decisions need
-   explicit human approval.
+1. **Human authority before autonomy.** Product and architecture decisions
+   require explicit human confirmation. Agents propose; humans decide.
 2. **Structure before syntax.** Vision and architecture precede component
-   requirements, contracts, designs, and implementation. Implementation includes
-   white-box tests, followed by independent tests of the public contract.
-3. **One authoritative home per fact.** Requirements state what must hold,
-   contracts state what consumers may rely on, designs state how a component
-   intends to satisfy them, and implementation records state what code
-   observably does.
-4. **Recursive component ownership.** The same lifecycle applies at each
-   component boundary.
-5. **Strict context boundaries.** A component receives local intent and
-   implementation context, the immediate parent contract, explicitly required
-   provider contracts, and global constraints—not peer or parent internals.
+   requirements, contracts, designs, and code. Implementation includes
+   white-box tests followed by independent public-contract tests.
+3. **One authoritative home per fact.** Requirements define what must hold,
+   contracts define what consumers rely on, designs specify private
+   implementation strategy, task queues record execution state, and
+   implementation records capture observed behavior.
+4. **Decoupled configuration and multi-user efficiency.** System and user
+   provider configurations (`providers.toml`) are decoupled from project
+   repositories (`kvist.toml`), allowing local GPU endpoints to be shared
+   across all users via `/etc/kvist/`.
+5. **Strict context and effect boundaries.** Execution environments receive
+   only the immediate contracts and read-only caches necessary for the active
+   task. Network access is denied by default.
 6. **Durable, inspectable state.** Workflow state lives in version-controlled
-   project artifacts rather than chat history or opaque storage.
-7. **Independent compliance evidence.** An implementer cannot certify its own
-   work.
-8. **Advisory review preserves human authority.** Review exposes possible
-   shortcomings, but findings may be wrong or overly exacting and never compel
-   a change or determine compliance. When review is enabled, acceptance requires
-   an acknowledged review opportunity or an exact-bundle exception; a visible
-   project opt-out may disable that gate. Agreement with the reviewer is never
-   required.
-9. **Deterministic and safe behavior.** Validation, ordering, serialization,
-   failures, and authority boundaries are explicit and reproducible.
-   Workspace isolation is one-way: protect the host from unapproved agent
-   effects, not the agent from legitimate host edits. Read-only resources remain
-   live; no general file-size quota or frozen-resource prerequisite blocks useful
-   workspace work (ADR 0019). Bounded working memory and clear recovery remain.
-10. **Markdown is the canonical output.** Every command reports a well-formed
-   Markdown document, and the interactive workspace renders that document with
-   full fidelity through the `blad` renderer. The on-screen transcript is a
-   bounded window over a durable, per-component, disk-persisted record, so the
-   operator can always scroll back to any earlier command and result. Markdown
-   is the presentation of state, not a substitute for the durable artifacts or
-   for executable tests.
+   files and structured directories, never in ephemeral chat contexts.
+7. **Scope-aware runtime hygiene.** Project runs write runtime state to
+   `<project>/.kvist/`. Standalone invocations route cleanly to XDG Base
+   Directories, preserving a zero-pollution guarantee.
+8. **Deterministic decision and proposal lifecycles.** Task pauses are triaged
+   and resolved through Sovra without uncontrolled branching. Architectural
+   shifts proceed through Forma proposals under `.kvist/proposals/`.
+9. **Independent compliance evidence.** Implementers cannot certify their own
+   output; clean-slate observation and independent testing precede promotion.
+10. **Polyglot terminal presentation.** Every command, document, and tool
+    interaction renders through Blad with syntax highlighting and deterministic
+    CLI equivalency headers, omitting vertical scrollbars to ensure clean
+    terminal selections.

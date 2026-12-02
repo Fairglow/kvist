@@ -20,6 +20,57 @@ constraint set injected into component work.
   Explicitly approved Rust workspace/path-dependency build resources may expose
   source read-only for authoring builds, without adding peer intent to prompts
   or any peer write authority (ADR 0014).
+- The user interface architecture consists of Krona (`kvist`), the primary
+  multi-tab conversational workspace TUI, and Bark (`kvist shell`), the
+  deterministic CLI shell. Krona coordinates conversational navigation,
+  multi-tab task supervision, Blad artifact viewing, and operator approvals.
+  Bark provides non-conversational, model-independent command execution,
+  completions, and direct scriptable control.
+- Viewer and inspection surfaces use Blad, the extended polyglot terminal
+  viewer. Blad renders Markdown, source code with syntect syntax highlighting,
+  unified diffs, logs, and structured tool parameter/result inspections across
+  Krona tabs, Bark, and the standalone `blad` binary with no vertical scrollbar.
+- Configuration follows an XDG-compliant 5-file hierarchy:
+  1. `providers.toml`: Provider endpoints, credentials, and model profiles
+     (system `/etc/kvist/providers.toml` or user `$XDG_CONFIG_HOME/kvist/providers.toml`).
+     Providers are completely decoupled from projects and can be shared
+     system-wide. Never committed to version control.
+  2. `config.toml`: User-level preferences, UI bindings, and fallback roles
+     (system `/etc/kvist/config.toml` or user `$XDG_CONFIG_HOME/kvist/config.toml`).
+  3. `kvist.toml`: Project-root repository configuration binding abstract roles
+     to provider profiles, test policies, and sandbox mounts. Committed to Git.
+  4. `.kvist/config.toml`: Project-private developer overrides for profiles or
+     roles. Local only, gitignored.
+  5. `themes/<name>.toml`: Theme definitions shared across Krona, Blad, and
+     Bark (system `/etc/kvist/themes/` or user `$XDG_CONFIG_HOME/kvist/themes/`).
+- Runtime state uses scope-aware storage routing:
+  - Within project bounds: runtime artifacts are routed strictly to
+    `<project>/.kvist/logs/`, `<project>/.kvist/sessions/`, and
+    `<project>/.kvist/transcripts/`.
+  - In standalone runs outside a project root: state routes strictly to XDG
+    base directories (`$XDG_STATE_HOME/kvist/` for logs and runtime locks,
+    `$XDG_DATA_HOME/kvist/` for session metadata and command history, and
+    `$XDG_CACHE_HOME/kvist/` for toolchains and syntax caches). Standalone runs
+    must never create `.kvist/` directories in arbitrary working directories.
+- Model interactions are organized around four explicit, bounded roles:
+  - `navigator`: Front-end guide assisting the operator in Krona, driving
+    project-level discovery, decision exploration, and proposal formulation.
+  - `developer`: Scoped implementation, white-box test generation, and defect
+    repair within bounded component sandboxes.
+  - `architect`: System-wide design analysis, proposal drafting, contract
+    decomposition, and interface validation.
+  - `security-reviewer`: Specialist security auditing, boundary qualification,
+    and credential/isolation verification.
+- Decision management is governed by Sovra, the decision engine subsystem.
+  Sovra discovers paused tasks (`awaiting-decision`), analyzes comparative
+  choices, presents revision-locked action descriptors to Krona and Bark, and
+  enforces deterministic scheduling. Only the human operator can approve a
+  decision choice.
+- Architectural and public-contract changes are governed by Forma, the proposal
+  lifecycle subsystem. Any material change to public interfaces, system
+  topology, architectural direction, or component boundaries must be drafted,
+  reviewed, and accepted via `.kvist/proposals/` before changes to component
+  intent or TODO queues are permitted.
 - Treat agent configuration, prompts, and output as untrusted input. External
   commands must be resolved without a shell and covered by an explicit,
   human-approved execution policy before they run. A one-off host command may
@@ -45,9 +96,8 @@ constraint set injected into component work.
   Verification denies networking and uses read-only approved dependency data
   with private writable package-manager administrative/build state, never a
   mounted user home or credentials. No routine source copy or application
-  per-file checksum inventory is required. Agents must not
-  write queues, intent, implementation records, approval state, or canonical
-  evidence.
+  per-file checksum inventory is required. Agents must not write queues, intent,
+  implementation records, approval state, or canonical evidence.
 - Protected maerg verification uses its approved `--offline --locked` policy.
   Skott workspace Cargo remains offline but may resolve the writable project
   lock. Live installed tools and available native cached sources do not require a
@@ -87,10 +137,15 @@ constraint set injected into component work.
   acceptance requires review plus explicit human acknowledgement, or a
   deliberate exception bound to the exact bundle digests. A persistent project
   opt-out may disable the per-bundle gate but must be visible and explicit.
+- Material architectural direction changes must be initiated through Forma
+  proposals in `.kvist/proposals/`. A proposal must complete drafting,
+  revision freezing, advisory review, and explicit human acceptance before
+  derived intent edits or TODO queue insertions are applied.
 - Keep `component accept` deterministic and local. When component intent
   review is required, validate the acknowledgement of a current `component
-  review` receipt or record a deliberate exception before recording revisions.
-  Project-level acceptance remains separate and planned.
+review` receipt or record a deliberate exception before recording revisions.
+  Project-level acceptance remains distinct and coordinated through Forma and
+  Sovra.
 - `TODOS.yaml` orders new work as implementation with white-box tests,
   independent public-contract tests, independent source-quality review,
   specialist security audit, then independent compliance review. Each task
@@ -99,6 +154,9 @@ constraint set injected into component work.
   and public interface, without access to its implementation. A failing
   contract test holds acceptance until separately scheduled development fixes
   the behavior; do not make the test pass by weakening its assertions.
+- Paused tasks (`awaiting-decision`) are processed through Sovra. Sovra yields
+  exact decision plans without unreviewed mutations; applying a choice unblocks
+  dependent tasks for deterministic scheduling.
 - Every task must pass the approved component test suite before completion.
   An expected failure, an ignored named test, or a compile failure is not a
   successful verification result.
@@ -112,8 +170,8 @@ constraint set injected into component work.
   attempt logs—is exempt from the advisory document-review gate.
 - A clean-slate documenter and a separate compliance reviewer must verify
   implemented behavior before it is declared compliant.
-- Record intent-to-implementation discrepancies for explicit
-  arbitration; do not silently alter either artifact.
+- Record intent-to-implementation discrepancies for explicit arbitration;
+  do not silently alter either artifact.
 - Do not treat external process success as human acceptance. Supervised
   execution records a reviewable attempt, and ambiguous interrupted attempts
   remain fenced until explicit recovery and disposition.

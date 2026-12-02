@@ -1,44 +1,60 @@
 # Kvist documentation
 
-This directory holds the design, decision, standards, and deep-dive material
-that the root [`README.md`](../README.md) and the per-component READMEs link
-into. The root README gives the product overview and the component map; the
-component READMEs describe each component's purpose and how to build and run
-it, with the `kvist` CLI contract, sandboxed-execution, and toolchain model
-documented in [`maerg/README.md`](../maerg/README.md). This directory goes
-deeper: the
-authoritative command design, the architectural decisions, the standards
-posture, and the agent runtime analysis.
+This directory holds the authoritative architecture specifications, subsystem
+contracts, guides, standards, and decision records for Kvist.
+
+The primary human entry point is **Krona** (`kvist`), the multi-tab
+conversational workspace TUI, complemented by **Bark** (`kvist shell`), the
+deterministic CLI shell. Detailed component-specific contracts, requirements,
+and implementations are located within each component root:
+[`maerg/`](../maerg/README.md), [`skott/`](../skott/README.md),
+[`blad/`](../blad/README.md), [`sav/`](../sav/README.md), and
+[`galla/`](../galla/README.md).
+
+## Subsystems and Features
+
+Authoritative specifications for Kvist's core subsystems and shipped features:
+
+| Document                                                                           | Subsystem / Feature | What it covers                                                                                                                                                     |
+| ---------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Krona: Conversational Workspace](proposals/skott-kvist-mcp.md)                    | **Krona**           | Primary multi-tab interactive TUI: `navigator` guidance, embedded Blad viewer tabs, task monitors, and operator approval controls.                                 |
+| [Command-Set Design](command-set.md)                                               | **Bark & CLI**      | Authoritative design for the `kvist` command-line surface, interactive shell (`kvist shell`), completion, and headless scriptability.                              |
+| [Sovra: Decision Engine](proposals/decision-engine.md)                             | **Sovra**           | Decision engine subsystem: intake of paused tasks (`awaiting-decision`), trade-off analysis, action descriptors, and deterministic scheduling.                     |
+| [Forma: Proposal Lifecycle](proposals/proposal-lifecycle.md)                       | **Forma**           | Proposal lifecycle subsystem: architectural intake, review, human acceptance, and delivery planning via `.kvist/proposals/`.                                       |
+| [Blad: Extended Terminal Viewer](proposals/blad-extended-viewer.md)                | **Blad**            | Extended polyglot terminal viewer: syntect syntax highlighting, unified diffs, logs, tool inspection, and no vertical scrollbar.                                   |
+| [Unified Configuration Hierarchy](proposals/unified-configuration-hierarchy.md)    | **Configuration**   | XDG-compliant 5-file hierarchy (`providers.toml`, `config.toml`, `kvist.toml`, `.kvist/config.toml`, `themes/`) and system-wide provider sharing in `/etc/kvist/`. |
+| [Consolidated Runtime State](proposals/runtime-state-and-session-consolidation.md) | **Runtime State**   | Scope-aware routing: project bounds (`<project>/.kvist/logs                                                                                                        | sessions | transcripts`) and standalone XDG paths (`$XDG_STATE_HOME`, `$XDG_DATA_HOME`, `$XDG_CACHE_HOME`). |
+| [Markdown Transcripts](proposals/agent-runner-markdown-transcripts.md)             | **Transcripts**     | First-class CommonMark transcript format, versioned metadata, and streaming transcript rendering.                                                                  |
+| [Prompt Steering & History](proposals/prompt-steering-and-history-plan.md)         | **Supervision**     | Runtime prompt steering, input history persistence, and multi-session queue management.                                                                            |
+| [Sandboxed External Agents](proposals/sandboxed-external-agents.md)                | **Sandbox Agents**  | Sandboxed external agent isolation inside Galla with brokered inference IPC.                                                                                       |
 
 ## Guides
 
-| Document                                                                | What it covers                                                                                                                                                                         |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Command-Set Design](command-set.md)                                    | The authoritative design for the `kvist` command-line surface: the four core concepts, the lifecycle, and the rules that keep the interface simple, predictable, and self-explanatory. |
-| [Component Naming](component-naming.md)                                 | Rationale and source of truth for the component names; every component is named after a plant part that mirrors its role in the system.                                                |
-| [Standards and Interoperability Profile](standards.md)                  | Which external standards and practices Kvist follows, uses as inspiration, supports through native artifacts, or has considered and set aside.                                         |
-| [Why Kvist](why-kvist.md)                                               | A grounded comparison of Kvist with coding agents, specification kits, agent frameworks, sandboxes, and governance tools.                                                              |
-| [Logging and Observability Guide](logging.md)                           | How Kvist logs and why: the two audiences (human operators and the runtime), levels, and what is recorded.                                                                             |
-| [Sandbox Toolchains and Vendoring](sandbox-toolchains-and-vendoring.md) | How toolchains and their dependencies are mounted into the sandbox, how they are discovered and used, and how to add or change vendored dependencies per toolchain.                    |
-| [Offline dependencies](offline-dependencies.md)                         | Native caches, necessary installation artifacts, incremental preparation and offline limitations for every supported package manager.                                                  |
+| Document                                                                | What it covers                                                                                             |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| [Component Naming](component-naming.md)                                 | Rationale and source of truth for component names mirroring botanical counterparts.                        |
+| [Standards and Interoperability Profile](standards.md)                  | External standards, POSIX/Linux compliance, and native interoperability baselines.                         |
+| [Why Kvist](why-kvist.md)                                               | Grounded architectural comparison with coding agents, specification kits, sandboxes, and governance tools. |
+| [Logging and Observability Guide](logging.md)                           | Dual-audience structured logging, tracing infrastructure, and rotating diagnostic log policies.            |
+| [Sandbox Toolchains and Vendoring](sandbox-toolchains-and-vendoring.md) | Toolchain mounting, discovery, and dependency vendoring inside the Galla Bubblewrap sandbox.               |
+| [Offline Dependencies](offline-dependencies.md)                         | Native package manager caches, incremental acquisition, and offline verification topology.                 |
 
-## Agent runtime
+## Agent Runtime
 
-The analysis and design for the reusable agent runtime that `sav` provides and
-`skott` and `maerg` consume.
+Reusable agent runtime analysis, engine layers, and runner security provided by
+`sav` and consumed by `skott` and `maerg`:
 
-| Document                                  | What it covers                                                                                                                                                                     |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Architecture](architecture.md)           | The layered agent architecture organized by authority: which layer owns what, and why the stable abstraction is a set of backend roles rather than "provider."                     |
-| [Runtime Selection](runtime-selection.md) | Selection guidance for native, Rig-run, containerized Rig-agent, and external agent drivers.                                                                                       |
-| [Runner Hardening](runner-hardening.md)   | The security-first workspace agent: implemented improvements, native-helper installation, headless llama-server usage, authority limits, and the independent qualification record. |
-| [User Guide](user-guide.md)               | Standalone agent runtime user guide: building, configuring, and running `sav`.                                                                                                     |
+| Document                                  | What it covers                                                                                                                           |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [Architecture](architecture.md)           | Layered agent architecture organized by authority and stable backend roles (`navigator`, `developer`, `architect`, `security-reviewer`). |
+| [Runtime Selection](runtime-selection.md) | Runtime backend selection across native, containerized, and external driver boundaries.                                                  |
+| [Runner Hardening](runner-hardening.md)   | Linux Bubblewrap isolation, headless llama-server integration, authority limits, and qualification records.                              |
+| [User Guide](user-guide.md)               | Standalone agent runtime guide for building, configuring, and operating `sav`.                                                           |
 
-## Decisions (`decisions/`)
+## Architecture Decisions (`decisions/`)
 
-Immutable, numbered Architecture Decision Records (ADRs). Each records a
-decision with material structural, security, compatibility, cost, or
-reversibility consequences.
+Immutable, numbered Architecture Decision Records (ADRs) recording accepted
+structural, security, and compatibility decisions:
 
 | ADR                                                                     | Decision                                                                     |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -57,20 +73,3 @@ reversibility consequences.
 | [0013](decisions/0013-per-language-offline-verification.md)             | Per-language offline verification topology                                   |
 | [0014](decisions/0014-readonly-rust-authoring-build-context.md)         | Read-only Rust authoring build context                                       |
 | [0020](decisions/0020-native-offline-dependency-caches.md)              | Native offline dependency caches instead of routine dependency-source copies |
-
-## Proposals (`proposals/`)
-
-Proposals for human approval. These are not accepted architecture decisions;
-they describe intended work and its rationale.
-
-| Proposal                                                                                                                        | What it covers                                                                                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [First-class Markdown transcripts](proposals/agent-runner-markdown-transcripts.md)                                              | Markdown for message content, versioned YAML for session structure, and one shared semantic transcript viewer for live and historical output.             |
-| [Prompt Steering, History, and Queueing Plan](proposals/prompt-steering-and-history-plan.md)                                    | Steering an active task, session history, and prompt queueing.                                                                                            |
-| [Sandboxed external agents: Copilot first](proposals/sandboxed-external-agents.md)                                              | How to run Copilot's local effects inside Galla, with model access mediated separately; alternatives, constraints, and delivery estimates.                |
-| [Krona: Kvist's conversational workspace](proposals/skott-kvist-mcp.md)                                                         | The proposed primary interface: Skott-based conversation, Blad and Skott tabs, setup, operator-only approvals, and whole-project workflows.               |
-| [Blad: Extended Polyglot Terminal Viewer and Tool Inspector](proposals/blad-extended-viewer.md)                                 | Universal terminal viewing for source code, diffs, patches, logs, plain text, and tool input/output with syntax highlighting and clean copy-paste.        |
-| [Unified Configuration Hierarchy and Multi-User Provider Sharing](proposals/unified-configuration-hierarchy.md)                 | Consolidated XDG-compliant configuration layout, multi-user machine provider sharing, cascading resolution, and zero-setup standalone execution.          |
-| [Consolidated Runtime Session Metadata, Diagnostic Logs, and Transcripts](proposals/runtime-state-and-session-consolidation.md) | Unified storage and lifecycle architecture for session metadata, rotating logs, and bounded transcripts across managed projects and standalone execution. |
-| [Sovra: decisions that unblock work](proposals/decision-engine.md)                                                              | Decision discovery, discussion, exact resolution, and reconciled approvals without interrupting unrelated work.                                           |
-| [Forma: proposal lifecycle and new-work intake](proposals/proposal-lifecycle.md)                                                | Review material changes, approve direction, and separately approve exact intent and queue changes, including retirement of obsolete work.                 |
