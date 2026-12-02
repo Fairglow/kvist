@@ -13,6 +13,7 @@ tasks:
   - id: "supervised-child-environment-removal"
     title: "Remove selected inherited variables from supervised commands"
     description: "Allow the embedding host to name environment variables that a supervised subprocess must not inherit. Apply removals before spawn without changing the environment of the caller or other launches."
+    context: "The embedding host owns the child launch environment, not the process-wide environment of Sav or its caller."
     purpose: "Let hosts suppress unrelated provider overrides and implicit approval switches."
     expected_outcome: "A named variable is absent in the child, while unrelated inherited variables and the caller environment are unchanged."
     kind: implementation
@@ -83,6 +84,7 @@ tasks:
     item: "acp-session"
     title: "Handle ACP startup text without recording a prompt answer"
     description: "Accept Copilot-style text notifications before the session/new response under existing framing and session identity checks. Test valid startup text, mismatched session IDs and unsupported opening updates with deterministic peer records. Do not retry or change launch authority."
+    context: "An ACP peer may emit startup notices while opening a session, before any prompt has been submitted."
     purpose: "Keep provider startup warnings from blocking the first prompt or appearing as its answer."
     expected_outcome: "The first prompt runs after correlated startup text, only real turn output is observed, and invalid opening frames still fail before prompt dispatch."
     kind: implementation
@@ -104,6 +106,7 @@ tasks:
     item: "acp-session"
     title: "Deny ACP callbacks without aborting the current prompt"
     description: "Return a one-time denial for permission requests and a method error for unsupported callbacks. Validate envelopes and identities, record only safe method names, and keep the original prompt pending without replay."
+    context: "ACP peers can issue reverse requests while waiting on a prompt; replying does not grant filesystem or terminal authority."
     purpose: "Allow the agent to adapt to a refused tool without expanding execution authority."
     expected_outcome: "A peer that waits for denial replies can finish the original prompt; invalid frames still stop it."
     kind: implementation
@@ -125,6 +128,7 @@ tasks:
     item: "acp-session"
     title: "Record actionable ACP denials and tolerate optional notifications"
     description: "Project safe permission categories and reply reasons into observations. Ignore only well-formed reserved extension notifications. Test redaction and strict handling of session updates."
+    context: "Actionable denial observations must remain separate from untrusted callback parameters and prompt output."
     purpose: "Explain denied work without exposing commands or extending permissions, and keep optional traffic from aborting a turn."
     expected_outcome: "A permission denial identifies the requested class of operation; optional notifications cannot derail a valid prompt."
     kind: implementation

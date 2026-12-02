@@ -634,59 +634,23 @@ fn explicitly_selected_native_checks_fail_on_missing_prerequisites() {
     }
 }
 
-/// SR-REQ-TEST-LANES: current-source portable and outer-host evidence
-/// must be recorded separately and tied to the same current source and
-/// test revisions. Stale results must not count. This test verifies
-/// that the portable lane and the outer-host lane produce distinct
-/// evidence that identifies the tested source revision.
 #[test]
-fn current_source_evidence_is_tied_to_tested_revisions() {
-    // The portable lane records evidence that identifies the tested
-    // source and test revisions. The outer-host lane records separate
-    // evidence that also includes the probe response. Both must name
-    // the same runner and test revisions so that stale results are
-    // detectable.
+fn portable_evidence_identifies_runner_and_test_revisions() {
     let portable = support::record_portable_evidence();
-    assert!(
-        !portable.runner_digest.is_empty(),
-        "portable evidence must identify the tested runner revision"
-    );
-    assert!(
-        !portable.test_revision.is_empty(),
-        "portable evidence must identify the tested test revision"
-    );
+    assert!(portable.runner_digest.starts_with("sha256:"));
+    assert!(portable.test_revision.starts_with("sha256:"));
+    assert_ne!(portable.runner_digest, portable.test_revision);
     assert_eq!(portable.lane, "portable");
+}
 
-    if std::path::Path::new(MARKER).exists() {
-        // Under Galla's sandbox: the probe exits 3. The portable lane
-        // evidence is the nesting diagnostic, not a probe response.
-        let output = Command::new(env!("CARGO_BIN_EXE_galla"))
-            .arg("--kvist-sandbox-probe-v1")
-            .env_clear()
-            .output()
-            .expect("run probe");
-        assert_eq!(output.status.code(), Some(3));
-        assert!(output.stdout.is_empty());
-    } else {
-        // On an outer host: the probe succeeds with a JSON response
-        // that includes the runner and backend digests. These digests
-        // identify the tested source revision. The outer-host evidence
-        // must match the portable evidence's runner and test revisions.
-        let outer = support::record_outer_host_evidence();
-        assert!(
-            !outer.runner_digest.is_empty(),
-            "outer-host evidence must identify the tested runner revision"
-        );
-        assert!(
-            !outer.test_revision.is_empty(),
-            "outer-host evidence must identify the tested test revision"
-        );
-        assert_eq!(outer.lane, "outer-host");
-        // Both lanes must identify the same tested source and test
-        // revisions. Stale results (from a previous revision) produce
-        // a different digest and are rejected.
-        support::verify_same_revision(&portable, &outer);
-    }
+#[test]
+#[ignore = "requires an outer Linux host with working Galla enforcement"]
+fn current_source_evidence_is_tied_to_tested_revisions() {
+    let portable = support::record_portable_evidence();
+    let outer = support::record_outer_host_evidence();
+    assert_eq!(outer.lane, "outer-host");
+    assert_eq!(outer.probe["runner"]["digest"], outer.runner_digest);
+    support::verify_same_revision(&portable, &outer);
 }
 
 /// SR-REQ-TEST-LANES: the portable lane must record current-source

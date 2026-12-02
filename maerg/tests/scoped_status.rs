@@ -187,12 +187,12 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     // policy approval the task-command fixtures provide.
     let config_path = project.path().join("kvist.toml");
     let config = fs::read_to_string(&config_path).unwrap();
-    let backend = fs::canonicalize("/usr/bin/true").unwrap();
+    let executable = fs::canonicalize("/usr/bin/bash").unwrap();
     fs::write(
         config_path,
         format!(
-            "{config}\n[sandbox]\nschema_version = 1\nrunner = \"/usr/bin/true\"\nbackend = \"{}\"\nnetwork = \"deny\"\nenvironment_allowlist = []\nmount = \"component\"\n",
-            backend.display()
+            "{config}\n[sandbox]\nschema_version = 1\nrunner = \"{0}\"\nbackend = \"{0}\"\nnetwork = \"deny\"\nenvironment_allowlist = []\nmount = \"component\"\n",
+            executable.display()
         ),
     )
     .unwrap();
@@ -214,7 +214,11 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         );
     }
     let approval = run(project.path(), &["task", "approve-policy"]);
-    assert!(approval.status.success(), "{approval:?}");
+    assert!(
+        approval.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approval.stderr)
+    );
     let path = project.path().join("src/TODOS.yaml");
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let timestamp: maerg::task_queue::Timestamp =

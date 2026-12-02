@@ -536,19 +536,20 @@ never falls back to host execution. A version-1 sandbox cannot run a
 
 The `[sandbox] runner` value is a machine-local absolute path, so a fresh host
 or a fresh checkout has no runner at that path until it is installed. The
-runner is the `galla` enforcement binary, built from the `galla` package and
-copied to the configured path. This project's `kvist.toml` configures the
-runner at `/home/stefan/.kvist/bin/galla`; on another host, replace that path
-with your own absolute, user-owned destination outside the project root and the
-selected VCS worktree.
+runner is the `galla` enforcement binary, built from the `kvist-galla` package
+and copied to the configured path. The tracked `kvist.toml.example` uses
+`/home/stefan/.kvist/bin/galla`; set `runner` in your local `kvist.toml` to
+your own absolute, user-owned destination outside the project root and the
+selected VCS worktree. The host needs working Bubblewrap and Linux Landlock
+ABI 9 or later.
 
 ```bash
-# Build the runner from the `galla` package (release build).
-cargo build --release -p galla
+# Build the runner from the `kvist-galla` package (release build).
+cargo build --release -p kvist-galla
 
 # Install the runner bytes at the configured [sandbox] runner path.
-install -d /home/stefan/.kvist/bin
-cp target/release/galla /home/stefan/.kvist/bin/galla
+install -d "$HOME/.kvist/bin"
+cp "${CARGO_TARGET_DIR:-target}/release/galla" "$HOME/.kvist/bin/galla"
 ```
 
 The installed runner must be a regular, non-symlink file outside the project

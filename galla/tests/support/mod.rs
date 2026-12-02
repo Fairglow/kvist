@@ -49,7 +49,8 @@ pub fn runner_digest() -> String {
 /// detectable.
 #[allow(dead_code)]
 pub fn test_revision() -> String {
-    digest(&std::fs::read(env!("CARGO_BIN_EXE_galla")).expect("read galla binary"))
+    let executable = std::env::current_exe().expect("resolve the test binary");
+    galla::probe::file_sha256(&executable).expect("hash the test binary")
 }
 
 /// Fail closed when a native trial is explicitly selected but the outer Linux

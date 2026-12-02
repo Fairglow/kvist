@@ -370,12 +370,16 @@ just test-galla-host                       # outer Linux with Bubblewrap
 `just test-galla-host` runs the same [host recipe](../tools/test-galla-host.sh)
 as the stable and MSRV [GitHub jobs](../.github/workflows/rust.yml). It runs
 the real namespace, PTY, resource, identity and toolchain assertions, including
-the native quality trial. Provision working Bubblewrap, the system language
-tools, and the Rust toolchains before invoking it. Missing prerequisites fail
-the host lane. The portable run reports these tests as ignored, which is
-not evidence they passed. The full workspace's other components still include
-host-only trials; do not run their entire suites inside Galla. For example, to
-run only Roetter's cache tests there:
+the native quality trial. Provision working Bubblewrap, Landlock ABI 9 or
+later, the system language tools, and the Rust toolchains before invoking it.
+Missing prerequisites fail the host lane. Both GitHub jobs run the real Galla
+probe first. If the hosted kernel lacks pathname socket isolation, the jobs
+boot a pinned kernel with virtme-ng and require the same probe to pass in the
+VM before running the unfiltered workspace suite or native tests there. No
+runtime policy or test assertions are weakened. The portable run reports
+host-only tests as ignored, which is not evidence they passed. The full
+workspace's other components still include host-only trials; do not run their
+entire suites inside Galla. For example, to run only Roetter's cache tests there:
 
 ```bash
 cargo test --offline --locked -p kvist-roetter --test cache_failure --test cache

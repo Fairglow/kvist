@@ -28,7 +28,7 @@ fn component_dir() -> PathBuf {
 }
 
 /// The workspace root is the parent of the maerg component directory and
-/// holds the project `kvist.toml` that pins the configured runner path.
+/// holds the tracked example configuration with a documented runner path.
 fn workspace_root() -> PathBuf {
     component_dir().parent().unwrap().to_path_buf()
 }
@@ -104,8 +104,8 @@ fn absent_configured_runner_diagnostic_names_installation_step_and_path() {
 /// not weaken the approval-bound identity check).
 #[test]
 fn documented_installation_policy_references_runner_path_and_descriptor_bound_validation() {
-    // Read the configured [sandbox] runner path from the workspace kvist.toml.
-    let kvist_toml = workspace_root().join("kvist.toml");
+    // Machine-local kvist.toml is absent in a clean checkout.
+    let kvist_toml = workspace_root().join("kvist.toml.example");
     let toml_text = fs::read_to_string(&kvist_toml)
         .expect("read the workspace kvist.toml to learn the configured runner path");
     let runner_path = toml_text
@@ -118,7 +118,7 @@ fn documented_installation_policy_references_runner_path_and_descriptor_bound_va
                 .strip_prefix('=')?;
             Some(value.trim().trim_matches('"').to_owned())
         })
-        .expect("the workspace kvist.toml must configure a [sandbox] runner path");
+        .expect("kvist.toml.example must configure a [sandbox] runner path");
 
     // Collect the component documentation text.
     let documents = component_documents();

@@ -29,10 +29,15 @@ jobs:
     # offline cargo verification e2e test to execute it, so build there.
     env:
       CARGO_TARGET_DIR: /home/runner/kvist-target
+      KVIST_GALLA: /home/runner/kvist-target/debug/galla
+      # The hosted Ubuntu 26.04 kernel does not provide Landlock ABI 9.
+      KVIST_TEST_KERNEL: v7.3.6
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install and configure Bubblewrap
         run: |
@@ -44,6 +49,15 @@ jobs:
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           fi
+
+      - name: Provision an ABI-capable Galla test guest
+        run: |
+          sudo apt-get install -y --no-install-recommends acl busybox-static qemu-system-x86 virtiofsd
+          if [ -c /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          pipx install virtme-ng==1.42
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -112,10 +126,10 @@ jobs:
       - name: Test workspace
         id: workspace-tests
         env:
-          KVIST_GALLA: /home/runner/kvist-target/debug/galla
           NEXTEST_EXPERIMENTAL_LIBTEST_JSON: "1"
         run: |
-          python3 tools/profile_tests.py --output "$RUNNER_TEMP/kvist-test-profile" -- \
+          bash tools/on-galla-host.sh \
+            python3 tools/profile_tests.py --output "$RUNNER_TEMP/kvist-test-profile" -- \
             cargo nextest run --offline --locked \
             --workspace --all-features --test-threads num-cpus --no-fail-fast \
             --message-format libtest-json-plus --message-format-version 0.1
@@ -134,7 +148,7 @@ jobs:
 
       - name: Test the native Rust sandbox chain
         run: |
-          KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
+          bash tools/on-galla-host.sh \
             cargo test --locked -p kvist-maerg --test sandbox_toolchain -- \
             --ignored --test-threads=1 --nocapture
 
@@ -142,8 +156,8 @@ jobs:
         if: ${{ success() || steps.workspace-tests.outcome == 'failure' }}
         shell: bash
         run: |
-          KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
-            bash tools/test-galla-host.sh 2>&1 | tee "$RUNNER_TEMP/galla-toolchains.log"
+          bash tools/on-galla-host.sh bash tools/test-galla-host.sh \
+            2>&1 | tee "$RUNNER_TEMP/galla-toolchains.log"
 
       - name: Retain Galla host and sandbox diagnostics
         if: always()
@@ -176,10 +190,14 @@ jobs:
     # verification e2e test executes stays outside the VCS worktree.
     env:
       CARGO_TARGET_DIR: /home/runner/kvist-target
+      KVIST_GALLA: /home/runner/kvist-target/debug/galla
+      KVIST_TEST_KERNEL: v7.3.6
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install and configure Bubblewrap
         run: |
@@ -191,6 +209,15 @@ jobs:
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           fi
+
+      - name: Provision an ABI-capable Galla test guest
+        run: |
+          sudo apt-get install -y --no-install-recommends acl busybox-static qemu-system-x86 virtiofsd
+          if [ -c /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          pipx install virtme-ng==1.42
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
 
       - name: Install Rust 1.95.0
         uses: dtolnay/rust-toolchain@1.95.0
@@ -244,10 +271,10 @@ jobs:
       - name: Test workspace
         id: workspace-tests
         env:
-          KVIST_GALLA: /home/runner/kvist-target/debug/galla
           NEXTEST_EXPERIMENTAL_LIBTEST_JSON: "1"
         run: |
-          python3 tools/profile_tests.py --output "$RUNNER_TEMP/kvist-test-profile" -- \
+          bash tools/on-galla-host.sh \
+            python3 tools/profile_tests.py --output "$RUNNER_TEMP/kvist-test-profile" -- \
             cargo nextest run --offline --locked \
             --workspace --all-features --test-threads num-cpus --no-fail-fast \
             --message-format libtest-json-plus --message-format-version 0.1
@@ -268,8 +295,8 @@ jobs:
         if: ${{ success() || steps.workspace-tests.outcome == 'failure' }}
         shell: bash
         run: |
-          KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
-            bash tools/test-galla-host.sh 2>&1 | tee "$RUNNER_TEMP/galla-toolchains.log"
+          bash tools/on-galla-host.sh bash tools/test-galla-host.sh \
+            2>&1 | tee "$RUNNER_TEMP/galla-toolchains.log"
 
       - name: Retain Galla host and sandbox diagnostics
         if: always()
