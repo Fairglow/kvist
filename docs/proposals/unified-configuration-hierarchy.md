@@ -1,0 +1,178 @@
+# Unified Configuration Hierarchy and Multi-User Provider Sharing
+
+**Status:** Proposal for human review, establishing a consolidated XDG-compliant
+configuration architecture across Kvist, Skott, Sav, and Blad.
+
+## Motivation and Principles
+
+In traditional development toolchains, tools often either:
+1. Require duplicating model endpoints, API keys, and local ports into every project.
+2. Require a project to be initialized before standalone tools can even be run.
+3. Accidentally expose machine-specific URLs and private credentials to version control.
+
+Kvist establishes a consolidated, XDG-compliant configuration architecture guided
+by four principles:
+- **Configure providers once:** Provider endpoints, base URLs, and credentials live
+  at the user or machine scope in `providers.toml`. All local projects inherit them.
+- **Projects declare intent, not infrastructure:** Versioned repository `kvist.toml`
+  files bind abstract roles (`navigator`, `developer`, `architect`) to named
+  profile aliases. They never contain machine-specific ports or secrets.
+- **Multi-user machine efficiency:** Administrators can configure shared local GPU
+  endpoints (e.g. system-level llama-server or vLLM) in `/etc/kvist/providers.toml`.
+  Every user on the machine inherits these models without configuration.
+- **Independent standalone utility:** Tools (`blad`, `skott`, `kvist`) execute
+  standalone with zero prior initialization, falling back gracefully to compiled-in
+  defaults when configuration files are absent.
+
+## The Consolidated File Set
+
+Kvist consolidates configuration across all tools into five specific files:
+
+| File | Scope | VCS Status | Purpose |
+| --- | --- | --- | --- |
+| **`providers.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | LLM providers, gateway URLs, API keys, context bounds, and profile definitions. |
+| **`config.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | UI preferences (theme, scrollbar, thinking mode, tool inspection), keybindings, fallback roles. |
+| **`kvist.toml`** | Project root (`<project>/kvist.toml`) | Committed to Git | Team contract: component root, test policies, sandbox mounts, and role-to-profile bindings. |
+| **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`) | Gitignored | Developer-private local project overrides (e.g. temporary model or role overrides). |
+| **`themes/<name>.toml`** | System (`/etc/kvist/themes/`) or User (`$XDG_CONFIG_HOME/kvist/themes/`) | Never committed | Custom theme definitions shared identically across Skott, Blad, and Bark. |
+
+## XDG Base Directory Specification Mapping
+
+Following the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html):
+
+- **Configuration (`$XDG_CONFIG_HOME`, defaults to `~/.config`):**
+  - `$XDG_CONFIG_HOME/kvist/providers.toml`
+  - `$XDG_CONFIG_HOME/kvist/config.toml`
+  - `$XDG_CONFIG_HOME/kvist/themes/<name>.toml`
+- **System Configuration (`/etc/kvist/` and `$XDG_CONFIG_DIRS`, defaults to `/etc/xdg`):**
+  - `/etc/kvist/providers.toml`
+  - `/etc/kvist/config.toml`
+  - `/etc/kvist/themes/<name>.toml`
+- **Data (`$XDG_DATA_HOME`, defaults to `~/.local/share`):**
+  - `$XDG_DATA_HOME/kvist/history` (Bark command history)
+  - `$XDG_DATA_HOME/kvist/bookmarks` (Session continuity bookmarks)
+- **Cache (`$XDG_CACHE_HOME`, defaults to `~/.cache`):**
+  - `$XDG_CACHE_HOME/kvist/toolchains/` (Downloaded toolchain distributions)
+  - `$XDG_CACHE_HOME/kvist/transcripts/` (Prunable task transcripts)
+- **Runtime / State (`$XDG_STATE_HOME`, defaults to `~/.local/state`):**
+  - `$XDG_STATE_HOME/kvist/` (Socket links, ephemeral lock status)
+
+## Cascading Resolution Order
+
+When any tool in the Kvist suite resolves configuration, it merges layers in
+strict descending order:
+
+1. **CLI Arguments:** Explicit flags (e.g., `--theme light`, `--model qwen`, `--provider llama-server`).
+2. **Environment Variables:** `KVIST_THEME`, `KVIST_PROVIDER`, `KVIST_CONFIG`, `XDG_*`.
+3. **Project Local Override:** `<project_root>/.kvist/config.toml` (gitignored).
+4. **Project Contract:** `<project_root>/kvist.toml` (committed team contract).
+5. **User Global Config:** `$XDG_CONFIG_HOME/kvist/` (`config.toml` and `providers.toml`).
+6. **System Wide Config:** `/etc/kvist/` or `$XDG_CONFIG_DIRS/kvist/` (`config.toml` and `providers.toml`).
+7. **Built-in Defaults:** Compiled-in fallbacks (e.g. `dark` theme, loopback discovery, default timeouts).
+
+## TOML Schemas
+
+### 1. `providers.toml` (User & System Scope)
+
+```toml
+# $XDG_CONFIG_HOME/kvist/providers.toml (or /etc/kvist/providers.toml)
+schema_version = 1
+
+[providers.llama-server]
+type = "llama-server"
+base_url = "http://127.0.0.1:9931"
+max_concurrent_requests = 4
+
+[providers.ollama]
+type = "ollama"
+base_url = "http://127.0.0.1:11434"
+max_concurrent_requests = 2
+
+[providers.copilot]
+type = "copilot"
+max_concurrent_requests = 1
+
+[profiles.qwen38-27b]
+provider = "llama-server"
+model = "Qwen3.8-27B-UD-Q4_K_XL"
+context_limit = 131072
+response_reserve = 8192
+deadline_secs = 300
+
+[profiles.tiel-coder-35b]
+provider = "llama-server"
+model = "Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL"
+context_limit = 65536
+response_reserve = 8192
+deadline_secs = 300
+
+[profiles.fast-navigator]
+provider = "llama-server"
+model = "Qwen2.5-14B-Instruct"
+context_limit = 32768
+response_reserve = 4096
+deadline_secs = 60
+```
+
+### 2. `config.toml` (User & System Scope)
+
+```toml
+# $XDG_CONFIG_HOME/kvist/config.toml (or /etc/kvist/config.toml)
+schema_version = 1
+
+[ui]
+theme = "dark"
+scrollbar = false                 # Omit right-edge scrollbar for clean copy-paste
+thinking = "auto-compact"          # "auto-compact" | "collapsed" | "expanded" | "hidden"
+tool_view = "detailed"            # "compact" | "detailed" | "in-tab" | "hidden"
+
+[agent.default_roles]
+navigator = "fast-navigator"
+developer = "tiel-coder-35b"
+architect = "qwen38-27b"
+security-reviewer = "qwen38-27b"
+```
+
+### 3. `kvist.toml` (Project Contract Scope)
+
+```toml
+# <project_root>/kvist.toml (Committed to Git)
+schema_version = 1
+component_root = "."
+
+[vcs]
+kind = "auto"
+
+[sandbox]
+schema_version = 1
+runner = "/usr/local/bin/galla-runner"
+backend = "/usr/bin/bwrap"
+network = "deny"
+
+[test_policy]
+schema_version = 1
+timeout_seconds = 1800
+max_output_bytes = 1048576
+
+[agent.roles]
+navigator = { profile = "fast-navigator" }
+developer = { profile = "tiel-coder-35b" }
+architect = { profile = "qwen38-27b" }
+security-reviewer = { profile = "qwen38-27b" }
+```
+
+## Multi-User Machine Sharing Example
+
+On a shared machine (e.g. workstation with local GPUs):
+1. **Administrator:** Installs a persistent `llama-server` listening on `127.0.0.1:9931`.
+2. **Administrator:** Writes `/etc/kvist/providers.toml` defining provider `llama-server` and profiles `qwen38-27b` and `tiel-coder-35b`.
+3. **Users (Alice, Bob, etc.):** Run `kvist`, `skott`, or `blad`.
+   - Without running any setup, Alice's project `kvist.toml` references `profile = "qwen38-27b"`.
+   - The runtime finds the profile in `/etc/kvist/providers.toml` and connects immediately.
+   - If Alice wants to use a private Anthropic or Gemini key, she writes `$HOME/.config/kvist/providers.toml`. Her personal configuration merges with and selectively overrides the system definitions.
+
+## Standalone Zero-Setup Tool Invariants
+
+- **`blad`:** Requires no project files, no initialized state, and no network. Run `blad /etc/hosts` or `blad diff.patch`. Reads theme from `$XDG_CONFIG_HOME/kvist/config.toml` if present; otherwise renders using built-in terminal defaults.
+- **`skott`:** Run `skott --cwd /some/directory`. Loads models from user or system `providers.toml`. If none are configured, offers the wizard and writes the selected provider to `$XDG_CONFIG_HOME/kvist/providers.toml`.
+- **`kvist`:** Run in any directory. If `kvist.toml` exists, validates against project contract and resolves providers from user/system files. If absent, allows read-only queries, diagnostic commands, or `kvist init`.

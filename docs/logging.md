@@ -10,7 +10,7 @@ Kvist is a headless, architecture-driven tool where clarity, determinism, and in
 ## Core Principles
 
 - **Stream Isolation**: Standard output (`stdout`) is reserved strictly for command outputs (human-readable reports or deterministic JSON objects). All diagnostic and event logging (`tracing`) is emitted exclusively to standard error (`stderr`).
-- **Level Appropriateness**: Higher log levels (e.g. `INFO`) answer *what* is happening at key lifecycle milestones. Lower log levels (`DEBUG`, `TRACE`) answer *why* decisions were made, with full parameter and configuration context.
+- **Level Appropriateness**: Higher log levels (e.g. `INFO`) answer _what_ is happening at key lifecycle milestones. Lower log levels (`DEBUG`, `TRACE`) answer _why_ decisions were made, with full parameter and configuration context.
 - **Anti-Spamming & Deduplication**: Loops, polling intervals, stream chunk decoders, and recursive directory walks must never produce repetitive log entries at `INFO` or `WARN`. Aggregate summaries and thresholded logs are used instead.
 - **Security & Privacy Boundary**: Secret tokens, API keys, private credentials, and sensitive prompt/response sentinels must never be emitted to global tracing subscribers.
 - **Idempotent and Configurable**: Log initialization is safe across multithreaded test suites and configurable dynamically via standard environment variables.
@@ -19,13 +19,13 @@ Kvist is a headless, architecture-driven tool where clarity, determinism, and in
 
 ## Log Level Disciplines
 
-| Level | Purpose | When to Use | Information Included |
-| :--- | :--- | :--- | :--- |
-| **ERROR** (`tracing::error!`) | Hard failures, invariant violations, and aborted workflows. | Command execution failures, sandbox breach rejections, invalid states, verification errors, unrecoverable provider errors. | Failed operation, target resource (component path, task ID), specific error reason, actionable remediation advice. |
-| **WARN** (`tracing::warn!`) | Recoverable anomalies, retries, fallbacks, or non-fatal discrepancies. | Process supervision restarts (e.g. timeout or loop detection restart), degraded fallback paths, recoverable validation warnings. | Reason for retry/fallback, attempt count vs. max attempts (`attempt N of M`), target resource, recovery action. |
-| **INFO** (`tracing::info!`) | High-level milestones and workflow lifecycle events. | Starting/completing project initialization, discovering components (summary count), launching task in sandbox, test verification outcome, committing accepted changes. | High-level action name, primary resource identifier (task ID, component path), summary counts. |
-| **DEBUG** (`tracing::debug!`) | Contextual diagnostics explaining decisions and parameters. | Resolved command arguments, sandbox mount lists, sandbox runner digests, VCS commit OIDs, HTTP status codes, profile resolution. | Parameter values, intermediate hashes/digests, timing durations, exit codes, resolved file paths. |
-| **TRACE** (`tracing::trace!`) | Fine-grained internal mechanics for deep troubleshooting. | Step-by-step state machine ticks, single file hash computations, stream chunk sizes, directory walk visits. | Byte counts, individual file paths, regex matching details (excluding sensitive payload contents). |
+| Level                         | Purpose                                                                | When to Use                                                                                                                                                            | Information Included                                                                                               |
+| :---------------------------- | :--------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| **ERROR** (`tracing::error!`) | Hard failures, invariant violations, and aborted workflows.            | Command execution failures, sandbox breach rejections, invalid states, verification errors, unrecoverable provider errors.                                             | Failed operation, target resource (component path, task ID), specific error reason, actionable remediation advice. |
+| **WARN** (`tracing::warn!`)   | Recoverable anomalies, retries, fallbacks, or non-fatal discrepancies. | Process supervision restarts (e.g. timeout or loop detection restart), degraded fallback paths, recoverable validation warnings.                                       | Reason for retry/fallback, attempt count vs. max attempts (`attempt N of M`), target resource, recovery action.    |
+| **INFO** (`tracing::info!`)   | High-level milestones and workflow lifecycle events.                   | Starting/completing project initialization, discovering components (summary count), launching task in sandbox, test verification outcome, committing accepted changes. | High-level action name, primary resource identifier (task ID, component path), summary counts.                     |
+| **DEBUG** (`tracing::debug!`) | Contextual diagnostics explaining decisions and parameters.            | Resolved command arguments, sandbox mount lists, sandbox runner digests, VCS commit OIDs, HTTP status codes, profile resolution.                                       | Parameter values, intermediate hashes/digests, timing durations, exit codes, resolved file paths.                  |
+| **TRACE** (`tracing::trace!`) | Fine-grained internal mechanics for deep troubleshooting.              | Step-by-step state machine ticks, single file hash computations, stream chunk sizes, directory walk visits.                                                            | Byte counts, individual file paths, regex matching details (excluding sensitive payload contents).                 |
 
 ---
 
@@ -41,16 +41,19 @@ If neither is set, Kvist defaults to `warn` to keep CLI execution quiet and clea
 ### Usage Examples
 
 - **View high-level workflow events:**
+
   ```bash
   KVIST_LOG=info kvist task run my_task
   ```
 
 - **Diagnose sandbox and runner execution details:**
+
   ```bash
   KVIST_LOG=debug kvist task run my_task
   ```
 
 - **Scope debugging to specific modules:**
+
   ```bash
   KVIST_LOG=kvist::sandbox=debug,kvist::agent=trace kvist task run my_task
   ```
@@ -98,3 +101,43 @@ To prevent overwhelming logs and retain high signal-to-noise ratio:
 3. **Stream Decoding**:
    - Do not log each individual byte or chunk at `INFO` or `DEBUG`.
    - Stream start and finish are logged at `DEBUG`; chunk metrics belong at `TRACE`.
+
+---
+
+## Runtime Session Metadata, Transcripts, and Log Routing
+
+Kvist separates volatile runtime state, persistent execution transcripts, and
+diagnostic logs into clean, non-interfering storage domains:
+
+### Scope-Aware Routing: Project vs. Standalone
+
+To prevent workspace pollution when tools run outside a repository, Kvist uses
+strict scope-aware routing:
+
+| Artifact Kind           | Managed Project Scope (`<project_root>/.kvist/`) | Standalone User Scope (XDG Base Directories)                                                        | Retention & Rotation Policy                                                    |
+| :---------------------- | :----------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| **Diagnostic Logs**     | `.kvist/logs/<tool>.log`                         | `$XDG_STATE_HOME/kvist/logs/standalone.log`<br>(default `~/.local/state/kvist/logs/`)               | Rotating: 5 MiB max per file, 3 rotated backups retained (`.log.1`, `.log.2`). |
+| **Session Metadata**    | `.kvist/sessions/session.json`                   | `$XDG_STATE_HOME/kvist/sessions/standalone_session.json`                                            | Ephemeral: removed on clean exit; stale sessions (dead PIDs) pruned on launch. |
+| **Session Bookmarks**   | `.kvist/sessions/bookmarks.json`                 | `$XDG_STATE_HOME/kvist/bookmarks.json`                                                              | Versioned JSON, retained across exits for session continuity.                  |
+| **Transcripts**         | `.kvist/transcripts/segment-NNN.md`              | `$XDG_DATA_HOME/kvist/transcripts/<session_id>.md`<br>(default `~/.local/share/kvist/transcripts/`) | Bounded: segmented at 1 MiB boundaries, latest 100 segments retained.          |
+| **Command History**     | `.kvist/history/history.json`                    | `$XDG_DATA_HOME/kvist/history.json`                                                                 | Bounded: 500 most recent unique commands per scope.                            |
+| **Caches & Toolchains** | `.kvist/cache/` (or toolchain store)             | `$XDG_CACHE_HOME/kvist/`<br>(default `~/.cache/kvist/`)                                             | Prunable: toolchain tarballs, syntect syntax caches.                           |
+
+### Lifecycle and Security Invariants
+
+1. **Zero Directory Pollution in Standalone Mode:**
+   Standalone invocations (`blad /tmp/test.rs`, `skott --cwd /tmp/scratch`)
+   **never create a `.kvist/` directory** in the working directory. All runtime
+   metadata routes strictly to `$XDG_STATE_HOME` and `$XDG_DATA_HOME`.
+2. **Credential Sanitization:**
+   All log file appenders, transcript writers, and session state serializes pass
+   through the sensitive sentinel sanitizer. Bearer tokens, private keys, API keys,
+   and secret environment values are never written to disk.
+3. **Atomic Writes:**
+   All session metadata, bookmarks, and command history files use atomic write
+   replacement (write to sibling temporary file, flush/fsync, atomic rename) to
+   prevent corruption during power loss or abrupt termination.
+4. **Lock Coordination:**
+   Session and run locks (`session.lock`, `run.lock`) use non-blocking kernel locks
+   (`flock`). Stale locks from terminated processes are cleanly identified by PID
+   liveness verification and reclaimed automatically.

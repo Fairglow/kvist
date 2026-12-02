@@ -14,13 +14,13 @@ path. Existing Maerg operations remain the authority for artifact changes
 and task scheduling. [Sovra](decision-engine.md) owns decisions about
 paused work, not the acceptance of material new direction.
 
-| Situation | Path |
-| --- | --- |
-| Ask whether an idea is feasible | Discuss it. No durable proposal, model escalation, or workflow change is implied. |
-| Internal, local, low-risk work with no consumer-visible, authority or material architectural change | Use Maerg's [new-work planning](../task-authoring.md) and exact approval directly. Do not waive applicable review. |
-| Change public behavior, topology, direction, or authority; make a materially costly, risky or hard-to-reverse change | Draft and explicitly accept a Forma proposal before approving delivery. When in doubt, use Forma. |
-| Unblock a task without material direction change | Use Sovra and the exact frozen decision plan. |
-| Resolve a pause by changing direction | Link the pause to Forma, accept the direction, then separately prepare and confirm a current Sovra resolution. Coordinate queue edits so there is one authoritative plan per change. |
+| Situation                                                                                                            | Path                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ask whether an idea is feasible                                                                                      | Discuss it. No durable proposal, model escalation, or workflow change is implied.                                                                                                    |
+| Internal, local, low-risk work with no consumer-visible, authority or material architectural change                  | Use Maerg's [new-work planning](../task-authoring.md) and exact approval directly. Do not waive applicable review.                                                                   |
+| Change public behavior, topology, direction, or authority; make a materially costly, risky or hard-to-reverse change | Draft and explicitly accept a Forma proposal before approving delivery. When in doubt, use Forma.                                                                                    |
+| Unblock a task without material direction change                                                                     | Use Sovra and the exact frozen decision plan.                                                                                                                                        |
+| Resolve a pause by changing direction                                                                                | Link the pause to Forma, accept the direction, then separately prepare and confirm a current Sovra resolution. Coordinate queue edits so there is one authoritative plan per change. |
 
 In discussion preserve the operator's problem, desired outcome, and
 stakeholders. Read the current scoped intent, ADRs, plans, implementation
@@ -32,13 +32,13 @@ is not a proposal or a durable workflow record.
 
 ## Lifecycle
 
-| Stage | What is durable and what is authorized |
-| --- | --- |
-| **Draft** | On explicit request, retain a proposal ID and revision. New edits create a new revision. No intent, queue or execution effects. |
-| **In review** | Freeze the review subject. Record scoped advisory feedback, its provenance and any approved acknowledgement or exception where policy requires. Findings are not decisions or compliance evidence. |
-| **Accepted / rejected** | The operator records the disposition and rationale against that exact revision. Acceptance approves direction for planning, not the proposed edits, task admission, deployment or any other effect. Requested changes return to a new draft and invalidate old review/acceptance for that revision's successor. |
-| **Delivery prepared** | Materialize scoped, frozen previews of affected intent, dependency/queue changes, retirements and evidence requirements. Validate each through its own Maerg path. A proposal may have several delivery slices; an accepted proposal can still be unscheduled. |
-| **Scheduled / in delivery** | Separate exact confirmations apply the approved intent and task sets. Track each slice's operation and evidence references; do not infer acceptance from a scheduled task or execution success. |
+| Stage                                  | What is durable and what is authorized                                                                                                                                                                                                                                                                                  |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Draft**                              | On explicit request, retain a proposal ID and revision. New edits create a new revision. No intent, queue or execution effects.                                                                                                                                                                                         |
+| **In review**                          | Freeze the review subject. Record scoped advisory feedback, its provenance and any approved acknowledgement or exception where policy requires. Findings are not decisions or compliance evidence.                                                                                                                      |
+| **Accepted / rejected**                | The operator records the disposition and rationale against that exact revision. Acceptance approves direction for planning, not the proposed edits, task admission, deployment or any other effect. Requested changes return to a new draft and invalidate old review/acceptance for that revision's successor.         |
+| **Delivery prepared**                  | Materialize scoped, frozen previews of affected intent, dependency/queue changes, retirements and evidence requirements. Validate each through its own Maerg path. A proposal may have several delivery slices; an accepted proposal can still be unscheduled.                                                          |
+| **Scheduled / in delivery**            | Separate exact confirmations apply the approved intent and task sets. Track each slice's operation and evidence references; do not infer acceptance from a scheduled task or execution success.                                                                                                                         |
 | **Delivered / superseded / withdrawn** | Record the disposition with reasons and evidence. Delivered means the agreed delivery criteria were verified and the human closed the proposal. Closing the proposal does not accept a component implementation; an accepted but abandoned direction needs an explicit superseding or withdrawal record, never erasure. |
 
 Reviews and confirmations bind canonical worktree identity, proposal
@@ -106,6 +106,15 @@ exact intent bundle.
 
 For a component slice, replacements and retirements should become
 admissible together through a guarded transaction, or remain blocked.
+Each component delivery slice maps directly to Maerg's
+[new-work planning](../../maerg/CONTRACT.md#new-work-planning) (`NewWorkPlan`),
+producing:
+
+- Explicit document diffs against `REQUIREMENTS.md`, `CONTRACT.md`, and `DESIGN.md`.
+- Ordered task definitions (additions, updates, retirements) tracing to requirements.
+- Standard five-phase verification gates (implementation white-box tests, public
+  contract tests, source review, security audit, compliance review).
+
 For multi-component work, do not claim project-wide atomic application:
 stage exact slices in dependency order, record each outcome, and prevent
 affected work from running against mixed incompatible baselines before
@@ -124,38 +133,127 @@ documents, review, decisions and delivery operations. Add bounded
 any retained preparation or additional inference. Replies carry references
 and validation results, not approval credentials. Confirm acceptance,
 disposition, and application through the host-only action path; never
-expose them as model-callable mutations. The CLI should use the same
-typed records and transactions.
+expose them as model-callable mutations. The CLI uses the same typed records
+and transactions.
+
+#### Project store layout and metadata schema
 
 Keep bounded, inspectable, VCS-trackable proposal Markdown and versioned
 core metadata in a Maerg-owned project store outside the five-artifact
-discovery set. The schema/path, sequence of record publication, and
-recovery semantics belong in the future Maerg contract and design.
-Persist revisions and any accepted dispositions without clobbering;
-record delivery links to canonical task and operation evidence rather than
-copying it into a second queue. Keep raw model conversations, credentials
-and private operational diagnostics out of tracked content. Report partial
-or invalid records explicitly; do not infer authority from a Markdown
-status line or import.
+discovery set.
+
+- Repository design notes (architectural proposals for Kvist itself) reside
+  in `docs/proposals/` and are indexed in `docs/README.md`.
+- Operational proposals in a managed workspace reside under
+  `.kvist/proposals/<proposal_id>/`:
+  - `proposal.md`: CommonMark proposal narrative.
+  - `metadata.json`: Versioned JSON schema (schema version 1):
+    ```json
+    {
+      "schema_version": 1,
+      "proposal_id": "PRP-001",
+      "revision": 1,
+      "digest": "sha256:7f9a2b...",
+      "title": "Unattended upgrade negotiation",
+      "target_components": ["sav", "maerg"],
+      "status": "draft",
+      "created_at": "2026-12-02T10:00:00Z",
+      "updated_at": "2026-12-02T10:00:00Z",
+      "review_receipt": null,
+      "disposition": null,
+      "delivery_slices": [
+        {
+          "slice_id": "sav-upgrade",
+          "target_component": "sav",
+          "sequence_order": 1,
+          "status": "unscheduled",
+          "plan_id": null,
+          "plan_digest": null,
+          "linked_tasks": []
+        }
+      ]
+    }
+    ```
+
+Revisions increment monotonically on content or metadata edits, recalculating
+`digest` and invalidating prior reviews or acceptances. Record delivery links to
+canonical task and operation evidence rather than copying it into a second queue.
+Keep raw model conversations, credentials and private operational diagnostics out
+of tracked content. Report partial or invalid records explicitly; do not infer
+authority from a Markdown status line or import.
+
+#### `forma.*` tool schemas
+
+- **`forma.list`**: Query workspace proposals.
+  - _Parameters_: `status` (string, optional: filter by status),
+    `component` (string, optional: filter by affected component),
+    `limit` (integer, optional, default 20, max 100), `cursor` (string, optional).
+  - _Result_: `schema_version` (1), `total_count` (integer),
+    `items` (array of objects: `proposal_id`, `revision`, `digest`, `title`,
+    `status`, `target_components`, `updated_at`), `next_cursor` (optional string).
+- **`forma.get`**: Retrieve a full proposal, its review, and delivery slice statuses.
+  - _Parameters_: `proposal_id` (string, required), `revision` (integer, optional:
+    defaults to latest).
+  - _Result_: `metadata` (object matching metadata schema above),
+    `content_markdown` (string), `review_receipt` (optional object: `reviewer`,
+    `reviewed_at`, `findings_count`, `receipt_digest`),
+    `delivery_slices` (array of delivery slice objects with live task progress).
+- **`forma.prepare_draft`**: Create or update a proposal draft.
+  - _Parameters_: `proposal_id` (string, optional: omit for new proposal),
+    `title` (string, required), `target_components` (array of strings, required),
+    `content_markdown` (string, required), `rationale` (string, required).
+  - _Result_: `proposal_id` (string), `revision` (integer), `digest` (string),
+    `validation_errors` (array of strings), `is_valid` (boolean).
+- **`forma.preview_delivery`**: Stage an exact `NewWorkPlan` for an accepted proposal's slice.
+  - _Parameters_: `proposal_id` (string, required), `revision` (integer, required),
+    `slice_id` (string, required).
+  - _Result_: `ActionDescriptor` (see [Krona ActionDescriptor contract](skott-kvist-mcp.md#authority-and-the-operator-experience)):
+    `action_id`, `action_type: "apply_delivery_slice"`, `plan_id`,
+    `plan_digest`, `proposal_id`, `slice_id`, `target_component`,
+    `summary_markdown`, `documents_changed: array of paths`,
+    `tasks_added: array of IDs`, `tasks_updated: array of IDs`,
+    `tasks_retired: array of IDs`, `requires_run: false`, `requires_commit: false`,
+    `cli_invocation: ["kvist", "proposal", "delivery", "apply", "<proposal_id>", "--slice", "<slice_id>", "--approve", "<plan_digest>"]`.
+
+#### Operator confirmation actions
+
+Only human operators via Krona's host confirmation panel or the deterministic CLI
+may accept or reject proposals or apply delivery slices:
+
+- Accept direction:
+  `kvist proposal accept <PROPOSAL_ID> --revision <REV> --digest <SHA256> --rationale "<TEXT>"`
+- Reject direction:
+  `kvist proposal reject <PROPOSAL_ID> --revision <REV> --digest <SHA256> --rationale "<TEXT>"`
+- Apply delivery slice:
+  `kvist proposal delivery apply <PROPOSAL_ID> --slice <SLICE_ID> --approve <PLAN_DIGEST>`
+
+Model tools cannot mutate proposal disposition or apply delivery slices.
 
 ## Delivery and verification
 
-1. **Practice and read-only views.** Use this guide for author-written
-   proposals. Define versioned records and existing-vs-proposed state in
-   Maerg; expose read-only projections in CLI/MCP and a Blad preview.
-   Verify project discovery is unchanged and reads do not write or infer.
-2. **Draft to decision.** Add explicit preparation and human disposition.
-   Verify that edits invalidate old review/authorizations, acceptance
-   alone produces no queue or intent changes, and model-generated
-   confirmations cannot apply or accept anything.
-3. **Delivery and retirement.** Reuse exact new-work and decision
-   operations. Verify rejected/stale deliveries, concurrent edits, live or
-   fenced retirement refusal, partial recovery, task traceability and
-   paused-work handoff. Demonstrate a linked Sovra decision still requires
-   a separate confirmation and does not apply its edits twice.
-4. **Project-wide changes.** Deliver guarded multi-component sequencing
-   only after fixtures show safe interruption and continued operation of
-   unaffected work. Rehearse a topology change and a superseding proposal.
+Deliver in four phases synchronized with Krona's decision gates:
+
+1. **Practice and read-only views** ([Krona Gate 1](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   Use this guide for author-written proposals. Define versioned records and
+   existing-vs-proposed state in Maerg; expose `forma.list` and `forma.get`
+   projections in CLI/MCP and embedded Blad preview. Verify project discovery
+   is unchanged and reads do not write or infer.
+2. **Draft to decision** ([Krona Gate 4](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   Implement `forma.prepare_draft` and human disposition commands (`accept`,
+   `reject`). Verify that edits invalidate old review/authorizations, acceptance
+   alone produces no queue or intent changes, and model-generated confirmations
+   cannot apply or accept anything.
+3. **Delivery and retirement** ([Krona Gate 4](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   Implement `forma.preview_delivery` generating exact `NewWorkPlan`s. Reuse
+   exact new-work and decision operations. Verify rejected/stale deliveries,
+   concurrent edits, live or fenced retirement refusal, partial recovery, task
+   traceability and paused-work handoff. Demonstrate a linked Sovra decision still
+   requires a separate confirmation and does not apply its edits twice.
+4. **Project-wide changes** ([Krona Gates 4 & 5](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   Deliver guarded multi-component sequencing only after fixtures show safe
+   interruption and continued operation of unaffected work. Rehearse a topology
+   change (updating `ARCHITECTURE.md` and workspace membership) and a superseding
+   proposal.
 
 On approval, update Maerg's requirements, contract, design and ordered
 queue for the proposal records and exact-delivery paths, and Skott's for

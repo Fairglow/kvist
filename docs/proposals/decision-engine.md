@@ -36,22 +36,40 @@ resolve the Sovra decision.
    identity. Allow custom guidance or typed manual input. Reuse
    [Maerg's authenticated plan and guarded transaction](../../maerg/CONTRACT.md#deterministic-decisions);
    show the exact intent/queue edits, prerequisites, disposition and any
-   required review or exception. Preparing is not choosing.
-4. **Apply only after confirmation.** Krona's trusted host presents
-   **Apply choice and schedule**; neither the model nor model-rendered
-   text dispatches it. Apply does not start a run, commit, or accept an
-   implementation. Existing independent work can continue, and an owning
-   scheduler may later pick up newly ready tasks within its approved scope.
-   Show the outcome and remaining count without selecting another decision.
+   required review or exception. Preparation returns an `ActionDescriptor`
+   to Krona's host. Preparing is not choosing.
+4. **Apply only after confirmation.** Krona's trusted host consumes the
+   `ActionDescriptor` and presents **Apply choice and schedule** (or
+   **Dismiss pause**); neither the model nor model-rendered text dispatches
+   it. Apply executes the typed `cli_invocation` directly. Apply does not start
+   a run, commit, or accept an implementation. Existing independent work can
+   continue, and an owning scheduler may later pick up newly ready tasks within
+   its approved scope. Show the outcome and remaining count without selecting
+   another decision.
 
 **Defer** leaves the pause untouched. **Dismiss** is a distinct, reasoned
 action for a false alarm: it returns only the selected pause to `pending`,
 retaining its evidence and dependencies. **Withdraw** is not dismissal:
 it retires eligible work with an exact preview of any dependent changes.
 Keep withdrawal in the existing explicit command path until its own
-confirmation workflow is qualified. A material change of direction goes
-through Forma; the pause stays open until a separately approved resolution
-matches the current state.
+confirmation workflow is qualified.
+
+### Forma linkage for material direction changes
+
+When resolving a pause requires changing approved public contracts, topology,
+or architectural direction, the decision links to [Forma](proposal-lifecycle.md):
+
+1. The operator or navigator recognizes that resolving the pause requires
+   a material direction change and opens a Forma proposal draft.
+2. The pause remains in `awaiting-decision`, recording `linked_forma_proposal_id`.
+3. The operator reviews and accepts the Forma proposal direction.
+4. `sovra.prepare_resolution` receives `forma_proposal_id` and `forma_revision`.
+   Maerg verifies that the referenced proposal is in `accepted` status and binds
+   that exact proposal revision into the resulting `DecisionPlan`.
+5. The operator confirms the resolution via Krona's host action panel. Applying
+   the plan applies the local intent and queue updates, unblocks the paused task,
+   and records the delivery link in the Forma proposal metadata. This coordinates
+   queue edits so there is exactly one authoritative plan per change.
 
 ## MCP and durable state
 
@@ -60,13 +78,56 @@ Maerg MCP connection. Initial `list`/`get` are bounded, read-only projections
 over the same state as the CLI: no generation, recovery or opportunistic
 writes. Return stable component/task/decision identity, pause revision,
 typed choices, blockers and evidence references. Put later `compare`,
-`prepare_resolution`, and dismissal preview behind typed requests;
+`prepare_resolution`, and `preview_dismissal` behind typed requests;
 preparation that persists records or uses inference requires explicit user
 direction and disclosure. Tool results carry references to plans, not
 operator approval capabilities. The model surface has no apply, dismiss,
 withdraw, run or acceptance tool. Bark continues to expose ordinary
 `kvist decision` commands, not a second decision subsystem. Do not scrape
 descriptions, Markdown or printed CLI shortcuts into typed requests.
+
+#### `sovra.*` tool schemas
+
+- **`sovra.list`**: Query the project-wide decision inbox.
+  - _Parameters_: `component` (string, optional: filter by component),
+    `limit` (integer, optional, default 20, max 100), `cursor` (string, optional).
+  - _Result_: `schema_version` (1), `total_open` (integer),
+    `uninspected_components` (array of string paths),
+    `items` (array of objects: `component`, `task_id`, `task_title`,
+    `pause_reason`, `pause_timestamp`, `revision`, `has_options`,
+    `status`: `"awaiting-decision"` | `"approval-queued"`),
+    `next_cursor` (optional string).
+- **`sovra.get`**: Retrieve detailed pause brief and choices for one task.
+  - _Parameters_: `component` (string, required), `task_id` (string, required).
+  - _Result_: `component` (string), `task_id` (string), `task_title` (string),
+    `pause_revision` (string), `pause_reason` (string),
+    `retained_evidence` (array of objects: `path`, `excerpt`, `phase`),
+    `options` (array of objects: `option_id`, `summary`, `consequences`,
+    `recommendation`), `linked_forma_proposal_id` (optional string),
+    `status` (`"awaiting-decision"` | `"approval-queued"`).
+- **`sovra.compare`**: Request structured comparison of decision options.
+  - _Parameters_: `component` (string, required), `task_id` (string, required),
+    `options` (array of strings, optional: compare subset of options).
+  - _Result_: `comparison_table` (string Markdown), `consequences` (array of
+    objects: `option_id`, `impact_summary`, `affected_files`, `affected_tasks`),
+    `advisory_recommendation` (optional object: `option_id`, `rationale`, `confidence`).
+- **`sovra.prepare_resolution`**: Stage an exact decision resolution plan.
+  - _Parameters_: `component` (string, required), `task_id` (string, required),
+    `pause_revision` (string, required), `option_id` (string, optional),
+    `guidance` (string, optional: custom operator instruction),
+    `disposition` (string, optional, `"resolve"` | `"withdraw"`, default `"resolve"`),
+    `forma_proposal_id` (string, optional), `forma_revision` (integer, optional).
+  - _Result_: `ActionDescriptor` (see [Krona ActionDescriptor contract](skott-kvist-mcp.md#authority-and-the-operator-experience)):
+    `action_id`, `action_type: "apply_decision_resolution"`, `plan_id`,
+    `plan_digest`, `target_component`, `target_task`, `summary_markdown`,
+    `frozen_preview_ref`, `requires_run: false`, `requires_commit: false`,
+    `cli_invocation: ["kvist", "decision", "apply", "<plan_id>", "--approve", "<plan_digest>"]`.
+- **`sovra.preview_dismissal`**: Stage a decision pause dismissal for false alarms.
+  - _Parameters_: `component` (string, required), `task_id` (string, required),
+    `pause_revision` (string, required), `reason` (string, required).
+  - _Result_: `ActionDescriptor`: `action_id`, `action_type: "dismiss_decision"`,
+    `target_component`, `target_task`, `summary_markdown`,
+    `cli_invocation: ["kvist", "decision", "dismiss", "<task_id>", "-c", "<component>", "--reason", "<reason>"]`.
 
 Use Maerg's existing decision records as the authoritative history. Preserve
 the original pause and its evidence alongside preparation, approval,
@@ -82,10 +143,12 @@ An unrelated run must not disable browsing, discussion or admitted actions
 for an available component. In the first mutation slice a busy component
 returns a conflict. In the later deferred-approval slice, persist only an
 authenticated, exact operator-approved action with its bound identities
-and revisions; do not mutate the queue on receipt. Display **Approval
-queued** (decision still open), **Applied** (durable mutation), or **Needs
-review** (drift or recovery required). An advisory preference without an
-exact preview is never a queued approval.
+and revisions; do not mutate the queue on receipt. Persist the approved action
+under `.kvist/decisions/queued_approvals/<component>.json` containing `plan_id`,
+`plan_digest`, `task_id`, `pause_revision`, `approved_at`, and `status: "queued"`.
+Display **Approval queued** (decision still open), **Applied** (durable mutation),
+or **Needs review** (drift or recovery required). An advisory preference without
+an exact preview is never a queued approval.
 
 Reconcile under Maerg's ordinary component lock on relevant run events or
 workspace reopen. Use the existing transaction and attempt/checkpoint
@@ -102,20 +165,34 @@ concurrency and discussion criteria from Maerg's
 [contract](../../maerg/CONTRACT.md#sovra-decision-workspace), and
 [design](../../maerg/DESIGN.md#sovra-decision-workspace). The planned Bark
 view, private navigation, shortcuts and Split cutover are superseded in the
-target, not silently retired in the current intent. On acceptance, revise
+target, not silently retired in the current intent; Bark retains its
+deterministic CLI commands (`kvist decision ...`). On acceptance, revise
 Maerg and Skott intent and replan the affected
 [Maerg queue](../../maerg/TODOS.yaml). Preserve existing task IDs and
 attempt references, including the blocked first inbox test. Recover or
 explicitly dispose of fenced work before replacing its tasks; give each
 retirement/replacement a reason and keep review evidence.
 
-Deliver in order: read-only projection and Krona rendering; apply-only of a
-prepared plan; explicit preparation and dismissal; deferred exact approval
-and advisory discussion. Use deterministic fixtures with two components, a
-blocked non-decision, truncated/missing/stale evidence, a fake model, and a
-held-open run. Prove that offline reads do not invoke a model or change
-project bytes; an exact approval schedules only the reviewed work and
-starts no run; false or stale approvals never mutate the queue; and restart,
-partial writes and cross-component contention preserve the distinction
-between queued, applied and fenced. Verify chronological decision evidence,
-CLI/MCP parity, and typed action isolation before cutover.
+Deliver in four phases synchronized with Krona's decision gates:
+
+1. **Read-only projection and Krona rendering** ([Krona Gate 1](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   `sovra.list` and `sovra.get` projections over Maerg queue state; render inbox
+   and choice briefs in Krona; offline inspection without provider.
+2. **Apply-only of a prepared plan** ([Krona Gate 2](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   Host-owned confirmation panel consuming `ActionDescriptor` and dispatching
+   via `kvist decision apply`; prove model cannot dispatch apply.
+3. **Explicit preparation and dismissal** ([Krona Gate 4](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   `sovra.prepare_resolution`, `sovra.preview_dismissal`, custom guidance,
+   and task withdrawal previews.
+4. **Deferred exact approval and advisory discussion** ([Krona Gate 4](skott-kvist-mcp.md#delivery-and-decision-gates)):
+   `sovra.compare`, decision discussion session via Sav, queued approvals for
+   busy components (`queued_approvals/<component>.json`), and automatic
+   checkpoint reconciliation.
+
+Use deterministic fixtures with two components, a blocked non-decision,
+truncated/missing/stale evidence, a fake model, and a held-open run. Prove that
+offline reads do not invoke a model or change project bytes; an exact approval
+schedules only the reviewed work and starts no run; false or stale approvals never
+mutate the queue; and restart, partial writes and cross-component contention
+preserve the distinction between queued, applied and fenced. Verify chronological
+decision evidence, CLI/MCP parity, and typed action isolation before cutover.
