@@ -1,15 +1,17 @@
 use std::{
     fs,
-    io::{Cursor, Read, Write},
+    io::{BufRead, BufReader, Cursor, Read, Write},
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     sync::mpsc,
     thread,
+    time::Duration,
 };
 
 use sav::{
-    ModelProfile, SetupOptions, collect_profile, collect_profile_with_options, render_command,
-    verify_profile,
+    ModelProfile, SetupOptions, collect_profile, collect_profile_with_options,
+    registry::{Backend, ResolvedProfile},
+    render_command, run_registry_setup, verify_profile,
 };
 use tempfile::TempDir;
 
@@ -20,12 +22,32 @@ fn serve_llama_setup() -> (String, mpsc::Receiver<String>) {
     thread::spawn(move || {
         for body in [
             r#"{"object":"list","data":[{"id":"small-model"},{"id":"Qwen3.8-9B-Q4_K_M"},{"id":"42"}]}"#,
-            r#"{"choices":[{"message":{"content":"OK"}}]}"#,
+            r#"{"choices":[{"finish_reason":"stop","message":{"content":"OK"}}]}"#,
         ] {
             let (mut stream, _) = listener.accept().expect("accept setup request");
-            let mut request = [0_u8; 4096];
-            let count = stream.read(&mut request).expect("read setup request");
-            let _ = sender.send(String::from_utf8_lossy(&request[..count]).into_owned());
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("bound setup request read");
+            let mut reader = BufReader::new(&mut stream);
+            let mut headers = String::new();
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).expect("read request header") == 0 || line == "\r\n"
+                {
+                    break;
+                }
+                if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = length.trim().parse().expect("request content length");
+                }
+                headers.push_str(&line);
+            }
+            let mut request_body = vec![0; content_length];
+            reader
+                .read_exact(&mut request_body)
+                .expect("read request body");
+            headers.push_str(&String::from_utf8(request_body).expect("UTF-8 request"));
+            let _ = sender.send(headers);
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -37,6 +59,23 @@ fn serve_llama_setup() -> (String, mpsc::Receiver<String>) {
         }
     });
     (format!("http://{address}"), receiver)
+}
+
+fn setup_llama_registry(input: String) -> (ResolvedProfile, String) {
+    let workspace = TempDir::new().expect("workspace");
+    let mut writer = Vec::new();
+    let profile = run_registry_setup(
+        &mut Cursor::new(input),
+        &mut writer,
+        workspace.path(),
+        &workspace.path().join("profiles.toml"),
+        SetupOptions::default(),
+    )
+    .expect("qualify and save discovered llama-server profile");
+    (
+        profile,
+        String::from_utf8(writer).expect("UTF-8 setup output"),
+    )
 }
 
 #[test]
@@ -95,13 +134,15 @@ fn llama_server_default_json_encodes_the_rendered_prompt() {
         },
     )
     .expect("collect llama-server profile");
-    let (_, arguments) = render_command(
+    let (program, arguments) = render_command(
         &profile.command,
         "Say \"hello\"\nnext",
         &[],
         std::path::Path::new("."),
     )
     .expect("render llama-server command");
+    assert_eq!(program, "curl");
+    assert_eq!(arguments.first().map(String::as_str), Some("--disable"));
 
     let json_index = arguments
         .iter()
@@ -113,37 +154,27 @@ fn llama_server_default_json_encodes_the_rendered_prompt() {
 #[test]
 fn llama_server_lists_models_and_keeps_profile_name_separate() {
     let (endpoint, requests) = serve_llama_setup();
-    let input = format!("2\n{endpoint}\n2\nlocal-qwen\n\n");
-    let mut reader = Cursor::new(input);
-    let mut writer = Vec::new();
-
-    let profile = collect_profile(&mut reader, &mut writer, std::path::Path::new("."))
-        .expect("collect discovered llama-server profile");
-    let output = String::from_utf8(writer).expect("UTF-8 setup output");
-    let (program, arguments) =
-        render_command(&profile.command, "hello", &[], std::path::Path::new("."))
-            .expect("render discovered llama-server command");
-
+    let (profile, output) = setup_llama_registry(format!("2\n{endpoint}\n2\nlocal-qwen\n"));
     assert_eq!(profile.name, "local-qwen");
-    assert_eq!(profile.provider, "llama-server");
-    assert_eq!(program, "curl");
-    assert_eq!(arguments.first().map(String::as_str), Some("--disable"));
-    assert!(
-        arguments
-            .iter()
-            .any(|argument| argument.contains("\"model\":\"Qwen3.8-9B-Q4_K_M\""))
-    );
+    let Backend::Native(model) = profile.profile.backend else {
+        panic!("expected native llama-server profile");
+    };
+    assert_eq!(model.provider, sav::LocalModelProvider::LlamaServer);
+    assert_eq!(model.model, "Qwen3.8-9B-Q4_K_M");
     assert!(output.contains("Available llama-server models:"));
     assert!(output.contains("2) Qwen3.8-9B-Q4_K_M"));
     assert!(
         requests
-            .recv()
+            .recv_timeout(Duration::from_secs(2))
             .expect("models request")
             .starts_with("GET /v1/models ")
     );
-    let qualification = requests.recv().expect("qualification request");
+    let qualification = requests
+        .recv_timeout(Duration::from_secs(2))
+        .expect("qualification request");
     assert!(qualification.starts_with("POST /v1/chat/completions "));
     assert!(qualification.contains(r#""content":"Reply with exactly: OK""#));
+    assert!(qualification.contains(r#""model":"Qwen3.8-9B-Q4_K_M""#));
 }
 
 #[test]
@@ -175,20 +206,11 @@ fn llama_server_keeps_explicit_default_when_discovery_is_unavailable() {
 #[test]
 fn llama_server_accepts_an_advertised_numeric_model_id() {
     let (endpoint, _) = serve_llama_setup();
-    let input = format!("2\n{endpoint}\n3\nnumeric-model\n\n");
-    let mut reader = Cursor::new(input);
-    let mut writer = Vec::new();
-
-    let profile = collect_profile(&mut reader, &mut writer, std::path::Path::new("."))
-        .expect("collect numeric llama-server model");
-    let (_, arguments) = render_command(&profile.command, "hello", &[], std::path::Path::new("."))
-        .expect("render numeric llama-server command");
-
-    assert!(
-        arguments
-            .iter()
-            .any(|argument| argument.contains("\"model\":\"42\""))
-    );
+    let (profile, _) = setup_llama_registry(format!("2\n{endpoint}\n3\nnumeric-model\n"));
+    let Backend::Native(model) = profile.profile.backend else {
+        panic!("expected native llama-server profile");
+    };
+    assert_eq!(model.model, "42");
 }
 
 #[test]
@@ -213,6 +235,17 @@ fn llama_server_rejects_template_tokens_in_manual_model_ids() {
         .expect_err("reject template-bearing model ID");
 
     assert!(error.to_string().contains("without braces"));
+}
+
+#[test]
+fn rejects_quoted_manual_model_ids_that_would_escape_the_template() {
+    let mut reader = Cursor::new("2\nhttp://127.0.0.1:1\n2\n' --single-turn\n");
+    let mut writer = Vec::new();
+
+    let error = collect_profile(&mut reader, &mut writer, std::path::Path::new("."))
+        .expect_err("reject quote-bearing model ID");
+
+    assert!(error.to_string().contains("without braces or quotes"));
 }
 
 #[test]

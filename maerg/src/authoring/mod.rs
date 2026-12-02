@@ -25,10 +25,10 @@
 //!   existing regular file with the exact supplied bytes. The parent directory must
 //!   already exist.
 //! - `edit_file`: `destination` + `replace` + `content`. The target file must exist
-//!   and `replace` must occur in it exactly once; that one occurrence is replaced
+//!   and `replace` must occur exactly once after preceding same-file edits; it is replaced
 //!   with `content` (empty content deletes it). The identity of the resulting bytes
 //!   is bound into the [`CheckedIntent`] so the applier can prove the result.
-//! - `propose_decision`: `summary` + `why` + optional `patch`. Surfaces an
+//! - `propose_decision`: validates a structured choice and alternatives before surfacing an
 //!   impactful, uncovered decision for the user. It never writes a protected
 //!   document; the maerg records a redacted proposal under the component state
 //!   directory and ends the run in the awaiting-decision state.
@@ -39,8 +39,12 @@
 //!   the awaiting-decision state.
 
 pub mod apply;
+pub(crate) mod decision;
+pub(crate) mod report;
+mod search;
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -50,6 +54,9 @@ use sav::{ModelTurn, ToolDefinition, ToolIntent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod information;
+pub use information::InformationRequest;
+
 /// The fixed, closed vocabulary of authoring tools the broker will ever authorize.
 ///
 /// This is the authoritative enumeration of allowed agent authoring actions. It is
@@ -58,10 +65,13 @@ use sha2::{Digest, Sha256};
 pub const ALLOWED_TOOLS: &[&str] = &[
     "read_file",
     "list_files",
+    "search_files",
     "write_file",
     "edit_file",
     "propose_decision",
     "request_dependency",
+    information::NAME,
+    report::NAME,
 ];
 
 /// Documents that must never be writable inside an authoring ancestor. These are
@@ -127,15 +137,45 @@ pub struct CheckedIntent {
     /// `sha256:hex` identity of the bytes the effect produces: the authored content
     /// for `write_file`, or the resulting file content for `edit_file`.
     pub content_identity: String,
-    /// Exact substring to replace, for `edit_file`; `None` for `write_file`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replacement: Option<String>,
+    /// Host-only data used to stage an edit batch, never emitted as plan evidence.
+    #[serde(skip)]
+    pub(crate) edit: Option<CheckedEdit>,
     /// Bytes of the produced content for this effect, for plan-bound accounting.
     pub content_bytes: usize,
     /// Human-readable purpose bound to the grant.
     pub purpose: String,
     /// Execution tier selected by Kvist task policy, not by the model.
     pub execution_tier: crate::agn::ExecutionTier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CheckedEdit {
+    starting_revision: String,
+    content: String,
+    sibling_calls: Vec<String>,
+    work_bytes: usize,
+}
+
+impl CheckedIntent {
+    pub(crate) fn calls(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.call_id.as_str()).chain(
+            self.edit
+                .iter()
+                .flat_map(|edit| edit.sibling_calls.iter().map(String::as_str)),
+        )
+    }
+
+    fn work_bytes(&self) -> usize {
+        self.edit
+            .as_ref()
+            .map_or(self.content_bytes, |edit| edit.work_bytes)
+    }
+
+    pub(crate) fn edit_revision(&self) -> Option<&str> {
+        self.edit
+            .as_ref()
+            .map(|edit| edit.starting_revision.as_str())
+    }
 }
 
 /// A model intent the broker refused. Recorded, never executed: it becomes no sandbox
@@ -193,15 +233,28 @@ pub enum ReadOutcome {
     Inspection,
     /// A failed inspection or a refused/unapplied proposal.
     Failed,
+    /// An inspection exceeded its cooperative deadline.
+    TimedOut,
     /// An authorized no-op or routine status note, not inspection progress.
     Advisory,
-    /// An explicit, valid completion report from the model.
-    Completion,
+    /// A decision proposal needs correction before any same-turn effects.
+    DecisionRevision,
+    /// A known read tool has malformed arguments; the batch needs correction.
+    ArgumentRevision,
+    /// A result report needs correction before verification.
+    ResultRevision,
 }
 
 impl ReadOutcome {
     pub(crate) fn exit_code(self) -> i32 {
-        if self == Self::Failed { 1 } else { 0 }
+        i32::from(matches!(
+            self,
+            Self::Failed
+                | Self::TimedOut
+                | Self::DecisionRevision
+                | Self::ArgumentRevision
+                | Self::ResultRevision
+        ))
     }
 }
 
@@ -249,6 +302,12 @@ pub struct AuthoringPlan {
     pub decisions: Vec<ProposedDecision>,
     /// Accepted dependency requests, in proposal order, for acquisition.
     pub dependency_requests: Vec<DependencyRequest>,
+    /// Exclusive advisory stop; no sibling calls were brokered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub information_request: Option<InformationRequest>,
+    /// Attempt-bound result candidate. No sibling calls were brokered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_call: Option<String>,
     /// Refused intents, in proposal order, for the audit trail.
     pub dropped: Vec<DroppedIntent>,
 }
@@ -279,9 +338,12 @@ impl AuthoringPlan {
         self.dependency_requests.len()
     }
 
-    /// Total authored content bytes across all authorized effects.
+    /// Total byte charge across authorized effects and edit work.
     pub fn content_bytes(&self) -> usize {
-        self.effects.iter().map(|effect| effect.content_bytes).sum()
+        self.effects
+            .iter()
+            .map(CheckedIntent::work_bytes)
+            .fold(0, usize::saturating_add)
     }
 
     /// Enforce the plan-wide content bound. Fails closed: when exceeded, every effect
@@ -289,14 +351,16 @@ impl AuthoringPlan {
     pub fn enforce_bound(&mut self, policy: &BrokerPolicy) {
         if self.content_bytes() > policy.max_plan_content_bytes {
             for effect in self.effects.drain(..) {
-                self.dropped.push(DroppedIntent {
-                    call_id: effect.call_id.clone(),
-                    tool: effect.tool.clone(),
-                    reason: format!(
-                        "authorized plan content exceeds the {}-byte plan bound",
-                        policy.max_plan_content_bytes
-                    ),
-                });
+                for id in effect.calls() {
+                    self.dropped.push(DroppedIntent {
+                        call_id: id.to_owned(),
+                        tool: effect.tool.clone(),
+                        reason: format!(
+                            "authorized plan content exceeds the {}-byte plan bound",
+                            policy.max_plan_content_bytes
+                        ),
+                    });
+                }
             }
         }
     }
@@ -314,6 +378,8 @@ pub struct BrokerPolicy {
     pub max_destination_depth: usize,
     /// Plan-wide authored-content byte bound.
     pub max_plan_content_bytes: usize,
+    /// Map the virtual `tests/` root to one flat public-contract suite.
+    pub flat_contract_suite: bool,
 }
 
 impl Default for BrokerPolicy {
@@ -323,6 +389,17 @@ impl Default for BrokerPolicy {
             max_content_bytes: MAX_CONTENT_BYTES,
             max_destination_depth: MAX_DESTINATION_DEPTH,
             max_plan_content_bytes: MAX_PLAN_CONTENT_BYTES,
+            flat_contract_suite: false,
+        }
+    }
+}
+
+impl BrokerPolicy {
+    pub(crate) fn contract_suite() -> Self {
+        Self {
+            writable_roots: vec!["tests".to_owned()],
+            flat_contract_suite: true,
+            ..Self::default()
         }
     }
 }
@@ -335,7 +412,7 @@ impl Default for BrokerPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StagedIntent {
-    /// Staged-intent schema version; only version 1 is recognized.
+    /// Staged-intent schema version.
     pub schema_version: u32,
     /// Turn-local call identity, echoed from the model intent.
     pub call_id: String,
@@ -345,16 +422,15 @@ pub struct StagedIntent {
     pub destination: String,
     /// `sha256:hex` identity the applier must prove before writing.
     pub content_identity: String,
-    /// Authored bytes: the file content for `write_file`, the replacement text
-    /// for `edit_file`.
+    /// Full UTF-8 image authorized by the broker.
     pub content: String,
-    /// Exact substring to replace, for `edit_file`; `None` for `write_file`.
+    /// Required starting revision for an edit; not present for a full write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replacement: Option<String>,
+    pub starting_revision: Option<String>,
 }
 
 /// Schema version of [`StagedIntent`].
-pub const STAGED_INTENT_SCHEMA_VERSION: u32 = 1;
+pub const STAGED_INTENT_SCHEMA_VERSION: u32 = 2;
 
 /// Authorize every untrusted intent returned by one model turn.
 ///
@@ -367,50 +443,39 @@ pub fn authorize_turn(
     turn: &ModelTurn,
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
-    let mut plan = authorize_intents(component_root, &turn.tool_intents, policy);
-    let mut retained_decisions = Vec::new();
-    for decision in plan.decisions.drain(..) {
-        if is_completion_report_proposal(&decision) {
-            plan.reads.push(ReadRecord {
-                outcome: ReadOutcome::Completion,
-                call_id: decision.call_id,
-                tool: "propose_decision".to_owned(),
-                path: "completion-note".to_owned(),
-                content: decision.summary,
-            });
-        } else if is_routine_internal_proposal(&decision) {
-            plan.reads.push(ReadRecord {
-                outcome: ReadOutcome::Advisory,
-                call_id: decision.call_id,
-                tool: "propose_decision".to_owned(),
-                path: "auto-resolved-decision".to_owned(),
-                content: "This routine status note is not a blocking human decision. Within the approved task, choose a useful inspection or justified next step, make authorized edits only where needed, explicitly report completion with no tool calls only when all required work is complete, or describe a genuine blocker with concrete alternatives. No edit is required merely to continue.".to_owned(),
-            });
-        } else {
-            retained_decisions.push(decision);
-        }
-    }
-    plan.decisions = retained_decisions;
+    authorize_turn_with_context(component_root, turn, policy, &Default::default())
+}
+
+pub(crate) fn authorize_turn_with_context(
+    component_root: &Path,
+    turn: &ModelTurn,
+    policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+) -> AuthoringPlan {
+    let mut plan = authorize_with_context(component_root, &turn.tool_intents, policy, documents);
 
     let mut retained_drops = Vec::new();
     for dropped in plan.dropped.drain(..) {
         if matches!(dropped.tool.as_str(), "edit_file" | "write_file") {
-            let path = if dropped.reason.contains("names a protected intent document")
-                || dropped.reason.contains("is not under a writable root")
-            {
-                "write-scope-error"
+            let scope_error = dropped.reason.contains("names a protected intent document")
+                || dropped.reason.contains("is not under a writable root");
+            let (path, guidance) = if scope_error {
+                (
+                    "write-scope-error",
+                    "Protected intent documents are read-only. Use an approved source or test destination.",
+                )
             } else {
-                "edit-error"
+                (
+                    "edit-error",
+                    "Reread the target with `read_file`. For a batch, submit the corrected edits in order; no edit in the rejected batch was written.",
+                )
             };
             plan.reads.push(ReadRecord {
                 outcome: ReadOutcome::Failed,
                 call_id: dropped.call_id,
                 tool: dropped.tool,
                 path: path.to_owned(),
-                content: format!(
-                    "error: {} (not applied). Protected documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`, `IMPL.md`) are read-only; only files under `src/` and `tests/` may be modified. For `edit_file`, both `replace` and `destination` must be non-empty and `replace` must occur once in the target file. Check the target file with `read_file` or reply with a plain-text summary and NO tool calls if your changes are complete.",
-                    dropped.reason
-                ),
+                content: format!("error: {} (not applied). {guidance}", dropped.reason),
             });
         } else {
             retained_drops.push(dropped);
@@ -426,9 +491,117 @@ pub fn authorize_intents(
     intents: &[ToolIntent],
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
+    authorize_with_context(component_root, intents, policy, &Default::default())
+}
+
+pub(crate) fn check_required_read(
+    component_root: &Path,
+    path: &str,
+    policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+) -> Result<(), String> {
+    let intent = ToolIntent {
+        id: "required-input".into(),
+        provider_id: None,
+        name: "read_file".into(),
+        arguments: serde_json::json!({"path": path, "start_line": 1, "end_line": 1}),
+    };
+    match classify_intent(
+        component_root,
+        &intent,
+        policy,
+        documents,
+        &mut search::Budget::default(),
+    ) {
+        BrokerOutcome::Read(read) if read.outcome == ReadOutcome::Inspection => Ok(()),
+        BrokerOutcome::Read(read) => Err(read.content),
+        BrokerOutcome::Drop(reason) => Err(reason),
+        _ => Err("unexpected outcome from the read broker".into()),
+    }
+}
+
+fn authorize_with_context(
+    component_root: &Path,
+    intents: &[ToolIntent],
+    policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+) -> AuthoringPlan {
+    if let Some(intent) = intents
+        .iter()
+        .find(|intent| intent.name == information::NAME)
+    {
+        return match intents {
+            [_] => match InformationRequest::parse(intent) {
+                Ok(request) => AuthoringPlan {
+                    information_request: Some(request),
+                    ..AuthoringPlan::default()
+                },
+                Err(reason) => information_drops(intents, &reason),
+            },
+            _ => information_drops(
+                intents,
+                "Call `request_information` alone; no calls in this batch were executed.",
+            ),
+        };
+    }
+    if let Some(intent) = intents.iter().find(|intent| intent.name == report::NAME) {
+        return AuthoringPlan {
+            result_call: Some(intent.id.clone()),
+            ..AuthoringPlan::default()
+        };
+    }
+
+    let destinations = intents
+        .iter()
+        .map(|intent| {
+            if !matches!(intent.name.as_str(), "edit_file" | "write_file") {
+                return None;
+            }
+            let destination = intent.arguments.get("destination")?.as_str()?;
+            normalize_destination(component_root, destination, policy)
+                .ok()
+                .filter(|path| {
+                    policy.flat_contract_suite || path != &component_root.join("Cargo.toml")
+                })
+        })
+        .collect::<Vec<_>>();
+    let mut groups = BTreeMap::<&Path, Vec<usize>>::new();
+    for (index, destination) in destinations.iter().enumerate() {
+        if let Some(path) = destination {
+            groups.entry(path).or_default().push(index);
+        }
+    }
+    groups.retain(|_, indices| indices.iter().any(|&i| intents[i].name == "edit_file"));
+
     let mut plan = AuthoringPlan::default();
-    for intent in intents {
-        match classify_intent(component_root, intent, policy) {
+    let mut search_budget = search::Budget::default();
+    for (index, intent) in intents.iter().enumerate() {
+        if let Some(path) = destinations[index].as_deref()
+            && let Some(indices) = groups.get(path)
+        {
+            if indices.first() == Some(&index) {
+                let calls = indices.iter().map(|&i| &intents[i]).collect::<Vec<_>>();
+                match authorize_edit_batch(component_root, path, &calls, policy) {
+                    Ok(effect) => plan.effects.push(effect),
+                    Err(reason) => {
+                        plan.dropped
+                            .extend(calls.into_iter().map(|call| DroppedIntent {
+                                call_id: call.id.clone(),
+                                tool: call.name.clone(),
+                                reason: reason.clone(),
+                            }))
+                    }
+                }
+            }
+            continue;
+        }
+        match classify_intent(
+            component_root,
+            intent,
+            policy,
+            documents,
+            &mut search_budget,
+        ) {
             BrokerOutcome::Read(read) => plan.reads.push(read),
             BrokerOutcome::Effect(checked) => plan.effects.push(checked),
             BrokerOutcome::Decision(decision) => plan.decisions.push(decision),
@@ -446,29 +619,33 @@ pub fn authorize_intents(
     plan
 }
 
-/// Bounds a non-secret, user-facing string into bounded, redactable evidence.
-fn bounded_text(value: &str, max: usize, label: &str) -> Result<String, String> {
-    if value.is_empty() {
-        return Err(format!("argument `{label}` must be non-empty"));
+fn information_drops(intents: &[ToolIntent], reason: &str) -> AuthoringPlan {
+    AuthoringPlan {
+        dropped: intents
+            .iter()
+            .map(|intent| DroppedIntent {
+                tool: intent.name.clone(),
+                call_id: intent.id.clone(),
+                reason: reason.into(),
+            })
+            .collect(),
+        ..AuthoringPlan::default()
     }
-    if value.len() > max {
-        return Err(format!("argument `{label}` exceeds the {max}-byte bound"));
-    }
-    Ok(value.to_owned())
 }
 
 /// Reduce a single untrusted intent to a brokered outcome or a drop reason.
 ///
 /// Deny-by-default: the tool name must be in [`ALLOWED_TOOLS`]; arguments must be a
 /// JSON object. Write tools additionally require a normalized destination and
-/// bounded content; the decision tool requires bounded summary and `why`; the
-/// dependency tool validates its identity and origin against the dependency
-/// policy. Any failure is a drop reason, never a panic, so a hostile or buggy
-/// model cannot wedge the broker.
+/// bounded content; the decision tool validates a structured arbitration
+/// request; the dependency tool validates its identity and origin against the
+/// dependency policy. Failure is a drop reason or a failed tool observation.
 fn classify_intent(
     component_root: &Path,
     intent: &ToolIntent,
     policy: &BrokerPolicy,
+    documents: &BTreeMap<&str, String>,
+    search_budget: &mut search::Budget,
 ) -> BrokerOutcome {
     if intent.name.trim().is_empty() {
         return BrokerOutcome::Drop("tool name is empty".to_owned());
@@ -478,6 +655,32 @@ fn classify_intent(
             "tool `{}` is not in the authorized authoring set {:?}",
             intent.name, ALLOWED_TOOLS
         ));
+    }
+    if intent.name == "propose_decision" {
+        return match decision::validate(intent) {
+            Ok(proposal) => BrokerOutcome::Decision(proposal),
+            Err(reason) => BrokerOutcome::Read(decision::revision(intent, &reason)),
+        };
+    }
+    if matches!(
+        intent.name.as_str(),
+        "read_file" | "list_files" | "search_files"
+    ) && let Some(reason) = read_argument_error(intent, documents)
+    {
+        let guidance = if intent.name == "read_file" {
+            "Supply a component-relative file `path` or an exact context path from the task brief."
+        } else if intent.name == "search_files" {
+            "Supply a narrow component-relative `path` and a single-line literal `query`."
+        } else {
+            "Supply a component-relative directory `path`, or omit it to list the component root."
+        };
+        return BrokerOutcome::Read(ReadRecord {
+            outcome: ReadOutcome::ArgumentRevision,
+            call_id: intent.id.clone(),
+            tool: intent.name.clone(),
+            path: "invalid-read-arguments".into(),
+            content: format!("not executed: {reason}. {guidance}"),
+        });
     }
     let Some(obj) = intent.arguments.as_object() else {
         return BrokerOutcome::Drop(format!(
@@ -499,28 +702,51 @@ fn classify_intent(
             tool: intent.name.clone(),
             path: "malformed-tool-arguments".to_owned(),
             content: format!(
-                "warning: tool call to `{}` had malformed or truncated JSON arguments ({err}; preview: `{preview}`) and was not applied. If you still need to call `{}`, resend it with valid, smaller JSON arguments; if your task changes are already complete, reply now with a plain-text summary and NO tool calls.",
+                "warning: tool call to `{}` had malformed or truncated JSON arguments ({err}; preview: `{preview}`) and was not applied. If you still need to call `{}`, resend it with valid, smaller JSON arguments; if your task changes are already complete, submit `report_result` with confirmed file evidence.",
                 intent.name, intent.name
             ),
         });
     }
     warn_extra_tool_arguments(&intent.name, obj);
     match intent.name.as_str() {
-        "read_file" => match authorize_read_file(component_root, intent, obj) {
+        "read_file" => match authorize_read_file(
+            component_root,
+            intent,
+            obj,
+            documents,
+            policy.flat_contract_suite,
+        ) {
             Ok(read) => BrokerOutcome::Read(read),
             Err(reason) => BrokerOutcome::Drop(reason),
         },
-        "list_files" => match authorize_list_files(component_root, intent, obj) {
+        "list_files" => {
+            match authorize_list_files(component_root, intent, obj, policy.flat_contract_suite) {
+                Ok(read) => BrokerOutcome::Read(read),
+                Err(reason) => BrokerOutcome::Drop(reason),
+            }
+        }
+        "search_files" => match search::authorize(
+            component_root,
+            intent,
+            obj,
+            search_budget,
+            policy.flat_contract_suite,
+        ) {
             Ok(read) => BrokerOutcome::Read(read),
             Err(reason) => BrokerOutcome::Drop(reason),
         },
         "write_file" => {
-            if let Some(outcome) = check_manifest_decision(component_root, intent, obj) {
+            if !policy.flat_contract_suite
+                && let Some(outcome) = check_manifest_decision(component_root, intent, obj)
+            {
                 return outcome;
             }
-            if let Some(noop_or_guard) =
-                check_write_noop_or_destructive_overwrite(component_root, intent, obj)
-            {
+            if let Some(noop_or_guard) = check_write_noop_or_destructive_overwrite(
+                component_root,
+                intent,
+                obj,
+                policy.flat_contract_suite,
+            ) {
                 return noop_or_guard;
             }
             match authorize_write(component_root, intent, obj, policy) {
@@ -529,22 +755,22 @@ fn classify_intent(
             }
         }
         "edit_file" => {
-            if let Some(outcome) = check_manifest_decision(component_root, intent, obj) {
+            if !policy.flat_contract_suite
+                && let Some(outcome) = check_manifest_decision(component_root, intent, obj)
+            {
                 return outcome;
             }
-            if let Some(brace_err) = check_edit_rust_brace_balance(component_root, intent, obj) {
-                return brace_err;
-            }
-            match authorize_edit(component_root, intent, obj, policy) {
-                Ok(effect) => BrokerOutcome::Effect(effect),
-                Err(reason) => BrokerOutcome::Drop(reason),
-            }
+            let result = string_arg(obj, "destination", false)
+                .and_then(|path| normalize_destination(component_root, &path, policy))
+                .and_then(|path| authorize_edit_batch(component_root, &path, &[intent], policy));
+            result.map_or_else(BrokerOutcome::Drop, BrokerOutcome::Effect)
         }
-        "propose_decision" => match classify_propose(intent, obj) {
-            Ok(decision) => BrokerOutcome::Decision(decision),
-            Err(reason) => BrokerOutcome::Drop(reason),
-        },
-        "request_dependency" => classify_dependency(intent, obj),
+        "request_dependency" if policy.writable_roots.iter().any(|root| root == "src") => {
+            classify_dependency(intent, obj)
+        }
+        "request_dependency" => BrokerOutcome::Drop(
+            "dependency requests are not authorized for a tests-only scope".into(),
+        ),
         // The allowlist check above makes this arm unreachable; it is kept as a
         // fail-closed default rather than a panic.
         _ => BrokerOutcome::Drop(format!(
@@ -554,51 +780,83 @@ fn classify_intent(
     }
 }
 
-/// Authorizes a `propose_decision` intent into a surfaced decision. A malformed
-/// proposal is dropped (the model misused the tool); a well-formed one is recorded
-/// as durable evidence and will end the run in the awaiting-decision state.
-fn classify_propose(
-    intent: &ToolIntent,
-    obj: &serde_json::Map<String, serde_json::Value>,
-) -> Result<ProposedDecision, String> {
-    let summary = bounded_text(
-        obj.get("summary")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default(),
-        MAX_DECISION_BYTES,
-        "summary",
-    )?;
-    let why = bounded_text(
-        obj.get("why")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default(),
-        MAX_DECISION_BYTES,
-        "why",
-    )?;
-    let patch = match obj.get("patch").and_then(serde_json::Value::as_str) {
-        None | Some("") => None,
-        Some(value) => Some(bounded_text(value, MAX_PATCH_BYTES, "patch")?),
+fn read_argument_error(intent: &ToolIntent, documents: &BTreeMap<&str, String>) -> Option<String> {
+    let Some(obj) = intent.arguments.as_object() else {
+        return Some("arguments must be a JSON object".into());
     };
-    Ok(ProposedDecision {
-        call_id: intent.id.clone(),
-        summary,
-        why,
-        patch,
-    })
+    if obj.contains_key("_malformed_arguments_error") {
+        return Some("arguments were malformed or truncated JSON".into());
+    }
+    if matches!(intent.name.as_str(), "read_file" | "search_files") || obj.contains_key("path") {
+        match obj.get("path") {
+            Some(value) if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {
+                let path = value.as_str()?.trim();
+                if Path::new(path).is_absolute()
+                    && !Path::new(path)
+                        .components()
+                        .any(|part| part == Component::ParentDir)
+                    && !(intent.name == "read_file" && documents.contains_key(path))
+                {
+                    return Some(
+                        "absolute path is not a broker-readable location for this tool".into(),
+                    );
+                }
+            }
+            Some(_) => return Some("argument `path` must be a non-empty string".into()),
+            None => return Some("missing required argument `path`".into()),
+        }
+        if intent.name == "search_files" {
+            return search::argument_error(obj);
+        }
+    }
+    if intent.name == "read_file" {
+        for key in ["start_line", "end_line"] {
+            if obj.get(key).is_some_and(|value| {
+                !value
+                    .as_u64()
+                    .is_some_and(|line| line > 0 && usize::try_from(line).is_ok())
+            }) {
+                return Some(format!("argument `{key}` must be a positive line number"));
+            }
+        }
+        if obj.get("search").is_some_and(|value| !value.is_string()) {
+            return Some("argument `search` must be a string".into());
+        }
+    }
+    None
 }
 
 /// The set of host substrings that mark an origin private, link-local, loopback,
 /// or otherwise unverified-remote and therefore outside the dependency policy.
-const UNVERIFIED_ORIGIN_PREFIXES: [&str; 8] = [
+const UNVERIFIED_ORIGIN_PREFIXES: [&str; 6] = [
     "127.",
     "10.",
     "192.168.",
     "169.254.",
-    "172.16.",
-    "172.17.",
     "localhost",
     "file://",
 ];
+
+/// Rejects an RFC 1918 `172.16.0.0/12` private address by its first two octets,
+/// so the whole `172.16.0.0`–`172.31.255.255` block is refused, not just the
+/// `172.16.` and `172.17.` prefixes. Handles both bare IP origins and VCS
+/// origins with a scheme prefix (e.g. `git+https://172.20.0.5/crate.git`).
+/// A non-numeric or malformed address is not a private IP and is left for the
+/// scheme and pinning checks.
+fn is_rfc1918_private_ip(origin: &str) -> bool {
+    // Strip the scheme prefix (e.g. "git+https://", "https://") if present,
+    // then take the host (IP) part before any port or path.
+    let host = origin.split("://").last().unwrap_or(origin);
+    let ip = host.split(['/', ':']).next().unwrap_or("");
+    let Some((first, rest)) = ip.split_once('.') else {
+        return false;
+    };
+    first == "172"
+        && rest
+            .split_once('.')
+            .and_then(|(second, _)| second.parse::<u8>().ok())
+            .is_some_and(|second| (16..=31).contains(&second))
+}
 
 /// Rejects an origin that is private, link-local, loopback, a local path, or a
 /// VCS/registry scheme pointing at a non-public host. Public crates.io and public
@@ -608,6 +866,7 @@ fn is_unverified_origin(origin: &str) -> bool {
     UNVERIFIED_ORIGIN_PREFIXES
         .iter()
         .any(|prefix| origin.starts_with(prefix))
+    || is_rfc1918_private_ip(origin)
     || origin.starts_with("./")
     || origin.starts_with("/")
     // Any scheme other than a public http(s) or git-over-http(s)/ssh VCS origin
@@ -808,7 +1067,8 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "list_files".to_owned(),
             description: "List existing files and directories inside the component (excluding \
-             .kvist, .git, and target). Call this first to discover existing source and test files."
+             .kvist, .git, and target). Use this when the target path is unknown. \
+             If you know the path, read the relevant lines directly."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -821,6 +1081,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        search::definition(),
         ToolDefinition {
             name: "write_file".to_owned(),
             description: "Create or overwrite a single file under src/ or tests/ with \
@@ -844,8 +1105,9 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "edit_file".to_owned(),
-            description: "Replace exactly one occurrence of an exact substring in an \
-             existing file under src/ or tests/ with new content."
+            description: "Replace one exact substring in an existing file under src/ or tests/. \
+             Use a short, unique excerpt from a focused read. Same-file edits in one turn \
+             apply in order as one batch; a rejected batch writes nothing."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -856,7 +1118,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                     },
                     "replace": {
                         "type": "string",
-                        "description": "Exact substring; must occur in the file exactly once"
+                        "description": "Exact substring; must occur exactly once after any preceding edits to this file in this turn."
                     },
                     "content": {
                         "type": "string",
@@ -867,42 +1129,12 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
-        ToolDefinition {
-            name: "propose_decision".to_owned(),
-            description: "Surface an irreconcilable architectural contradiction that is not \
-             covered by REQUIREMENTS.md, CONTRACT.md, DESIGN.md, or TODOS.yaml and prevents \
-             completing the task without human choice between concrete alternatives. NEVER \
-             call this to report task completion, summarize implemented tests/code, or \
-             confirm that no manifest changes are needed — when your work is done, simply \
-             reply with plain text and NO tool calls."
-                .to_owned(),
-            parameters: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "summary": {
-                        "type": "string",
-                        "description": "Non-secret summary of the uncovered, impactful decision"
-                    },
-                    "why": {
-                        "type": "string",
-                        "description": "Human-readable Markdown brief (at most 8192 bytes): situation and why human input is necessary, design implications, alternatives with tradeoffs, recommended approach and rationale, and missing evidence/questions. Recommendations are advisory, not approval; distinguish assumptions from facts."
-                    },
-                    "patch": {
-                        "type": "string",
-                        "description": "Optional proposed change as a redacted draft; never bytes for a protected document"
-                    }
-                },
-                "required": ["summary", "why"],
-                "additionalProperties": false
-            }),
-        },
+        decision::definition(),
         ToolDefinition {
             name: "request_dependency".to_owned(),
-            description: "Request a new or changed dependency mid-task. An exact, pinned \
-             revision from a public source is accepted automatically and you continue; \
-             a private, link-local, loopback, unverified, or unpinned origin is \
-             surfaced as a decision and pauses the run. Provide an exact version such \
-             as 1.2.3, or a public URL with an explicit ?rev= or ?tag=."
+            description: "Request a new or changed dependency by exact public version or \
+             pinned origin. This records a proposal; it does not fetch or authorize a \
+             change. Use `request_information` for a missing fact or artifact instead."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -920,6 +1152,8 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        information::definition(),
+        report::definition(),
     ]
 }
 
@@ -1027,6 +1261,17 @@ pub(crate) fn normalize_destination(
         ));
     }
 
+    if policy.flat_contract_suite {
+        let suite = component_root.join("tests");
+        let name = resolved
+            .strip_prefix(suite)
+            .ok()
+            .and_then(crate::contract_tests::only_name)
+            .ok_or(
+                "destination is not under a writable root: use `tests/<file>` in this flat suite",
+            )?;
+        return Ok(component_root.join(name));
+    }
     Ok(resolved)
 }
 
@@ -1036,6 +1281,15 @@ fn normalized_relative(component_root: &Path, resolved: &Path) -> String {
         .strip_prefix(component_root)
         .map(|rel| rel.display().to_string())
         .unwrap_or_else(|_| resolved.display().to_string())
+}
+
+fn authoring_relative(root: &Path, path: &Path, flat: bool) -> String {
+    let relative = normalized_relative(root, path);
+    if flat {
+        format!("tests/{relative}")
+    } else {
+        relative
+    }
 }
 
 /// Compute the `sha256:hex` content identity of authored bytes, honoring the
@@ -1053,20 +1307,11 @@ fn content_identity_bytes(bytes: &[u8], policy: &BrokerPolicy) -> Result<(String
             policy.max_content_bytes
         ));
     }
-    let digest = Sha256::digest(bytes);
-    Ok((format!("sha256:{}", hex_encode(digest)), bytes.len()))
+    Ok((identity_of(bytes), bytes.len()))
 }
 
-/// Counts non-overlapping occurrences of `needle` in `haystack`. An empty
-/// needle counts as zero occurrences.
-fn count_occurrences(haystack: &[u8], needle: &[u8]) -> usize {
-    if needle.is_empty() {
-        return 0;
-    }
-    haystack
-        .windows(needle.len())
-        .filter(|window| *window == needle)
-        .count()
+fn identity_of(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex_encode(Sha256::digest(bytes)))
 }
 
 /// Replaces the single occurrence of `needle` in `haystack` with `replacement`.
@@ -1140,81 +1385,115 @@ fn authorize_write(
         call_id: intent.id.clone(),
         tool: "write_file".to_owned(),
         op,
-        destination: normalized_relative(component_root, &resolved),
+        destination: authoring_relative(component_root, &resolved, policy.flat_contract_suite),
         content_identity,
-        replacement: None,
+        edit: None,
         content_bytes: byte_len,
         purpose: format!("authoring: {}", intent.id),
         execution_tier: crate::agn::ExecutionTier::Sandboxed,
     })
 }
 
-/// Authorize an `edit_file` intent. The target must exist as a regular non-symlink
-/// file; `replace` must occur in it exactly once; the identity of the resulting
-/// bytes is bound into the effect so the applier can prove it applied exactly the
-/// authorized result.
-fn authorize_edit(
+/// Compose exact replacements before authorizing any write to this destination.
+fn authorize_edit_batch(
     component_root: &Path,
-    intent: &ToolIntent,
-    obj: &serde_json::Map<String, serde_json::Value>,
+    resolved: &Path,
+    calls: &[&ToolIntent],
     policy: &BrokerPolicy,
 ) -> Result<CheckedIntent, String> {
-    let destination = string_arg(obj, "destination", false)?;
-    let replacement = string_arg(obj, "replace", false)?;
-    let content = string_arg(obj, "content", true)?;
-    let resolved = normalize_destination(component_root, &destination, policy)?;
-
-    match fs::symlink_metadata(&resolved) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(format!(
-                "edit destination `{destination}` is a symbolic link"
-            ));
-        }
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => {
-            return Err(format!(
-                "edit destination `{destination}` is not a regular file"
-            ));
-        }
-        Err(source) => {
-            return Err(format!(
-                "edit destination `{destination}` does not exist or cannot be inspected: {source}"
-            ));
-        }
+    const MAX_EDITS_PER_FILE: usize = 32;
+    let (first, siblings) = calls.split_first().ok_or("empty edit batch")?;
+    let destination = authoring_relative(component_root, resolved, policy.flat_contract_suite);
+    if calls.iter().any(|call| call.name != "edit_file") {
+        return Err(format!(
+            "`{destination}` mixes `write_file` and `edit_file`; choose one or use separate turns"
+        ));
     }
-
-    let existing = fs::read(&resolved)
+    if calls.len() > MAX_EDITS_PER_FILE {
+        return Err(format!(
+            "`{destination}` exceeds the {MAX_EDITS_PER_FILE}-edit batch bound; split across turns"
+        ));
+    }
+    apply::verify_no_follow_ancestors(component_root, resolved.parent().map(Path::to_path_buf))
+        .map_err(|error| error.to_string())?;
+    let limit = policy.max_content_bytes.min(MAX_CONTENT_BYTES);
+    let mut image = crate::file_io::read_text_bounded(resolved, limit)
         .map_err(|source| format!("edit destination `{destination}` cannot be read: {source}"))?;
-    if existing.len() > policy.max_content_bytes {
-        return Err(format!(
-            "edit destination `{destination}` exceeds the {}-byte per-effect bound",
-            policy.max_content_bytes
-        ));
+    let (starting_revision, _) = content_identity(&image, policy)?;
+    let rust = resolved.extension().is_some_and(|ext| ext == "rs");
+    let mut work_bytes = 0usize;
+    for (index, call) in calls.iter().enumerate() {
+        let obj = call
+            .arguments
+            .as_object()
+            .ok_or("edit arguments must be an object")?;
+        if obj
+            .get("_malformed_arguments_error")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+        {
+            return Err(format!(
+                "edit {} on `{destination}` has malformed arguments",
+                index + 1
+            ));
+        }
+        warn_extra_tool_arguments(&call.name, obj);
+        let replacement = string_arg(obj, "replace", false)?;
+        let content = string_arg(obj, "content", true)?;
+        let match_error = |detail: &str| {
+            format!(
+                "edit {} on `{destination}`: `replace` must occur exactly once after preceding edits; {detail}",
+                index + 1
+            )
+        };
+        let start = image.find(&replacement).ok_or_else(|| match_error(
+            "found no match; copy the exact text, including whitespace, from the current file or from the result of an earlier edit",
+        ))?;
+        // Start the second search one character later to catch overlapping matches.
+        let next = image.ceil_char_boundary(start + 1);
+        if image[next..].contains(&replacement) {
+            return Err(match_error(
+                "found multiple matches; include more surrounding lines in `replace`",
+            ));
+        }
+        let size = (image.len() - replacement.len()).saturating_add(content.len());
+        if size > limit {
+            return Err(format!(
+                "edit {} on `{destination}` exceeds the {limit}-byte content bound",
+                index + 1
+            ));
+        }
+        work_bytes = work_bytes.saturating_add(image.len().max(size));
+        if work_bytes > policy.max_plan_content_bytes {
+            return Err(format!(
+                "edit batch on `{destination}` exceeds the plan byte bound; split across turns"
+            ));
+        }
+        if rust
+            && let Some((symbol, line)) =
+                find_duplicate_rust_top_level_symbol(&image, &replacement, &content)
+        {
+            return Err(format!(
+                "top-level item `{symbol}` is ALREADY defined in `{destination}` (around line {line}); reread the existing definition instead of adding a duplicate"
+            ));
+        }
+        image.replace_range(start..start + replacement.len(), &content);
     }
-    let occurrences = count_occurrences(&existing, replacement.as_bytes());
-    if occurrences != 1 {
-        return Err(format!(
-            "`replace` must occur exactly once in `{destination}` (found {occurrences})"
-        ));
-    }
-    let Some(new_content) =
-        replace_single_occurrence(&existing, replacement.as_bytes(), content.as_bytes())
-    else {
-        return Err(format!(
-            "`replace` must occur exactly once in `{destination}` (found {occurrences})"
-        ));
-    };
-    let (content_identity, byte_len) = content_identity_bytes(&new_content, policy)?;
-
+    let (content_identity, byte_len) = content_identity(&image, policy)?;
     Ok(CheckedIntent {
-        call_id: intent.id.clone(),
+        call_id: first.id.clone(),
         tool: "edit_file".to_owned(),
         op: EffectOp::Modify,
-        destination: normalized_relative(component_root, &resolved),
+        destination,
         content_identity,
-        replacement: Some(replacement),
+        edit: Some(CheckedEdit {
+            starting_revision,
+            content: image,
+            sibling_calls: siblings.iter().map(|call| call.id.clone()).collect(),
+            work_bytes,
+        }),
         content_bytes: byte_len,
-        purpose: format!("authoring: {}", intent.id),
+        purpose: format!("authoring: {}", first.id),
         execution_tier: crate::agn::ExecutionTier::Sandboxed,
     })
 }
@@ -1224,6 +1503,8 @@ const MAX_READ_SLICE_BYTES: usize = 64 * 1024;
 const DEFAULT_READ_LINES: usize = 1200;
 const MAX_LIST_ENTRIES: usize = 512;
 const MAX_LIST_DEPTH: usize = 8;
+const MAX_LIST_VISITS: usize = 4096;
+const LIST_SCAN_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn check_manifest_decision(
     component_root: &Path,
@@ -1261,7 +1542,7 @@ fn check_manifest_decision(
             call_id: intent.id.clone(),
             tool: intent.name.clone(),
             path: "Cargo.toml".to_owned(),
-            content: "`Cargo.toml` already has that exact content (no changes needed). Note: Kvist runs `cargo test` automatically in the verification sandbox after you finish. If your changes for this task are complete, reply with a plain-text summary and NO tool calls.".to_owned(),
+            content: "`Cargo.toml` already has that exact content; this does not count as a change. Submit `report_result` after a useful authorized edit, and Kvist will run the approved verification.".to_owned(),
         }));
     }
     let mut patch = if !existing.is_empty() {
@@ -1324,23 +1605,13 @@ fn check_write_noop_or_destructive_overwrite(
     component_root: &Path,
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
+    flat: bool,
 ) -> Option<BrokerOutcome> {
     let destination = obj.get("destination").and_then(serde_json::Value::as_str)?;
     let content = obj.get("content").and_then(serde_json::Value::as_str)?;
-    let (resolved, rel) = resolve_safe_read_path(component_root, destination, false).ok()?;
-    if rel.ends_with(".rs") {
-        let balance = rust_brace_balance(content);
-        if balance != 0 {
-            return Some(BrokerOutcome::Read(ReadRecord {
-                outcome: ReadOutcome::Failed,
-                call_id: intent.id.clone(),
-                tool: "write_file".to_owned(),
-                path: rel.clone(),
-                content: format!(
-                    "error: `write_file` on `{rel}` was not applied because it has unbalanced `{{` / `}}` delimiters (net brace balance = {balance:+}). Ensure all blocks and functions have matching braces and retry."
-                ),
-            }));
-        }
+    let (resolved, rel) = resolve_safe_read_path(component_root, destination, false, flat).ok()?;
+    if flat && !fs::symlink_metadata(&resolved).ok()?.is_file() {
+        return None;
     }
     let existing = fs::read_to_string(&resolved).ok()?;
     if existing.trim() == content.trim() {
@@ -1350,11 +1621,12 @@ fn check_write_noop_or_destructive_overwrite(
             tool: "write_file".to_owned(),
             path: rel.clone(),
             content: format!(
-                "`{rel}` already has that exact content (no write needed). Note: Kvist runs `cargo test` automatically in the verification sandbox after you finish. If your changes for this task are complete, reply with a plain-text summary and NO tool calls."
+                "`{rel}` already has that exact content; this does not count as a change. Submit `report_result` after a useful authorized edit, and Kvist will run the approved verification."
             ),
         }));
     }
-    if resolved.starts_with(component_root.join("src"))
+    if !flat
+        && resolved.starts_with(component_root.join("src"))
         && existing.len() >= 256
         && content.len().saturating_mul(2) < existing.len()
     {
@@ -1364,7 +1636,7 @@ fn check_write_noop_or_destructive_overwrite(
             tool: "write_file".to_owned(),
             path: rel.clone(),
             content: format!(
-                "refused destructive overwrite of existing module `{rel}` ({} bytes -> {} bytes). Do not replace existing `src/` modules with stubs; call `read_file` on `{rel}` and use `edit_file` for targeted changes. If your task changes are complete, reply with a plain-text summary and NO tool calls so Kvist can run `cargo test`.",
+                "refused destructive overwrite of existing module `{rel}` ({} bytes -> {} bytes). Do not replace existing `src/` modules with stubs; call `read_file` on `{rel}` and use `edit_file` for targeted changes.",
                 existing.len(),
                 content.len()
             ),
@@ -1403,7 +1675,6 @@ pub(crate) fn explicit_incomplete_report(report: &str) -> bool {
         "remaining work",
         "remaining implementation",
         "remains to",
-        "still requires",
     ];
     let mut fence = None;
     for line in report.lines().map(str::trim_start) {
@@ -1475,201 +1746,13 @@ pub(crate) fn explicit_incomplete_report(report: &str) -> bool {
     false
 }
 
-fn has_arbitration_alternatives(decision: &ProposedDecision) -> bool {
-    [decision.summary.as_str(), decision.why.as_str()]
-        .into_iter()
-        .chain(decision.patch.as_deref())
-        .any(|field| {
-            let lower = field.to_ascii_lowercase();
-            if lower.contains("# alternatives") {
-                return true;
-            }
-            let mut words = lower.split_whitespace().peekable();
-            while let Some(word) = words.next() {
-                if !matches!(
-                    word.trim_matches(|ch: char| ch.is_ascii_punctuation()),
-                    "option" | "alternative"
-                ) {
-                    continue;
-                }
-                if let Some(raw_label) = words.peek() {
-                    let label = raw_label.trim_matches(|ch: char| ch.is_ascii_punctuation());
-                    if !label.is_empty()
-                        && ((label.len() == 1 && label.as_bytes()[0].is_ascii_alphabetic())
-                            || label.bytes().all(|byte| byte.is_ascii_digit())
-                            || raw_label.ends_with(':'))
-                    {
-                        return true;
-                    }
-                }
-            }
-            false
-        })
-}
-
-fn is_completion_report_proposal(decision: &ProposedDecision) -> bool {
-    let summary_lower = decision.summary.to_ascii_lowercase();
-    let why_lower = decision.why.to_ascii_lowercase();
-    let report = format!(
-        "{summary_lower}\n{why_lower}\n{}",
-        decision
-            .patch
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-    );
-    if explicit_incomplete_report(&report)
-        || [
-            "if ",
-            "when ",
-            "not ",
-            "incomplete",
-            "pending",
-            "still need",
-            "need to",
-            "must ",
-            "will ",
-            "unfinished",
-            "except for",
-        ]
-        .iter()
-        .any(|phrase| report.contains(phrase))
-    {
-        return false;
-    }
-    let completion_phrases = [
-        "task has been completed",
-        "tests have been added",
-        "tests implemented",
-        "implementation complete",
-        "successfully added",
-        "successfully implemented",
-        "no additional manifest changes",
-        "no manifest changes needed",
-        "no changes needed",
-        "all tests follow",
-    ];
-    let has_completion_phrase = completion_phrases
-        .iter()
-        .any(|phrase| summary_lower.contains(phrase) || why_lower.contains(phrase));
-    has_completion_phrase && !has_arbitration_alternatives(decision)
-}
-
-/// True when a `propose_decision` call is a routine internal developer note,
-/// code/test verification question, or status update rather than a genuine
-/// architectural contradiction presenting alternatives for human arbitration.
-pub fn is_routine_internal_proposal(decision: &ProposedDecision) -> bool {
-    if decision.summary == "Proposed modification to component Cargo.toml"
-        || decision.summary.starts_with("dependency `")
-    {
-        return false;
-    }
-    let summary_lower = decision.summary.to_ascii_lowercase();
-    let why_lower = decision.why.to_ascii_lowercase();
-    let patch_lower = decision
-        .patch
-        .as_deref()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if has_arbitration_alternatives(decision) {
-        return false;
-    }
-    let internal_phrases = [
-        "need to verify",
-        "need to check",
-        "i need to",
-        "let me check",
-        "check if",
-        "verify public",
-        "public api",
-        "pub export",
-        "publicly exported",
-        "test file",
-        "in src/",
-        "in tests/",
-        "check src/",
-        "cargo test",
-        "cargo check",
-        "whether these are pub",
-        "add pub exports",
-        "compile",
-    ];
-    let has_internal_phrase = internal_phrases.iter().any(|phrase| {
-        summary_lower.contains(phrase) || why_lower.contains(phrase) || patch_lower.contains(phrase)
-    });
-    let comment_only_patch = decision.patch.as_deref().is_some_and(|patch| {
-        let trimmed = patch.trim();
-        !trimmed.is_empty()
-            && trimmed
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .all(|line| {
-                    let t = line.trim_start();
-                    t.starts_with("//") || t.starts_with('#')
-                })
-    });
-    has_internal_phrase || comment_only_patch
-}
-
-fn check_edit_rust_brace_balance(
-    component_root: &Path,
-    intent: &ToolIntent,
-    obj: &serde_json::Map<String, serde_json::Value>,
-) -> Option<BrokerOutcome> {
-    let destination = obj.get("destination").and_then(serde_json::Value::as_str)?;
-    if !destination.trim().ends_with(".rs") {
-        return None;
-    }
-    let replacement = obj.get("replace").and_then(serde_json::Value::as_str)?;
-    let content = obj.get("content").and_then(serde_json::Value::as_str)?;
-    let (resolved, rel) = resolve_safe_read_path(component_root, destination, false).ok()?;
-    let existing = fs::read_to_string(&resolved).ok()?;
-    if count_occurrences(existing.as_bytes(), replacement.as_bytes()) != 1 {
-        return None;
-    }
-    let new_bytes = replace_single_occurrence(
-        existing.as_bytes(),
-        replacement.as_bytes(),
-        content.as_bytes(),
-    )?;
-    let new_text = std::str::from_utf8(&new_bytes).ok()?;
-    let old_balance = rust_brace_balance(&existing);
-    let new_balance = rust_brace_balance(new_text);
-    if old_balance == 0 && new_balance != 0 {
-        return Some(BrokerOutcome::Read(ReadRecord {
-            outcome: ReadOutcome::Failed,
-            call_id: intent.id.clone(),
-            tool: "edit_file".to_owned(),
-            path: rel.clone(),
-            content: format!(
-                "error: `edit_file` on `{rel}` was not applied because it leaves unbalanced `{{` / `}}` delimiters (net brace balance = {new_balance:+}; did you omit the closing `}}` of `mod tests` or an enclosing block at the end of `content`?). Preserve balanced braces and retry `edit_file`."
-            ),
-        }));
-    }
-    if let Some((symbol, existing_line)) =
-        find_duplicate_rust_top_level_symbol(&existing, replacement, content)
-    {
-        return Some(BrokerOutcome::Read(ReadRecord {
-            outcome: ReadOutcome::Failed,
-            call_id: intent.id.clone(),
-            tool: "edit_file".to_owned(),
-            path: rel.clone(),
-            content: format!(
-                "error: `edit_file` on `{rel}` was not applied because top-level item `{symbol}` is ALREADY defined in `{rel}` (around line {existing_line}). Do not add duplicate definitions; call `read_file` on `{rel}` with `start_line: {}` or `search: \"{symbol}\"` to inspect the existing implementation. If the required functionality is already in place, reply with a plain-text summary and NO tool calls.",
-                existing_line.saturating_sub(10).max(1)
-            ),
-        }));
-    }
-    None
-}
-
 fn warn_extra_tool_arguments(tool: &str, obj: &serde_json::Map<String, serde_json::Value>) {
     let known: &[&str] = match tool {
         "read_file" => &["path", "start_line", "end_line", "search"],
         "list_files" => &["path"],
+        "search_files" => &["path", "query", "file_pattern"],
         "write_file" => &["destination", "content"],
         "edit_file" => &["destination", "replace", "content"],
-        "propose_decision" => &["summary", "why", "patch"],
         "request_dependency" => &["name", "origin", "reason"],
         _ => &[],
     };
@@ -1751,41 +1834,11 @@ fn find_duplicate_rust_top_level_symbol(
     None
 }
 
-fn rust_brace_balance(source: &str) -> i64 {
-    let mut balance = 0i64;
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        let mut in_string = false;
-        let mut escaped = false;
-        for ch in trimmed.chars() {
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_string = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => in_string = true,
-                '{' => balance += 1,
-                '}' => balance -= 1,
-                _ => {}
-            }
-        }
-    }
-    balance
-}
-
 fn resolve_safe_read_path(
     component_root: &Path,
     raw_path: &str,
     allow_root: bool,
+    flat: bool,
 ) -> Result<(PathBuf, String), String> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
@@ -1795,6 +1848,31 @@ fn resolve_safe_read_path(
         return Err(format!(
             "path `{trimmed}` must be relative to the component"
         ));
+    }
+    if flat {
+        let path = Path::new(trimmed);
+        if allow_root && matches!(trimmed, "." | "tests" | "tests/") {
+            return Ok((component_root.to_owned(), "tests".into()));
+        }
+        let name = path
+            .strip_prefix("tests")
+            .ok()
+            .and_then(crate::contract_tests::only_name)
+            .ok_or("this flat suite exposes only `tests/<file>` paths")?;
+        let name = name.to_str().ok_or("path must be valid UTF-8")?;
+        if EXCLUDED_READ_DIRS.contains(&name) {
+            return Err("path is excluded from authoring".into());
+        }
+        let resolved = component_root.join(name);
+        match fs::symlink_metadata(&resolved) {
+            Ok(metadata) if !metadata.is_file() || crate::filesystem::is_link_like(&metadata) => {
+                return Err("only regular files in this suite may be inspected".into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("cannot inspect suite path: {error}")),
+        }
+        return Ok((resolved, format!("tests/{name}")));
     }
     let mut resolved = PathBuf::from(component_root);
     let mut rel_parts = Vec::new();
@@ -1848,19 +1926,17 @@ fn authorize_read_file(
     component_root: &Path,
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
+    documents: &BTreeMap<&str, String>,
+    flat: bool,
 ) -> Result<ReadRecord, String> {
     let raw_path = string_arg(obj, "path", false)?;
-    let (resolved, rel) = resolve_safe_read_path(component_root, &raw_path, false)?;
-    let start_line = obj
-        .get("start_line")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(1)
-        .max(1) as usize;
-    let end_line = obj
-        .get("end_line")
-        .and_then(serde_json::Value::as_u64)
-        .map(|line| (line as usize).max(start_line))
-        .unwrap_or_else(|| start_line.saturating_add(DEFAULT_READ_LINES - 1));
+    if let Some(text) = documents.get(raw_path.as_str()) {
+        return Ok(render_file_page(intent, obj, raw_path, text));
+    }
+    let (resolved, rel) = resolve_safe_read_path(component_root, &raw_path, false, flat)?;
+    if let Some(text) = documents.get(rel.as_str()) {
+        return Ok(render_file_page(intent, obj, rel, text));
+    }
 
     let metadata = match fs::symlink_metadata(&resolved) {
         Ok(metadata) => metadata,
@@ -1898,18 +1974,37 @@ fn authorize_read_file(
             "file `{rel}` exceeds the {MAX_CONTENT_BYTES}-byte read bound"
         ));
     }
-    let text = fs::read_to_string(&resolved)
+    let text = crate::file_io::read_text_bounded(&resolved, MAX_CONTENT_BYTES)
         .map_err(|error| format!("file `{rel}` could not be read as UTF-8: {error}"))?;
+    Ok(render_file_page(intent, obj, rel, &text))
+}
+
+fn render_file_page(
+    intent: &ToolIntent,
+    obj: &serde_json::Map<String, serde_json::Value>,
+    rel: String,
+    text: &str,
+) -> ReadRecord {
+    let start_line = obj
+        .get("start_line")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(1)
+        .max(1) as usize;
+    let end_line = obj
+        .get("end_line")
+        .and_then(serde_json::Value::as_u64)
+        .map(|line| (line as usize).max(start_line))
+        .unwrap_or_else(|| start_line.saturating_add(DEFAULT_READ_LINES - 1));
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();
     if total_lines == 0 {
-        return Ok(ReadRecord {
+        return ReadRecord {
             outcome: ReadOutcome::Inspection,
             call_id: intent.id.clone(),
             tool: "read_file".to_owned(),
             path: rel.clone(),
             content: format!("File: {rel} (empty, 0 lines)\n"),
-        });
+        };
     }
     if let Some(query) = obj
         .get("search")
@@ -1924,7 +2019,7 @@ fn authorize_read_file(
             }
         }
         if match_lines.is_empty() {
-            return Ok(ReadRecord {
+            return ReadRecord {
                 outcome: ReadOutcome::Inspection,
                 call_id: intent.id.clone(),
                 tool: "read_file".to_owned(),
@@ -1932,7 +2027,7 @@ fn authorize_read_file(
                 content: format!(
                     "File: {rel} ({total_lines} lines) — no occurrences of `{query}` found.\n"
                 ),
-            });
+            };
         }
         let mut out = format!(
             "File: {rel} ({total_lines} lines) — found {} match(es) for `{query}` at line(s) {:?}:\n",
@@ -1955,13 +2050,13 @@ fn authorize_read_file(
                 printed_up_to = line_no;
             }
         }
-        return Ok(ReadRecord {
+        return ReadRecord {
             outcome: ReadOutcome::Inspection,
             call_id: intent.id.clone(),
             tool: "read_file".to_owned(),
             path: rel,
             content: out,
-        });
+        };
     }
     let from = start_line.min(total_lines);
     let to = end_line.min(total_lines);
@@ -1985,26 +2080,27 @@ fn authorize_read_file(
     }
     header.push('\n');
     header.push_str(&output);
-    Ok(ReadRecord {
+    ReadRecord {
         outcome: ReadOutcome::Inspection,
         call_id: intent.id.clone(),
         tool: "read_file".to_owned(),
         path: rel,
         content: header,
-    })
+    }
 }
 
 fn authorize_list_files(
     component_root: &Path,
     intent: &ToolIntent,
     obj: &serde_json::Map<String, serde_json::Value>,
+    flat: bool,
 ) -> Result<ReadRecord, String> {
     let raw_path = obj
         .get("path")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(".");
-    let (resolved, rel) = resolve_safe_read_path(component_root, raw_path, true)?;
+    let (resolved, rel) = resolve_safe_read_path(component_root, raw_path, true, flat)?;
     let metadata = match fs::symlink_metadata(&resolved) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -2034,7 +2130,37 @@ fn authorize_list_files(
         });
     }
     let mut entries = Vec::new();
-    collect_directory_entries(component_root, &resolved, 0, &mut entries)?;
+    let mut scan = ListScan {
+        started: std::time::Instant::now(),
+        visited: 0,
+        truncated: false,
+    };
+    if let Err(error) =
+        collect_directory_entries(component_root, &resolved, 0, &mut entries, &mut scan, flat)
+    {
+        let (outcome, reason) = match error {
+            ListError::Io(error) => {
+                return Err(format!("cannot inspect directory `{rel}`: {error}"));
+            }
+            ListError::VisitLimit => (
+                ReadOutcome::Failed,
+                format!("the {MAX_LIST_VISITS}-entry scan limit"),
+            ),
+            ListError::TimedOut => (
+                ReadOutcome::TimedOut,
+                format!("the {}-second scan deadline", LIST_SCAN_TIME.as_secs()),
+            ),
+        };
+        return Ok(ReadRecord {
+            outcome,
+            call_id: intent.id.clone(),
+            tool: "list_files".to_owned(),
+            path: rel.clone(),
+            content: format!(
+                "error: listing `{rel}` reached {reason}; no complete listing is available. Use a narrower directory path or read a known relevant file."
+            ),
+        });
+    }
     let mut output = format!(
         "Directory listing for `{rel}` ({} entries):\n",
         entries.len()
@@ -2042,6 +2168,9 @@ fn authorize_list_files(
     for entry in entries {
         output.push_str(&entry);
         output.push('\n');
+    }
+    if scan.truncated {
+        output.push_str("Listing limited by entry count or depth; use a narrower directory path for more detail.\n");
     }
     Ok(ReadRecord {
         outcome: ReadOutcome::Inspection,
@@ -2052,22 +2181,63 @@ fn authorize_list_files(
     })
 }
 
+struct ListScan {
+    started: std::time::Instant,
+    visited: usize,
+    truncated: bool,
+}
+
+enum ListError {
+    Io(std::io::Error),
+    VisitLimit,
+    TimedOut,
+}
+
+impl ListScan {
+    fn check_time(&self) -> Result<(), ListError> {
+        if self.started.elapsed() >= LIST_SCAN_TIME {
+            return Err(ListError::TimedOut);
+        }
+        Ok(())
+    }
+
+    fn visit(&mut self) -> Result<(), ListError> {
+        if self.visited >= MAX_LIST_VISITS {
+            return Err(ListError::VisitLimit);
+        }
+        self.visited += 1;
+        Ok(())
+    }
+}
+
 fn collect_directory_entries(
     component_root: &Path,
     dir: &Path,
     depth: usize,
     out: &mut Vec<String>,
-) -> Result<(), String> {
+    scan: &mut ListScan,
+    flat: bool,
+) -> Result<(), ListError> {
     if depth >= MAX_LIST_DEPTH || out.len() >= MAX_LIST_ENTRIES {
+        scan.truncated = true;
         return Ok(());
     }
-    let read_dir = fs::read_dir(dir).map_err(|error| format!("cannot read directory: {error}"))?;
-    let mut children: Vec<PathBuf> = read_dir
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .collect();
+    scan.check_time()?;
+    let mut read_dir = fs::read_dir(dir).map_err(ListError::Io)?;
+    let mut children = Vec::new();
+    loop {
+        scan.check_time()?;
+        let Some(entry) = read_dir.next() else {
+            break;
+        };
+        scan.visit()?;
+        children.push(entry.map_err(ListError::Io)?.path());
+    }
     children.sort();
     for child in children {
+        scan.check_time()?;
         if out.len() >= MAX_LIST_ENTRIES {
+            scan.truncated = true;
             break;
         }
         let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
@@ -2076,27 +2246,73 @@ fn collect_directory_entries(
         if EXCLUDED_READ_DIRS.contains(&name) {
             continue;
         }
-        let Ok(metadata) = fs::symlink_metadata(&child) else {
-            continue;
+        let metadata = match fs::symlink_metadata(&child) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(ListError::Io(error)),
         };
         if metadata.file_type().is_symlink() {
             continue;
         }
-        let rel = normalized_relative(component_root, &child);
+        let rel = authoring_relative(component_root, &child, flat);
         if metadata.is_dir() {
-            out.push(format!("{rel}/"));
-            collect_directory_entries(component_root, &child, depth + 1, out)?;
+            if !flat {
+                out.push(format!("{rel}/"));
+                collect_directory_entries(component_root, &child, depth + 1, out, scan, flat)?;
+            }
         } else if metadata.is_file() {
             out.push(format!("{rel} ({} bytes)", metadata.len()));
         }
     }
-    Ok(())
+    scan.check_time()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn protected_search_returns_local_matches_without_following_links() {
+        let project = tempdir().unwrap();
+        let root = project.path().join("component");
+        fs::create_dir_all(root.join("src/.kvist")).unwrap();
+        fs::write(project.path().join("outside.rs"), "needle outside").unwrap();
+        fs::write(root.join("src/lib.rs"), "not this\nneedle local\n").unwrap();
+        fs::write(root.join("src/note.txt"), "needle wrong filter").unwrap();
+        fs::write(root.join("src/.kvist/private.rs"), "needle private").unwrap();
+        std::os::unix::fs::symlink(project.path().join("outside.rs"), root.join("src/link.rs"))
+            .unwrap();
+        let call = intent(
+            "search_files",
+            serde_json::json!({"path":"src","query":"needle","file_pattern":".rs"}),
+        );
+        let plan = authorize_intents(&root, &[call], &policy());
+        assert!(plan.dropped.is_empty(), "{:?}", plan.dropped);
+        let read = &plan.reads[0];
+        assert_eq!(read.outcome, ReadOutcome::Inspection);
+        assert!(read.content.contains("src/lib.rs:2: needle local"));
+        for excluded in ["needle wrong filter", "needle outside", "needle private"] {
+            assert!(!read.content.contains(excluded));
+        }
+        assert!(plan.effects.is_empty());
+    }
+
+    #[test]
+    fn protected_search_reports_partial_results_for_broad_queries() {
+        let project = tempdir().unwrap();
+        fs::write(project.path().join("a.rs"), "needle\n".repeat(100)).unwrap();
+        let call = intent(
+            "search_files",
+            serde_json::json!({"path":".","query":"needle"}),
+        );
+        let plan = authorize_intents(project.path(), &[call], &policy());
+        let result = &plan.reads[0].content;
+        assert!(result.starts_with("Partial search:"));
+        assert!(result.contains("narrow"));
+        assert!(result.contains("a.rs:32:"));
+        assert!(!result.contains("a.rs:33:"));
+    }
 
     fn intent(name: &str, args: serde_json::Value) -> ToolIntent {
         ToolIntent {
@@ -2105,6 +2321,107 @@ mod tests {
             name: name.to_owned(),
             arguments: args,
         }
+    }
+
+    #[test]
+    fn malformed_reads_are_revisable_but_scope_denials_are_not() {
+        let dir = tempdir().unwrap();
+        for (name, args, expected) in [
+            (
+                "read_file",
+                serde_json::json!({}),
+                "missing required argument `path`",
+            ),
+            (
+                "read_file",
+                serde_json::json!({"path":"src/lib.rs","end_line":-1}),
+                "`end_line`",
+            ),
+            (
+                "read_file",
+                serde_json::json!({"_malformed_arguments_error":"EOF"}),
+                "malformed or truncated JSON",
+            ),
+            (
+                "list_files",
+                serde_json::json!({"path":42}),
+                "`path` must be a non-empty string",
+            ),
+            (
+                "read_file",
+                serde_json::json!({"path":"/workspace/acp/spec.md"}),
+                "absolute path is not a broker-readable location",
+            ),
+        ] {
+            let plan = authorize_intents(dir.path(), &[intent(name, args)], &policy());
+            assert!(plan.dropped.is_empty(), "{plan:?}");
+            assert_eq!(plan.reads[0].outcome, ReadOutcome::ArgumentRevision);
+            assert!(plan.reads[0].content.contains(expected), "{plan:?}");
+        }
+        let denied = authorize_intents(
+            dir.path(),
+            &[intent(
+                "read_file",
+                serde_json::json!({"path":"../outside.txt"}),
+            )],
+            &policy(),
+        );
+        assert!(denied.reads.is_empty(), "{denied:?}");
+        assert_eq!(denied.dropped.len(), 1);
+    }
+
+    #[test]
+    fn information_request_rejects_malformed_and_mixed_submissions() {
+        let dir = tempdir().unwrap();
+        let valid = serde_json::json!({
+            "need":"Where is the fixture?","checked":"Read the task brief.","unblocks":"Write the regression."
+        });
+        for args in [
+            serde_json::json!({"need":"Where?"}),
+            serde_json::json!({"need":" ", "checked":"brief","unblocks":"test"}),
+            serde_json::json!({"need":"Where?\nWhy?", "checked":"brief","unblocks":"test"}),
+            serde_json::json!({"need":"é".repeat(257), "checked":"brief","unblocks":"test"}),
+            serde_json::json!({"need":"Where?", "checked":"brief","unblocks":"test","path":"src"}),
+        ] {
+            let plan = authorize_intents(dir.path(), &[intent(information::NAME, args)], &policy());
+            assert!(plan.information_request.is_none(), "{plan:?}");
+            assert_eq!(plan.dropped.len(), 1, "{plan:?}");
+        }
+        let mut calls = vec![
+            intent("read_file", serde_json::json!({"path":"missing.md"})),
+            write_intent("src/lib.rs", "// unchecked"),
+            intent("propose_decision", serde_json::json!({})),
+            intent(
+                "request_dependency",
+                serde_json::json!({"name":"example","origin":"1.0.0"}),
+            ),
+            intent(report::NAME, serde_json::json!({})),
+            intent(information::NAME, valid),
+        ];
+        for (index, call) in calls.iter_mut().enumerate() {
+            call.id = format!("call_{index}");
+        }
+        let plan = authorize_intents(dir.path(), &calls, &policy());
+        assert_eq!(plan.dropped.len(), calls.len(), "{plan:?}");
+        assert!(plan.reads.is_empty() && plan.effects.is_empty() && plan.decisions.is_empty());
+        assert!(plan.dependency_requests.is_empty() && plan.result_call.is_none());
+        assert!(plan.information_request.is_none());
+    }
+
+    #[test]
+    fn required_input_uses_broker_read_scope() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("reference.md"), "example").unwrap();
+        fs::create_dir(dir.path().join("nested")).unwrap();
+        std::os::unix::fs::symlink("reference.md", dir.path().join("link.md")).unwrap();
+        let documents = BTreeMap::new();
+        assert!(check_required_read(dir.path(), "reference.md", &policy(), &documents).is_ok());
+        for path in ["absent.md", "nested", "link.md", "../reference.md"] {
+            assert!(check_required_read(dir.path(), path, &policy(), &documents).is_err());
+        }
+        let flat = BrokerPolicy::contract_suite();
+        assert!(check_required_read(dir.path(), "reference.md", &flat, &documents).is_err());
+        assert!(check_required_read(dir.path(), "tests/reference.md", &flat, &documents).is_ok());
     }
 
     fn write_intent(destination: &str, content: &str) -> ToolIntent {
@@ -2127,6 +2444,78 @@ mod tests {
 
     fn policy() -> BrokerPolicy {
         BrokerPolicy::default()
+    }
+
+    #[test]
+    fn contract_author_can_edit_its_files_but_cannot_observe_or_write_child_suites() {
+        let suite = tempdir().unwrap();
+        fs::create_dir(suite.path().join("child")).unwrap();
+        fs::write(suite.path().join("contract.rs"), "parent assertion").unwrap();
+        fs::write(suite.path().join("child/contract.rs"), "child assertion").unwrap();
+        let plan = authorize_intents(
+            suite.path(),
+            &[
+                intent("list_files", serde_json::json!({})),
+                intent(
+                    "search_files",
+                    serde_json::json!({"path":"tests","query":"assertion"}),
+                ),
+                intent(
+                    "read_file",
+                    serde_json::json!({"path":"tests/child/contract.rs"}),
+                ),
+                edit_intent("tests/contract.rs", "parent assertion", "new assertion"),
+                write_intent("tests/child/new.rs", "child write"),
+            ],
+            &BrokerPolicy::contract_suite(),
+        );
+        assert_eq!(plan.dropped.len(), 2);
+        assert_eq!(plan.effects.len(), 1);
+        assert_eq!(plan.effects[0].destination, "tests/contract.rs");
+        assert_eq!(plan.reads.len(), 2);
+        assert!(plan.reads[0].content.contains("tests/contract.rs"));
+        assert!(plan.reads[1].content.contains("parent assertion"));
+        assert!(
+            plan.reads
+                .iter()
+                .all(|read| !read.content.contains("child"))
+        );
+    }
+
+    #[test]
+    fn list_files_marks_a_bounded_result_page() {
+        let dir = tempdir().unwrap();
+        for index in 0..513 {
+            fs::write(dir.path().join(format!("entry-{index:03}")), "").unwrap();
+        }
+        let call = intent("list_files", serde_json::json!({"path":"."}));
+        let plan = authorize_intents(dir.path(), &[call], &policy());
+        let result = &plan.reads[0];
+        assert_eq!(result.outcome, ReadOutcome::Inspection);
+        assert!(result.content.contains("(512 entries)"));
+        assert!(result.content.contains("narrower directory path"));
+        assert!(!result.content.contains("entry-512"));
+    }
+
+    #[test]
+    fn directory_scan_checks_deadline_before_filesystem_access() {
+        let dir = tempdir().unwrap();
+        let mut scan = ListScan {
+            started: std::time::Instant::now() - std::time::Duration::from_secs(5),
+            visited: 0,
+            truncated: false,
+        };
+        assert!(matches!(
+            collect_directory_entries(
+                dir.path(),
+                &dir.path().join("missing"),
+                0,
+                &mut Vec::new(),
+                &mut scan,
+                false
+            ),
+            Err(ListError::TimedOut)
+        ));
     }
 
     #[test]
@@ -2342,7 +2731,7 @@ mod tests {
         assert_eq!(plan.effects.len(), 1);
         let effect = &plan.effects[0];
         assert_eq!(effect.op, EffectOp::Modify);
-        assert_eq!(effect.replacement.as_deref(), Some("original"));
+        assert!(effect.edit.is_some());
         let expected = format!("sha256:{}", hex_encode(Sha256::digest(b"changed")));
         assert_eq!(effect.content_identity, expected);
         assert_eq!(effect.content_bytes, 7);
@@ -2520,7 +2909,16 @@ mod tests {
     fn propose_intent(summary: &str, why: &str) -> ToolIntent {
         intent(
             "propose_decision",
-            serde_json::json!({ "summary": summary, "why": why }),
+            serde_json::json!({
+                "summary": summary,
+                "why": why,
+                "intent_reference": "CONTRACT.md#list-results",
+                "alternatives": [
+                    {"action":"Paginate the API","consequence":"Clients must handle pages."},
+                    {"action":"Keep the API","consequence":"Revise the response size guarantee."}
+                ],
+                "recommendation": "Paginate to preserve the response size guarantee."
+            }),
         )
     }
 
@@ -2536,8 +2934,8 @@ mod tests {
         let plan = authorize_intents(
             tempdir().unwrap().path(),
             &[propose_intent(
-                "use a different crate",
-                "the recorded fit is worse",
+                "Choose a result size guarantee",
+                "The existing contract leaves these guarantees in conflict.",
             )],
             &policy(),
         );
@@ -2545,8 +2943,14 @@ mod tests {
         assert_eq!(plan.decision_count(), 1);
         assert!(plan.effects.is_empty());
         assert_eq!(plan.dropped_count(), 0);
-        assert_eq!(plan.decisions[0].summary, "use a different crate");
-        assert_eq!(plan.decisions[0].why, "the recorded fit is worse");
+        assert_eq!(plan.decisions[0].summary, "Choose a result size guarantee");
+        for detail in [
+            "CONTRACT.md#list-results",
+            "Clients must handle pages.",
+            "## Recommendation",
+        ] {
+            assert!(plan.decisions[0].why.contains(detail));
+        }
     }
 
     fn propose_intent_raw(args: serde_json::Value) -> ToolIntent {
@@ -2555,15 +2959,12 @@ mod tests {
 
     #[test]
     fn propose_with_a_patch_records_the_patch_only() {
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[propose_intent_raw(serde_json::json!({
-                "summary": "refactor",
-                "why": "style",
-                "patch": "s/old/new",
-            }))],
-            &policy(),
+        let mut call = propose_intent(
+            "Choose the result size guarantee",
+            "Neither choice is authorized.",
         );
+        call.arguments["patch"] = serde_json::json!("s/old/new");
+        let plan = authorize_intents(tempdir().unwrap().path(), &[call], &policy());
         assert_eq!(plan.decision_count(), 1);
         assert_eq!(plan.decisions[0].patch.as_deref(), Some("s/old/new"));
     }
@@ -2572,7 +2973,10 @@ mod tests {
     fn propose_without_a_patch_leaves_patch_none() {
         let plan = authorize_intents(
             tempdir().unwrap().path(),
-            &[propose_intent("refactor", "style")],
+            &[propose_intent(
+                "Choose the result size guarantee",
+                "Neither choice is authorized.",
+            )],
             &policy(),
         );
         assert_eq!(plan.decision_count(), 1);
@@ -2580,41 +2984,47 @@ mod tests {
     }
 
     #[test]
-    fn propose_missing_summary_is_dropped() {
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[intent(
-                "propose_decision",
-                serde_json::json!({ "why": "style" }),
-            )],
-            &policy(),
+    fn invalid_decisions_return_specific_failed_feedback() {
+        let dir = tempdir().unwrap();
+        let valid = propose_intent(
+            "Choose the result size guarantee",
+            "Neither choice is authorized.",
         );
-        assert!(plan.decisions.is_empty());
-        assert_eq!(plan.dropped_count(), 1);
-    }
-
-    #[test]
-    fn propose_missing_why_is_dropped() {
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[intent(
-                "propose_decision",
-                serde_json::json!({ "summary": "x" }),
-            )],
-            &policy(),
-        );
-        assert_eq!(plan.dropped_count(), 1);
-    }
-
-    #[test]
-    fn propose_summary_over_the_bound_is_dropped() {
-        let huge = "a".repeat(MAX_DECISION_BYTES + 1);
-        let plan = authorize_intents(
-            tempdir().unwrap().path(),
-            &[propose_intent(&huge, "ok")],
-            &policy(),
-        );
-        assert_eq!(plan.dropped_count(), 1);
+        for (pointer, invalid, diagnostic) in [
+            ("/summary", serde_json::Value::Null, "`summary`"),
+            ("/why", serde_json::json!("  "), "`why`"),
+            (
+                "/intent_reference",
+                serde_json::json!("../CONTRACT.md#list-results"),
+                "local intent",
+            ),
+            (
+                "/alternatives/0/consequence",
+                serde_json::json!("  "),
+                "`consequence`",
+            ),
+            (
+                "/alternatives/1/action",
+                serde_json::json!("paginate  THE API"),
+                "distinct actions",
+            ),
+            (
+                "/recommendation",
+                serde_json::json!("a".repeat(MAX_DECISION_BYTES + 1)),
+                "byte bound",
+            ),
+        ] {
+            let mut call = valid.clone();
+            *call.arguments.pointer_mut(pointer).unwrap() = invalid;
+            let plan = authorize_intents(dir.path(), &[call], &policy());
+            assert!(plan.decisions.is_empty());
+            assert!(plan.dropped.is_empty());
+            let [read] = &plan.reads[..] else {
+                panic!("expected one failed tool result: {plan:?}");
+            };
+            assert_eq!(read.outcome, ReadOutcome::DecisionRevision);
+            assert!(read.content.contains(diagnostic), "{}", read.content);
+        }
     }
 
     #[test]
@@ -2656,6 +3066,47 @@ mod tests {
         );
         assert_eq!(plan.decision_count(), 1);
         assert_eq!(plan.dependency_request_count(), 0);
+    }
+
+    #[test]
+    fn rfc1918_private_ip_origins_are_surfaced_as_a_decision() {
+        // The whole 172.16.0.0/12 block is private, not just 172.16.x and
+        // 172.17.x. Each of these pinned VCS origins must be surfaced as a
+        // decision rather than accepted as an in-policy dependency request.
+        let private_origins = [
+            "git+https://172.16.0.0/crate.git?rev=abcdef1",
+            "git+https://172.17.0.5/crate.git?rev=abcdef1",
+            "git+https://172.20.0.5/crate.git?rev=abcdef1",
+            "git+https://172.31.255.255/crate.git?rev=abcdef1",
+            "https://172.25.10.9/crate.git?rev=abcdef1",
+        ];
+        for origin in private_origins {
+            let plan = authorize_intents(
+                tempdir().unwrap().path(),
+                &[dependency_intent("private-crate", origin)],
+                &policy(),
+            );
+            assert_eq!(plan.decision_count(), 1, "origin {origin} must be surfaced");
+            assert_eq!(
+                plan.dependency_request_count(),
+                0,
+                "origin {origin} must not be accepted"
+            );
+        }
+        // The address just outside the block is not private; with a pinned ref
+        // it is an in-policy request.
+        let public_origin = "git+https://172.32.0.1/crate.git?rev=abcdef1";
+        let plan = authorize_intents(
+            tempdir().unwrap().path(),
+            &[dependency_intent("public-crate", public_origin)],
+            &policy(),
+        );
+        assert_eq!(
+            plan.decision_count(),
+            0,
+            "172.32.x is outside the RFC 1918 block"
+        );
+        assert_eq!(plan.dependency_request_count(), 1);
     }
 
     #[test]
@@ -2793,21 +3244,6 @@ mod tests {
                 .contains("refused destructive overwrite")
         );
 
-        std::fs::write(
-            dir.path().join("src/cache.rs"),
-            "mod tests {\n    #[test]\n    fn a() {}\n}\n",
-        )
-        .unwrap();
-        let unbalanced_edit = edit_intent(
-            "src/cache.rs",
-            "    #[test]\n    fn a() {}\n}",
-            "    #[test]\n    fn a() {}\n    #[test]\n    fn b() {}",
-        );
-        let brace_plan = authorize_intents(dir.path(), &[unbalanced_edit], &policy());
-        assert!(brace_plan.effects.is_empty());
-        assert_eq!(brace_plan.reads.len(), 1);
-        assert!(brace_plan.reads[0].content.contains("unbalanced `{` / `}`"));
-
         let completion_turn = ModelTurn {
             text: "The tests have been successfully added.".into(),
             reasoning: None,
@@ -2821,12 +3257,13 @@ mod tests {
             model: "fixture".into(),
             response_id: None,
             provider_request_id: None,
+            timings: None,
             usage: None,
         };
         let turn_plan = authorize_turn(dir.path(), &completion_turn, &policy());
         assert_eq!(turn_plan.decision_count(), 0);
         assert_eq!(turn_plan.reads.len(), 1);
-        assert_eq!(turn_plan.reads[0].path, "completion-note");
+        assert_eq!(turn_plan.reads[0].outcome, ReadOutcome::DecisionRevision);
 
         let internal_note_turn = ModelTurn {
             text: String::new(),
@@ -2841,12 +3278,16 @@ mod tests {
             model: "fixture".into(),
             response_id: None,
             provider_request_id: None,
+            timings: None,
             usage: None,
         };
         let internal_plan = authorize_turn(dir.path(), &internal_note_turn, &policy());
         assert_eq!(internal_plan.decision_count(), 0);
         assert_eq!(internal_plan.reads.len(), 1);
-        assert_eq!(internal_plan.reads[0].path, "auto-resolved-decision");
+        assert_eq!(
+            internal_plan.reads[0].outcome,
+            ReadOutcome::DecisionRevision
+        );
 
         std::fs::write(
             dir.path().join("src/cache.rs"),
@@ -2860,8 +3301,8 @@ mod tests {
         );
         let dup_plan = authorize_intents(dir.path(), &[dup_edit], &policy());
         assert!(dup_plan.effects.is_empty());
-        assert_eq!(dup_plan.reads.len(), 1);
-        assert!(dup_plan.reads[0].content.contains("ALREADY defined"));
+        assert_eq!(dup_plan.dropped.len(), 1);
+        assert!(dup_plan.dropped[0].reason.contains("ALREADY defined"));
 
         let search_read = intent(
             "read_file",

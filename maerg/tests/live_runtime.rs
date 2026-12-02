@@ -1,8 +1,8 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ const SCRIPTED_TIMEOUT_SECONDS: u64 = 120;
 
 #[path = "live_runtime/generation.rs"]
 mod generation;
+#[path = "live_runtime/information.rs"]
+mod information;
 #[path = "live_runtime/progress.rs"]
 mod progress;
 
@@ -33,7 +35,7 @@ fn profile(endpoint: &str) -> AgentProfile {
         default_model: "fixture".into(),
         model: None,
         thinking_effort: None,
-        timeout_seconds: 5,
+        timeout_seconds: Some(5),
         token_limit: None,
         max_output_bytes: 64 * 1024,
         redaction_values: vec!["private-value".into()],
@@ -55,7 +57,7 @@ fn invoke(workdir: &Path, profile: &AgentProfile) {
             project_root: workdir,
             vcs_selection: VcsSelection::Git,
             prompt: "fixture task",
-            context_paths: &[],
+            context_paths: &["/workspace/component/REQUIREMENTS.md".into()],
             read_only_mounts: &[],
             target_dir: workdir,
             task_id: "live-task",
@@ -71,63 +73,38 @@ fn invoke(workdir: &Path, profile: &AgentProfile) {
 #[test]
 fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
     let dir = tempfile::tempdir().expect("workspace");
+    fs::write(
+        dir.path().join("REQUIREMENTS.md"),
+        "Unrelated intent outside the brief.\n".repeat(17_000),
+    )
+    .expect("large local document");
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let endpoint = format!("http://{}", listener.local_addr().expect("address"));
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let provider = thread::spawn(move || {
-        loop {
-            let (mut stream, _) = listener.accept().expect("accept");
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .expect("deadline");
-            // Read the full request (head plus the Content-Length body) before
-            // treating the request as received. The client writes the head and
-            // the body in separate writes, so a single read can return only the
-            // head; blocking on the release gate while the body is still in
-            // flight would close the connection mid-write and time out the turn.
-            let mut bytes = Vec::new();
-            let mut chunk = [0_u8; 8192];
-            loop {
-                let count = stream.read(&mut chunk).expect("read");
-                if count == 0 {
-                    break;
-                }
-                bytes.extend_from_slice(&chunk[..count]);
-                if let Some(split) = bytes.windows(4).position(|tail| tail == b"\r\n\r\n") {
-                    let header = String::from_utf8_lossy(&bytes[..split]).to_ascii_lowercase();
-                    let length = header
-                        .lines()
-                        .find_map(|line| line.strip_prefix("content-length:").map(str::trim))
-                        .expect("length")
-                        .parse::<usize>()
-                        .expect("number");
-                    if bytes.len() >= split + 4 + length {
-                        break;
-                    }
-                }
-            }
-            if bytes.is_empty() {
-                continue;
-            }
-
-            started_tx.send(()).expect("started");
-            release_rx
-                .recv_timeout(Duration::from_secs(3))
-                .expect("release");
-            let body = serde_json::json!({
-                "model":"private-value","message":{"role":"assistant","content":"done private-value"},
-                "done":true,"done_reason":"stop"
-            })
-            .to_string();
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .expect("response");
-            break;
-        }
+        let (mut stream, request) = accept_request(&listener);
+        let wire = request.to_string();
+        assert!(wire.contains("REQUIREMENTS.md"));
+        assert!(!wire.contains("Unrelated intent"));
+        assert!(wire.len() < 10 * 1024, "{} wire bytes", wire.len());
+        started_tx.send(()).expect("started");
+        release_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("release");
+        let body = serde_json::json!({
+            "model":"private-value",
+            "choices":[{"message":{"role":"assistant","content":"done private-value"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":105,"completion_tokens":14,"total_tokens":119},
+            "timings":{"prompt_n":20,"prompt_ms":2000,"cache_n":80,"predicted_n":12,"predicted_ms":500}
+        })
+        .to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("response");
     });
     let workdir = dir.path().to_owned();
     let worker = thread::spawn(move || {
@@ -136,7 +113,7 @@ fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
             name: "shared-fixture".into(),
             profile: sav::registry::Profile::new(sav::registry::Backend::Native({
                 let mut native = sav::registry::NativeModel::new(
-                    sav::LocalModelProvider::Ollama,
+                    sav::LocalModelProvider::LlamaServer,
                     endpoint,
                     "fixture".into(),
                 );
@@ -169,9 +146,13 @@ fn protected_run_is_observable_before_provider_completion_and_is_redacted() {
     worker.join().expect("worker");
     provider.join().expect("provider");
     let tail = follower.poll().expect("terminal records");
-    assert!(
-        tail.iter()
-            .any(|record| record.event["type"] == "model_result")
+    let result = tail
+        .iter()
+        .find(|record| record.event["type"] == "model_result")
+        .expect("measured model result");
+    assert_eq!(
+        result.event["data"]["performance"],
+        "llama-server: prefill 2.000s (20 tok, 10.0 tok/s) | generation 0.500s (12 tok, 24.0 tok/s) | 80 cached input tok"
     );
     assert!(follower.is_finished());
     let text = fs::read_to_string(journal).expect("journal text");
@@ -345,6 +326,22 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<serde_json::Value> {
         bytes.extend_from_slice(&chunk[..count]);
         if let Some(split) = bytes.windows(4).position(|tail| tail == b"\r\n\r\n") {
             let header = String::from_utf8_lossy(&bytes[..split]).to_ascii_lowercase();
+            if header.starts_with("get /api/ps ")
+                || header.starts_with("get /models ")
+                || header.starts_with("get /props?")
+            {
+                write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                )
+                .expect("capacity is unavailable; retain the fixture's configured hint");
+                return None;
+            }
+            assert!(
+                header.starts_with("post /api/chat ")
+                    || header.starts_with("post /v1/chat/completions "),
+                "{header}"
+            );
             let length = header
                 .lines()
                 .find_map(|line| line.strip_prefix("content-length:").map(str::trim))
@@ -383,6 +380,22 @@ fn accept_request(listener: &TcpListener) -> (std::net::TcpStream, serde_json::V
             Err(error) => panic!("accept provider connection: {error}"),
         }
     }
+}
+
+fn assert_fresh_context(request: &serde_json::Value) {
+    let messages = request["messages"].as_array().expect("messages");
+    assert!(messages.iter().any(|message| {
+        message["role"] == "user"
+            && message["content"].as_str().is_some_and(|text| {
+                text.starts_with("Continue the same task from a fresh context.")
+            })
+    }));
+    assert!(
+        messages
+            .iter()
+            .all(|message| message["role"] == "system" || message["role"] == "user"),
+        "fresh context replayed the prior conversation"
+    );
 }
 
 fn respond(stream: &mut std::net::TcpStream, input: u64, output: u64) {
@@ -431,10 +444,17 @@ fn respond_with_tools_and_text(
 
 struct EffectGate {
     _directory: tempfile::TempDir,
+    workdir: PathBuf,
     listener: TcpListener,
     config: SandboxConfig,
     identity: maerg::sandbox::RunnerIdentity,
     probe: maerg::sandbox::SandboxProbe,
+}
+
+#[derive(Clone, Copy)]
+enum EffectFixture {
+    Apply,
+    AcknowledgeOnly,
 }
 
 impl EffectGate {
@@ -473,8 +493,8 @@ set -eu
 /bin/cat >/dev/null
 exec 3<>/dev/tcp/127.0.0.1/{}
 printf 'ready\n' >&3
-IFS= read -r -t 10 release <&3
-[ "$release" = "continue" ]
+IFS= read -r -t 10 acknowledgment <&3
+printf '%s\n' "$acknowledgment"
 "#,
                 listener.local_addr().expect("gate address").port()
             ),
@@ -500,6 +520,7 @@ IFS= read -r -t 10 release <&3
         };
         Self {
             _directory: directory,
+            workdir: workdir.to_owned(),
             listener,
             config,
             identity,
@@ -509,7 +530,7 @@ IFS= read -r -t 10 release <&3
 
     fn release(&self, before_release: impl FnOnce()) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut stream = loop {
+        let stream = loop {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -519,14 +540,45 @@ IFS= read -r -t 10 release <&3
                 Err(error) => panic!("accept effect gate: {error}"),
             }
         };
+        self.complete(stream, EffectFixture::Apply, before_release);
+    }
+
+    fn complete(
+        &self,
+        mut stream: TcpStream,
+        fixture: EffectFixture,
+        before_release: impl FnOnce(),
+    ) {
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .expect("gate deadline");
         let mut ready = [0; 6];
         stream.read_exact(&mut ready).expect("effect started");
         assert_eq!(&ready, b"ready\n");
+        let mut staged = fs::read_dir(self.workdir.join(".kvist/authoring"))
+            .expect("staging")
+            .map(|entry| entry.expect("staging entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"));
+        let intent = staged.next().expect("staged effect");
+        assert!(staged.next().is_none(), "multiple staged effects");
+        let acknowledgment = match fixture {
+            EffectFixture::Apply => maerg::authoring::apply::apply_intent(&self.workdir, &intent)
+                .expect("apply staged effect"),
+            EffectFixture::AcknowledgeOnly => {
+                let intent: maerg::authoring::StagedIntent =
+                    serde_json::from_slice(&fs::read(intent).expect("read intent"))
+                        .expect("staged intent");
+                serde_json::json!({
+                    "result":"applied",
+                    "call_id":intent.call_id,
+                    "tool":intent.tool,
+                    "destination":intent.destination,
+                })
+                .to_string()
+            }
+        };
         before_release();
-        stream.write_all(b"continue\n").expect("release effect");
+        writeln!(stream, "{acknowledgment}").expect("release effect with acknowledgment");
     }
 }
 
@@ -578,8 +630,17 @@ fn resilience_run_with_authority(
 
 fn resilience_run_scripted(
     workdir: &Path,
+    answer: impl FnMut(usize, &serde_json::Value) -> (serde_json::Value, String) + Send,
+    gate: Option<&EffectGate>,
+) -> (maerg::agent::AgentRunResult, usize) {
+    resilience_run_with_limit(workdir, answer, gate, None)
+}
+
+fn resilience_run_with_limit(
+    workdir: &Path,
     mut answer: impl FnMut(usize, &serde_json::Value) -> (serde_json::Value, String) + Send,
     gate: Option<&EffectGate>,
+    token_limit: Option<usize>,
 ) -> (maerg::agent::AgentRunResult, usize) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
@@ -611,7 +672,8 @@ fn resilience_run_scripted(
             calls
         });
         let mut selected = shared_profile(&endpoint, 32768);
-        selected.timeout_seconds = SCRIPTED_TIMEOUT_SECONDS;
+        selected.timeout_seconds = Some(SCRIPTED_TIMEOUT_SECONDS);
+        selected.token_limit = token_limit;
         let no_effect_config = SandboxConfig {
             runner: "/usr/bin/true".into(),
             backend: "/usr/bin/true".into(),
@@ -635,10 +697,12 @@ fn resilience_run_scripted(
                 role: Role::Developer,
                 policy_identity: "fixture",
             },
-        )
-        .expect("recorded outcome");
+        );
         stopped.store(true, Ordering::SeqCst);
-        (result, provider.join().expect("provider"))
+        (
+            result.expect("recorded outcome"),
+            provider.join().expect("provider"),
+        )
     })
 }
 
@@ -647,43 +711,194 @@ fn read_call(path: &str) -> serde_json::Value {
 }
 
 #[test]
-fn resilience_repeated_reads_are_stalled_not_completed() {
+fn resilience_repeated_reads_receive_steering_until_the_model_returns_a_result() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
     fs::create_dir(dir.path().join("src")).expect("src");
     fs::write(dir.path().join("src/file.rs"), "pub fn incomplete() {}\n").expect("file");
-    let (result, calls) = resilience_run(dir.path(), |_, _| read_call("src/file.rs"));
-    assert!(!result.success, "a read loop is not completion");
-    assert!(result.stderr.contains("stalled"), "{}", result.stderr);
-    assert!(calls <= 6, "duplicate reads must terminate promptly");
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, request| {
+            if index == 11 {
+                let context = request.to_string();
+                assert!(context.contains("finish the required implementation"));
+                let steering = request["messages"]
+                    .as_array()
+                    .expect("messages")
+                    .iter()
+                    .rev()
+                    .find(|message| message["role"] == "user")
+                    .and_then(|message| message["content"].as_str())
+                    .expect("steering");
+                assert!(steering.contains("next unmet requirement"), "{steering}");
+                assert!(steering.contains("start_line") && steering.contains("search"));
+                assert!(steering.contains("propose_decision"));
+                return (serde_json::json!([]), "Verified final result".into());
+            }
+            (read_call("src/file.rs"), String::new())
+        },
+        None,
+    );
+    assert!(result.success, "{}", result.stderr);
+    assert_eq!(calls, 11);
+    assert_eq!(result.stdout, "Verified final result");
 }
 
 #[test]
-fn resilience_tool_only_repeated_reads_never_synthesize_an_answer() {
+fn resilience_tool_only_repeated_reads_stop_at_the_approved_limit_not_as_completion() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
     fs::create_dir(dir.path().join("src")).expect("src");
     fs::write(dir.path().join("src/file.rs"), "// inspect only\n").expect("file");
-    let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| read_call("src/file.rs"));
+    let (result, calls) = resilience_run_with_limit(
+        dir.path(),
+        |_, _| (read_call("src/file.rs"), String::new()),
+        None,
+        Some(20_000),
+    );
     assert!(!result.success);
-    assert!(result.stderr.contains("stalled"), "{}", result.stderr);
-    assert!(!result.stdout.contains("Completed"), "{}", result.stdout);
-    assert!(calls <= 6);
+    assert!(!result.surfaced_decision);
+    assert!(
+        result.stderr.contains("cumulative token limit"),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+    assert!(calls > 5, "old cutoff still active: {calls}");
 }
 
 #[test]
-fn resilience_explicit_tool_only_completion_preserves_the_models_report() {
+fn resilience_repeated_reads_can_still_surface_a_genuine_decision() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let report = "Implementation complete: the approved task has been completed.";
-    let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| {
-        serde_json::json!([{
-            "function":{"name":"propose_decision","arguments":{
-                "summary":report,
-                "why":"All required work is complete."
-            }}
-        }])
+    fs::create_dir(dir.path().join("src")).expect("src");
+    fs::write(dir.path().join("src/file.rs"), "// inspect only\n").expect("file");
+    let (result, calls) = resilience_run_with_text(dir.path(), "", |index, _| {
+        if index <= 8 {
+            return read_call("src/file.rs");
+        }
+        serde_json::json!([{"function":{"name":"propose_decision","arguments":{
+            "summary":"Choose whether to change the public API or revise the requirement.",
+            "intent_reference":"CONTRACT.md#list-results",
+            "why":"The two approved constraints conflict. Neither change is authorized.",
+            "alternatives":[
+                {"action":"Change the public API","consequence":"Existing clients must upgrade."},
+                {"action":"Revise the requirement","consequence":"The original performance target no longer applies."}
+            ],
+            "recommendation":"Revise the requirement to preserve API compatibility."
+        }}}])
     });
+    assert!(result.surfaced_decision, "{}", result.stderr);
+    assert!(!result.success);
+    assert_eq!(calls, 9);
+    assert!(result.stdout.contains("Neither change is authorized"));
+}
+
+fn api_decision(summary: &str) -> serde_json::Value {
+    serde_json::json!({
+        "summary":summary,
+        "intent_reference":"CONTRACT.md#list-results",
+        "why":"The contract does not settle the bound on results. The task cannot meet both the current API and the request for bounded results without an approved choice.",
+        "alternatives":[
+            {"action":"Use a cursor","consequence":"Clients must follow the cursor to get every result."},
+            {"action":"Keep unbounded results","consequence":"Clients need not change, but the memory target must be revised."}
+        ],
+        "recommendation":"Use a cursor to meet the memory target with a predictable migration."
+    })
+}
+
+fn decision_tool_feedback(request: &serde_json::Value) -> Vec<&str> {
+    request["messages"]
+        .as_array()
+        .expect("model messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].as_str().expect("tool result text"))
+        .collect()
+}
+
+#[test]
+fn decision_status_report_gets_steering_then_completes_without_edits() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let report = "The existing portable tests cover the task; no changes are needed.";
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, request| match index {
+            1 => (
+                serde_json::json!([{"function":{"name":"propose_decision","arguments":{
+                    "summary":"Test-lane work appears complete; no unmet requirement identified",
+                    "why":"All test lane obligations appear satisfied. If there is a specific gap I should address, please clarify which assertion or behavior is missing."
+                }}}]),
+                report.into(),
+            ),
+            2 => {
+                let feedback = decision_tool_feedback(request);
+                assert_eq!(feedback.len(), 1, "{feedback:?}");
+                assert!(feedback[0].contains("`intent_reference`"), "{feedback:?}");
+                assert!(feedback[0].contains("without tool calls"), "{feedback:?}");
+                (serde_json::json!([]), report.into())
+            }
+            _ => panic!("unexpected turn {index}"),
+        },
+        None,
+    );
     assert!(result.success, "{}", result.stderr);
+    assert!(!result.surfaced_decision);
     assert_eq!(result.stdout, report);
-    assert_eq!(calls, 1);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join(".kvist/authoring/proposals").exists());
+}
+
+#[test]
+fn decision_correction_can_pause_without_dispatching_either_turns_effects() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let gate = EffectGate::new(dir.path());
+    let (result, calls) = resilience_run_with_authority(
+        dir.path(),
+        "",
+        |index, request| {
+            let proposal = match index {
+                1 => serde_json::json!({
+                    "summary":"Choose whether to add pagination",
+                    "why":"An API choice is required.",
+                    "intent_reference":"CONTRACT.md#list-results",
+                    "recommendation":"Bound the list using pagination.",
+                    "alternatives":[{"action":"Use a cursor","consequence":"Clients must follow the cursor."}]
+                }),
+                2 => {
+                    let feedback = decision_tool_feedback(request);
+                    assert_eq!(feedback.len(), 3, "{feedback:?}");
+                    assert!(feedback[0].contains("2 to 4"), "{feedback:?}");
+                    assert!(
+                        feedback[1..]
+                            .iter()
+                            .all(|result| result.contains("not executed")),
+                        "{feedback:?}"
+                    );
+                    assert!(!dir.path().join("src/withheld.rs").exists());
+                    api_decision("Choose whether to add pagination")
+                }
+                _ => panic!("unexpected turn {index}"),
+            };
+            let mut tools = serde_json::json!([
+                {"function":{"name":"propose_decision","arguments":proposal}},
+                {"function":{"name":"write_file","arguments":{
+                    "destination":"src/withheld.rs","content":"pub fn withheld() {}\n"
+                }}}
+            ]);
+            if index == 1 {
+                tools.as_array_mut().unwrap().push(serde_json::json!(
+                    {"function":{"name":"request_dependency","arguments":{"name":"serde","origin":"1.0.200"}}}
+                ));
+            }
+            tools
+        },
+        Some(&gate),
+    );
+    assert!(!result.success);
+    assert!(result.surfaced_decision, "{}", result.stderr);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join("src/withheld.rs").exists());
+    assert!(!dir.path().join(".kvist/authoring/dependencies").exists());
+    assert!(result.stdout.contains("CONTRACT.md#list-results"));
+    assert!(result.stdout.contains("Clients must follow the cursor"));
 }
 
 #[test]
@@ -744,19 +959,22 @@ fn resilience_pseudo_read_errors_have_failed_outcomes_and_no_progress() {
         .join(" ");
     let (result, _) = resilience_run_with_text(dir.path(), &passage, |index, request| {
         if index > 1 {
-            let content = request["messages"]
-                .as_array()
-                .expect("messages")
+            let messages = request["messages"].as_array().expect("messages");
+            let content = messages
                 .iter()
                 .rev()
                 .find(|message| message["role"] == "tool")
-                .and_then(|message| message["content"].as_str())
-                .expect("tool outcome");
-            assert!(
-                content.contains("status=Some(1)")
-                    || (content.contains("status=None") && content.contains("not executed")),
-                "{content}"
-            );
+                .and_then(|message| message["content"].as_str());
+            if let Some(content) = content {
+                assert!(
+                    content.contains("status=Some(1)")
+                        || (content.contains("status=None") && content.contains("not executed")),
+                    "{content}"
+                );
+            } else {
+                assert_fresh_context(request);
+                assert!(request.to_string().contains("Recovery 2/2"));
+            }
         }
         if index <= 6 {
             read_call(&format!("src/missing{index}.rs"))
@@ -765,6 +983,11 @@ fn resilience_pseudo_read_errors_have_failed_outcomes_and_no_progress() {
         }
     });
     assert!(!result.success, "novel errors are not observation progress");
+    assert!(
+        result.stderr.contains("Generation stalled"),
+        "{}",
+        result.stderr
+    );
     let journal = fs::read_dir(dir.path().join(".kvist/runs"))
         .expect("runs")
         .map(|entry| entry.expect("entry").path())
@@ -788,16 +1011,28 @@ fn resilience_pseudo_read_errors_have_failed_outcomes_and_no_progress() {
 #[test]
 fn resilience_malformed_decision_is_not_an_explicit_completion_note() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let (result, _) = resilience_run(dir.path(), |_, _| {
-        serde_json::json!([{
-            "function":{"name":"propose_decision","arguments":{
-                "_malformed_arguments_error":"truncated",
-                "_malformed_arguments_preview":"unfinished"
-            }}
-        }])
-    });
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, _| {
+            if index <= 8 {
+                return (
+                    serde_json::json!([{
+                        "function":{"name":"propose_decision","arguments":{
+                            "_malformed_arguments_error":"truncated",
+                            "_malformed_arguments_preview":"unfinished"
+                        }}
+                    }]),
+                    String::new(),
+                );
+            }
+            (serde_json::json!([]), "Work remains unfinished.".into())
+        },
+        None,
+    );
+    assert_eq!(calls, 9);
     assert!(!result.success, "malformed calls cannot certify completion");
-    assert!(result.stderr.contains("stalled"), "{}", result.stderr);
+    assert!(!result.surfaced_decision);
+    assert!(result.stderr.contains("reported incomplete"));
 }
 
 #[test]
@@ -830,18 +1065,32 @@ fn resilience_duplicate_feedback_describes_only_observed_bytes_without_forcing_w
 #[test]
 fn resilience_conditional_completion_proposal_does_not_finish_authoring() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let (result, _) = resilience_run(dir.path(), |_, _| {
-        serde_json::json!([{
-            "function":{"name":"propose_decision","arguments":{
-                "summary":"Need to verify before implementation complete",
-                "why":"If tests have been added, I still need to inspect src and finish implementation."
-            }}
-        }])
-    });
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, _| match index {
+            1 => (
+                serde_json::json!([{
+                "function":{"name":"propose_decision","arguments":{
+                    "summary":"Need to verify before implementation complete",
+                    "why":"If tests have been added, I still need to inspect src and finish implementation."
+                }}
+                }]),
+                String::new(),
+            ),
+            2 => (
+                serde_json::json!([]),
+                "Verification is incomplete; the tests still need to be inspected.".into(),
+            ),
+            _ => panic!("unexpected turn {index}"),
+        },
+        None,
+    );
     assert!(
         !result.success,
         "a conditional completion phrase is not completion"
     );
+    assert!(!result.surfaced_decision);
+    assert_eq!(calls, 2);
 }
 
 #[test]
@@ -889,53 +1138,48 @@ fn resilience_review_failed_read_and_edit_trajectory_results_are_faithful() {
 }
 
 #[test]
-fn resilience_review_later_turn_choices_without_a_heading_stop_before_effects() {
-    for alternative in ["Option A", "Option 1", "Alternative 1"] {
-        let dir = tempfile::tempdir_in(".").expect("workspace");
-        let gate = EffectGate::new(dir.path());
-        fs::write(dir.path().join("src/file.rs"), "// unchanged\n").expect("file");
-        let (result, calls) = resilience_run_with_authority(
-            dir.path(),
-            "observed answer",
-            |index, _| {
-                if index == 1 {
-                    return read_call("src/file.rs");
-                }
-                serde_json::json!([
-                    {"function":{"name":"propose_decision","arguments":{
-                        "summary":"An uncovered API choice requires human arbitration",
-                        "why":format!("{alternative}: change the public API. Another choice: change the requirement. Neither is authorized.")
-                    }}},
-                    {"function":{"name":"write_file","arguments":{
-                        "destination":"src/unauthorized.rs", "content":"pub fn forbidden() {}\n"
-                    }}}
-                ])
-            },
-            Some(&gate),
-        );
-        assert!(result.surfaced_decision, "{alternative}: {}", result.stderr);
-        assert!(!result.success);
-        assert_eq!(calls, 2);
-        assert!(!dir.path().join("src/unauthorized.rs").exists());
-        let journal = fs::read_dir(dir.path().join(".kvist/runs"))
-            .expect("runs")
-            .map(|entry| entry.expect("entry").path())
-            .find(|path| path.to_string_lossy().ends_with(".events.jsonl"))
-            .expect("journal");
-        let records = fs::read_to_string(journal).expect("records");
-        assert!(
-            !records.lines().any(|line| {
-                let record = serde_json::from_str::<serde_json::Value>(line).expect("event");
-                let event = &record["event"];
-                event["type"] == "tool_dispatch"
-                    && matches!(
-                        event["data"]["name"].as_str().expect("dispatch name"),
-                        "write_file" | "edit_file"
-                    )
-            }),
-            "{records}"
-        );
-    }
+fn resilience_review_later_turn_choice_stops_before_effects() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let gate = EffectGate::new(dir.path());
+    fs::write(dir.path().join("src/file.rs"), "// unchanged\n").expect("file");
+    let (result, calls) = resilience_run_with_authority(
+        dir.path(),
+        "observed answer",
+        |index, _| {
+            if index == 1 {
+                return read_call("src/file.rs");
+            }
+            serde_json::json!([
+                {"function":{"name":"propose_decision","arguments":api_decision("An uncovered API choice requires human arbitration")}},
+                {"function":{"name":"write_file","arguments":{
+                    "destination":"src/unauthorized.rs", "content":"pub fn forbidden() {}\n"
+                }}}
+            ])
+        },
+        Some(&gate),
+    );
+    assert!(result.surfaced_decision, "{}", result.stderr);
+    assert!(!result.success);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join("src/unauthorized.rs").exists());
+    let journal = fs::read_dir(dir.path().join(".kvist/runs"))
+        .expect("runs")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| path.to_string_lossy().ends_with(".events.jsonl"))
+        .expect("journal");
+    let records = fs::read_to_string(journal).expect("records");
+    assert!(
+        !records.lines().any(|line| {
+            let record = serde_json::from_str::<serde_json::Value>(line).expect("event");
+            let event = &record["event"];
+            event["type"] == "tool_dispatch"
+                && matches!(
+                    event["data"]["name"].as_str().expect("dispatch name"),
+                    "write_file" | "edit_file"
+                )
+        }),
+        "{records}"
+    );
 }
 
 #[test]
@@ -959,15 +1203,29 @@ fn resilience_review_partial_or_blocked_reports_are_not_completion() {
         ),
     ] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        let (result, _) = resilience_run_with_text(dir.path(), "", |_, _| {
-            serde_json::json!([{
-                "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
-            }])
-        });
+        let (result, calls) = resilience_run_scripted(
+            dir.path(),
+            |index, _| match index {
+                1 => (
+                    serde_json::json!([{
+                        "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
+                    }]),
+                    String::new(),
+                ),
+                2 => (
+                    serde_json::json!([]),
+                    "Required work remains unfinished.".into(),
+                ),
+                _ => panic!("unexpected turn {index}"),
+            },
+            None,
+        );
         assert!(
             !result.success,
             "partial report completed authoring: {summary}"
         );
+        assert!(!result.surfaced_decision);
+        assert_eq!(calls, 2);
     }
 }
 
@@ -984,15 +1242,24 @@ fn resilience_review_legitimate_whole_task_and_test_task_reports_still_complete(
         ),
     ] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| {
-            serde_json::json!([{
-                "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
-            }])
-        });
+        let (result, calls) = resilience_run_scripted(
+            dir.path(),
+            |index, _| match index {
+                1 => (
+                    serde_json::json!([{
+                        "function":{"name":"propose_decision","arguments":{"summary":summary,"why":why}}
+                    }]),
+                    String::new(),
+                ),
+                2 => (serde_json::json!([]), summary.into()),
+                _ => panic!("unexpected turn {index}"),
+            },
+            None,
+        );
         assert!(result.success, "{}", result.stderr);
         assert!(!result.surfaced_decision);
         assert_eq!(result.stdout, summary);
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2);
     }
 }
 
@@ -1038,57 +1305,30 @@ fn resilience_review_explicit_final_blockers_fail_but_quoted_prior_errors_do_not
 }
 
 #[test]
-fn resilience_review_summary_only_alternatives_retain_the_decision_pause() {
-    for alternative in [
-        "Option A",
-        "Option 1",
-        "Alternative 1",
-        "Option B",
-        "Option 2",
-        "Alternative 2",
-    ] {
-        let dir = tempfile::tempdir_in(".").expect("workspace");
-        let gate = EffectGate::new(dir.path());
-        fs::write(dir.path().join("src/file.rs"), "// unchanged\n").expect("file");
-        let (result, calls) = resilience_run_with_authority(
-            dir.path(),
-            "observed answer",
-            |index, _| {
-                if index == 1 {
-                    return read_call("src/file.rs");
-                }
-                serde_json::json!([
-                    {"function":{"name":"propose_decision","arguments":{
-                        "summary":format!("{alternative}: change the public API. Another choice: change the requirement."),
-                        "why":"Need to verify public API; neither alternative is authorized."
-                    }}},
-                    {"function":{"name":"write_file","arguments":{
-                        "destination":"src/unauthorized.rs", "content":"pub fn forbidden() {}\n"
-                    }}}
-                ])
-            },
-            Some(&gate),
-        );
-        assert!(result.surfaced_decision, "{alternative}: {}", result.stderr);
-        assert!(!result.success);
-        assert_eq!(calls, 2);
-        assert!(!dir.path().join("src/unauthorized.rs").exists());
-    }
-}
-
-#[test]
 fn resilience_review_patch_blockers_cannot_be_discarded_as_completion() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    let (result, calls) = resilience_run_with_text(dir.path(), "", |_, _| {
-        serde_json::json!([{"function":{"name":"propose_decision","arguments":{
-            "summary":"Implementation complete",
-            "why":"The approved task has been completed.",
-            "patch":"Implementation remains unfinished."
-        }}}])
-    });
+    let (result, calls) = resilience_run_scripted(
+        dir.path(),
+        |index, _| match index {
+            1 => (
+                serde_json::json!([{"function":{"name":"propose_decision","arguments":{
+                    "summary":"Implementation complete",
+                    "why":"The approved task has been completed.",
+                    "patch":"Implementation remains unfinished."
+                }}}]),
+                "Implementation complete".into(),
+            ),
+            2 => (
+                serde_json::json!([]),
+                "Implementation remains unfinished.".into(),
+            ),
+            _ => panic!("unexpected turn {index}"),
+        },
+        None,
+    );
     assert!(!result.success, "{}", result.stderr);
-    assert!(result.surfaced_decision, "{}", result.stderr);
-    assert_eq!(calls, 1);
+    assert!(!result.surfaced_decision, "{}", result.stderr);
+    assert_eq!(calls, 2);
 }
 
 #[test]
@@ -1131,18 +1371,7 @@ fn protected_run_continues_beyond_64_generations() {
                                     }}
                                 }]),
                             );
-                            gate.release(|| {
-                                let staged = fs::read_dir(dir.path().join(".kvist/authoring"))
-                                    .expect("staging")
-                                    .map(|entry| entry.expect("entry").path())
-                                    .find(|path| {
-                                        path.extension()
-                                            .is_some_and(|extension| extension == "json")
-                                    })
-                                    .expect("staged effect");
-                                maerg::authoring::apply::apply_intent(dir.path(), &staged)
-                                    .expect("actual authorized revision");
-                            });
+                            gate.release(|| {});
                         } else {
                             respond(&mut stream, 10, 4);
                             return inference;
@@ -1156,7 +1385,7 @@ fn protected_run_continues_beyond_64_generations() {
             }
         });
         let mut selected = shared_profile(&endpoint, 8192);
-        selected.timeout_seconds = 604_800;
+        selected.timeout_seconds = Some(604_800);
         let result = execute_agent(
             &selected,
             &gate.config,
@@ -1226,7 +1455,7 @@ fn multi_day_explicit_endpoint_run_accepts_repeated_human_guidance() {
             inference
         });
         let mut selected = profile(&endpoint);
-        selected.timeout_seconds = 604_800;
+        selected.timeout_seconds = Some(604_800);
         let result = maerg::agent::execute_agent_controlled(
             &selected,
             &SandboxConfig {
@@ -1262,40 +1491,64 @@ fn multi_day_explicit_endpoint_run_accepts_repeated_human_guidance() {
 }
 
 #[test]
-fn approved_context_reaches_native_and_explicit_endpoint_requests() {
+fn approved_context_is_read_on_demand_with_native_and_explicit_endpoints() {
     for shared in [true, false] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        let root = dir.path().canonicalize().expect("absolute workspace");
+        let project = dir.path().canonicalize().expect("absolute workspace");
+        let root = project.join("component");
+        fs::create_dir(&root).expect("component");
         fs::write(root.join("REQUIREMENTS.md"), "local-context-marker").expect("local");
-        fs::write(root.join("ROOT_CONTRACT.md"), "root-context-marker").expect("root");
-        fs::write(root.join("PARENT_CONTRACT.md"), "parent-context-marker").expect("parent");
-        fs::write(root.join("peer.rs"), "never-include-peer-marker").expect("peer");
+        fs::write(project.join("ROOT_CONTRACT.md"), "root-context-marker").expect("root");
+        fs::write(project.join("PARENT_CONTRACT.md"), "parent-context-marker").expect("parent");
+        fs::write(project.join("peer.rs"), "never-include-peer-marker").expect("peer");
         let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
         let endpoint = format!("http://{}", listener.local_addr().expect("address"));
         let provider = thread::spawn(move || {
-            loop {
-                let (mut stream, _) = listener.accept().expect("accept");
-                if let Some(request) = read_request(&mut stream) {
-                    let text = request.to_string();
-                    for marker in [
-                        "local-context-marker",
-                        "root-context-marker",
-                        "parent-context-marker",
-                        "fixture task",
-                    ] {
-                        assert!(text.contains(marker), "missing selected context: {marker}");
-                    }
-                    assert!(!text.contains("never-include-peer-marker"));
-                    respond(&mut stream, 10, 4);
-                    break;
-                }
+            let (mut stream, request) = accept_request(&listener);
+            let text = request.to_string();
+            let paths = [
+                "REQUIREMENTS.md",
+                "/workspace/context/ROOT_CONTRACT.md",
+                "/workspace/context/PARENT_CONTRACT.md",
+            ];
+            let markers = [
+                "local-context-marker",
+                "root-context-marker",
+                "parent-context-marker",
+            ];
+            assert!(text.contains("fixture task"));
+            for (path, marker) in paths.iter().zip(markers) {
+                assert!(text.contains(path), "missing lookup path: {path}");
+                assert!(!text.contains(marker), "inlined artifact: {marker}");
             }
+            respond_with_tools(
+                &mut stream,
+                10,
+                4,
+                serde_json::Value::Array(paths.iter().map(|path| serde_json::json!({
+                    "function":{"name":"read_file","arguments":{"path":path,"start_line":1,"end_line":1}}
+                })).collect()),
+            );
+            drop(stream);
+
+            let (mut stream, request) = accept_request(&listener);
+            let observations = decision_tool_feedback(&request);
+            assert_eq!(observations.len(), 3);
+            for marker in markers {
+                assert!(
+                    observations.iter().any(|text| text.contains(marker)),
+                    "missing {marker}"
+                );
+            }
+            assert!(!request.to_string().contains("never-include-peer-marker"));
+            respond(&mut stream, 20, 4);
         });
-        let selected = if shared {
+        let mut selected = if shared {
             shared_profile(&endpoint, 8192)
         } else {
             profile(&endpoint)
         };
+        selected.timeout_seconds = Some(SCRIPTED_TIMEOUT_SECONDS);
         let context = [
             "/workspace/component/REQUIREMENTS.md".into(),
             "/workspace/context/ROOT_CONTRACT.md".into(),
@@ -1303,11 +1556,11 @@ fn approved_context_reaches_native_and_explicit_endpoint_requests() {
         ];
         let mounts = [
             maerg::sandbox::ReadOnlyMount::file(
-                root.join("ROOT_CONTRACT.md"),
+                project.join("ROOT_CONTRACT.md"),
                 "/workspace/context/ROOT_CONTRACT.md",
             ),
             maerg::sandbox::ReadOnlyMount::file(
-                root.join("PARENT_CONTRACT.md"),
+                project.join("PARENT_CONTRACT.md"),
                 "/workspace/context/PARENT_CONTRACT.md",
             ),
         ];
@@ -1322,7 +1575,7 @@ fn approved_context_reaches_native_and_explicit_endpoint_requests() {
             None,
             None,
             AgentExecutionRequest {
-                project_root: &root,
+                project_root: &project,
                 vcs_selection: VcsSelection::Git,
                 prompt: "fixture task",
                 context_paths: &context,
@@ -1372,7 +1625,7 @@ fn steering_retains_whole_run_usage_and_cumulative_token_limit() {
             });
             let mut selected = shared_profile(&endpoint, 8192);
             // This tests accounting, not durable-recording latency under parallel load.
-            selected.timeout_seconds = 60;
+            selected.timeout_seconds = Some(60);
             selected.token_limit = limited.then_some(7000);
             let result = maerg::agent::execute_agent_controlled(
                 &selected,
@@ -1435,7 +1688,7 @@ fn steering_before_usage_is_reported_keeps_unknown_attempt_separate() {
         respond(&mut stream, 10, 4);
     });
     let mut selected = shared_profile(&endpoint, 8192);
-    selected.timeout_seconds = 60;
+    selected.timeout_seconds = Some(60);
     selected.token_limit = Some(7000);
     let result = maerg::agent::execute_agent_controlled(
         &selected,
@@ -1536,7 +1789,7 @@ fn cancelled_generation_keeps_earlier_turn_evidence_and_usage() {
             }
         });
         let mut selected = shared_profile(&endpoint, 8192);
-        selected.timeout_seconds = 60;
+        selected.timeout_seconds = Some(60);
         let error = maerg::agent::execute_agent_controlled(
             &selected,
             &gate.config,
@@ -1589,14 +1842,11 @@ fn cancelled_generation_keeps_earlier_turn_evidence_and_usage() {
 }
 
 #[test]
-fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
+fn oversized_task_brief_refuses_before_contacting_the_provider() {
     for shared in [true, false] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
-        fs::write(
-            dir.path().join("REQUIREMENTS.md"),
-            "selected artifact ".repeat(4096),
-        )
-        .expect("selected artifact");
+        fs::write(dir.path().join("REQUIREMENTS.md"), "selected artifact")
+            .expect("selected artifact");
         let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
         listener.set_nonblocking(true).expect("nonblocking");
         let endpoint = format!("http://{}", listener.local_addr().expect("address"));
@@ -1605,6 +1855,7 @@ fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
         } else {
             profile(&endpoint)
         };
+        let oversized = "fixture task ".repeat(1024);
         let context = ["/workspace/component/REQUIREMENTS.md".into()];
         let error = execute_agent(
             &selection,
@@ -1619,7 +1870,7 @@ fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
             AgentExecutionRequest {
                 project_root: dir.path(),
                 vcs_selection: VcsSelection::Git,
-                prompt: "fixture task",
+                prompt: &oversized,
                 context_paths: &context,
                 read_only_mounts: &[],
                 target_dir: dir.path(),
@@ -1629,10 +1880,10 @@ fn selected_context_that_cannot_fit_refuses_inference_instead_of_omitting_it() {
                 policy_identity: "fixture",
             },
         )
-        .expect_err("cannot fit selected context");
-        assert!(error.to_string().contains("context"), "{error}");
+        .expect_err("cannot fit authored task");
+        assert!(error.to_string().contains("above 8 KiB"), "{error}");
         assert_eq!(
-            listener.accept().expect_err("no inference or probe").kind(),
+            listener.accept().expect_err("no inference").kind(),
             std::io::ErrorKind::WouldBlock
         );
     }

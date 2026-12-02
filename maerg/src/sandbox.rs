@@ -39,7 +39,7 @@ use crate::{
 
 #[path = "sandbox/cargo_context.rs"]
 mod cargo_context;
-pub(crate) use cargo_context::{stage_acquisition_workspace, stage_native_admission_workspace};
+pub(crate) use cargo_context::stage_native_admission_workspace;
 #[path = "sandbox/native_cargo.rs"]
 mod native_cargo;
 #[path = "sandbox/rust_environment.rs"]
@@ -59,7 +59,7 @@ const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const STREAM_DRAIN_BUDGET: usize = 64 * 1024;
 
 /// Default resource bounds for a request field the caller does not specify.
-const DEFAULT_MAX_PROCESSES: u64 = 64;
+const DEFAULT_MAX_PROCESSES: u64 = galla::protocol::MAX_PROCESSES;
 const DEFAULT_MAX_FILES: u64 = 4096;
 const DEFAULT_MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const DEFAULT_MAX_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
@@ -72,7 +72,6 @@ const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
 /// would exceed them and never saturates a converted value to `u64::MAX`.
 const MAX_WALL_TIME_MS: u64 = 24 * 60 * 60 * 1000;
 const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_PROCESSES: u64 = 4096;
 const MAX_FILES: u64 = 1 << 20;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
@@ -84,7 +83,6 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(30);
 const _: () = {
     assert!(DEFAULT_WALL_TIME_MS <= MAX_WALL_TIME_MS);
     assert!(DEFAULT_MAX_OUTPUT_BYTES <= MAX_OUTPUT_BYTES);
-    assert!(DEFAULT_MAX_PROCESSES <= MAX_PROCESSES);
     assert!(DEFAULT_MAX_FILES <= MAX_FILES);
     assert!(DEFAULT_MAX_FILE_BYTES <= MAX_FILE_BYTES);
     assert!(DEFAULT_MAX_SCRATCH_BYTES <= MAX_SCRATCH_BYTES);
@@ -149,6 +147,56 @@ pub struct ExecutionResult {
     pub output_limit_exceeded: bool,
     /// True when the run was cancelled by SIGINT/SIGTERM.
     pub cancelled: bool,
+}
+
+impl ExecutionResult {
+    pub(crate) fn process_limit_exceeded(&self) -> bool {
+        !self.cancelled
+            && !self.timed_out
+            && !self.output_limit_exceeded
+            && self.output.status.code() == Some(i32::from(galla::protocol::PROCESS_LIMIT_EXIT))
+            && self
+                .output
+                .stderr
+                .trim_ascii_end()
+                .rsplit(|byte| *byte == b'\n')
+                .next()
+                == Some(galla::protocol::PROCESS_LIMIT_DIAGNOSTIC.as_bytes())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn process_recovery_requires_the_runner_status_and_terminal_diagnostic() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let diagnostic = galla::protocol::PROCESS_LIMIT_DIAGNOSTIC;
+    let mut result = ExecutionResult {
+        output: std::process::Output {
+            status: std::process::ExitStatus::from_raw(3 << 8),
+            stdout: Vec::new(),
+            stderr: format!("compiler output\n{diagnostic}\n").into_bytes(),
+        },
+        timed_out: false,
+        output_limit_exceeded: false,
+        cancelled: false,
+    };
+    assert!(result.process_limit_exceeded());
+    result.cancelled = true;
+    assert!(!result.process_limit_exceeded());
+    result.cancelled = false;
+    result.output.status = std::process::ExitStatus::from_raw(101 << 8);
+    assert!(!result.process_limit_exceeded());
+    result.output.status = std::process::ExitStatus::from_raw(3 << 8);
+    result.output.stderr.extend_from_slice(b"another failure\n");
+    assert!(!result.process_limit_exceeded());
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CargoParallelism {
+    #[default]
+    Normal,
+    Serial,
 }
 
 /// Canonical, content-addressed identity of the trusted runner.
@@ -403,7 +451,7 @@ struct SandboxRequest<'a> {
     protocol_version: u32,
     phase: &'static str,
     argv: &'a [String],
-    working_directory: &'static str,
+    working_directory: &'a str,
     environment: &'a BTreeMap<String, String>,
     network: SandboxNetwork,
     resources: SandboxResources,
@@ -417,28 +465,9 @@ struct SandboxRequest<'a> {
 #[derive(Debug, Serialize)]
 struct SandboxNetwork {
     mode: &'static str,
-    allowed_sources: Vec<SandboxAllowedSource>,
-}
-
-/// A package source a `PackageSources` (dependency-acquisition) sandbox may
-/// contact. Mirrors `galla::protocol::AllowedSource` exactly so
-/// the serialized request is accepted by the runner's parser and validator.
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum SandboxAllowedSource {
-    /// A Cargo registry with separate sparse-index and crate-download origins.
-    CargoRegistry {
-        name: String,
-        index_origin: String,
-        download_origin: String,
-        identity: String,
-    },
-    /// An immutable Cargo Git dependency.
-    CargoGit {
-        repository: String,
-        revision: String,
-        identity: String,
-    },
+    /// The deny-only sandbox contacts no source. Retained for wire-schema
+    /// compatibility (the runner requires the field); always empty.
+    allowed_sources: Vec<()>,
 }
 
 #[derive(Debug, Serialize)]
@@ -765,6 +794,38 @@ fn toolchain_root_for_executable(config: &SandboxConfig, executable_path: &str) 
             reason: "canonicalized toolchain root is not valid UTF-8".to_owned(),
         })?
         .to_owned())
+}
+
+/// Toolchain roots the runner accepts as a *recognized* read-only system
+/// grant (its `is_system_grant` rule): the destination must be exactly one of
+/// these, bound at the same source. The runner already binds the whole system
+/// layout read-only, so it skips re-binding a recognized system grant.
+const SYSTEM_TOOLCHAIN_ROOTS: [&str; 2] = ["/usr", "/usr/local"];
+/// The host system prefixes the runner binds read-only for every request
+/// (`galla`'s `add_host_system_layout` / `reserved_launch_path`). A toolchain
+/// root strictly inside one of these is already reachable in the sandbox, so
+/// it must not be re-granted.
+const RESERVED_SYSTEM_PREFIXES: [&str; 5] = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
+
+/// Whether a derived toolchain root may be emitted as an explicit read-only
+/// toolchain grant, mirroring the runner's reserved-layout and system-grant
+/// rules. A root equal to a recognized system grant (`/usr`, `/usr/local`) is
+/// emitted as before (the runner skips it, since that layout is already bound);
+/// a root strictly inside the bound system layout is *not* emitted, because it
+/// is already reachable and the runner would refuse it as an overlap of the
+/// reserved layout; any other root (for example an `/opt` or `~/.rustup`
+/// install) is emitted normally.
+fn may_emit_toolchain_grant(destination: &str) -> bool {
+    if SYSTEM_TOOLCHAIN_ROOTS.contains(&destination) {
+        return true;
+    }
+    let inside_layout = RESERVED_SYSTEM_PREFIXES.iter().any(|prefix| {
+        destination == *prefix
+            || destination
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+    });
+    !inside_layout
 }
 
 /// Resolves a bare program name against an explicit `PATH` value, returning the
@@ -1141,7 +1202,7 @@ pub fn execute_with_timeout(
     options: ExecutionOptions,
     expected_runner: &RunnerIdentity,
 ) -> Result<ExecutionResult> {
-    execute_with_timeout_inner(config, request, options, expected_runner, None)
+    execute_with_timeout_inner(config, request, options, expected_runner, None, None)
 }
 
 /// Executes an approved effect with an explicit run-owner cancellation token.
@@ -1159,6 +1220,33 @@ pub fn execute_with_cancellation(
         options,
         expected_runner,
         Some(cancellation),
+        None,
+    )
+}
+
+pub(crate) fn execute_contract_test_effect(
+    config: &SandboxConfig,
+    request: ExecutionRequest<'_>,
+    options: ExecutionOptions,
+    expected_runner: &RunnerIdentity,
+    cancellation: &sav::CancellationToken,
+    suite: &Path,
+) -> Result<ExecutionResult> {
+    if request.phase != ExecutionPhase::Authoring
+        || crate::contract_tests::required(request.project_root, request.component_dir)? != suite
+    {
+        return Err(invalid_request_input(
+            config,
+            "invalid public-contract authoring scope",
+        ));
+    }
+    execute_with_timeout_inner(
+        config,
+        request,
+        options,
+        expected_runner,
+        Some(cancellation),
+        Some(suite),
     )
 }
 
@@ -1168,6 +1256,7 @@ fn execute_with_timeout_inner(
     options: ExecutionOptions,
     expected_runner: &RunnerIdentity,
     cancellation: Option<&sav::CancellationToken>,
+    suite: Option<&Path>,
 ) -> Result<ExecutionResult> {
     if cancellation.is_some_and(sav::CancellationToken::is_cancelled) {
         return Err(KvistError::Sav(sav::Error::Cancelled));
@@ -1185,7 +1274,7 @@ fn execute_with_timeout_inner(
         &request.environment,
     )?;
     // Retain the staging owner until the supervised runner has returned.
-    let rust = if request.phase == ExecutionPhase::Authoring {
+    let rust = if request.phase == ExecutionPhase::Authoring && suite.is_none() {
         match fs::symlink_metadata(request.component_dir.join("Cargo.toml")) {
             Ok(metadata) if metadata.is_file() && !metadata.is_symlink() => {
                 Some(rust_environment::RustEnvironment::prepare(
@@ -1265,7 +1354,22 @@ fn execute_with_timeout_inner(
     let mut grants = Vec::with_capacity(request.read_only_mounts.len() + 8);
     match request.phase {
         ExecutionPhase::Authoring => {
-            append_authoring_grants(config, request.component_dir, &mut grants)?;
+            if let Some(suite) = suite {
+                let source = canonical_source_str(
+                    config,
+                    suite,
+                    "resolve external public-contract test directory",
+                )?;
+                grants.push(SandboxGrant {
+                    identity: digest_label(format!("kvist-authoring-root:{source}").as_bytes()),
+                    source,
+                    destination: "/workspace/component/tests".into(),
+                    access: "read-write",
+                    purpose: "authoring",
+                });
+            } else {
+                append_authoring_grants(config, request.component_dir, &mut grants)?;
+            }
         }
         ExecutionPhase::Verification => {
             let component_source = canonical_source_str(
@@ -1281,14 +1385,14 @@ fn execute_with_timeout_inner(
                 identity: digest_label(component_source.as_bytes()),
             });
         }
-        // Dependency acquisition runs through its own closed executor
-        // (`execute_dependency_acquisition`); the generic system-toolchain path
-        // must fail closed if it is ever asked for that phase.
+        // Dependency acquisition is provisioned on the host; the sandbox denies
+        // all cross-boundary networking, so the generic path must fail closed if
+        // it is ever asked for that phase.
         ExecutionPhase::DependencyAcquisition => {
             return Err(KvistError::SandboxUnavailable {
                 runner: config.runner.clone(),
-                reason: "dependency acquisition must use the closed Cargo acquisition \
-                         executor, not the generic system-toolchain path"
+                reason: "dependency acquisition is provisioned on the host; the \
+                         sandbox forbids cross-boundary networking"
                     .to_owned(),
             });
         }
@@ -1369,13 +1473,15 @@ fn execute_with_timeout_inner(
             })?
             .as_bytes(),
     );
-    grants.push(SandboxGrant {
-        source: toolchain_root.clone(),
-        destination: toolchain_root.clone(),
-        access: "read-only",
-        purpose: "toolchain",
-        identity: toolchain_identity.clone(),
-    });
+    if may_emit_toolchain_grant(&toolchain_root) {
+        grants.push(SandboxGrant {
+            source: toolchain_root.clone(),
+            destination: toolchain_root.clone(),
+            access: "read-only",
+            purpose: "toolchain",
+            identity: toolchain_identity.clone(),
+        });
+    }
 
     let mut environment = request.environment;
     if let Some(rust) = &rust {
@@ -1509,11 +1615,6 @@ const CARGO_CARGO_HOME_DEST: &str = "/workspace/cargo-home";
 /// exposes the toolchain binaries and the system linker, and that `PATH` points
 /// at so a locked build can compile and link offline.
 const CARGO_RUNTIME_BIN_DEST: &str = "/workspace/bin";
-/// Sandbox working directory of the isolated writable lockfile workspace for a
-/// dependency-acquisition run. Distinct from the verification component mount
-/// and the scratch directory; the runner requires the acquisition working
-/// directory to equal the lockfile workspace destination.
-const ACQUISITION_LOCKFILE_DEST: &str = "/workspace/lockfile";
 
 /// Inputs for an offline, network-denied `cargo test --offline --locked`
 /// verification against native cache data or an explicit directory export.
@@ -1825,77 +1926,6 @@ fn build_offline_cargo_verification_request(
         reason: format!("cannot encode offline Cargo verification request: {error}"),
     })
 }
-
-/// Inputs for a network-allow Cargo dependency-acquisition run (Phase 1 of the
-/// two-sandbox offline model). This is the in-sandbox provisioning step that
-/// replaces a bare-host `cargo vendor`: a network-allow sandbox with
-/// allowlisted package sources runs `cargo fetch`, and the runner promotes the
-/// fetched Cargo home into the project cache after the child exits. The
-/// fetched material is then repackaged into the vendored registry offline.
-pub struct DependencyAcquisition<'a> {
-    pub project_root: &'a Path,
-    pub vcs_selection: VcsSelection,
-    /// Immutable toolchain root (contains `cargo` beneath it).
-    pub toolchain_root: &'a Path,
-    /// The exact `cargo` executable beneath `toolchain_root`.
-    pub cargo_path: &'a Path,
-    /// Writable Cargo-home host directory (the acquisition cache source).
-    pub cargo_home: &'a Path,
-    /// Read-only runtime bin directory (exposes toolchain binaries for PATH).
-    pub runtime_bin: &'a Path,
-    /// Writable scratch host directory (target + HOME).
-    pub scratch_host_dir: &'a Path,
-    /// Writable lockfile-workspace host directory (contains `Cargo.lock`).
-    pub lockfile_workspace: &'a Path,
-    /// Digest of `Cargo.lock` before acquisition.
-    pub lockfile_before_identity: &'a str,
-    /// The allowlisted package sources the sandbox may contact.
-    pub sources: &'a [SandboxAllowedSource],
-    pub policy_identity: &'a str,
-    pub backend: &'a BackendIdentity,
-    pub config: &'a SandboxConfig,
-    pub expected_runner: &'a RunnerIdentity,
-}
-
-/// Build locked incremental acquisition with persistent native data endpoints.
-#[allow(clippy::too_many_arguments)]
-fn build_dependency_acquisition_request(
-    config: &SandboxConfig,
-    runner_identity: &str,
-    backend: &BackendIdentity,
-    policy_identity: &str,
-    toolchain_identity: &str,
-    lockfile_before_identity: &str,
-    toolchain_root: &Path,
-    cargo_path: &Path,
-    cargo_home: &Path,
-    runtime_bin: &Path,
-    scratch_host_dir: &Path,
-    lockfile_workspace: &Path,
-    sources: &[SandboxAllowedSource],
-) -> Result<Vec<u8>> {
-    let (registry, git) = native_cargo_data(config, cargo_home)?;
-    native_cargo::Request {
-        config,
-        runner_identity,
-        backend,
-        policy_identity,
-        toolchain_identity,
-        toolchain_root,
-        cargo: cargo_path,
-        runtime: runtime_bin,
-        scratch: scratch_host_dir,
-        workspace: lockfile_workspace,
-        registry: registry.as_deref(),
-        git: git.as_deref(),
-        phase: native_cargo::Phase::Acquisition {
-            sources,
-            lockfile_identity: lockfile_before_identity,
-        },
-    }
-    .encode()
-}
-
 pub(crate) fn native_cargo_data(
     config: &SandboxConfig,
     home: &Path,
@@ -1905,82 +1935,6 @@ pub(crate) fn native_cargo_data(
         native_cargo::data(config, home, "git")?,
     ))
 }
-
-/// Execute a dependency-acquisition run: spawn the trusted runner with the
-/// version-one request (network-allow, allowlisted package sources,
-/// `cargo fetch`), supervise it under the bounded capture and process-group
-/// termination machinery, and return the exit status. The runner promotes the
-/// fetched Cargo home into the project cache after the child exits.
-pub fn execute_dependency_acquisition(
-    config: &SandboxConfig,
-    request: &DependencyAcquisition<'_>,
-    options: ExecutionOptions,
-) -> Result<ExecutionResult> {
-    let environment: BTreeMap<String, String> = BTreeMap::new();
-    let program = request.cargo_path.to_string_lossy().into_owned();
-    let fetch_args: Vec<String> = vec!["fetch".to_owned(), "--locked".to_owned()];
-    validate_request_inputs(config, &program, &fetch_args, &environment)?;
-
-    // Rehash and revalidate the approval-bound enforcement backend immediately
-    // before execution, as in the generic path.
-    let current_backend = backend_identity(config, request.project_root, request.vcs_selection)?;
-    if &current_backend != request.backend {
-        return Err(KvistError::SandboxUnavailable {
-            runner: config.runner.clone(),
-            reason: "the enforcement backend identity changed after the availability probe"
-                .to_owned(),
-        });
-    }
-    let launch = checked_runner_launch(
-        config,
-        request.project_root,
-        request.vcs_selection,
-        request.expected_runner,
-    )?;
-
-    // Resolve the exact cargo executable so argv[0] and the toolchain block
-    // agree, and derive the toolchain identity from its bytes.
-    let resolved = resolve_program(config, &program, &environment)?;
-    let cargo_bytes = fs::read(&resolved.canonical_path).map_err(|source| KvistError::Io {
-        operation: "read cargo executable for dependency acquisition toolchain identity",
-        path: PathBuf::from(&resolved.canonical_path),
-        source,
-    })?;
-    let toolchain_identity = digest_label(&cargo_bytes);
-
-    let encoded = build_dependency_acquisition_request(
-        config,
-        &request.expected_runner.digest,
-        request.backend,
-        request.policy_identity,
-        &toolchain_identity,
-        request.lockfile_before_identity,
-        request.toolchain_root,
-        Path::new(&resolved.canonical_path),
-        request.cargo_home,
-        request.runtime_bin,
-        request.scratch_host_dir,
-        request.lockfile_workspace,
-        request.sources,
-    )?;
-
-    tracing::info!(
-        project = %request.project_root.display(),
-        cargo_home = %request.cargo_home.display(),
-        "executing network-allow dependency acquisition (cargo fetch)"
-    );
-
-    run_launched_bounded(
-        &launch,
-        config,
-        EXECUTE_ARGUMENT,
-        Some(&encoded),
-        options.timeout,
-        options.output_limit,
-        options.live_stdout,
-    )
-}
-
 /// Run an offline, network-denied `cargo test --locked` verification against an
 /// approved, vendored Cargo home through the closed four-grant Cargo topology.
 ///
@@ -1998,6 +1952,8 @@ pub fn execute_offline_cargo_verification(
         request,
         options,
         native_cargo::OfflineCommand::Test,
+        None,
+        CargoParallelism::Normal,
         None,
     )
 }
@@ -2020,6 +1976,8 @@ pub(crate) fn execute_native_cargo_metadata(
         request,
         options,
         native_cargo::OfflineCommand::Metadata,
+        None,
+        CargoParallelism::Normal,
         Some(cancellation),
     )
 }
@@ -2029,6 +1987,8 @@ fn execute_offline_cargo_request(
     request: &OfflineCargoVerification<'_>,
     options: ExecutionOptions,
     command: native_cargo::OfflineCommand,
+    projection: Option<&cargo_context::CargoContext>,
+    parallelism: CargoParallelism,
     cancellation: Option<&sav::CancellationToken>,
 ) -> Result<ExecutionResult> {
     let environment: BTreeMap<String, String> = BTreeMap::new();
@@ -2080,12 +2040,18 @@ fn execute_offline_cargo_request(
             cargo: Path::new(&resolved.canonical_path),
             runtime: request.runtime_bin,
             scratch: request.scratch_host_dir,
-            workspace: request.component_dir,
+            workspace: if projection.is_some() {
+                request.project_root
+            } else {
+                request.component_dir
+            },
             registry,
             git,
             phase: native_cargo::Phase::Verification {
                 command,
                 lockfile_identity: &request.lockfile_digest,
+                projection,
+                parallelism,
             },
         }
         .encode()?,
@@ -2347,11 +2313,151 @@ pub fn run_offline_cargo_verification(
     component_dir: &Path,
     options: ExecutionOptions,
 ) -> Result<ExecutionResult> {
+    with_offline_cargo_workspace(
+        config,
+        project_root,
+        vcs_selection,
+        probe,
+        policy_identity,
+        component_dir,
+        false,
+        |request, _| execute_offline_cargo_verification(config, request, options),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_offline_cargo_quality_checks<T>(
+    config: &SandboxConfig,
+    project_root: &Path,
+    vcs_selection: VcsSelection,
+    probe: &SandboxProbe,
+    policy_identity: &str,
+    component_dir: &Path,
+    timeout: Duration,
+    output_limit: usize,
+    parallelism: &mut CargoParallelism,
+    cancellation: Option<&sav::CancellationToken>,
+    contract_tests: bool,
+    check_retry: impl Fn() -> Result<()>,
+    mut record: impl FnMut(&str, &ExecutionResult, bool) -> Result<(T, bool)>,
+) -> Result<T> {
+    with_offline_cargo_workspace(
+        config,
+        project_root,
+        vcs_selection,
+        probe,
+        policy_identity,
+        component_dir,
+        true,
+        |request, projection| {
+            let started = Instant::now();
+            let mut verify = |stage: native_cargo::OfflineCommand| {
+                let command = format!("cargo {}", stage.arguments().join(" "));
+                loop {
+                    let remaining = timeout.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
+                        return Err(KvistError::SandboxUnavailable {
+                            runner: config.runner.clone(),
+                            reason: format!(
+                                "task verification exceeded its deadline before `{command}`"
+                            ),
+                        });
+                    }
+                    eprintln!("Verifying: {command}");
+                    let result = execute_offline_cargo_request(
+                        config,
+                        request,
+                        ExecutionOptions {
+                            timeout: Some(remaining),
+                            output_limit: Some(output_limit),
+                            live_stdout: None,
+                        },
+                        stage,
+                        projection,
+                        *parallelism,
+                        cancellation,
+                    )?;
+                    let evidence = record(
+                        &command,
+                        &result,
+                        matches!(
+                            (contract_tests, stage),
+                            (false, native_cargo::OfflineCommand::Test)
+                                | (true, native_cargo::OfflineCommand::ContractTest)
+                        ),
+                    )?;
+                    if *parallelism == CargoParallelism::Normal && result.process_limit_exceeded() {
+                        check_retry()?;
+                        reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+                        *parallelism = CargoParallelism::Serial;
+                        eprintln!(
+                            "Galla ended `{command}` after exceeding its {} process/thread limit; retrying the same check with one Cargo job and one test thread.",
+                            DEFAULT_MAX_PROCESSES
+                        );
+                        continue;
+                    }
+                    return Ok(evidence);
+                }
+            };
+            for stage in native_cargo::OfflineCommand::PRE_TEST_CHECKS {
+                let (evidence, passed) = verify(stage)?;
+                if !passed {
+                    return Ok(evidence);
+                }
+                reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+            }
+            if !contract_tests {
+                return verify(native_cargo::OfflineCommand::Test).map(|(evidence, _)| evidence);
+            }
+            let (contract_evidence, passed) = verify(native_cargo::OfflineCommand::ContractTest)?;
+            if !passed {
+                return Ok(contract_evidence);
+            }
+            // Still require the complete suite; a named check cannot stand in for it.
+            reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+            let (full_evidence, passed) = verify(native_cargo::OfflineCommand::Test)?;
+            Ok(if passed {
+                contract_evidence
+            } else {
+                full_evidence
+            })
+        },
+    )
+}
+
+fn reset_cargo_home_mountpoint(scratch: &Path) -> Result<()> {
+    // Remove only the empty private-admin mountpoint; retain build output.
+    let path = scratch.join("cargo-home");
+    match fs::remove_dir(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(KvistError::Io {
+            operation: "reset private Cargo home mountpoint between verification stages",
+            path,
+            source,
+        }),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn with_offline_cargo_workspace<T>(
+    config: &SandboxConfig,
+    project_root: &Path,
+    vcs_selection: VcsSelection,
+    probe: &SandboxProbe,
+    policy_identity: &str,
+    component_dir: &Path,
+    project_workspace: bool,
+    run: impl FnOnce(&OfflineCargoVerification<'_>, Option<&cargo_context::CargoContext>) -> Result<T>,
+) -> Result<T> {
     // Enforce vendoring readiness against the manifest and lock file. This fails
     // closed with a clear message when the project is not vendored, the lockfile
     // has drifted since vendoring, or a registry or Git dependency is absent.
-    let enforcement =
-        crate::language_vendoring::enforce_vendoring(project_root, true, Some(config))?;
+    let enforcement = crate::language_vendoring::enforce_vendoring(
+        project_root,
+        !project_workspace,
+        Some(config),
+    )?;
     if enforcement.language != "rust" {
         return Err(KvistError::SandboxUnavailable {
             runner: config.runner.clone(),
@@ -2374,19 +2480,51 @@ pub fn run_offline_cargo_verification(
     }
     let toolchain = crate::toolchain::resolve_pinned_toolchain(project_root, &config.runner)?;
     let runtime_bin = provision_toolchain_bin(project_root, &config.runner)?;
+    if project_workspace {
+        for tool in ["cargo-fmt", "rustfmt", "cargo-clippy", "clippy-driver"] {
+            if !toolchain.root.join("bin").join(tool).is_file() {
+                return Err(KvistError::SandboxUnavailable {
+                    runner: config.runner.clone(),
+                    reason: format!(
+                        "pinned Rust toolchain is missing `{tool}`; install its rustfmt and clippy components before retrying"
+                    ),
+                });
+            }
+            link_runtime_entry(
+                runtime_bin.path(),
+                tool,
+                &format!("{CARGO_TOOLCHAIN_DEST}/bin/{tool}"),
+                &config.runner,
+            )?;
+        }
+        link_runtime_entry(
+            runtime_bin.path(),
+            "cargo",
+            &format!("{CARGO_TOOLCHAIN_DEST}/bin/cargo"),
+            &config.runner,
+        )?;
+    }
     let scratch = tempfile::tempdir().map_err(|source| KvistError::Io {
         operation: "create writable scratch for offline cargo verification",
         path: PathBuf::from("."),
         source,
     })?;
-    let native_home = roetter::rust::cache::home()?;
-    let staged_component = prepare_native_component_verification_workspace(
-        project_root,
-        component_dir,
-        &toolchain.cargo,
-        &native_home,
-        config,
-    )?;
+    let projection = project_workspace
+        .then(|| {
+            cargo_context::prepare_verification(config, project_root, component_dir, Instant::now())
+        })
+        .transpose()?;
+    let staged_component = if projection.is_some() {
+        None
+    } else {
+        prepare_native_component_verification_workspace(
+            project_root,
+            component_dir,
+            &toolchain.cargo,
+            &roetter::rust::cache::home()?,
+            config,
+        )?
+    };
     let effective_component_dir = staged_component
         .as_ref()
         .map_or(component_dir, tempfile::TempDir::path);
@@ -2409,6 +2547,12 @@ pub fn run_offline_cargo_verification(
                 "cannot re-identify the trusted sandbox runner for offline cargo verification: {source}"
             ),
         })?;
+    if approved_runner.digest != probe.runner_digest {
+        return Err(KvistError::SandboxUnavailable {
+            runner: config.runner.clone(),
+            reason: "the verification runner changed after the approved capability probe".into(),
+        });
+    }
 
     let request = OfflineCargoVerification {
         project_root,
@@ -2429,7 +2573,7 @@ pub fn run_offline_cargo_verification(
         expected_runner: &approved_runner,
     };
 
-    execute_offline_cargo_verification(config, &request, options)
+    run(&request, projection.as_ref())
 }
 
 fn prepare_native_component_verification_workspace(
@@ -2999,8 +3143,28 @@ fn validate_runner(
             reason: "the runner path must be absolute".to_owned(),
         });
     }
-    let metadata = fs::symlink_metadata(runner)
-        .map_err(|source| sandbox_error(config, "inspect trusted sandbox runner", source))?;
+    let metadata = match fs::symlink_metadata(runner) {
+        Ok(metadata) => metadata,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            return Err(KvistError::SandboxUnavailable {
+                runner: config.runner.clone(),
+                reason: format!(
+                    "the configured sandbox runner `{}` is not installed at that path; \
+                     install the `galla` runner there (build it with \
+                     `cargo build --release -p galla`, then copy the `galla` \
+                     executable to that path) before running a sandboxed task",
+                    config.runner
+                ),
+            });
+        }
+        Err(source) => {
+            return Err(sandbox_error(
+                config,
+                "inspect trusted sandbox runner",
+                source,
+            ));
+        }
+    };
     // The runner can be a regular non-symlink file or a directory containing
     // handler scripts. Symlinks are rejected for security reasons.
     if metadata.file_type().is_symlink() {
@@ -3086,21 +3250,16 @@ fn checked_runner_launch(
     VerifiedRunnerLaunch::create(expected_runner)
 }
 
-/// A portable, security-hardened runner launch handle.
+/// A security-hardened runner launch handle.
 ///
-/// On Linux, it uses `execve` for direct binary execution with no shell,
-/// environment pollution, and no path traversal. The runner binary is copied
-/// to a secure, user-owned state directory before execution.
-///
-/// On non-Linux platforms, it falls back to `Command::spawn` with `env_clear()`
-/// as a portable alternative that still avoids shell interpretation. The same
-/// environment allowlist is enforced in both cases.
+/// It uses direct binary execution with no shell, environment pollution, and
+/// no path traversal. The runner binary is copied to a secure, user-owned
+/// state directory before execution.
 ///
 /// Invariant: the runner binary is copied to a secure, user-owned state
 /// directory with restricted permissions (`0o500` file, `0o700` directory) before
 /// execution.
 struct VerifiedRunnerLaunch {
-    #[cfg(target_os = "linux")]
     _file: File,
     _copy_path: PathBuf,
     launch_path: PathBuf,
@@ -3154,49 +3313,21 @@ impl VerifiedRunnerLaunch {
         let temp_dir = tempfile::tempdir_in(
             std::env::var("KVIST_TEMPORARY_DIR")
                 .ok()
-                .unwrap_or_else(|| {
-                    std::env::var("TMPDIR").unwrap_or_else(|_| {
-                        std::env::var("TMP").unwrap_or_else(|_| {
-                            std::env::var("TEMP").unwrap_or_else(|_| ".".into())
-                        })
-                    })
-                }),
+                .unwrap_or_else(|| std::env::var("TMPDIR").unwrap_or_else(|_| ".".into())),
         )
         .map_err(|source| KvistError::SandboxUnavailable {
             runner: expected_runner.canonical_path.clone(),
             reason: format!("create secure runner state directory: {source}"),
         })?;
 
-        #[cfg(target_os = "linux")]
-        {
-            let (file, copy_path, launch_path) = create_descriptor_bound_copy(
-                canonical_path,
-                &temp_dir,
-                &bytes,
-                is_directory_runner,
-            )?;
-            Ok(Self {
-                _file: file,
-                _copy_path: copy_path,
-                launch_path,
-                _temp_dir: temp_dir,
-            })
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            let (_file, copy_path, launch_path) = create_descriptor_bound_copy(
-                canonical_path,
-                &temp_dir,
-                &bytes,
-                is_directory_runner,
-            )?;
-            Ok(Self {
-                _copy_path: copy_path,
-                launch_path,
-                _temp_dir: temp_dir,
-            })
-        }
+        let (file, copy_path, launch_path) =
+            create_descriptor_bound_copy(canonical_path, &temp_dir, &bytes, is_directory_runner)?;
+        Ok(Self {
+            _file: file,
+            _copy_path: copy_path,
+            launch_path,
+            _temp_dir: temp_dir,
+        })
     }
 
     fn command(&self, config: &SandboxConfig) -> Command {
@@ -3211,7 +3342,6 @@ impl VerifiedRunnerLaunch {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn create_descriptor_bound_copy(
     runner_path: &Path,
     temp_dir: &tempfile::TempDir,
@@ -3284,20 +3414,6 @@ fn create_descriptor_bound_copy(
     Ok((file, copy_path, launch_path))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn create_descriptor_bound_copy(
-    _runner_path: &Path,
-    _temp_dir: &tempfile::TempDir,
-    _bytes: &[u8],
-    _is_directory_runner: bool,
-) -> Result<(File, PathBuf, PathBuf)> {
-    Err(KvistError::SandboxUnavailable {
-        runner: _runner_path.to_string_lossy().into_owned(),
-        reason: "descriptor-bound verified execution is only supported on Linux".to_owned(),
-    })
-}
-
-#[cfg(target_os = "linux")]
 fn secure_copy_directory_or_file(
     runner_path: &Path,
     temp_dir_path: &Path,
@@ -3359,7 +3475,6 @@ fn secure_copy_directory_or_file(
 }
 
 /// Returns the SHA-256 hash of the given path as a hexadecimal string.
-#[cfg(target_os = "linux")]
 fn sha256_hash(path: &Path) -> String {
     let mut hasher = Sha256::new();
     if let Ok(contents) = fs::read(path) {
@@ -3832,145 +3947,6 @@ mod tests {
         assert!(
             request.argv[0].starts_with(&format!("{CARGO_TOOLCHAIN_DEST}/")),
             "cargo must be the sandbox path under the toolchain root"
-        );
-    }
-
-    #[test]
-    fn dependency_acquisition_request_satisfies_the_shared_runner_validator() {
-        use galla::protocol::{Access, NetworkMode, Purpose, Toolchain};
-        use galla::validation;
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = tempfile::tempdir().expect("tmp root");
-        let project = root.path().join("project");
-        fs::create_dir_all(&project).expect("project dir");
-
-        // Immutable toolchain root holding an exact cargo executable beneath it.
-        let toolchain = tempfile::tempdir().expect("toolchain");
-        let bin = toolchain.path().join("bin");
-        fs::create_dir_all(&bin).expect("toolchain bin");
-        let cargo = bin.join("cargo");
-        fs::write(&cargo, "#!/bin/sh\n").expect("cargo file");
-        fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))
-            .expect("cargo executable");
-
-        // Writable Cargo home (the acquisition cache + promotion source),
-        // writable scratch, and the isolated writable lockfile workspace.
-        let cargo_home = tempfile::tempdir().expect("cargo home");
-        fs::create_dir(cargo_home.path().join("registry")).expect("registry data");
-        fs::create_dir(cargo_home.path().join("git")).expect("Git data");
-        let scratch = tempfile::tempdir().expect("scratch");
-        let lockfile_workspace = tempfile::tempdir().expect("lockfile workspace");
-        let lockfile_before_identity = digest_label(b"kvist-lockfile-before");
-
-        let config = SandboxConfig {
-            runner: "/usr/bin/bwrap".to_owned(),
-            backend: "/usr/bin/true".to_owned(),
-            environment_allowlist: Vec::new(),
-            acquisition: crate::config::AcquisitionConfig::default(),
-        };
-        let backend = sample_backend();
-        let runner_digest = format!("sha256:{}", "c".repeat(64));
-        let toolchain_identity = digest_label(b"kvist-cargo-toolchain");
-
-        // The allowlisted package sources: canonical crates.io (sparse index +
-        // crate download origins) and its derived identity.
-        let sources = vec![SandboxAllowedSource::CargoRegistry {
-            name: crate::acquisition::CANONICAL_CRATES_IO_NAME.to_owned(),
-            index_origin: crate::acquisition::CANONICAL_CRATES_IO_INDEX_ORIGIN.to_owned(),
-            download_origin: crate::acquisition::CANONICAL_CRATES_IO_DOWNLOAD_ORIGIN.to_owned(),
-            identity: crate::acquisition::crates_io_identity().as_str().to_owned(),
-        }];
-
-        // Read-only runtime bin directory (for PATH).
-        let runtime_bin = tempfile::tempdir().expect("runtime bin");
-
-        let encoded = build_dependency_acquisition_request(
-            &config,
-            &runner_digest,
-            &backend,
-            &digest_label(b"policy"),
-            &toolchain_identity,
-            &lockfile_before_identity,
-            toolchain.path(),
-            &cargo,
-            cargo_home.path(),
-            runtime_bin.path(),
-            scratch.path(),
-            lockfile_workspace.path(),
-            &sources,
-        )
-        .expect("build dependency acquisition request");
-        let wire: serde_json::Value = serde_json::from_slice(&encoded).expect("request JSON");
-        assert!(
-            wire["cache"].get("native").is_some(),
-            "acquisition must use persistent data endpoints, not a whole Cargo home"
-        );
-        assert!(
-            wire["cache"].get("promotion").is_none(),
-            "native acquisition must not request unsupported generation promotion"
-        );
-        let request = validation::parse_and_validate(&encoded)
-            .expect("dependency acquisition request must satisfy the runner validator");
-
-        // Network-allow, allowlisted package sources only.
-        assert_eq!(request.network.mode, NetworkMode::PackageSources);
-        assert_eq!(request.network.allowed_sources.len(), 1);
-        assert_eq!(request.phase, galla::protocol::Phase::DependencyAcquisition);
-
-        assert_eq!(
-            request.grants.len(),
-            6,
-            "native acquisition has two persistent data roots and private scratch"
-        );
-        let purposes: Vec<_> = request.grants.iter().map(|grant| grant.purpose).collect();
-        assert!(purposes.contains(&Purpose::Toolchain));
-        assert!(purposes.contains(&Purpose::Runtime));
-        assert!(purposes.contains(&Purpose::DependencyCache));
-        assert!(purposes.contains(&Purpose::Scratch));
-        assert!(purposes.contains(&Purpose::Lockfile));
-
-        let cache = request.cache.as_ref().expect("acquisition has a cache");
-        assert!(
-            cache.approved.is_none(),
-            "acquisition must not declare an approved home"
-        );
-        assert!(cache.writable.is_none());
-        assert_eq!(cache.cargo_home, native_cargo::HOME);
-        let native = cache.native.as_ref().expect("native cache endpoints");
-        let writable = native.git.as_ref().expect("persistent Git data");
-        assert_eq!(writable.destination, native_cargo::GIT);
-        let cache_grant = request
-            .grants
-            .iter()
-            .find(|grant| grant.purpose == Purpose::DependencyCache)
-            .expect("dependency-cache grant");
-        assert_eq!(cache_grant.access, Access::ReadWrite);
-        assert_eq!(cache_grant.identity, writable.identity);
-
-        let lockfile = cache.lockfile.as_ref().expect("lockfile workspace");
-        assert_eq!(lockfile.destination, ACQUISITION_LOCKFILE_DEST);
-        assert_eq!(lockfile.before_identity, lockfile_before_identity);
-        assert_eq!(request.working_directory, ACQUISITION_LOCKFILE_DEST);
-        assert!(cache.promotion.is_none());
-
-        assert_eq!(request.argv.len(), 3);
-        assert_eq!(request.argv[1], "fetch");
-        assert_eq!(request.argv[2], "--locked");
-        let Toolchain::Cargo { cargo, .. } = &request.toolchain else {
-            panic!("acquisition uses a Cargo toolchain");
-        };
-        assert_eq!(*cargo, request.argv[0]);
-        assert!(
-            request.argv[0].starts_with(&format!("{CARGO_TOOLCHAIN_DEST}/")),
-            "cargo must be the sandbox path under the toolchain root"
-        );
-
-        // No offline flag: this is the one phase that may contact the
-        // allowlisted package sources.
-        assert!(
-            !request.environment.contains_key("CARGO_NET_OFFLINE"),
-            "acquisition is not offline"
         );
     }
 

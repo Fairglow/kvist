@@ -19,8 +19,10 @@ toolchain/grant binding, independently derived source identities,
 transport-policy value types, and bounded descriptor-relative cache
 generation construction), and enforces approved requests through
 Bubblewrap-backed Linux isolation: user, IPC, PID, UTS, cgroup, and network
-namespace boundaries, `prlimit` resource caps, source-aware network egress
-mediation, and process supervision. It never falls back to unconstrained host
+namespace boundaries, `prlimit` resource caps, unconditional network isolation,
+and process supervision. No Galla payload has outside networking. Historical
+acquisition proxy requirements below are superseded by this invariant; a
+model-only IPC capability does not alter it. Galla never falls back to unconstrained host
 execution and never reports an unconstrained request as enforced; whenever
 verified enforcement prerequisites are unavailable, every otherwise valid
 request MUST fail closed.
@@ -60,6 +62,12 @@ conflicting nodes. Conflicts MUST fail clearly before payload execution.
 Tests MUST cover accepted native phases, absent endpoints, mutations of
 authority/environment/argv, mutually exclusive source modes, no promotion,
 and real offline Cargo resolution without data-cache writes.
+
+Native verification MUST admit only the additional exact formatter, linter,
+and build operations required by protected task completion. A workspace
+verification view MUST restrict build inputs to read-only grants under the
+dedicated Cargo project mount and leave network, cache and write authority
+unchanged. Tests MUST reject argument and workspace grant mutations.
 
 This human-approved native-cache increment has an explicit local advisory
 exception while receipt enforcement is unavailable. It records no acceptance,
@@ -202,6 +210,32 @@ Detection MUST survive environment clearing and precede request stdin reads.
 Grants MUST NOT cover the reserved marker. This is a usability guard, not
 proof of confinement or authorization to bypass a consumer's sandbox policy.
 
+### SR-REQ-TEST-LANES
+
+Ordinary component verification MUST run portable tests without starting
+another sandbox to exercise host-native behavior. Tests that require an outer
+Linux host MUST be explicitly unrun in the ordinary suite, not reported as
+passing through early returns. A shared local and CI host lane MUST run those
+assertions with real enforcement and MUST fail if explicitly selected without
+the required environment. Probe-backed fixtures MUST report a failed probe's
+status and stderr before attempting to decode stdout.
+
+Current-source portable and outer-host evidence MUST be recorded separately
+for enforcement and session findings and MUST NOT be waived. Both results
+MUST identify the tested source and test revisions; stale results MUST NOT
+count. The outer-host lane MUST demonstrate read and write denial through
+links to ungranted host paths, including nested system aliases.
+For protected authoring and verification, the native assertions MUST
+demonstrate denial of network ingress and egress across the sandbox
+boundary. Traffic confined to the sandbox's own network namespace, including
+its own loopback, is not a finding. Reaching host loopback, selecting
+package-source acquisition in a protected phase, or adding a cross-boundary
+network relay MUST NOT be accepted as evidence of isolation. Record any such
+findings separately; this test-lane requirement grants no runtime authority.
+
+This user-requested test-harness change uses a scoped advisory exception while
+review receipts are unavailable. It does not accept component intent.
+
 The following stable requirement identifiers define the mandatory behavior of
 the enforcement component.
 
@@ -225,14 +259,25 @@ enforcement readiness.
 
 ### SR-REQ-PROTOCOL-BOUNDARY
 
+**Unconditional network isolation.** Every Galla payload MUST have private
+networking, including working sandbox-local loopback and local IPC. Pathname
+Unix sockets MUST be created on private sandbox paths, never shared mounts,
+so the host cannot connect to a payload through a shared socket. No mode
+may permit cross-boundary networking through TCP, UDP, filesystem Unix
+sockets or inherited descriptors. An ACP session MAY declare the bounded
+inference-only IPC capability below; it MUST NOT grant general network,
+host-service, or credential access. This supersedes prior acquisition network
+grants. Missing kernel enforcement MUST
+fail closed. Networked acquisition is an explicit host operation, not a Galla
+mode or a fallback.
+
 The component MUST build as a Rust 2024 package, expose one
 `galla` executable, and keep its source, schemas, and tests
 adjacent to local intent. It MUST strictly parse and independently validate the
 redefined bounded version-one `kvist-sandbox-request-v1` request: exact
 protocol identifier and version, typed phase (`authoring`, `verification`, or
 `dependency-acquisition`), bounded argument vector, canonical absolute working
-directory, typed environment, network capability (`deny`, or `package-sources`
-with typed `cargo-registry`/`cargo-git` sources during mediated acquisition),
+directory, typed environment, network capability (`deny` with no sources),
 resource limits (including an optional `max_cache_bytes`), approval-bound
 identities, typed path grants, a `system` or `cargo` toolchain, the explicit
 native-data or portable-export dependency-cache object with a distinct
@@ -311,6 +356,24 @@ native data/private-admin topology to resolved mounts. Portable export
 generation remains a separate provider-capability primitive, not native
 acquisition publication.
 
+Native Cargo verification MUST admit a reduced-parallelism request without
+changing the approved command, mounts or network authority; it MUST reject
+arbitrary environment overrides and keep the same resource enforcement.
+Protocol admission MUST support an allowance of 4096 processes and threads.
+Non-interactive process-limit termination MUST report a stable exit status and
+diagnostic on its own stderr line, even after unterminated payload output.
+
+### SR-REQ-INTERACTIVE-EXEC
+
+The debug command-line interface MUST support an interactive prompt, terminal
+line editing and foreground job interruption. It MUST NOT expose the operator's
+terminal descriptors to the sandbox or broaden filesystem, network, or
+namespace authority. Wall-time, process, and output limits MUST still apply.
+Redirected debug commands and all protocol modes MUST retain their existing
+stream behavior. Verification MUST exercise a real Bubblewrap shell through
+a pseudo-terminal, including command entry, Ctrl-C, teardown and exit status,
+and distinguish that path from a redirected invocation.
+
 ### SR-REQ-TOOLCHAIN-E2E
 
 Explicit native toolchain trials MUST execute the real runner and Bubblewrap
@@ -354,6 +417,32 @@ permissions, hide sibling `.kvist` files, relax grant-overlap validation, or
 create host directories when the registry is absent. Unsupported or absent
 paths MUST NOT disable independent tools or follow new host origins.
 
+### SR-REQ-SESSION-MODE
+
+The runner MUST provide a separate, explicit, versioned session mode
+(`--kvist-sandbox-session-v1`) beside the one-shot v1 request. It MUST read
+bounded launch metadata on a dedicated descriptor (not through argv, so a
+large prompt and a full launch plan cannot be smuggled through a 4 KiB argv
+slot) and MUST reserve the payload's stdio for ACP. It MUST enforce the same
+closed version-one namespace, grant, resource and identity contract as
+authoring, plus a bounded session block: the reserved stdio role, an optional
+explicitly granted IPC capability for the inference relay, and the run-scoped
+cancellation capability. The runner MUST own and reap the whole process group;
+the embedding host MUST hold the session and cancellation capability. Runner
+lifecycle evidence MUST stay distinguishable from payload output.
+
+The inference relay MUST cross the boundary only through the explicitly
+granted IPC capability: a run-private relay on sandbox loopback, with no host
+loopback sharing, general HTTP proxy, host socket directory, or host filesystem
+grant. The channel MUST be usable by any process in the sandbox, so it MUST
+carry only inference, not arbitrary HTTP, command spawning, or credentials.
+The relay MUST be data IPC only, never an exception to network isolation.
+Only the selected provider outside Galla may perform remote inference.
+One-shot v1 behavior for existing tools and verification MUST be preserved
+unchanged. Tests MUST cover launch-metadata bounds, reserved stdio, IPC
+capability grant/denial, process-group reap, cancellation, and the absence of
+any host loopback or general egress path.
+
 ## Quality requirements and constraints
 
 - Rust stable edition 2024 is required. Prefer safe Rust; necessary, minimally
@@ -365,15 +454,16 @@ paths MUST NOT disable independent tools or follow new host origins.
 - The component MUST NOT import Kvist maerg implementation types.
 - Repository input and protocol input are untrusted and bounded before use.
 - The dependency graph remains small: the runtime crates are the Rust standard
-  library, `nix` for safe Linux descriptor-relative filesystem operations,
-  `serde`/`serde_json` for parsing, and `sha2`/`hex` for identities. No shell,
+  library, `nix` and `rustix` for safe Linux filesystem, process, and terminal
+  operations, `serde`/`serde_json` for parsing, and `sha2`/`hex` for identities. No shell,
   network service, daemon, credential, ambient home, or worktree runner
   installation is introduced by this revision.
 
 ## Acceptance and traceability
 
-The local queue orders protocol tests, implementation, security audit, and
-independent compliance review. Protocol-boundary tests verify strict accepted
+New delivery orders implementation with passing local tests, independent
+public-contract tests, security audit, and independent compliance review.
+Protocol-boundary tests verify strict accepted
 shape, canonical serialization, malformed, oversized, unknown, and legacy
 rejection, and fail-closed unavailability. Acquisition-boundary tests verify
 the canonical crates.io, additional-registry, and immutable Git source policy,

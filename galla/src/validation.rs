@@ -127,9 +127,24 @@ pub(crate) fn is_system_grant(grant: &Grant) -> bool {
 
 /// Validates all host-independent protocol invariants.
 pub fn validate(request: &SandboxRequest) -> Result<(), ProtocolError> {
-    if request.protocol != REQUEST_PROTOCOL {
+    validate_request(request, REQUEST_PROTOCOL)
+}
+
+/// Validates the closed version-one namespace/grant/resource/identity contract
+/// for the named protocol identifier.
+///
+/// The one-shot request and the versioned session launch share this exact
+/// contract: the session mode is a separate, explicit protocol mode beside the
+/// one-shot request, not a reinterpretation of it. Both must name the same
+/// closed namespace, grant, resource, and identity invariants before any
+/// session-specific authority is considered.
+pub(crate) fn validate_request(
+    request: &SandboxRequest,
+    expected_protocol: &str,
+) -> Result<(), ProtocolError> {
+    if request.protocol != expected_protocol {
         return Err(invalid(format!(
-            "protocol must be `{REQUEST_PROTOCOL}`, not `{}`",
+            "protocol must be `{expected_protocol}`, not `{}`",
             request.protocol
         )));
     }
@@ -144,6 +159,14 @@ pub fn validate(request: &SandboxRequest) -> Result<(), ProtocolError> {
     // toolchain. Cargo-specific rules are layered on afterwards.
     validate_argv(&request.argv)?;
     validate_absolute(&request.working_directory, "working directory")?;
+    if let Some(home) = &request.home {
+        validate_absolute(home, "home mount")?;
+        if reserved_launch_path(home) {
+            return Err(invalid(
+                "home mount overlaps the reserved sandbox launcher or system layout",
+            ));
+        }
+    }
     validate_environment_shape(request)?;
     validate_resources(&request.resources)?;
     validate_identities(request)?;
@@ -157,7 +180,13 @@ pub fn validate(request: &SandboxRequest) -> Result<(), ProtocolError> {
         Phase::Authoring => validate_authoring(request),
         Phase::DependencyAcquisition => validate_acquisition(request),
         Phase::Verification => validate_verification(request),
+    }?;
+    if request.network.mode != NetworkMode::Deny {
+        return Err(invalid(
+            "cross-boundary networking is forbidden; use deny with no allowed_sources",
+        ));
     }
+    Ok(())
 }
 
 fn validate_argv(argv: &[String]) -> Result<(), ProtocolError> {
@@ -359,6 +388,22 @@ fn require_toolchain_identity(
     Ok(())
 }
 
+fn reserved_launch_path(path: &str) -> bool {
+    [
+        crate::context::SANDBOX_MARKER,
+        "/usr",
+        "/lib",
+        "/lib64",
+        "/bin",
+        "/sbin",
+        "/etc/ld.so.preload",
+        "/etc/ld.so.cache",
+    ]
+    .iter()
+    .chain(crate::private_network::SOCKET_DIRECTORIES.iter())
+    .any(|reserved| path_contains(reserved, path) || path_contains(path, reserved))
+}
+
 fn validate_grants(request: &SandboxRequest) -> Result<(), ProtocolError> {
     if request.grants.is_empty() || request.grants.len() > MAX_GRANTS {
         return Err(invalid(format!(
@@ -371,11 +416,9 @@ fn validate_grants(request: &SandboxRequest) -> Result<(), ProtocolError> {
         let label = format!("grant {index}");
         validate_absolute(&grant.source, &format!("{label} source"))?;
         validate_absolute(&grant.destination, &format!("{label} destination"))?;
-        if path_contains(crate::context::SANDBOX_MARKER, &grant.destination)
-            || path_contains(&grant.destination, crate::context::SANDBOX_MARKER)
-        {
+        if reserved_launch_path(&grant.destination) && !is_system_grant(grant) {
             return Err(invalid(format!(
-                "{label} destination covers the reserved sandbox marker"
+                "{label} destination overlaps the reserved sandbox marker, launcher or system layout"
             )));
         }
         if grant.destination.contains("/../")
@@ -890,7 +933,7 @@ fn validate_acquisition(request: &SandboxRequest) -> Result<(), ProtocolError> {
         .as_ref()
         .ok_or_else(|| invalid("dependency acquisition requires writable scratch"))?;
     if cache.native.is_some() {
-        return native_cache::validate_phase(request, cache, scratch);
+        return native_cache::validate_phase(request, cache, scratch, false);
     }
     let writable = cache
         .writable
@@ -959,15 +1002,23 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
         .cache
         .as_ref()
         .is_some_and(|cache| cache.native.is_some());
-    let test =
-        request
-            .argv
-            .iter()
-            .skip(1)
-            .map(String::as_str)
-            .eq(["test", "--offline", "--locked"]);
+    let args = request.argv.iter().skip(1).map(String::as_str);
+    let test = args.clone().eq(["test", "--offline", "--locked"])
+        || (native && args.clone().eq(crate::protocol::CARGO_CONTRACT_TEST_ARGS));
+    let quality = native
+        && (args.clone().eq(["fmt", "--check"])
+            || args.clone().eq([
+                "clippy",
+                "--offline",
+                "--locked",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ])
+            || args.clone().eq(["build", "--offline", "--locked"]));
     let metadata = native
-        && request.argv.iter().skip(1).map(String::as_str).eq([
+        && args.eq([
             "metadata",
             "--offline",
             "--locked",
@@ -975,9 +1026,9 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
             "1",
             "--all-features",
         ]);
-    if !test && !metadata {
+    if !test && !metadata && !quality {
         return Err(invalid(if native {
-            "native Cargo verification argv must be exactly `<cargo> test --offline --locked` or `<cargo> metadata --offline --locked --format-version 1 --all-features`"
+            "native Cargo verification requires exact offline test, fmt, clippy, build, or metadata arguments"
         } else {
             "Cargo verification argv must be exactly `<cargo> test --offline --locked`"
         }));
@@ -996,7 +1047,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
         .as_ref()
         .ok_or_else(|| invalid("Cargo verification requires writable target scratch"))?;
     if cache.native.is_some() {
-        return native_cache::validate_phase(request, cache, scratch);
+        return native_cache::validate_phase(request, cache, scratch, !metadata);
     }
     let approved = cache.approved.as_ref().ok_or_else(|| {
         invalid("Cargo verification requires a read-only approved Cargo-home endpoint")
@@ -1149,19 +1200,23 @@ fn ensure_exact_cargo_purposes(
     request: &SandboxRequest,
     expected_purposes: &[Purpose],
 ) -> Result<(), ProtocolError> {
-    if request.grants.len() != expected_purposes.len()
-        || request
-            .grants
+    ensure_exact_cargo_grants(
+        request.grants.iter().map(|grant| grant.purpose),
+        expected_purposes,
+    )
+}
+
+fn ensure_exact_cargo_grants(
+    purposes: impl Iterator<Item = Purpose> + Clone,
+    expected_purposes: &[Purpose],
+) -> Result<(), ProtocolError> {
+    if purposes.clone().count() != expected_purposes.len()
+        || purposes
+            .clone()
+            .any(|purpose| !expected_purposes.contains(&purpose))
+        || expected_purposes
             .iter()
-            .any(|grant| !expected_purposes.contains(&grant.purpose))
-        || expected_purposes.iter().any(|purpose| {
-            request
-                .grants
-                .iter()
-                .filter(|grant| grant.purpose == *purpose)
-                .count()
-                != 1
-        })
+            .any(|purpose| purposes.clone().filter(|actual| actual == purpose).count() != 1)
     {
         return Err(invalid(
             "Cargo phase grants must be the exact required toolchain, cache, scratch, and workspace topology",

@@ -6,6 +6,8 @@ use tempfile::TempDir;
 mod context;
 #[path = "document_tests.rs"]
 mod documents;
+#[path = "planning_tests.rs"]
+mod planning;
 
 struct Fixture {
     project: TempDir,
@@ -38,12 +40,15 @@ impl Fixture {
         .enumerate()
         {
             queue.tasks.push(Task {
+                item: None,
                 id: ids[index].to_owned(),
                 title: format!("Authored {}", ids[index]),
                 description: "Perform the explicitly planned local lifecycle work".to_owned(),
                 context: "An isolated tracked test component".to_owned(),
                 purpose: "Preserve human-directed scope".to_owned(),
                 expected_outcome: "The planned local behavior is verified".to_owned(),
+                regression_tests: Vec::new(),
+                required_read_paths: Vec::new(),
                 kind,
                 status: TaskStatus::Pending,
                 depends_on: if index == 0 {
@@ -192,7 +197,10 @@ fn source_and_intent_drift_and_tampered_plans_refuse_without_writes() {
     tampered.rationale = "Edited after approval".to_owned();
     fs::write(path, serde_json::to_string(&tampered).unwrap()).unwrap();
     assert!(load_plan(fixture.project.path(), Path::new("."), &plan.id).is_err());
-    assert_eq!(fixture.input().task.status, TaskStatus::AwaitingDecision);
+    assert_eq!(
+        fixture.input().paused().unwrap().status,
+        TaskStatus::AwaitingDecision
+    );
 }
 
 #[test]
@@ -202,7 +210,7 @@ fn retirement_requires_full_closure_and_retains_full_records_and_reasons() {
     let mut draft = fixture.draft();
     draft.disposition = Disposition::Withdraw;
     draft.tasks = vec![TaskEdit::Retire {
-        id: input.task.id.clone(),
+        id: input.paused().unwrap().id.clone(),
         reason: "Retire original scope".to_owned(),
     }];
     assert!(fixture.prepare(draft.clone()).is_err());
@@ -270,14 +278,17 @@ fn draft_fields_paths_and_invalid_graphs_are_rejected() {
         .insert("../CONTRACT.md".to_owned(), "x".to_owned());
     assert!(fixture.prepare(draft).is_err());
     let mut draft = fixture.draft();
-    let task = fixture.input().task;
+    let task = fixture.input().task.unwrap();
     let definition = TaskDefinition {
+        item: None,
         id: "new-test".to_owned(),
         title: "Test a prerequisite".to_owned(),
         description: task.description.clone(),
         context: task.context.clone(),
         purpose: task.purpose.clone(),
         expected_outcome: task.expected_outcome.clone(),
+        regression_tests: Some(task.regression_tests.clone()),
+        required_read_paths: Some(task.required_read_paths.clone()),
         kind: TaskKind::Test,
         depends_on: vec![task.id],
         requirements: task.requirements,
@@ -302,12 +313,15 @@ fn symlinks_and_hardlinks_are_rejected_before_capture() {
 
 fn definition(task: &Task, id: &str, kind: TaskKind, depends_on: Vec<String>) -> TaskDefinition {
     TaskDefinition {
+        item: None,
         id: id.to_owned(),
         title: format!("Authored {id}"),
         description: task.description.clone(),
         context: task.context.clone(),
         purpose: task.purpose.clone(),
         expected_outcome: task.expected_outcome.clone(),
+        regression_tests: Some(task.regression_tests.clone()),
+        required_read_paths: Some(task.required_read_paths.clone()),
         kind,
         depends_on,
         requirements: task.requirements.clone(),
@@ -342,7 +356,7 @@ fn additions_form_a_full_lifecycle_before_the_resumed_task() {
     for (index, kind) in kinds.into_iter().enumerate() {
         draft.tasks.push(TaskEdit::Add {
             task: definition(
-                &input.task,
+                input.paused().unwrap(),
                 ids[index],
                 kind,
                 if index == 0 {
@@ -383,15 +397,91 @@ fn additions_form_a_full_lifecycle_before_the_resumed_task() {
 }
 
 #[test]
+fn pinned_contract_reverification_precedes_remediation_test_authoring() {
+    let fixture = Fixture::new();
+    let mut queue = fixture.input().queue;
+    let mut contract = queue.tasks.remove(0);
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].depends_on.clear();
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    contract.id = "scope-contract-tests".into();
+    contract.kind = TaskKind::ContractTest;
+    contract.status = TaskStatus::Blocked;
+    contract.depends_on = vec![queue.tasks[0].id.clone()];
+    contract.regression_tests = vec!["keeps_public_promise".into()];
+    let mut source = queue.tasks[1].clone();
+    source.id = "scope-source-review".into();
+    source.kind = TaskKind::SourceReview;
+    source.depends_on = vec![contract.id.clone()];
+    queue.tasks[1].depends_on = vec![source.id.clone()];
+    queue.tasks.splice(1..1, [contract, source]);
+    for phase in &mut queue.tasks {
+        phase.item = Some("scope".into());
+    }
+    write_queue(&fixture, &queue);
+    let mut draft = fixture.draft();
+    let context = context_for(fixture.project.path(), Path::new(".")).unwrap();
+    let contract = &queue.tasks[1];
+    let journal = attempt_path(&context.component_dir, &contract.id).unwrap();
+    contract_gate::retain(&context, &journal, contract, "attempt-0001", &queue).unwrap();
+    append_json_attempt(
+        &journal,
+        &serde_json::json!({
+            "phase": "committed",
+            "task_id": contract.id,
+            "from_status": "in-progress",
+            "to_status": "blocked",
+        }),
+        "record fixture contract failure disposition",
+    )
+    .unwrap();
+
+    let mut preceding = Vec::new();
+    for phase in &queue.tasks {
+        let id = phase.id.replace("scope-", "fix-");
+        let mut task = definition(phase, &id, phase.kind, preceding);
+        task.item = Some("fix".into());
+        draft.tasks.push(TaskEdit::Add { task });
+        preceding = vec![id];
+    }
+    let plan = fixture.prepare(draft).unwrap();
+    let queue = parse(&plan.outputs["TODOS.yaml"]).unwrap();
+    assert_eq!(
+        queue.tasks[..4]
+            .iter()
+            .map(|phase| phase.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "scope-implement-code",
+            "fix-implement-code",
+            "scope-contract-tests",
+            "fix-contract-tests"
+        ],
+    );
+    assert!(queue.tasks[2].depends_on.contains(&queue.tasks[1].id));
+    assert!(queue.tasks[3].depends_on.contains(&queue.tasks[2].id));
+    fixture.apply(&plan).unwrap();
+    assert_eq!(
+        next_ready_task_id(&read_queue(&fixture.component()).unwrap().tasks).as_deref(),
+        Some("fix")
+    );
+}
+
+#[test]
 fn lifecycle_and_unknown_dependency_edits_fail_native_validation() {
     let fixture = Fixture::new();
     for (kind, dependencies) in [
-        (TaskKind::Implementation, Vec::new()),
+        (TaskKind::ContractTest, Vec::new()),
         (TaskKind::Test, vec!["unknown-task".to_owned()]),
     ] {
         let mut draft = fixture.draft();
         draft.tasks.push(TaskEdit::Add {
-            task: definition(&fixture.input().task, "invalid-task", kind, dependencies),
+            task: definition(
+                fixture.input().paused().unwrap(),
+                "invalid-task",
+                kind,
+                dependencies,
+            ),
         });
         assert!(fixture.prepare(draft).is_err());
     }
@@ -544,7 +634,7 @@ fn retired_journal_recognition_requires_an_authenticated_exact_receipt() {
     let input = fixture.input();
     let directory = fixture.component().join(".kvist-attempts");
     fs::create_dir(&directory).unwrap();
-    let journal = directory.join(format!("{}.jsonl", input.task.id));
+    let journal = directory.join(format!("{}.jsonl", input.paused().unwrap().id));
     fs::write(&journal, "{\"phase\":\"committed\"}\n").unwrap();
     let input = fixture.input();
     let mut draft = fixture.draft();
@@ -579,7 +669,7 @@ fn retired_journal_recognition_requires_an_authenticated_exact_receipt() {
     let copied = other
         .component()
         .join(".kvist-attempts")
-        .join(format!("{}.jsonl", input.task.id));
+        .join(format!("{}.jsonl", input.paused().unwrap().id));
     fs::copy(&journal, &copied).unwrap();
     assert!(recognizes_retired_journal(&other.component(), &copied).is_err());
     fs::write(&journal, "{\"phase\":\"externally-edited\"}\n").unwrap();
@@ -848,7 +938,7 @@ fn preview_and_task_metadata_tampering_are_never_authority() {
     assert!(fixture.apply(&plan).is_err());
     let input = fixture.input();
     let mut definition = serde_json::to_value(definition(
-        &input.task,
+        input.paused().unwrap(),
         "authored-task",
         TaskKind::Test,
         Vec::new(),

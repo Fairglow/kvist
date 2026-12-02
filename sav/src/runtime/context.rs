@@ -85,6 +85,10 @@ fn estimate_intent_tokens(intent: &crate::ToolIntent) -> usize {
     serialized_tokens(intent).saturating_add(MESSAGE_OVERHEAD_TOKENS)
 }
 
+pub(super) fn estimate_tool_output(intent: &crate::ToolIntent) -> usize {
+    estimate_intent_tokens(intent)
+}
+
 fn message_tokens(message: &ModelMessage) -> usize {
     let mut total = MESSAGE_OVERHEAD_TOKENS;
     match message {
@@ -147,6 +151,10 @@ pub struct ContextManager {
     /// Rolling summary text representing compacted history.
     summary: String,
     compactions: u64,
+    serving_hint: Option<(usize, &'static str)>,
+    capacity_source: &'static str,
+    automatic_reserve: bool,
+    pub(super) probe_after_load: bool,
 }
 
 impl ContextManager {
@@ -174,12 +182,103 @@ impl ContextManager {
             keep_full_turns,
             summary: String::new(),
             compactions: 0,
+            serving_hint: None,
+            capacity_source: "local",
+            automatic_reserve: false,
+            probe_after_load: false,
         }
     }
 
     /// The hard context limit, in tokens.
     pub fn limit_tokens(&self) -> usize {
         self.limit_tokens
+    }
+
+    /// Associates a selected model's resolved window with its fallback policy.
+    pub fn set_serving_policy(
+        &mut self,
+        hint: Option<(usize, &'static str)>,
+        source: &'static str,
+        automatic_reserve: bool,
+        probe_after_load: bool,
+    ) {
+        self.serving_hint = hint;
+        self.capacity_source = source;
+        self.automatic_reserve = automatic_reserve;
+        self.probe_after_load = probe_after_load;
+    }
+
+    /// Provenance of the current capacity budget, not of token usage.
+    pub fn capacity_source(&self) -> &'static str {
+        self.capacity_source
+    }
+
+    pub(super) fn response_reserve(&self, configured: u32) -> u32 {
+        if self.automatic_reserve {
+            (self.limit_tokens / 4).clamp(1, 8192) as u32
+        } else {
+            configured
+        }
+    }
+
+    /// Clears per-conversation compaction state without resetting its counter.
+    pub fn clear_history(&mut self) {
+        self.summary.clear();
+    }
+
+    /// Refreshes the same selected model, retaining its confirmed window if unavailable.
+    pub fn refresh_serving(
+        &mut self,
+        transport: &impl crate::ModelTransport,
+        model: &str,
+        cancellation: &crate::CancellationToken,
+        remaining: std::time::Duration,
+        reserve: u32,
+    ) -> Result<u32> {
+        self.probe_after_load = false;
+        let deadline = remaining.min(std::time::Duration::from_secs(2));
+        if cancellation.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if deadline.is_zero() {
+            return Err(Error::RunBudget {
+                resource: super::BudgetResource::WallTime,
+                reason: "serving capacity discovery".into(),
+            });
+        }
+        let fallback = self
+            .serving_hint
+            .filter(|_| self.capacity_source != "provider");
+        let discovered = match transport.serving_context(model, cancellation, deadline) {
+            Ok(Some(limit)) => Some((limit, "provider")),
+            Ok(None) => fallback,
+            Err(error) if error.is_optional_capacity_unavailable() => {
+                tracing::warn!(%model, %error, "serving capacity refresh unavailable");
+                fallback
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if let Some((limit, source)) = discovered {
+            let reserve = if self.automatic_reserve {
+                (limit / 4).clamp(1, 8192) as u32
+            } else {
+                reserve
+            };
+            if !(2..=1_048_576).contains(&limit) || limit <= reserve as usize {
+                return Err(Error::Config {
+                    path: None,
+                    reason: "serving context must exceed the selected response reserve".into(),
+                });
+            }
+            if self.limit_tokens != limit {
+                self.limit_tokens = limit;
+                self.warmup_tokens = limit.saturating_sub(limit.div_ceil(4));
+            }
+            self.capacity_source = source;
+            Ok(reserve)
+        } else {
+            Ok(reserve)
+        }
     }
 
     /// The warm-up threshold at or above which compaction begins, in tokens.
@@ -707,14 +806,7 @@ fn turn_summary(segment: &[&ModelMessage]) -> String {
                 line.push_str("asked:");
                 line.push_str(&truncate(text, 160));
             }
-            ModelMessage::Assistant { text, tool_intents } => {
-                if line.trim().is_empty() && text.trim().is_empty() {
-                    // Nothing yet.
-                } else if line.trim().is_empty() {
-                    line.push_str(&truncate(text, 120));
-                } else {
-                    line.push_str(&truncate(text, 80));
-                }
+            ModelMessage::Assistant { tool_intents, .. } => {
                 for intent in tool_intents {
                     line.push_str(&format!(" ran {}(=)", intent.name));
                     if let Some(path) = intent
@@ -727,13 +819,9 @@ fn turn_summary(segment: &[&ModelMessage]) -> String {
                             serde_json::Value::String(truncate(path, 4096))
                         ));
                     }
-                    match serde_json::to_string(&intent.arguments) {
-                        Ok(json) => line.push_str(&truncate(&json, 100)),
-                        Err(_) => line.push_str(" [arguments could not be serialized]"),
-                    }
                 }
             }
-            ModelMessage::ToolResult { content, .. } => {
+            ModelMessage::ToolResult { name, content, .. } if name == "read_file" => {
                 let reference = serde_json::from_str::<serde_json::Value>(
                     content
                         .split_once('\n')
@@ -741,17 +829,23 @@ fn turn_summary(segment: &[&ModelMessage]) -> String {
                 )
                 .ok();
                 if let Some(reference) = &reference {
-                    for field in ["path", "offset", "next_offset", "total_bytes", "sha256"] {
-                        if let Some(value) = reference.get(field) {
+                    for field in ["offset", "next_offset", "total_bytes"] {
+                        if let Some(value) =
+                            reference.get(field).and_then(serde_json::Value::as_u64)
+                        {
                             line.push_str(&format!(" {field}={value}"));
                         }
                     }
-                }
-                let preview = truncate(content, 160);
-                if preview.is_empty() {
-                    line.push_str(" ->");
-                } else {
-                    line.push_str(&format!(" -> {}", preview));
+                    if let Some(digest) = reference
+                        .get("sha256")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|value| {
+                            let hex = value.strip_prefix("sha256:").unwrap_or(value);
+                            hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        })
+                    {
+                        line.push_str(&format!(" sha256={digest}"));
+                    }
                 }
             }
             _ => {}
@@ -868,7 +962,9 @@ mod tests {
         let (condensed, compaction) = manager.compact(&msgs, 4);
         assert_eq!(compaction.compacted_turns, 1);
         assert!(manager.summary().contains("first task"));
-        assert!(manager.summary().contains("first output"));
+        assert!(manager.summary().contains("ran shell"));
+        assert!(!manager.summary().contains("first output"));
+        assert!(!manager.summary().contains("doing first"));
         assert!(matches!(condensed[0], ModelMessage::System(_)));
         let joined = condensed
             .iter()

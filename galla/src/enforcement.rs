@@ -18,8 +18,8 @@ mod host_code;
 mod native_cache;
 pub mod source;
 pub(crate) mod system_layout;
+mod terminal;
 pub mod transport;
-use transport::start as start_network_guard_proxy;
 #[cfg(test)]
 mod transport_tests;
 
@@ -139,7 +139,7 @@ fn process_record(content: &str) -> Result<(u32, u32, u64), String> {
 /// - It takes a snapshot of /proc once, then processes it
 /// - It handles missing or changed stat files gracefully
 /// - It validates that the pgid actually belongs to child_pid
-fn count_processes_in_pgid(child_pid: u32) -> u64 {
+pub(crate) fn count_processes_in_pgid(child_pid: u32) -> u64 {
     let mut pids = std::collections::BTreeSet::new();
     let mut tasks = std::collections::BTreeMap::new();
     pids.insert(child_pid);
@@ -198,10 +198,117 @@ fn count_processes_in_pgid(child_pid: u32) -> u64 {
         .sum()
 }
 
-/// Check if any file under the given path exceeds the size limit (recursive).
 /// Executes the request in a secure Bubblewrap sandbox, supervises its resources,
-/// and reaps the child process.
+/// and reaps the child process. Payload stdin is closed.
 pub fn run(request: SandboxRequest) -> ExitCode {
+    run_with_io(request, IoMode::Captured)
+}
+
+/// Executes a validated debug command using a private controlling terminal.
+/// The debug CLI selects this only when all standard streams are terminals.
+pub fn run_terminal(request: SandboxRequest) -> ExitCode {
+    run_with_io(request, IoMode::Terminal)
+}
+
+enum IoMode {
+    Captured,
+    Terminal,
+    Session {
+        shutdown: Option<std::fs::File>,
+        relay: Option<i32>,
+    },
+}
+
+/// Enforces a validated ACP session with live stdin and distinct output streams.
+pub fn run_session(
+    launch: crate::session::SessionLaunch,
+    shutdown: Option<std::fs::File>,
+    relay: Option<i32>,
+) -> ExitCode {
+    use std::os::unix::fs::FileTypeExt;
+
+    match std::fs::metadata("/proc/self/fd/0") {
+        Ok(metadata) if metadata.file_type().is_fifo() => {}
+        Ok(_) => {
+            eprintln!("galla: ACP stdin must be a pipe, never a socket");
+            return ExitCode::from(2);
+        }
+        Err(error) => {
+            eprintln!("galla: cannot open ACP stdin: {error}");
+            return ExitCode::from(2);
+        }
+    }
+    if launch.session.ipc.is_some() != relay.is_some()
+        || launch.phase != Phase::Authoring
+        || launch.network.mode != NetworkMode::Deny
+    {
+        eprintln!(
+            "galla: session requires denied network, authoring, and a descriptor matching its IPC grant"
+        );
+        return ExitCode::from(3);
+    }
+    if let Some(fd) = relay
+        && let Err(error) = crate::session_relay::validate_descriptor(fd)
+    {
+        eprintln!("galla: invalid inference IPC descriptor: {error}");
+        return ExitCode::from(3);
+    }
+    run_with_io(launch.to_request(), IoMode::Session { shutdown, relay })
+}
+
+fn session_output(descriptor: i32) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+
+    let path = format!("/proc/self/fd/{descriptor}");
+    if std::fs::metadata(&path)?.file_type().is_fifo() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(nix::libc::O_NONBLOCK)
+            .open(path)
+            .map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn write_session_output(output: &mut std::fs::File, mut bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    use std::os::fd::AsFd;
+
+    use nix::poll::{PollFd, PollFlags, poll};
+
+    let until = Instant::now() + Duration::from_secs(1);
+    while !bytes.is_empty() && Instant::now() < until {
+        match output.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(count) => bytes = &bytes[count..],
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                match poll(
+                    &mut [PollFd::new(output.as_fd(), PollFlags::POLLOUT)],
+                    25_u8,
+                ) {
+                    Ok(_) | Err(nix::errno::Errno::EINTR) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if bytes.is_empty() {
+        Ok(())
+    } else {
+        Err(ErrorKind::TimedOut.into())
+    }
+}
+
+fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
+    if request.network.mode != NetworkMode::Deny || !request.network.allowed_sources.is_empty() {
+        eprintln!("galla: cross-boundary networking is forbidden in every mode");
+        return ExitCode::from(3);
+    }
+    let interactive = matches!(io, IoMode::Terminal);
+    let session = matches!(io, IoMode::Session { .. });
     if let Err(reason) = crate::context::require_host() {
         eprintln!("galla: {reason}");
         return ExitCode::from(3);
@@ -243,9 +350,8 @@ pub fn run(request: SandboxRequest) -> ExitCode {
     bwrap_args.push("--unshare-pid".to_owned());
     bwrap_args.push("--unshare-uts".to_owned());
     bwrap_args.push("--unshare-cgroup-try".to_owned());
-    if request.network.mode == NetworkMode::Deny {
-        bwrap_args.push("--unshare-net".to_owned());
-    }
+    bwrap_args.push("--unshare-net".to_owned());
+    bwrap_args.push("--disable-userns".to_owned());
 
     // 3. Setup sessions and parent lifecycle bindings
     bwrap_args.push("--new-session".to_owned());
@@ -256,67 +362,20 @@ pub fn run(request: SandboxRequest) -> ExitCode {
     bwrap_args.push("/proc".to_owned());
     bwrap_args.push("--dev".to_owned());
     bwrap_args.push("/dev".to_owned());
-    bwrap_args.push("--size".to_owned());
-    bwrap_args.push(request.resources.max_scratch_bytes.to_string());
-    bwrap_args.push("--tmpfs".to_owned());
-    bwrap_args.push("/tmp".to_owned());
-    bwrap_args.push("--size".to_owned());
-    bwrap_args.push(request.resources.max_scratch_bytes.to_string());
-    bwrap_args.push("--tmpfs".to_owned());
-    bwrap_args.push("/run".to_owned());
+    for directory in crate::private_network::SOCKET_DIRECTORIES {
+        bwrap_args.extend([
+            "--size".into(),
+            request.resources.max_scratch_bytes.to_string(),
+            "--tmpfs".into(),
+            directory.into(),
+        ]);
+    }
 
     // 5. Mount standard host system layout
     if let Err(error) = system_layout::add_host_system_layout(&mut bwrap_args) {
         eprintln!("galla: {error}");
         return ExitCode::from(3);
     }
-
-    // 6. Mount DNS/host mappings if network is enabled
-    let _proxy_guard = if request.network.mode == NetworkMode::PackageSources {
-        for path in [
-            "/etc/resolv.conf",
-            "/etc/hosts",
-            "/etc/ssl",
-            "/etc/pki",
-            "/etc/ca-certificates",
-        ] {
-            if Path::new(path).exists() {
-                bwrap_args.push("--ro-bind-try".to_owned());
-                bwrap_args.push(path.to_owned());
-                bwrap_args.push(path.to_owned());
-            }
-        }
-        match start_network_guard_proxy(&request.network.allowed_sources) {
-            Ok(guard) => {
-                let proxy_url = format!("http://127.0.0.1:{}", guard.port());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("http_proxy".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("HTTP_PROXY".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("https_proxy".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("HTTPS_PROXY".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("all_proxy".to_owned());
-                bwrap_args.push(proxy_url.clone());
-                bwrap_args.push("--setenv".to_owned());
-                bwrap_args.push("ALL_PROXY".to_owned());
-                bwrap_args.push(proxy_url);
-                Some(guard)
-            }
-            Err(error) => {
-                eprintln!("galla: required package-source proxy unavailable: {error}");
-                return ExitCode::from(3);
-            }
-        }
-    } else {
-        None
-    };
 
     // 7. Establish the required directory layout for all grant destinations
     let mut directories_to_create = std::collections::BTreeSet::new();
@@ -400,6 +459,15 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         }
     }
     // Final origin descriptors are consumed/closed by Bubblewrap before exec.
+    // Mount the user home as a writable tmpfs, if requested. This must happen
+    // before the grants so that read-only toolchain caches can be mounted
+    // into it at their expected `$HOME`-relative locations.
+    if let Some(home) = &request.home {
+        bwrap_args.push("--size".to_owned());
+        bwrap_args.push(request.resources.max_scratch_bytes.to_string());
+        bwrap_args.push("--tmpfs".to_owned());
+        bwrap_args.push(home.clone());
+    }
     for (grant, source) in request.grants.iter().zip(&sources) {
         if crate::validation::is_system_grant(grant) {
             continue;
@@ -459,18 +527,49 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         .map(str::to_owned),
     );
 
-    // 9. Map explicitly requested environment variables
-    for (name, value) in &request.environment {
-        bwrap_args.push("--setenv".to_owned());
-        bwrap_args.push(name.clone());
-        bwrap_args.push(value.clone());
-    }
-
     // 10. Bind the exact canonicalized working directory
     bwrap_args.push("--chdir".to_owned());
     bwrap_args.push(request.working_directory.clone());
 
     // 11. Append the target executable and argument vector
+    let relay = match &io {
+        IoMode::Session { relay, .. } => *relay,
+        _ => None,
+    };
+    use crate::private_network::{ARGUMENT, HELPER};
+    let helper = match std::fs::File::open("/proc/self/exe") {
+        Ok(helper) => helper,
+        Err(error) => {
+            eprintln!("galla: cannot stage private network isolation: {error}");
+            return ExitCode::from(3);
+        }
+    };
+    bwrap_args.extend([
+        "--ro-bind-fd".into(),
+        helper.as_raw_fd().to_string(),
+        HELPER.into(),
+        "--".into(),
+        HELPER.into(),
+        ARGUMENT.into(),
+    ]);
+    // Load the confinement helper with an empty environment; loader settings
+    // in the request only apply to the confined payload.
+    for (name, value) in &request.environment {
+        bwrap_args.extend(["--env".into(), name.clone(), value.clone()]);
+    }
+    if let Some(fd) = relay {
+        bwrap_args.extend([crate::session_relay::HELPER_ARGUMENT.into(), fd.to_string()]);
+    }
+    if interactive {
+        if !Path::new(terminal::SETSID).is_file() {
+            eprintln!(
+                "galla: interactive exec requires util-linux setsid at {}",
+                terminal::SETSID
+            );
+            return ExitCode::from(3);
+        }
+        bwrap_args.extend([terminal::SETSID, "--ctty", "--wait", "--"].map(str::to_owned));
+    }
     for arg in &request.argv {
         bwrap_args.push(arg.clone());
     }
@@ -493,11 +592,47 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         return ExitCode::from(3);
     }
 
+    let (mut output, mut diagnostics) = if session {
+        match session_output(1).and_then(|stdout| Ok((stdout, session_output(2)?))) {
+            Ok(streams) => streams,
+            Err(error) => {
+                eprintln!("galla: cannot open session output streams: {error}");
+                return ExitCode::from(3);
+            }
+        }
+    } else {
+        (None, None)
+    };
     let mut child_cmd = Command::new(&bwrap_path);
-    child_cmd.args(&bwrap_args);
-    child_cmd.stdin(Stdio::null());
-    child_cmd.stdout(Stdio::piped());
-    child_cmd.stderr(Stdio::piped());
+    child_cmd.env_clear().args(&bwrap_args);
+    let descriptors = sources
+        .iter()
+        .flatten()
+        .chain(_native_configuration.iter())
+        .chain(_vendor_origin.iter())
+        .map(AsRawFd::as_raw_fd)
+        .chain([helper.as_raw_fd()])
+        .chain(relay)
+        .collect();
+    crate::private_network::retain_descriptors(&mut child_cmd, descriptors);
+    let terminal = if interactive {
+        match terminal::Terminal::attach(&mut child_cmd) {
+            Ok(terminal) => Some(terminal),
+            Err(error) => {
+                eprintln!("galla: cannot prepare interactive terminal: {error}");
+                return ExitCode::from(3);
+            }
+        }
+    } else {
+        child_cmd.stdin(if session {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        });
+        child_cmd.stdout(Stdio::piped());
+        child_cmd.stderr(Stdio::piped());
+        None
+    };
 
     // Isolate the child inside its own process group
     child_cmd.process_group(0);
@@ -523,10 +658,29 @@ pub fn run(request: SandboxRequest) -> ExitCode {
             }
         }
     };
+    drop(child_cmd);
+    if let Some(fd) = relay
+        && let Err(error) = nix::unistd::close(fd)
+    {
+        eprintln!("galla: cannot release parent inference descriptor: {error}");
+        let _ = child.kill();
+        let _ = child.wait();
+        return ExitCode::from(3);
+    }
+    if let Some(terminal) = terminal {
+        return match terminal.supervise(&mut child, limits) {
+            Ok(code) => finish(&request, code),
+            Err(error) => {
+                terminal.report_error(&error);
+                ExitCode::from(3)
+            }
+        };
+    }
 
     let child_pid = child.id();
     let total_bytes = Arc::new(AtomicU64::new(0));
     let limit_exceeded = Arc::new(AtomicBool::new(false));
+    let forwarding_failed = Arc::new(AtomicBool::new(false));
     let max_output_bytes = limits.max_output_bytes;
 
     // Spawn the stdout reader thread. The pipe is always present because
@@ -536,6 +690,7 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         Some(mut stdout_pipe) => {
             let total_bytes_stdout = total_bytes.clone();
             let limit_exceeded_stdout = limit_exceeded.clone();
+            let forwarding_failed = forwarding_failed.clone();
             Some(std::thread::spawn(move || {
                 let mut buf = [0u8; 4096];
                 use std::io::{Read, Write};
@@ -552,11 +707,18 @@ pub fn run(request: SandboxRequest) -> ExitCode {
                         let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
                         break;
                     }
-                    let mut output = host_stdout.lock();
-                    if output.write_all(&buf[..n]).is_err() {
-                        break;
+                    if let Some(output) = &mut output {
+                        if write_session_output(output, &buf[..n]).is_err() {
+                            forwarding_failed.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    } else {
+                        let mut output = host_stdout.lock();
+                        if output.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                        let _ = output.flush();
                     }
-                    let _ = output.flush();
                 }
             }))
         }
@@ -569,6 +731,7 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         Some(mut stderr_pipe) => {
             let total_bytes_stderr = total_bytes.clone();
             let limit_exceeded_stderr = limit_exceeded.clone();
+            let forwarding_failed = forwarding_failed.clone();
             Some(std::thread::spawn(move || {
                 let mut buf = [0u8; 4096];
                 use std::io::{Read, Write};
@@ -585,11 +748,18 @@ pub fn run(request: SandboxRequest) -> ExitCode {
                         let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
                         break;
                     }
-                    let mut output = host_stderr.lock();
-                    if output.write_all(&buf[..n]).is_err() {
-                        break;
+                    if let Some(output) = &mut diagnostics {
+                        if write_session_output(output, &buf[..n]).is_err() {
+                            forwarding_failed.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    } else {
+                        let mut output = host_stderr.lock();
+                        if output.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                        let _ = output.flush();
                     }
-                    let _ = output.flush();
                 }
             }))
         }
@@ -601,22 +771,49 @@ pub fn run(request: SandboxRequest) -> ExitCode {
     let timeout = Duration::from_millis(limits.wall_time_ms);
     let mut exit_status = None;
     let mut timeout_breached = false;
+    let mut session_shutdown = false;
     let mut specific_breach = None;
+    let mut next_sample = start_time;
+    const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 
     while start_time.elapsed() < timeout {
+        if let IoMode::Session {
+            shutdown: Some(control),
+            ..
+        } = &mut io
+        {
+            use std::io::{ErrorKind, Read};
+            match control.read(&mut [0]) {
+                Ok(_) => {
+                    session_shutdown = true;
+                    break;
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(error) => {
+                    eprintln!("galla: cannot read session shutdown pipe: {error}");
+                    specific_breach = Some("galla: session control failed");
+                    break;
+                }
+            }
+        }
         if let Ok(Some(status)) = child.try_wait() {
             exit_status = Some(status);
             break;
         }
-        if limit_exceeded.load(Ordering::SeqCst) {
+        if limit_exceeded.load(Ordering::SeqCst) || forwarding_failed.load(Ordering::SeqCst) {
             break;
         }
 
-        if count_processes_in_pgid(child_pid) > limits.max_processes {
-            specific_breach = Some("process count limit exceeded");
-            let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
-            let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
-            break;
+        let now = Instant::now();
+        if now >= next_sample && exit_status.is_none() {
+            if count_processes_in_pgid(child_pid) > limits.max_processes {
+                specific_breach = Some(crate::protocol::PROCESS_LIMIT_DIAGNOSTIC);
+                let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
+                let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
+                break;
+            }
+            next_sample = now + SAMPLE_INTERVAL;
         }
 
         // The file-size and scratch-size bounds are both enforced by the
@@ -631,13 +828,26 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    if exit_status.is_none() && !limit_exceeded.load(Ordering::SeqCst) && specific_breach.is_none()
+    if exit_status.is_none()
+        && !session_shutdown
+        && !limit_exceeded.load(Ordering::SeqCst)
+        && !forwarding_failed.load(Ordering::SeqCst)
+        && specific_breach.is_none()
     {
         timeout_breached = true;
         let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
         let _ = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL);
     }
 
+    if session && exit_status.is_none() {
+        let pgid = nix::unistd::Pid::from_raw(-(child_pid as i32));
+        if let Err(error) = nix::sys::signal::kill(pgid, nix::sys::signal::Signal::SIGKILL)
+            && error != nix::errno::Errno::ESRCH
+        {
+            eprintln!("galla: cannot stop session process group: {error}");
+            return ExitCode::from(3);
+        }
+    }
     // Wait and reap the child process
     let status = child.wait().ok();
 
@@ -650,8 +860,8 @@ pub fn run(request: SandboxRequest) -> ExitCode {
     }
 
     if let Some(reason) = specific_breach {
-        eprintln!("galla: {reason}");
-        return ExitCode::from(3);
+        eprintln!("\n{reason}");
+        return ExitCode::from(crate::protocol::PROCESS_LIMIT_EXIT);
     }
 
     if timeout_breached {
@@ -664,8 +874,23 @@ pub fn run(request: SandboxRequest) -> ExitCode {
         return ExitCode::from(3);
     }
 
+    if forwarding_failed.load(Ordering::SeqCst) && !session_shutdown {
+        eprintln!("galla: session output forwarding failed");
+        return ExitCode::from(3);
+    }
+
+    if session_shutdown {
+        return match status {
+            Some(_) => ExitCode::SUCCESS,
+            None => {
+                eprintln!("galla: could not reap the session supervisor");
+                ExitCode::from(3)
+            }
+        };
+    }
+
     let final_status = exit_status.or(status);
-    let mut exit_code = if let Some(s) = final_status {
+    let exit_code = if let Some(s) = final_status {
         if s.success() {
             0
         } else {
@@ -674,9 +899,12 @@ pub fn run(request: SandboxRequest) -> ExitCode {
     } else {
         1
     };
+    finish(&request, exit_code)
+}
 
+fn finish(request: &SandboxRequest, mut exit_code: i32) -> ExitCode {
     if exit_code == 0
-        && let Err(promotion_error) = inspect_and_promote_cache(&request)
+        && let Err(promotion_error) = inspect_and_promote_cache(request)
     {
         eprintln!("galla: {promotion_error}");
         exit_code = 3;
@@ -696,7 +924,7 @@ mod tests {
     #[test]
     fn sampled_task_records_handle_spaces_parentheses_and_threads() {
         let record = "42 (worker ) with spaces) S 7 42 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4";
-        assert_eq!(process_record(record).unwrap(), (7, 42, 4));
+        assert_eq!(process_record(record).as_ref(), Ok(&(7, 42, 4)));
         assert!(process_record("incomplete").is_err());
     }
 

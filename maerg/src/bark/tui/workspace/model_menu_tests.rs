@@ -70,6 +70,7 @@ fn all_roles_have_correct_current_effort_including_inherit_and_explicit_none() {
             .open_menu(Page::Effort {
                 role,
                 global: false,
+                model: None,
             })
             .unwrap();
         let menu = menu(&workspace);
@@ -84,7 +85,7 @@ fn all_roles_have_correct_current_effort_including_inherit_and_explicit_none() {
 }
 
 #[test]
-fn role_model_commands_pin_both_configuration_and_definition_and_keep_the_role() {
+fn role_model_assignment_picks_effort_before_issuing_a_pinned_command() {
     let (_dir, mut workspace) = configured();
     workspace
         .open_menu(Page::RoleModel {
@@ -104,11 +105,23 @@ fn role_model_commands_pin_both_configuration_and_definition_and_keep_the_role()
         .iter()
         .find(|entry| entry.label.starts_with("settings-b"))
         .unwrap();
+    let Action::Open(effort_page) = &next.action else {
+        panic!("expected effort selection before role update");
+    };
+    let effort_page = effort_page.clone();
+    workspace.open_menu(effort_page.clone()).unwrap();
+    let picker = self::menu(&workspace);
+    assert!(picker.choices[picker.selected].label.contains("xhigh"));
+    let selected = picker
+        .choices
+        .iter()
+        .find(|entry| entry.label.starts_with("low"))
+        .unwrap();
     let Action::Command {
         arguments,
         return_to,
         ..
-    } = &next.action
+    } = &selected.action
     else {
         panic!("expected role update");
     };
@@ -123,13 +136,22 @@ fn role_model_commands_pin_both_configuration_and_definition_and_keep_the_role()
     ] {
         assert!(arguments.iter().any(|arg| arg == flag));
     }
+    assert!(
+        arguments
+            .windows(2)
+            .any(|pair| pair == ["--thinking-effort", "low"])
+    );
     assert_eq!(
         *return_to,
-        Page::Role {
+        Page::RoleModel {
             role: Role::Architect,
             global: false
         }
     );
+    let registry = workspace.project.join(".kvist/providers.toml");
+    let contents = std::fs::read_to_string(&registry).unwrap();
+    std::fs::write(&registry, format!("# revised\n{contents}")).unwrap();
+    assert!(workspace.build_menu(effort_page).is_err());
 }
 
 #[test]
@@ -268,6 +290,7 @@ fn first_project_edit_preselects_the_effective_effort_that_will_be_preserved() {
             Page::Effort {
                 role: Role::Developer,
                 global: false,
+                model: None,
             },
             Role::Developer,
             false,

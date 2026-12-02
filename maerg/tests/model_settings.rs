@@ -240,6 +240,7 @@ fn role_effort_inherit_is_distinct_from_explicit_none_and_preserves_policy() {
     registry(&project_registry(project.path()), "selected-model", true);
     for (flag, expected) in [
         ("--thinking-effort=none", Some("none")),
+        ("--thinking-effort=high", Some("high")),
         ("--inherit-effort", None),
     ] {
         let output = command(
@@ -258,6 +259,16 @@ fn role_effort_inherit_is_distinct_from_explicit_none_and_preserves_policy() {
         assert_eq!(
             doc["agent"]["roles"]["developer"]["profile"].as_str(),
             Some("selected")
+        );
+        let output = command(project.path(), &["agent", "role", "list"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains(&format!(
+                "- Effective effort: {}",
+                expected.unwrap_or("xhigh")
+            )),
+            "{text}"
         );
     }
     let output = command(

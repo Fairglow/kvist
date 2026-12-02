@@ -5,7 +5,7 @@ use std::{
     io::{Read, Write},
     net::TcpListener,
     os::unix::fs::PermissionsExt,
-    sync::{Mutex, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -16,8 +16,6 @@ use sav::{
     discover_models,
 };
 use tempfile::TempDir;
-
-static ACP_CLEANUP_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn serve_json(body: &'static str) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake provider");
@@ -276,10 +274,9 @@ printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"sessionId":"s","models":{{"a
     assert_eq!(session["id"], 1);
     assert_eq!(session["method"], "session/new");
     assert_eq!(
-        session["params"]["cwd"],
-        workspace.path().to_string_lossy().as_ref()
+        session["params"],
+        serde_json::json!({"cwd":workspace.path().to_string_lossy(),"mcpServers":[]})
     );
-    assert_eq!(session["params"]["mcpServers"], serde_json::json!([]));
 }
 
 #[test]
@@ -350,93 +347,13 @@ fn acp_discovery_requires_acknowledgement_and_rejects_wrong_ids_and_requests() {
 }
 
 #[test]
-fn acp_discovery_reports_a_descendant_that_retains_stdout_after_group_cleanup() {
-    let _guard = ACP_CLEANUP_TEST_LOCK.lock().expect("ACP cleanup test lock");
-    let workspace = TempDir::new().expect("workspace");
-    let escaped_pid_path = workspace.path().join("escaped.pid");
-    let provider = executable(
-        &workspace,
-        &format!(
-            r#"IFS= read -r initialize
-printf '%s\n' '{{"jsonrpc":"2.0","id":0,"result":{{"protocolVersion":1}}}}'
-IFS= read -r session
-setsid sh -c 'printf "%s" "$$" > "{}"; exec /bin/sleep 2' &
-while [ ! -s "{}" ]; do /bin/sleep 0.01; done
-printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"models":{{"availableModels":[{{"modelId":"model","name":"Model"}}],"currentModelId":"model"}}}}}}'
-exec /bin/sleep 30"#,
-            escaped_pid_path.display(),
-            escaped_pid_path.display()
-        ),
-    );
-    let mut discovery = options(&workspace);
-    discovery.executable = Some(provider);
-    discovery.allow_host_discovery = true;
-
-    let error = discover_models(
-        CatalogProvider::Copilot,
-        &discovery,
-        &CancellationToken::new(),
-    )
-    .expect_err("retained stdout must not look like successful cleanup");
-
-    assert!(error.to_string().contains("output remained open"));
-    let escaped_pid = fs::read_to_string(escaped_pid_path)
-        .expect("escaped process PID")
-        .parse::<i32>()
-        .expect("numeric escaped process PID");
-    terminate_test_process(escaped_pid);
-}
-
-#[test]
-fn acp_cleanup_deadline_applies_while_a_descendant_keeps_writing() {
-    let _guard = ACP_CLEANUP_TEST_LOCK.lock().expect("ACP cleanup test lock");
-    let workspace = TempDir::new().expect("workspace");
-    let escaped_pid_path = workspace.path().join("escaped-writer.pid");
-    let provider = executable(
-        &workspace,
-        &format!(
-            r#"IFS= read -r initialize
-printf '%s\n' '{{"jsonrpc":"2.0","id":0,"result":{{"protocolVersion":1}}}}'
-IFS= read -r session
-            parent_pid=$$
-            setsid sh -c 'printf "%s" "$$" > "{}"; while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.01; done; while :; do printf x; done' sh "$parent_pid" &
-            while [ ! -s "{}" ]; do /bin/sleep 0.01; done
-printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"models":{{"availableModels":[{{"modelId":"model","name":"Model"}}],"currentModelId":"model"}}}}}}'
-exec /bin/sleep 30"#,
-            escaped_pid_path.display(),
-            escaped_pid_path.display()
-        ),
-    );
-    let mut discovery = options(&workspace);
-    discovery.executable = Some(provider);
-    discovery.allow_host_discovery = true;
-    let started = Instant::now();
-
-    let error = discover_models(
-        CatalogProvider::Copilot,
-        &discovery,
-        &CancellationToken::new(),
-    )
-    .expect_err("continuous retained output must remain bounded");
-
-    assert!(error.to_string().contains("output remained open"));
-    assert!(started.elapsed() < Duration::from_secs(3));
-    let escaped_pid = fs::read_to_string(escaped_pid_path)
-        .expect("escaped writer PID")
-        .parse::<i32>()
-        .expect("numeric escaped writer PID");
-    terminate_test_process(escaped_pid);
-}
-
-#[test]
 fn acp_timeout_terminates_and_reaps_the_process_group() {
-    let _guard = ACP_CLEANUP_TEST_LOCK.lock().expect("ACP cleanup test lock");
     let workspace = TempDir::new().expect("workspace");
     let pid_path = workspace.path().join("provider.pid");
     let provider = executable(
         &workspace,
         &format!(
-            "printf '%s' \"$$\" > '{}'\nIFS= read -r line\nexec /bin/sleep 30",
+            "printf '%s' \"$$\" > '{}'\nIFS= read -r initialize\nIFS= read -r next",
             pid_path.display()
         ),
     );
@@ -469,13 +386,12 @@ fn acp_timeout_terminates_and_reaps_the_process_group() {
 
 #[test]
 fn acp_cancellation_terminates_and_reaps_the_process_group() {
-    let _guard = ACP_CLEANUP_TEST_LOCK.lock().expect("ACP cleanup test lock");
     let workspace = TempDir::new().expect("workspace");
     let pid_path = workspace.path().join("provider.pid");
     let provider = executable(
         &workspace,
         &format!(
-            "printf '%s' \"$$\" > '{}'\nIFS= read -r line\nexec /bin/sleep 30",
+            "IFS= read -r initialize\nprintf '%s' \"$$\" > '{}'\nIFS= read -r next",
             pid_path.display()
         ),
     );
@@ -509,10 +425,4 @@ fn acp_cancellation_terminates_and_reaps_the_process_group() {
             result => panic!("ACP provider remained after cancellation: {result:?}"),
         }
     }
-}
-
-fn terminate_test_process(pid: i32) {
-    let pid = Pid::from_raw(pid);
-    let _ = kill(pid, nix::sys::signal::Signal::SIGKILL);
-    thread::sleep(Duration::from_millis(20));
 }

@@ -63,6 +63,31 @@ pub struct DynamicState {
     models: Vec<String>,
     /// The active Git branch, when the project is inside a Git repository.
     branch: Option<String>,
+    /// True when component discovery ran to completion and the component set
+    /// is trustworthy; false when inspection was incomplete, so an empty
+    /// projection must not be read as an empty inbox.
+    complete: bool,
+}
+
+/// One read-only row of the decision inbox: a task awaiting a human decision.
+/// Ordinary blockers are not decisions and never appear here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InboxRow {
+    /// The component path the task belongs to; `.` is the root component.
+    pub component: String,
+    /// The task's stable public identity, used to retain selection as rows change.
+    pub task_id: String,
+    /// The task's one-line title.
+    pub title: String,
+}
+
+/// The outcome of projecting the decision inbox from a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Inbox {
+    /// Component discovery completed; the rows (possibly empty) are complete.
+    Ready(Vec<InboxRow>),
+    /// Component discovery was incomplete; the rows cannot be trusted.
+    Incomplete,
 }
 
 impl DynamicState {
@@ -84,6 +109,9 @@ impl DynamicState {
             models,
             branch,
             decision_actions: BTreeMap::new(),
+            // A hand-built snapshot is authoritative: its component set is
+            // complete, so an empty projection is a genuinely empty inbox.
+            complete: true,
         }
     }
 
@@ -107,7 +135,12 @@ impl DynamicState {
     pub fn task_ids_for(&self, component: &str) -> Vec<String> {
         self.scopes
             .get(component)
-            .map(|scope| scope.tasks.iter().map(|task| task.id.clone()).collect())
+            .map(|scope| {
+                task_queue::current_phases(&scope.tasks)
+                    .into_iter()
+                    .map(|task| task.public_id().to_owned())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -120,11 +153,10 @@ impl DynamicState {
         let Some(scope) = self.scopes.get(component) else {
             return Vec::new();
         };
-        let mut runnable: Vec<String> = scope
-            .tasks
-            .iter()
+        let mut runnable: Vec<String> = task_queue::current_phases(&scope.tasks)
+            .into_iter()
             .filter(|task| task.status != task_queue::TaskStatus::Completed)
-            .map(|task| task.id.clone())
+            .map(|task| task.public_id().to_owned())
             .collect();
         if let Some(ready) = task_queue::next_ready_task_id(&scope.tasks)
             && let Some(position) = runnable.iter().position(|id| *id == ready)
@@ -141,7 +173,7 @@ impl DynamicState {
     /// than a bare ID.
     pub fn task_label(&self, component: &str, task_id: &str) -> Option<String> {
         let scope = self.scopes.get(component)?;
-        let task = scope.tasks.iter().find(|task| task.id == task_id)?;
+        let task = task_queue::current_phase(&scope.tasks, task_id)?;
         let status = match task.status {
             task_queue::TaskStatus::Pending => "pending",
             task_queue::TaskStatus::InProgress => "in-progress",
@@ -149,8 +181,9 @@ impl DynamicState {
             task_queue::TaskStatus::AwaitingDecision => "awaiting-decision",
             task_queue::TaskStatus::Completed => "completed",
         };
+        let status = task_queue::visible_status(task, status);
         if task.title.is_empty() {
-            Some(status.to_owned())
+            Some(status)
         } else {
             Some(format!("{status} · {}", super::truncate(&task.title, 48)))
         }
@@ -159,7 +192,7 @@ impl DynamicState {
     /// Finds a task by ID across every component, returning its component path.
     pub fn find_task(&self, task_id: &str) -> Option<(&str, &task_queue::Task)> {
         for (component, scope) in &self.scopes {
-            if let Some(task) = scope.tasks.iter().find(|task| task.id == task_id) {
+            if let Some(task) = task_queue::current_phase(&scope.tasks, task_id) {
                 return Some((component.as_str(), task));
             }
         }
@@ -170,7 +203,10 @@ impl DynamicState {
     pub fn attempts_for(&self, component: &str, task: &str) -> &[String] {
         self.scopes
             .get(component)
-            .and_then(|scope| scope.attempts.get(task))
+            .and_then(|scope| {
+                task_queue::current_phase(&scope.tasks, task)?;
+                scope.attempts.get(task)
+            })
             .map(|attempts| attempts.as_slice())
             .unwrap_or(&[])
     }
@@ -182,6 +218,36 @@ impl DynamicState {
             tasks.extend(self.task_ids_for(component));
         }
         tasks
+    }
+
+    /// Projects the read-only decision inbox across every component.
+    ///
+    /// The inbox lists every task whose current phase is awaiting a human
+    /// decision, in stable component-then-queue order. Ordinary blockers
+    /// (`blocked`) are not decisions and never appear. When component
+    /// discovery was incomplete the projection is reported as
+    /// [`Inbox::Incomplete`] so an empty list is never mistaken for a
+    /// genuinely empty inbox.
+    pub(crate) fn inbox(&self) -> Inbox {
+        if !self.complete {
+            return Inbox::Incomplete;
+        }
+        let mut rows = Vec::new();
+        for component in &self.components {
+            let Some(scope) = self.scopes.get(component) else {
+                continue;
+            };
+            for task in task_queue::current_phases(&scope.tasks) {
+                if task.status == task_queue::TaskStatus::AwaitingDecision {
+                    rows.push(InboxRow {
+                        component: component.clone(),
+                        task_id: task.public_id().to_owned(),
+                        title: task.title.clone(),
+                    });
+                }
+            }
+        }
+        Inbox::Ready(rows)
     }
 
     /// Every runnable task ID across every component.
@@ -205,11 +271,19 @@ impl DynamicState {
 
     fn load_components_and_scopes(&mut self, project_dir: &Path) {
         let Ok(inspection) = project_state::inspect(project_dir) else {
+            // Component discovery could not run; the component set is empty
+            // but not trustworthy, so the inbox must read as incomplete.
+            self.complete = false;
             return;
         };
         let Some(component_root) = inspection.component_root.clone() else {
+            self.complete = false;
             return;
         };
+        // Discovery ran to completion only when it also reported no error of
+        // its own; a discovery error leaves a partial component set that the
+        // inbox must not present as an empty list.
+        self.complete = inspection.discovery_error.is_none();
 
         for component in &inspection.components {
             let key = component_key(&component.path);
@@ -278,6 +352,23 @@ fn read_component_scope(component_dir: &Path) -> ComponentScope {
         scope.tasks = queue.tasks;
     }
     scope.attempts = read_attempts(component_dir);
+    for phase in scope
+        .tasks
+        .iter()
+        .filter(|phase| phase.public_id() != phase.id)
+    {
+        if let Some(mut attempts) = scope.attempts.remove(&phase.id) {
+            scope
+                .attempts
+                .entry(phase.public_id().to_owned())
+                .or_default()
+                .append(&mut attempts);
+        }
+    }
+    for attempts in scope.attempts.values_mut() {
+        attempts.sort();
+        attempts.dedup();
+    }
     scope
 }
 
@@ -495,12 +586,15 @@ tasks:
 
     fn task(id: &str, status: task_queue::TaskStatus, deps: &[&str]) -> task_queue::Task {
         task_queue::Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),
             context: String::new(),
             purpose: String::new(),
             expected_outcome: String::new(),
+            regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: task_queue::TaskKind::Test,
             status,
             depends_on: deps.iter().map(|dep| (*dep).to_owned()).collect(),
@@ -666,6 +760,74 @@ tasks:
             state.all_runnable_task_ids(),
             vec!["write-tests".to_owned(), "implement-code".to_owned()]
         );
+    }
+
+    #[test]
+    fn inbox_projects_only_awaiting_decisions() {
+        // A synthetic two-component fixture: the root component has one task
+        // awaiting a human decision, and the child component has one task
+        // awaiting a decision plus one ordinary blocker.
+        let mut scopes = BTreeMap::new();
+        scopes.insert(
+            ".".to_owned(),
+            ComponentScope {
+                tasks: vec![task(
+                    "root-decision",
+                    task_queue::TaskStatus::AwaitingDecision,
+                    &[],
+                )],
+                attempts: BTreeMap::new(),
+            },
+        );
+        scopes.insert(
+            "child".to_owned(),
+            ComponentScope {
+                tasks: vec![
+                    task(
+                        "child-decision",
+                        task_queue::TaskStatus::AwaitingDecision,
+                        &[],
+                    ),
+                    task("child-blocked", task_queue::TaskStatus::Blocked, &[]),
+                ],
+                attempts: BTreeMap::new(),
+            },
+        );
+        let state = DynamicState::new(
+            vec![".".to_owned(), "child".to_owned()],
+            scopes,
+            Vec::new(),
+            None,
+        );
+
+        // The inbox lists only the awaiting decisions, in stable
+        // component-then-queue order (the root `.` sorts before `child`).
+        // The ordinary blocker is not a decision and is absent.
+        assert_eq!(
+            state.inbox(),
+            Inbox::Ready(vec![
+                InboxRow {
+                    component: ".".to_owned(),
+                    task_id: "root-decision".to_owned(),
+                    title: "root-decision".to_owned(),
+                },
+                InboxRow {
+                    component: "child".to_owned(),
+                    task_id: "child-decision".to_owned(),
+                    title: "child-decision".to_owned(),
+                },
+            ])
+        );
+
+        // Incomplete discovery is distinguishable from an empty inbox: a
+        // snapshot whose component set is not trustworthy reports
+        // `Incomplete`, never an empty `Ready` list.
+        assert_eq!(DynamicState::default().inbox(), Inbox::Incomplete);
+
+        // A complete project with no awaiting decisions is an empty inbox,
+        // which is a different, trustworthy outcome from `Incomplete`.
+        let empty = DynamicState::new(Vec::new(), BTreeMap::new(), Vec::new(), None);
+        assert_eq!(empty.inbox(), Inbox::Ready(Vec::new()));
     }
 
     #[test]

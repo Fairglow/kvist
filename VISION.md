@@ -54,8 +54,9 @@ operators of the local CLI.
 
 Kvist is a headless, filesystem-native Rust CLI. Core project inspection and
 workflow state do not require cloud services, telemetry, credentials, or a
-runtime daemon. External model and coding-agent programs are optional
-subprocess integrations.
+runtime daemon. External models and coding agents are optional integrations.
+The provider, not Kvist, handles authentication. Selecting a model does not
+select its effect scope or grant an agent external networking.
 
 The component hierarchy maps intentionally to directories. Every component
 owns adjacent `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,
@@ -90,7 +91,8 @@ status, and attempt logs, is exempt.
 1. **Human authority before autonomy.** Product and architecture decisions need
    explicit human approval.
 2. **Structure before syntax.** Vision and architecture precede component
-   requirements, contracts, designs, tests, and implementation.
+   requirements, contracts, designs, and implementation. Implementation includes
+   white-box tests, followed by independent tests of the public contract.
 3. **One authoritative home per fact.** Requirements state what must hold,
    contracts state what consumers may rely on, designs state how a component
    intends to satisfy them, and implementation records state what code

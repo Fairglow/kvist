@@ -1,9 +1,12 @@
 //! Human-directed, staged decisions; only exact approved plans change intent.
 
 use super::*;
+use crate::agent::review::ReviewEvidence;
 
 mod engine;
+pub(crate) mod planning;
 mod types;
+pub(super) use engine::review_storage;
 pub use engine::shortcuts::ResponseAction;
 pub use types::{Action, Disposition, DocumentEdit, Draft, TaskDefinition, TaskEdit};
 use types::{Capture, IntentReview, Plan, Selection};
@@ -126,6 +129,9 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
                     approve: approval,
                     continue_run,
                 },
+                engine::shortcuts::Command::Schedule { plan_id, approval } => {
+                    return planning::apply(project_dir, component, &plan_id, &approval);
+                }
             }
         }
         action => action,
@@ -166,20 +172,42 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
             approve,
             continue_run,
         } => {
+            if engine::load_plan(project_dir, component, &plan_id)?
+                .input
+                .task
+                .is_none()
+            {
+                if continue_run {
+                    return Err(decision_error(
+                        "a new-work plan only schedules work; apply it first, then run ready tasks separately",
+                    ));
+                }
+                return planning::apply(project_dir, component, &plan_id, &approve);
+            }
             let plan = engine::apply(project_dir, component, &plan_id, &approve)?;
             let mut message = format!(
                 "Applied exact decision plan `{}`. Intent/scheduling accepted; implementation and findings are not approved. No Git commit was created.",
                 plan.id
             );
             if continue_run {
-                let outcome = run_task_or_item(project_dir, component, None, false).map_err(|error| {
-                    decision_error(&format!(
-                        "plan `{}` was applied and recorded, but ordinary continuation stopped: {error}. \
-                         Its accepted effects remain; inspect the task diagnostic and decision receipt before resuming.",
-                        plan.id
-                    ))
-                })?;
-                message.push_str(&format!("\n{outcome}"));
+                let item = plan
+                    .input
+                    .task
+                    .as_ref()
+                    .and_then(|task| task.item.as_deref());
+                if item.is_some() && plan.disposition == Disposition::Withdraw {
+                    message
+                        .push_str("\nThe selected task was withdrawn; no other task was started.");
+                } else {
+                    let outcome = run_task_or_item(project_dir, component, item, false).map_err(|error| {
+                        decision_error(&format!(
+                            "plan `{}` was applied and recorded, but ordinary continuation stopped: {error}. \
+                             Its accepted effects remain; inspect the task diagnostic and decision receipt before resuming.",
+                            plan.id
+                        ))
+                    })?;
+                    message.push_str(&format!("\n{outcome}"));
+                }
             }
             Ok(Output {
                 message,
@@ -211,9 +239,8 @@ pub fn response_actions(project: &Path, component: &Path) -> Result<Vec<Response
 fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<Output> {
     let context = engine::context_for(project_dir, component)?;
     let queue = read_queue(&context.component_dir)?;
-    let paused = queue
-        .tasks
-        .iter()
+    let paused = crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|task| {
             matches!(
                 task.status,
@@ -227,8 +254,8 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             .map(|task| {
                 format!(
                     "- `{}` ({}): {}",
-                    task.id,
-                    status_name(task.status),
+                    task.public_id(),
+                    crate::task_queue::visible_status(task, status_name(task.status)),
                     task.blocked_reason
                         .as_deref()
                         .unwrap_or("No reason recorded.")
@@ -247,7 +274,7 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         ));
     }
     let task = match task_id {
-        Some(id) => queue.tasks.iter().find(|task| task.id == id),
+        Some(id) => crate::task_queue::current_phase(&queue.tasks, id),
         None => paused.first().copied(),
     }.ok_or_else(|| decision_error("the requested task does not exist; inspect retained decision history for withdrawn work"))?;
     let evidence = context
@@ -258,11 +285,11 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         "# Decision: {}\n\n{}\n\nState: `{}`.\n\n{}\n\n{}",
         task.title,
         task.description,
-        status_name(task.status),
+        crate::task_queue::visible_status(task, status_name(task.status)),
         task.blocked_reason
             .as_deref()
             .unwrap_or("No current pause reason."),
-        instructions(component, &task.id),
+        instructions(component, task.public_id()),
     );
     let evidence = match fs::symlink_metadata(&evidence) {
         Ok(_) => {
@@ -281,16 +308,16 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             });
         }
     };
-    let mut actions = engine::shortcuts::list_for_task(&context, &task.id)?;
+    let mut actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
     if task.status == TaskStatus::AwaitingDecision && actions.is_empty() {
-        if let Err(error) = options(project_dir, component, Some(&task.id)) {
+        if let Err(error) = options(project_dir, component, Some(task.public_id())) {
             tracing::warn!(
                 task_id = %task.id,
                 %error,
                 "could not auto-generate decision options during decision show; falling back to existing state"
             );
         } else {
-            actions = engine::shortcuts::list_for_task(&context, &task.id)?;
+            actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
         }
     }
     message.push_str(&support_index(&context, &task.id)?);
@@ -388,6 +415,8 @@ fn instructions(component: &Path, task: &str) -> String {
          - Get stable options: `kvist decision {component} options --task {task}`.\n\
          - Stage a choice: `kvist decision {component} plan --task {task} --option OPTION_ID [--guidance 'Additional direction']`.\n\
          - Reject/redirect: `kvist decision {component} plan --task {task} --guidance 'Reject the suggestions; instead ...'`.\n\
+         - Dismiss and retry: preview `kvist recover {component} task {task}` and use its exact approval. \
+         This returns the task to pending without inference or file rollback; unchanged evidence may cause the same pause.\n\
          - Withdraw: request an explicit withdrawal plan with reasons and the entire dependent closure; this never marks work completed.\n\
          - Manual/offline: `kvist decision {component} plan --task {task} --import draft.json --review-exception 'My explicit intent-review exception'`.\n\n\
          Planning changes nothing controlled. Inspect the generated Markdown and exact JSON plan; \
@@ -408,16 +437,17 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
             .join(DIRECTORY)
             .join(format!("{name}.json")),
     )?;
-    let mut evidence = intent_evidence(&context, &input)?;
-    evidence["human_request"] =
+    let (mut brief, files) = intent_evidence(&context, &input)?;
+    brief["human_request"] =
         serde_json::json!("Prepare substantive options for this decision; do not apply them.");
-    let report = ask(&context, &input.task, "decision-options", &evidence)?;
+    let task = input.paused()?;
+    let report = ask(&context, &task.id, "decision-options", brief, files)?;
     let alternatives: Alternatives = strict_parse(&report)?;
     validate_alternatives(&alternatives)?;
     let catalog = Catalog {
         schema_version: 1,
         capture: identity.clone(),
-        task_id: input.task.id.clone(),
+        task_id: task.id.clone(),
         alternatives,
     };
     let mut markdown = format!(
@@ -430,9 +460,9 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
             option.id, option.title, option.consequences, option.recommendation,
         ));
     }
-    markdown.push_str(&instructions(component, &input.task.id));
+    markdown.push_str(&instructions(component, task.public_id()));
     let path = save_support(&context, &name, &catalog, &markdown, previous.as_deref())?;
-    let actions = engine::shortcuts::options(&context, &catalog, &encode(&catalog)?)?;
+    let actions = engine::shortcuts::options(&context, &catalog, &encode(&catalog)?, task)?;
     let mut output = response(
         format!(
             "{markdown}\n\n{}",
@@ -449,6 +479,7 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
     let input = engine::capture(project, component, task)?;
     let context = engine::context_for(project, component)?;
     let identity = capture_id(&input)?;
+    let task = input.paused()?;
     let name = format!("{identity}.discussion");
     let path = context
         .component_dir
@@ -462,13 +493,13 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
         .unwrap_or(Conversation {
             schema_version: 1,
             capture: identity.clone(),
-            task_id: input.task.id.clone(),
+            task_id: task.id.clone(),
             exchanges: Vec::new(),
         });
     validate_conversation(&conversation)?;
     if conversation.schema_version != 1
         || conversation.capture != identity
-        || conversation.task_id != input.task.id
+        || conversation.task_id != task.id
     {
         return Err(decision_error(
             "conversation does not match the frozen decision revision",
@@ -479,10 +510,9 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
             "discussion reached 32 exchanges; prepare a plan or preserve this discussion and create a new decision revision. No history was truncated",
         ));
     }
-    let mut evidence = intent_evidence(&context, &input)?;
-    evidence["conversation"] = serde_json::to_value(&conversation.exchanges).map_err(json_error)?;
-    evidence["human_request"] = serde_json::json!(message);
-    let answer = ask(&context, &input.task, "decision-discussion", &evidence)?;
+    let (mut brief, files) = intent_evidence(&context, &input)?;
+    brief["human_request"] = serde_json::json!(message);
+    let answer = ask(&context, &task.id, "decision-discussion", brief, files)?;
     conversation.exchanges.push(Exchange {
         question: message.to_owned(),
         answer,
@@ -503,7 +533,7 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
             exchange.answer,
         ));
     }
-    markdown.push_str(&instructions(component, &input.task.id));
+    markdown.push_str(&instructions(component, task.public_id()));
     let path = save_support(
         &context,
         &name,
@@ -536,6 +566,7 @@ fn prepare(
         return Err(decision_error("a catalog pin requires an explicit option"));
     }
     let input = engine::capture(project, component, task)?;
+    let task = input.paused()?;
     let context = engine::context_for(project, component)?;
     meaningful(&selection.guidance, "guidance", 16 * 1024).or_else(|error| {
         if selection.guidance.is_empty() {
@@ -544,7 +575,8 @@ fn prepare(
             Err(error)
         }
     })?;
-    let mut evidence = intent_evidence(&context, &input)?;
+    let (mut brief, mut files) = intent_evidence(&context, &input)?;
+    brief["human_request"] = serde_json::json!(selection.guidance);
     if let Some(id) = &selection.option {
         let path = context
             .component_dir
@@ -561,7 +593,7 @@ fn prepare(
         let catalog: Catalog = strict_parse(&text)?;
         if catalog.schema_version != 1
             || catalog.capture != capture_id(&input)?
-            || catalog.task_id != input.task.id
+            || catalog.task_id != task.id
         {
             return Err(decision_error(
                 "option catalog is stale or has an unsupported version",
@@ -581,21 +613,25 @@ fn prepare(
             "Selected substantive option:\n{chosen}\n\nAdditional human guidance:\n{}",
             selection.guidance
         );
-        evidence["selected_choice"] = serde_json::to_value(option).map_err(json_error)?;
+        brief["selected_option_id"] = serde_json::json!(option.id);
+        files.insert(
+            "SELECTED_OPTION.json".into(),
+            serde_json::to_string_pretty(option).map_err(json_error)?,
+        );
     }
-    evidence["human_request"] = serde_json::json!(selection.guidance);
-    evidence["draft_schema"] = serde_json::json!({
+    brief["draft_schema"] = serde_json::json!({
         "schema_version":1,
         "rationale":"Explain the complete authorized effects and assumptions",
         "documents":{"REQUIREMENTS.md":"optional complete changed text", "CONTRACT.md":"optional complete changed text", "DESIGN.md":"optional complete changed text"},
         "document_edits":[{"path":"DESIGN.md","before":"exact unique excerpt from the supplied document","after":"replacement text"}],
         "tasks":[
-            {"action":"add","task":{"id":"new-write-tests","title":"write_tests: ...","description":"...","context":"...","purpose":"...","expected_outcome":"...","kind":"test","depends_on":[],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
+            {"action":"add","task":{"id":"fix-implement-code","item":"fix","title":"Implement the fix with white-box tests","description":"...","context":"...","purpose":"...","expected_outcome":"All approved component tests pass.","kind":"implementation","depends_on":[],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
+            {"action":"add","task":{"id":"fix-contract-tests","item":"fix","title":"Verify the public contract","description":"...","context":"...","purpose":"...","expected_outcome":"The public cases run and pass.","kind":"contract-test","regression_tests":["fix_public_contract"],"depends_on":["fix-implement-code"],"requirements":["REQUIREMENTS.md#REQ-ID"]}},
             {"action":"update","task":"same complete authored fields for an existing eligible task"},
             {"action":"retire","id":"uncompleted-task","reason":"explicit withdrawal reason"}
         ],
         "disposition":"resolve or withdraw; exactly one word, not both",
-        "notes":"Do not include this `notes` key in your actual draft. Keep `documents: {}` and `document_edits: []` when no documents change. Each `{\"action\":\"add\",\"task\":{...}}` item in `tasks` closes with exactly TWO braces `}}`, never `}}}`. Added tasks are inserted BEFORE the paused task as its prerequisites, so a new `-write-tests` task MUST use `\"depends_on\": []` (never the paused task ID). Do not `update` downstream tasks that already depend on the paused task."
+        "notes":"Do not include this `notes` key in your actual draft. Keep `documents: {}` and `document_edits: []` when no documents change. Each `{\"action\":\"add\",\"task\":{...}}` item in `tasks` closes with exactly TWO braces `}}`, never `}}}`. Added tasks precede the paused task, which must never be their prerequisite. Order implementation with white-box tests before independent public tests. Do not update downstream tasks that already depend on the paused task."
     });
     let draft: Draft = if let Some(path) = import {
         let bytes = bounded_read(path)?;
@@ -606,7 +642,13 @@ fn prepare(
                 "planning requires --option, --guidance, or --import; no choice was inferred",
             ));
         }
-        strict_parse(&ask(&context, &input.task, "decision-plan", &evidence)?)?
+        strict_parse(&ask(
+            &context,
+            &task.id,
+            "decision-plan",
+            brief.clone(),
+            files.clone(),
+        )?)?
     };
     let review = match review_exception {
         Some(reason) => {
@@ -617,13 +659,33 @@ fn prepare(
             }
         }
         None => {
-            evidence
+            brief
                 .as_object_mut()
                 .ok_or_else(|| decision_error("invalid intent evidence"))?
                 .remove("draft_schema");
-            evidence["proposed_draft"] = serde_json::to_value(&draft).map_err(json_error)?;
+            let mut view = serde_json::to_value(&draft).map_err(json_error)?;
+            view["documents"] = serde_json::to_value(
+                draft
+                    .documents
+                    .keys()
+                    .map(|name| format!("candidate/{name}"))
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(json_error)?;
+            files.insert(
+                "PROPOSED_DRAFT.json".into(),
+                serde_json::to_string_pretty(&view).map_err(json_error)?,
+            );
+            for (name, text) in &draft.documents {
+                if matches!(
+                    name.as_str(),
+                    "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md"
+                ) {
+                    files.insert(format!("candidate/{name}"), text.clone());
+                }
+            }
             IntentReview {
-                report: ask(&context, &input.task, "decision-intent-review", &evidence)?,
+                report: ask(&context, &task.id, "decision-intent-review", brief, files)?,
                 exception: false,
             }
         }
@@ -647,23 +709,12 @@ fn prepare(
     })
 }
 
-fn intent_evidence(context: &TaskContext, input: &Capture) -> Result<serde_json::Value> {
-    let mut documents = input.files.clone();
-    documents.remove("TODOS.yaml");
-    documents.insert(
-        "ROOT_CONTRACT.md".into(),
-        bounded_read(&context.project_dir.join("ROOT_CONTRACT.md"))?,
-    );
-    if let Some(parent) = &input.queue.component.parent_contract {
-        let configuration = crate::config::load(&context.project_dir)?;
-        let root = context.project_dir.join(&configuration.component_root);
-        let (directory, _) = discovery::find_parent_component(&root, &context.component_path)?
-            .ok_or_else(|| decision_error("declared parent contract has no immediate ancestor"))?;
-        documents.insert(
-            format!("PARENT_CONTRACT.md ({})", parent.path),
-            bounded_read(&directory.join("CONTRACT.md"))?,
-        );
-    }
+fn intent_evidence(
+    context: &TaskContext,
+    input: &Capture,
+) -> Result<(serde_json::Value, BTreeMap<String, String>)> {
+    let task = input.paused()?;
+    let mut documents = planning::allowed_documents(context, input, &input.files)?;
     let mut retained = BTreeMap::new();
     let mut total = documents.values().map(String::len).sum::<usize>();
     let mut entries = 0;
@@ -706,7 +757,7 @@ fn intent_evidence(context: &TaskContext, input: &Capture) -> Result<serde_json:
                 ));
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if (name.starts_with(&input.task.id) || directory == ".kvist/authoring/proposals")
+            if (name.starts_with(&task.id) || directory == ".kvist/authoring/proposals")
                 && name.ends_with(".md")
             {
                 let text = bounded_read(&entry.path())?;
@@ -742,42 +793,71 @@ fn intent_evidence(context: &TaskContext, input: &Capture) -> Result<serde_json:
     if let Some(conversation) = &conversation
         && (conversation.schema_version != 1
             || conversation.capture != capture_id(input)?
-            || conversation.task_id != input.task.id)
+            || conversation.task_id != task.id)
     {
         return Err(decision_error(
             "discussion input has a mismatched decision identity",
         ));
     }
-    let evidence = serde_json::json!({
-        "schema_version":1,"decision":input.task,"local_and_allowed_context":documents,
-        "queue_graph":tasks,"retained_advisory_evidence":retained,
-        "conversation":conversation.map(|conversation| conversation.exchanges),
-        "boundary":"Proposal/discussion only; never read peer implementations or claim source/compliance approval.",
-    });
-    if encode(&evidence)?.len() > MAX_TOTAL {
+    if !retained.is_empty() {
+        let index = retained.keys().cloned().collect::<Vec<_>>().join("\n");
+        documents.append(&mut retained);
+        documents.insert("EVIDENCE_INDEX".into(), index);
+    }
+    if let Some(conversation) = conversation {
+        use std::fmt::Write as _;
+        let mut discussion = String::new();
+        for exchange in conversation.exchanges {
+            writeln!(
+                discussion,
+                "## Question\n{}\n\n## Advisory answer\n{}\n",
+                exchange.question, exchange.answer
+            )
+            .map_err(|error| decision_error(&error.to_string()))?;
+        }
+        documents.insert("DISCUSSION.md".into(), discussion);
+    }
+    documents.insert(
+        "TASK_GRAPH.json".into(),
+        serde_json::to_string_pretty(&tasks).map_err(json_error)?,
+    );
+    documents.insert(
+        "PAUSED_TASK.json".into(),
+        serde_json::to_string_pretty(task).map_err(json_error)?,
+    );
+    if documents.values().map(String::len).sum::<usize>() > MAX_TOTAL {
         return Err(decision_error(
-            "decision evidence exceeds 8 MiB; no input was truncated",
+            "decision evidence snapshot exceeds 8 MiB; no input was truncated",
         ));
     }
-    Ok(evidence)
+    Ok((
+        serde_json::json!({
+            "schema_version":1,"task_id":task.id,"component":context.component_path,
+            "boundary":"Proposal/discussion only; do not claim source or compliance approval.",
+        }),
+        documents,
+    ))
 }
 
 fn ask(
     context: &TaskContext,
-    task: &Task,
+    task_id: &str,
     phase: &'static str,
-    evidence: &serde_json::Value,
+    brief: serde_json::Value,
+    files: BTreeMap<String, String>,
 ) -> Result<String> {
     let configuration = crate::config::load(&context.project_dir)?;
     let redactions = evidence_redactions(&configuration);
-    let profile = &configuration.agent.architect;
+    let profile = configuration
+        .agent
+        .execution_role(crate::config::Role::Architect);
     let mut session = crate::agent::review::ReviewSession::decision(
-        profile,
+        &profile,
         &context.component_dir,
-        &task.id,
+        task_id,
         redactions,
     )?;
-    let outcome = encode(evidence).and_then(|evidence| session.request(phase, evidence));
+    let outcome = session.request_advisory(phase, brief, &ReviewEvidence::new(files));
     session.finish(
         if outcome.is_ok() {
             "completed"

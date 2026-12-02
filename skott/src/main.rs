@@ -93,7 +93,7 @@ fn run() -> skott::Result<ExitCode> {
                 reason: "cannot resolve registry; set HOME or --registry".into(),
             })?;
         let cwd = cli.cwd.clone().unwrap_or(std::env::current_dir()?);
-        sav::run_registry_setup(
+        let profile = sav::run_registry_setup(
             &mut std::io::BufReader::new(std::io::stdin().lock()),
             &mut std::io::stdout().lock(),
             &cwd,
@@ -103,6 +103,13 @@ fn run() -> skott::Result<ExitCode> {
                 ..Default::default()
             },
         )?;
+        if matches!(&profile.profile.backend, sav::registry::Backend::ExternalAgent(agent)
+            if agent.provider == sav::registry::ExternalProvider::Copilot)
+        {
+            println!(
+                "The Copilot profile is available in the agent picker. Host execution defaults to prompt mode (add --acp to opt in to ACP) and uses Copilot's own sign-in. Galla needs a [hosted_acp.copilot] runtime pin and a provider-owned inference socket. The relay is built in; a Copilot subscription connector is not yet included."
+            );
+        }
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -228,7 +235,8 @@ fn run() -> skott::Result<ExitCode> {
         no_logs: cli.no_logs,
         config_path: Some(config_path.clone()),
         allow_host_execution: cli.allow_host_execution,
-        host_turns: cli.host_turns,
+        acp: cli.acp,
+        max_results: cli.max_results,
         max_turns: cli.max_turns,
         prompt: cli.prompt.clone(),
         limits: RunLimits {
@@ -246,16 +254,20 @@ fn run() -> skott::Result<ExitCode> {
             profile.profile.backend,
             sav::registry::Backend::ExternalAgent(_)
         )
+        && config.external_session_id(Some(&profile.name)).is_none()
     {
+        if cli.acp {
+            return Err(Error::Config {
+                path: None,
+                reason: "selected external profile has no ACP session support".into(),
+            });
+        }
         return skott::external::run_profile(
             profile,
             &overrides,
             &config.working_directory,
             cli.headless,
         );
-    }
-    if config.models.is_empty() {
-        return Err(Error::Config{path:None,reason:"only external-agent profiles are configured; use --model NAME --allow-host-execution \"PROMPT\" in a terminal".into()});
     }
     if cli.headless {
         let summary =
@@ -283,7 +295,7 @@ fn list_models(
         Config::load_with_registry(config_path, registry).map_err(|error| error.describe())?;
 
     println!("configured models:");
-    if config.models.is_empty() {
+    if config.selection_ids().next().is_none() {
         println!("  (none)");
     } else {
         for model in &config.models {
@@ -302,10 +314,24 @@ fn list_models(
             );
         }
     }
+    for (id, profile) in &config.external_acp {
+        println!(
+            "  {:<12} external-acp {}",
+            skott::error::terminal_text(id),
+            skott::error::terminal_text(&profile.executable.to_string_lossy())
+        );
+    }
     for profile in config.shared_profiles.values() {
         if let sav::registry::Backend::ExternalAgent(agent) = &profile.profile.backend {
+            let scope = if config.hosted_acp.contains_key(agent.provider.as_str()) {
+                "Galla: built-in relay, requires provider socket; --allow-host-execution: direct"
+            } else if config.external_session_id(Some(&profile.name)).is_some() {
+                "Galla requires a runtime pin and provider socket; explicit host execution available"
+            } else {
+                "explicit host execution only"
+            };
             println!(
-                "  {:<12} external-agent {}  {}  {} (explicit host execution only)",
+                "  {:<12} external-agent {}  {}  {} ({scope})",
                 skott::error::terminal_text(&profile.name),
                 agent.provider.as_str(),
                 skott::error::terminal_text(&agent.executable),
@@ -313,9 +339,10 @@ fn list_models(
             );
         }
     }
-    let default_label = match config.default_model() {
-        Some(model) => format!("{} ({}'s default model)", model.id, config.default_provider),
-        None => format!(
+    let default_label = match (config.default_model(), config.external_session_id(None)) {
+        (Some(model), _) => format!("{} ({}'s default model)", model.id, config.default_provider),
+        (None, Some(id)) => format!("{id} (sole selectable agent)"),
+        (None, None) => format!(
             "(none — {} has no is_default model)",
             config.default_provider
         ),

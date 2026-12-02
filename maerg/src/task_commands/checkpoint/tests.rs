@@ -11,6 +11,36 @@ struct Repo {
     context: TaskContext,
 }
 
+#[test]
+fn checkpoint_keeps_component_local_tests_and_external_suite_distinct_from_children() {
+    let repo = Repo::new();
+    fs::create_dir_all(repo.directory.path().join("tests/component/child")).unwrap();
+    repo.write("tests/component/contract.rs", "parent external\n");
+    repo.write("tests/component/child/contract.rs", "child external\n");
+    repo.write("component/tests/contract.rs", "parent local\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "record tests"]);
+
+    repo.write("tests/component/child/contract.rs", "staged child update\n");
+    repo.git(&["add", "tests/component/child/contract.rs"]);
+    let before = capture(&repo.context).unwrap();
+    let head = ensure_clean(&repo.context, &before).unwrap();
+
+    repo.write("tests/component/contract.rs", "new parent external\n");
+    repo.write("component/tests/contract.rs", "new parent local\n");
+    let after = capture(&repo.context).unwrap();
+    let prepared = prepare(&repo.context, &head, &before, &after, "checkpoint").unwrap();
+    finish(&repo.context, &prepared).unwrap();
+    assert_eq!(
+        repo.git(&["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]),
+        "component/tests/contract.rs\ntests/component/contract.rs"
+    );
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-only"]),
+        "tests/component/child/contract.rs"
+    );
+}
+
 impl Repo {
     fn new() -> Self {
         Self::with_format("sha1")
@@ -67,6 +97,40 @@ impl Repo {
         let after = capture(&self.context).unwrap();
         prepare(&self.context, &head, &before, &after, "checkpoint").unwrap()
     }
+}
+
+#[test]
+fn checkpoint_reanchors_exact_published_paths_without_absorbing_overlap() {
+    let repo = Repo::new();
+    let before = capture(&repo.context).unwrap();
+    let head = head_branch(&repo.context).unwrap().0;
+    repo.write("component/src/main.rs", "already published\n");
+    repo.git(&[
+        "commit",
+        "-qm",
+        "publish one path",
+        "--",
+        "component/src/main.rs",
+    ]);
+    repo.write("component/tests/new.rs", "retained delta\n");
+    let after = capture(&repo.context).unwrap();
+    let (new_head, rebased) = reconcile_baseline(&repo.context, &head, &before, &after).unwrap();
+    assert_ne!(new_head, head);
+    let prepared = prepare(&repo.context, &new_head, &rebased, &after, "checkpoint").unwrap();
+    assert_eq!(
+        prepared.changes.keys().collect::<Vec<_>>(),
+        ["tests/new.rs"]
+    );
+
+    repo.write("component/src/main.rs", "overlapping work\n");
+    let overlapping = capture(&repo.context).unwrap();
+    let error = reconcile_baseline(&repo.context, &head, &before, &overlapping).unwrap_err();
+    assert!(matches!(error, KvistError::DirtyCheckpointScope { .. }));
+    assert!(error.to_string().contains("src/main.rs"));
+    assert_eq!(
+        repo.git(&["show", "HEAD:component/src/main.rs"]),
+        "already published"
+    );
 }
 
 #[test]
@@ -434,16 +498,20 @@ fn checkpoint_signing_policy_failure_never_advances_head() {
 
 const PROCESS_FIXTURE: &str = "task_commands::checkpoint::tests::checkpoint_subprocess_fixture";
 
-fn fixture(repo: &Repo, mode: &str) -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap());
+fn fixture_command(mode: &str, pid_path: &Path) -> Command {
+    // Reexecute the running harness even if a concurrent build replaced its path.
+    let mut command = Command::new("/proc/self/exe");
     command
         .args(["--exact", PROCESS_FIXTURE, "--nocapture"])
         .env("KVIST_CHECKPOINT_FIXTURE_MODE", mode)
-        .env(
-            "KVIST_CHECKPOINT_FIXTURE_PID",
-            repo.directory.path().join("child.pid"),
-        )
-        .current_dir(repo.directory.path());
+        .env("KVIST_CHECKPOINT_FIXTURE_PID", pid_path);
+    command
+}
+
+fn fixture(repo: &Repo, mode: &str) -> Command {
+    let root = repo.directory.path();
+    let mut command = fixture_command(mode, &root.join("child.pid"));
+    command.current_dir(root);
     command
 }
 
@@ -485,11 +553,7 @@ fn checkpoint_subprocess_fixture() {
     fs::write(&pid_path, std::process::id().to_string()).unwrap();
     if mode == "interrupt-controller" {
         let nested_pid = pid_path.with_extension("nested");
-        let mut nested = Command::new(std::env::current_exe().unwrap());
-        nested
-            .args(["--exact", PROCESS_FIXTURE, "--nocapture"])
-            .env("KVIST_CHECKPOINT_FIXTURE_MODE", "stall")
-            .env("KVIST_CHECKPOINT_FIXTURE_PID", &nested_pid);
+        let nested = fixture_command("stall", &nested_pid);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 read_pid(&nested_pid);
@@ -506,21 +570,14 @@ fn checkpoint_subprocess_fixture() {
         mode.as_str(),
         "descendant" | "orphan-stdio" | "silent-descendant"
     ) {
-        let mut nested = Command::new(std::env::current_exe().unwrap());
-        nested
-            .args(["--exact", PROCESS_FIXTURE, "--nocapture"])
-            .env(
-                "KVIST_CHECKPOINT_FIXTURE_MODE",
-                if mode == "silent-descendant" {
-                    "closed"
-                } else {
-                    "stall"
-                },
-            )
-            .env(
-                "KVIST_CHECKPOINT_FIXTURE_PID",
-                pid_path.with_extension("descendant"),
-            );
+        let mut nested = fixture_command(
+            if mode == "silent-descendant" {
+                "closed"
+            } else {
+                "stall"
+            },
+            &pid_path.with_extension("descendant"),
+        );
         #[expect(
             clippy::zombie_processes,
             reason = "The fixture must exit before its helper to exercise orphaned-group cleanup"
@@ -933,4 +990,33 @@ fn checkpoint_reprepare_refuses_when_worktree_no_longer_matches() {
     repo.write("component/src/main.rs", "tampered\n");
     let error = reprepare(&repo.context, &orphaned, "re-prepared item").unwrap_err();
     assert!(error.to_string().contains("no longer matches"), "{error}");
+}
+
+#[test]
+fn checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit() {
+    let repo = Repo::new();
+    let orphaned = repo.pending();
+    repo.write("component/src/main.rs", "external edit\n");
+    repo.git(&[
+        "commit",
+        "-qm",
+        "external edit",
+        "--",
+        "component/src/main.rs",
+    ]);
+    repo.write("component/src/main.rs", "after\n");
+    let error = reprepare(&repo.context, &orphaned, "re-prepared item").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("conflicts with prepared checkpoint path")
+    );
+    assert_eq!(
+        repo.git(&["show", "HEAD:component/src/main.rs"]),
+        "external edit"
+    );
+    assert_eq!(
+        repo.git(&["show", ":component/src/main.rs"]),
+        "external edit"
+    );
 }

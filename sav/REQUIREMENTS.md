@@ -53,7 +53,7 @@ all capitals.
 ## Purpose and scope
 
 `sav` provides a reusable Linux-first Rust library and standalone CLI
-for bounded prompt acquisition, provider profile management, shell-free command
+for bounded operator-authored prompt acquisition, provider profile management, shell-free command
 rendering, process supervision, local model transport, and the
 provider-neutral native agent runtime.
 
@@ -74,6 +74,22 @@ authority through narrow interfaces.
   event responsibilities.
 
 ## Functional requirements
+
+### AR-REQ-PROVIDER-CONTEXT
+
+Native transports MUST distinguish confirmed provider context overflow from
+other request failures without exposing raw provider error text. The shared
+loop MUST support fresh-context handoff without renewing task budgets or
+replaying tool calls. Progress MUST prefer reported usage and decode timings,
+label estimates, and expose successful context reductions and handoffs.
+Capacity discovery MUST report the selected model's serving window, never a
+llama-server training limit. A fresh context for the same model MUST retain
+the last confirmed serving window when refresh is temporarily unavailable.
+Wire fixtures MUST distinguish runtime, training-only, and invalid metadata.
+Native streaming MUST distinguish well-formed provider error records, including
+the known llama-server grammar-stack failure, from malformed wire data. Tests
+MUST cover both cases and verify that provider error text and unfinished tool
+calls are not returned.
 
 ### AR-REQ-RESILIENCE
 
@@ -163,6 +179,14 @@ terminate execution. Optional controls MUST require a private local capability,
 validate bounded messages, and acknowledge actual acceptance/delivery.
 External-agent execution MUST require an explicit execution boundary and MUST
 NOT silently become an unconfined native transport.
+
+### AR-REQ-MODEL-TIMINGS
+
+Completed llama-server streaming and unary responses MUST retain available
+provider evaluation durations, evaluated prompt tokens, generated tokens and
+cached tokens independently of total usage. Missing or invalid optional
+measurements MUST remain unknown, not zero. No extra inference or provider
+lifecycle authority is required.
 
 ### AR-REQ-ACTIVE-MODEL
 
@@ -333,6 +357,38 @@ The planned native runtime MUST separate model transport, bounded agent loop,
 typed tool broker, host authorization, execution backend, and redacted runtime
 events. Tool intent is untrusted and cannot cause effects without an explicit
 host decision and selected backend.
+
+### AR-REQ-ACP-SESSION
+
+The component MUST provide a bounded ACP v1 session backend that drives turns
+against an external agent (Copilot first) in the embedding host's selected
+effect scope. Sav MUST NOT select or substitute a scope, provider, or model.
+If the peer reports an active model conflicting with the host's explicit
+selection, Sav MUST fail rather than continue the session.
+It MUST negotiate `initialize` v1, open a session in that scope's cwd with an
+empty MCP-server list and no client
+filesystem, terminal, or MCP capabilities, send prompt turns, and map agent
+output, reasoning, reported usage, plans, tool updates and stop reasons into the common journal event
+stream. It MUST use bounded newline-delimited JSON framing, correlate
+numeric response IDs, and deny provider-to-client requests without granting
+effects or unnecessarily ending a valid prompt. Frame sizes,
+queue lengths, and total throughput MUST
+be bounded; protocol output and stderr MUST remain separate streams. It MUST
+advertise no host filesystem or terminal callbacks and MUST deny unsupported
+reverse requests. It MUST NOT own a workspace grant, an inference channel, or
+host credentials; the embedding host supplies the run-scoped inference-only
+channel and the cancellation capability. ACP output MUST be bounded and
+untrusted, mapped into the journal but never treated as native tool intent or
+as authority for an effect. Cancellation and mandatory recording failure MUST
+both tear the session down through host-owned process-group cleanup. Sav
+MUST surface unsupported capabilities rather than assuming them. Tests MUST
+use a deterministic fake agent over bounded stdio and MUST NOT require a
+real Copilot CLI, model, or network.
+
+The standalone session driver MUST be usable with host-supplied streams,
+an observation sink and a lifecycle callback, without spawning a process.
+The host MUST pin and qualify the executable/protocol pair before using this driver
+in a live sandbox; an in-memory wire fixture is not provider qualification.
 
 ### AR-REQ-ADAPTER-BOUNDARY
 

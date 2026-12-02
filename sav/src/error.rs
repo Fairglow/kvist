@@ -52,6 +52,22 @@ pub enum Error {
     #[error("provider model discovery timed out")]
     ModelDiscoveryTimedOut,
 
+    /// The ACP session could not be driven within its wire or policy boundary.
+    #[error("ACP session failed: {reason}")]
+    AcpSession { reason: String },
+
+    /// The shared ACP session deadline expired.
+    #[error("ACP session deadline elapsed")]
+    AcpSessionTimedOut,
+
+    /// Host cleanup could not confirm the end of the ACP process lifetime.
+    #[error("ACP session cleanup failed (prior session error: {session:?}): {cleanup}")]
+    AcpCleanup {
+        session: Option<Box<Error>>,
+        #[source]
+        cleanup: Box<Error>,
+    },
+
     /// A canonical model request violates a size, schema, or identity invariant.
     #[error("invalid model request: {reason}")]
     InvalidModelRequest { reason: String },
@@ -98,6 +114,18 @@ pub enum Error {
     /// The provider returned a non-success response; its body is intentionally omitted.
     #[error("model provider returned HTTP status {status}")]
     ModelProviderStatus { status: u16 },
+
+    /// The provider explicitly failed an active stream; its message is omitted.
+    #[error("model provider reported an error during streaming")]
+    ModelProviderStreamError,
+
+    /// llama-server's grammar engine rejected a generated token.
+    #[error("llama-server grammar engine failed during generation")]
+    ModelProviderGrammarError,
+
+    /// The provider explicitly rejected the request for exceeding its serving context.
+    #[error("provider rejected the request because it exceeds the serving context")]
+    ModelContextExceeded,
 
     /// Provider response headers or body exceeded a hard bound.
     #[error("model provider exceeded the {max_bytes}-byte response limit")]
@@ -158,6 +186,17 @@ pub enum Error {
 }
 
 impl Error {
+    /// Metadata absence or transient access failure can use a local hint.
+    pub fn is_optional_capacity_unavailable(&self) -> bool {
+        self.is_retryable()
+            || matches!(
+                self,
+                Self::ModelProviderStatus {
+                    status: 404 | 405 | 501
+                }
+            )
+    }
+
     /// Whether this failure is a transient, temporal condition that a bounded
     /// retry may recover from.
     ///

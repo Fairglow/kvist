@@ -2,11 +2,12 @@ use std::{
     collections::HashSet,
     io::{Read, Write},
     os::{fd::AsFd, unix::process::CommandExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
     time::{Duration, Instant},
 };
 
+use agent_client_protocol_schema::{ProtocolVersion, v1::NewSessionRequest};
 use nix::{
     errno::Errno,
     fcntl::{FcntlArg, OFlag, fcntl},
@@ -18,7 +19,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    CancellationToken, Error, Result, direct_transport::get_bounded, interrupt,
+    CancellationToken, Error, Result, acp_wire, direct_transport::get_bounded, interrupt,
     supervisor::SignalCancellation,
 };
 
@@ -28,7 +29,7 @@ const MAX_MODEL_NAME_BYTES: usize = 1_024;
 const MAX_MODEL_DESCRIPTION_BYTES: usize = 4_096;
 const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
 const MAX_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_ACP_RECORD_BYTES: usize = 64 * 1024;
+const MAX_ACP_RECORD_BYTES: usize = acp_wire::MAX_FRAME_BYTES;
 const ACP_POLL_MILLISECONDS: u16 = 50;
 const ACP_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -425,7 +426,7 @@ fn discover_acp(
             "id": 0,
             "method": "initialize",
             "params": {
-                "protocolVersion": 1,
+                "protocolVersion": ProtocolVersion::V1.as_u16(),
                 "clientCapabilities": {}
             }
         }))?;
@@ -434,7 +435,7 @@ fn discover_acp(
             .get("result")
             .and_then(|result| result.get("protocolVersion"))
             .and_then(Value::as_u64)
-            != Some(1)
+            != Some(u64::from(ProtocolVersion::V1.as_u16()))
         {
             return Err(catalog_malformed(
                 provider,
@@ -442,14 +443,19 @@ fn discover_acp(
             ));
         }
 
+        let params =
+            serde_json::to_value(NewSessionRequest::new(cwd.to_string_lossy().into_owned()))
+                .map_err(|error| {
+                    catalog_malformed(
+                        provider,
+                        &format!("cannot encode session/new request: {error}"),
+                    )
+                })?;
         process.send(&json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "session/new",
-            "params": {
-                "cwd": cwd.to_string_lossy(),
-                "mcpServers": []
-            }
+            "params": params
         }))?;
         let session = process.read_response(1, deadline, cancellation)?;
         parse_acp_catalog(provider, &session)
@@ -629,19 +635,18 @@ impl AcpProcess {
             if let Some(index) = self.pending.iter().position(|byte| *byte == b'\n') {
                 let mut record = self.pending.drain(..=index).collect::<Vec<_>>();
                 record.pop();
-                if record.last() == Some(&b'\r') {
-                    record.pop();
-                }
-                if record.is_empty() {
+                if record.is_empty() || record == b"\r" {
                     continue;
                 }
-                if record.len() > MAX_ACP_RECORD_BYTES {
-                    return Err(Error::ModelCatalogInvalid {
-                        reason: format!("ACP record exceeded {MAX_ACP_RECORD_BYTES} bytes"),
-                    });
-                }
-                return serde_json::from_slice(&record).map_err(|_| Error::ModelCatalogInvalid {
-                    reason: "ACP provider emitted malformed JSON".to_owned(),
+                return acp_wire::decode(&record).map_err(|error| Error::ModelCatalogInvalid {
+                    reason: match error {
+                        acp_wire::FrameError::Oversized => {
+                            format!("ACP record exceeded {MAX_ACP_RECORD_BYTES} bytes")
+                        }
+                        acp_wire::FrameError::Malformed => {
+                            "ACP provider emitted malformed JSON-RPC object".to_owned()
+                        }
+                    },
                 });
             }
             if self.pending.len() > MAX_ACP_RECORD_BYTES {
@@ -722,41 +727,41 @@ impl AcpProcess {
             path: self.executable.clone(),
             source,
         })?;
-        self.drain_terminated_output()
+        drain_terminated_output(&mut self.stdout, &self.executable)
     }
+}
 
-    fn drain_terminated_output(&mut self) -> Result<()> {
-        let deadline = Instant::now() + ACP_OUTPUT_DRAIN_TIMEOUT;
-        let mut buffer = [0_u8; 4096];
-        loop {
-            if Instant::now() >= deadline {
-                return Err(Error::OutputStreamsRetained);
+fn drain_terminated_output(stdout: &mut (impl Read + AsFd), executable: &Path) -> Result<()> {
+    let deadline = Instant::now() + ACP_OUTPUT_DRAIN_TIMEOUT;
+    let mut buffer = [0_u8; 4096];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(Error::OutputStreamsRetained);
+        }
+        match stdout.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(source) => {
+                return Err(Error::Io {
+                    operation: "drain terminated ACP provider stdout",
+                    path: executable.to_owned(),
+                    source,
+                });
             }
-            match self.stdout.read(&mut buffer) {
-                Ok(0) => return Ok(()),
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(source) => {
-                    return Err(Error::Io {
-                        operation: "drain terminated ACP provider stdout",
-                        path: self.executable.clone(),
-                        source,
-                    });
-                }
-            }
-            let mut descriptors = [PollFd::new(
-                self.stdout.as_fd(),
-                PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR,
-            )];
-            match poll(&mut descriptors, ACP_POLL_MILLISECONDS) {
-                Ok(_) | Err(Errno::EINTR) => {}
-                Err(error) => {
-                    return Err(Error::Io {
-                        operation: "poll terminated ACP provider stdout",
-                        path: self.executable.clone(),
-                        source: std::io::Error::from_raw_os_error(error as i32),
-                    });
-                }
+        }
+        let mut descriptors = [PollFd::new(
+            stdout.as_fd(),
+            PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR,
+        )];
+        match poll(&mut descriptors, ACP_POLL_MILLISECONDS) {
+            Ok(_) | Err(Errno::EINTR) => {}
+            Err(error) => {
+                return Err(Error::Io {
+                    operation: "poll terminated ACP provider stdout",
+                    path: executable.to_owned(),
+                    source: std::io::Error::from_raw_os_error(error as i32),
+                });
             }
         }
     }
@@ -833,4 +838,47 @@ fn invalid_catalog<T>(reason: &str) -> Result<T> {
     Err(Error::ModelCatalogInvalid {
         reason: reason.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, io::ErrorKind, thread};
+
+    #[test]
+    fn acp_drain_rejects_an_idle_retained_writer() {
+        let (reader, writer) = nix::unistd::pipe2(OFlag::O_NONBLOCK).expect("nonblocking pipe");
+        let mut reader = File::from(reader);
+        let executable = Path::new("test-provider");
+        assert!(matches!(
+            drain_terminated_output(&mut reader, executable),
+            Err(Error::OutputStreamsRetained)
+        ));
+        drop(writer);
+        drain_terminated_output(&mut reader, executable).expect("closed writer reaches EOF");
+    }
+
+    #[test]
+    fn acp_drain_deadline_applies_while_output_is_continuously_available() {
+        let (reader, writer) = nix::unistd::pipe2(OFlag::O_NONBLOCK).expect("nonblocking pipe");
+        let mut reader = File::from(reader);
+        let mut writer = File::from(writer);
+        let bytes = [b'x'; 4096];
+        writer.write_all(&bytes).expect("prime output pipe");
+        let thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                match writer.write(&bytes) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => thread::yield_now(),
+                    Err(error) if error.kind() == ErrorKind::BrokenPipe => return,
+                    Err(error) => panic!("write retained output: {error}"),
+                }
+            }
+        });
+        let result = drain_terminated_output(&mut reader, Path::new("test-provider"));
+        drop(reader);
+        thread.join().expect("join retained writer");
+        assert!(matches!(result, Err(Error::OutputStreamsRetained)));
+    }
 }

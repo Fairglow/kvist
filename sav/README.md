@@ -18,8 +18,8 @@ boundary when isolation is required.
 
 ## What it provides
 
-- **Prompt acquisition** from a positional argument, a regular UTF-8 file,
-  standard input, a terminal, or an editor.
+- **Prompt acquisition** from a positional argument, standard input, a
+  terminal, or an editor. Existing artifacts are named, not loaded as prompts.
 - **Shell-free command rendering** with documented placeholders
   (`{prompt}`, `{prompt_json}`, `{context_files}`, `{target_directory}`); no
   shell is ever started.
@@ -80,7 +80,7 @@ sav models --provider ollama
 sav models --provider llama-server --endpoint http://127.0.0.1:9931
 
 # Run a supervised provider command from a prompt source
-sav run --allow-host-execution --command "local-agent --prompt '{prompt}' {context_files}" --file prompt.md
+sav run --allow-host-execution --command "local-agent --prompt '{prompt}'" 'Inspect prompt.md if relevant'
 
 # Inspect shared configuration without probing a provider
 sav registry
@@ -91,7 +91,7 @@ sav run --allow-host-execution --profile copilot-coder "Review this change"
 sav models --profile local-coder
 
 # Send a text-only request through the local model transport
-sav model --provider ollama --endpoint http://127.0.0.1:11434 --model qwen3-coder --stream --file prompt.md
+sav model --provider ollama --endpoint http://127.0.0.1:11434 --model qwen3-coder --stream 'Explain how to split a large task'
 sav model --provider llama-server --endpoint http://127.0.0.1:9931 --model Qwen3.8-9B-Q4_K_M "Summarize the supplied prompt"
 ```
 

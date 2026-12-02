@@ -16,8 +16,8 @@
 //!
 //! Only three terminal states are acceptable: the task is **finished**
 //! ([`StopReason::Completed`]), the agent is **blocked** for a concrete reason
-//! or awaiting a human decision (cancellation, a budget limit, a stall, or
-//! exhausted recovery guidance), or — for every other stop — Skott ensures
+//! or awaiting a human decision (cancellation, a budget limit, a stall, a
+//! terminal model failure, or exhausted recovery guidance), or for other stops,
 //! continued progress by **continuing** the run.
 //!
 //! Kvist embeds Skott and applies a stricter completion policy for task runs
@@ -48,9 +48,8 @@ pub enum ContinuationDecision {
 /// Maps a Skott [`StopReason`] to the completion policy.
 ///
 /// `Completed` is the only accepted success. Cancellation, a budget limit, a
-/// stall, and exhausted recovery guidance are accepted blocks: the agent is
-/// stopped for a concrete reason or awaiting a human decision, so Skott
-/// surfaces the result rather than forcing more work. Every other stop — the
+/// stall, terminal model failure, and exhausted recovery guidance need operator
+/// attention rather than another prompt. Every other stop — the
 /// model returning control without finishing (`NoWork`) or a tool failure
 /// ending the run (`Failed`) — is a continuation: Skott keeps the task moving.
 pub fn continuation_decision(stop_reason: StopReason) -> ContinuationDecision {
@@ -58,6 +57,7 @@ pub fn continuation_decision(stop_reason: StopReason) -> ContinuationDecision {
         StopReason::Completed => ContinuationDecision::Finished,
         StopReason::Cancelled
         | StopReason::Stalled
+        | StopReason::ModelFailed
         | StopReason::GuidanceRequired
         | StopReason::Limit(_) => ContinuationDecision::Blocked,
         StopReason::NoWork | StopReason::Failed => ContinuationDecision::Continue,
@@ -104,6 +104,7 @@ mod tests {
         for reason in [
             StopReason::Cancelled,
             StopReason::Stalled,
+            StopReason::ModelFailed,
             StopReason::GuidanceRequired,
             StopReason::Limit(crate::session::BudgetResource::WallTime),
             StopReason::Limit(crate::session::BudgetResource::Turns),

@@ -1,0 +1,237 @@
+use std::collections::VecDeque;
+
+use super::*;
+use crate::agent::review::ReviewEvidence;
+use crate::task_commands::task_brief::LocatorIndex;
+
+pub(super) struct Scope {
+    hints: String,
+    changed_paths: BTreeSet<String>,
+    verification: Vec<Value>,
+}
+
+impl Scope {
+    pub(super) fn load(context: &TaskContext, task: &Task) -> Result<Self> {
+        let queue = read_queue(&context.component_dir)?;
+        let mut visited = BTreeSet::new();
+        let mut pending = VecDeque::from_iter(task.depends_on.iter().map(String::as_str));
+        let mut hints = task_hints(task);
+        let mut verification = Vec::new();
+        let mut changed_paths = BTreeSet::new();
+        let current_scopes = verification_source_scopes(context)?;
+        let suite_prefix = crate::contract_tests::relative_to_project(
+            &context.project_dir,
+            &context.component_dir,
+        )?;
+        while let Some(id) = pending.pop_front() {
+            if visited.len() == 32 || verification.len() == 4 {
+                break;
+            }
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(prior) = task_by_id(&queue.tasks, id) else {
+                return Err(review_evidence_error(format!(
+                    "missing review prerequisite `{id}`"
+                )));
+            };
+            if prior.status != TaskStatus::Completed {
+                continue;
+            }
+            if !matches!(
+                prior.kind,
+                TaskKind::Implementation | TaskKind::Test | TaskKind::ContractTest
+            ) {
+                if verification.is_empty() {
+                    pending.extend(prior.depends_on.iter().map(String::as_str));
+                }
+                continue;
+            }
+            if prior.kind == TaskKind::Implementation {
+                pending.extend(prior.depends_on.iter().map(String::as_str).filter(|id| {
+                    task_by_id(&queue.tasks, id).is_some_and(|parent| parent.kind == TaskKind::Test)
+                }));
+            }
+            if prior.kind == TaskKind::ContractTest {
+                pending.extend(prior.depends_on.iter().map(String::as_str));
+            }
+            hints.push_str(&task_hints(prior));
+            let path = existing_attempt_path(&context.component_dir, &prior.id);
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(source) => {
+                    return Err(KvistError::Io {
+                        operation: "inspect review prerequisite evidence",
+                        path,
+                        source,
+                    });
+                }
+            };
+            let bytes = read_bounded_regular_file(&path, &metadata, MAX_ATTEMPT_JOURNAL_BYTES)?;
+            let mut events = bytes
+                .rsplit(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty());
+            let component = &context.component_path;
+            let mut attempt = None;
+            let mut has_verification = false;
+            for line in &mut events {
+                let event: Value = serde_json::from_slice(line).map_err(|error| {
+                    review_evidence_error(format!(
+                        "invalid verification journal at {}: {error}",
+                        path.display()
+                    ))
+                })?;
+                let Some(id) = event["attempt_id"].as_str() else {
+                    continue;
+                };
+                if attempt.get_or_insert_with(|| id.to_owned()).as_str() != id {
+                    break;
+                }
+                match event["phase"].as_str() {
+                    Some("verification-finished") if !has_verification => {
+                        verification.push(serde_json::json!({
+                            "task_id":prior.id, "attempt_id":id, "result":event["result"],
+                            "command":event["command"],
+                            "expected_test_result":event["expected_test_result"],
+                            "regression_tests":event["regression_tests"],
+                            "source_scopes":event["source_scopes"],
+                            "matches_current_source_scopes":event.get("source_scopes").map(|scopes| scopes == &current_scopes),
+                        }));
+                        has_verification = true;
+                    }
+                    Some("execution-finished") => {
+                        if let Some(changes) = event["changes"].as_array() {
+                            for path in changes.iter().filter_map(|change| change["path"].as_str())
+                            {
+                                if let Ok(relative) = Path::new(path)
+                                    .strip_prefix(component.strip_prefix(".").unwrap_or(component))
+                                    && let Some(relative) = relative.to_str()
+                                {
+                                    changed_paths.insert(relative.to_owned());
+                                } else if suite_prefix.as_ref().is_some_and(|suite| {
+                                    crate::contract_tests::immediate_file(suite, Path::new(path))
+                                }) {
+                                    changed_paths.insert(path.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(Self {
+            hints,
+            changed_paths,
+            verification,
+        })
+    }
+
+    pub(super) fn source(&self, files: BTreeMap<String, String>) -> ReviewEvidence {
+        let mut evidence = ReviewEvidence::new(files);
+        let hints = self.hints.to_ascii_lowercase();
+        let terms: BTreeSet<_> = words(&hints).collect();
+        let mut paths: Vec<_> = evidence.files().keys().cloned().collect();
+        paths.sort_by_cached_key(|path| {
+            let name = path
+                .rsplit('/')
+                .next()
+                .unwrap_or(path)
+                .split('.')
+                .next()
+                .unwrap_or(path);
+            let matches = words(name).filter(|word| terms.contains(word)).count();
+            std::cmp::Reverse((
+                hints.contains(&path.to_ascii_lowercase()),
+                matches,
+                self.changed_paths.contains(path),
+            ))
+        });
+        let total = paths.len();
+        for path in paths.into_iter().filter(|path| path.len() <= 256).take(16) {
+            evidence.add(
+                "source_paths",
+                serde_json::json!({
+                    "path":path, "lines":evidence.files()[&path].lines().count(),
+                }),
+            );
+        }
+        evidence.add("coverage", serde_json::json!({
+            "source_files_in_snapshot":total,
+            "note":"Only a prioritized path map is shown. Request exact lines before drawing source conclusions.",
+        }));
+        self.add_verification(&mut evidence);
+        evidence
+    }
+
+    pub(super) fn comparison(
+        &self,
+        mut files: BTreeMap<String, String>,
+        task: &Task,
+        observed: &str,
+    ) -> ReviewEvidence {
+        let index = LocatorIndex::new(
+            files
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str())),
+        );
+        let mut evidence = ReviewEvidence::new(BTreeMap::new());
+        for reference in task
+            .requirements
+            .iter()
+            .filter(|reference| reference.len() <= 256)
+            .take(8)
+        {
+            let resolved = index.resolve(reference);
+            let location = resolved.and_then(|start| {
+                let (name, _) = reference.split_once('#')?;
+                Some(serde_json::json!({"reference":reference,"path":name,"start_line":start}))
+            });
+            evidence.add("linked_clauses", location.unwrap_or_else(|| {
+                serde_json::json!({"reference":reference,"error":"no unique intent locator found"})
+            }));
+        }
+        for (path, contents) in &files {
+            evidence.add(
+                "intent_paths",
+                serde_json::json!({"path":path,"lines":contents.lines().count()}),
+            );
+        }
+        evidence.add(
+            "observation",
+            serde_json::json!({"path":"OBSERVATION.md","purpose":"source-only observations, not intent or a compliance verdict"}),
+        );
+        files.insert("OBSERVATION.md".into(), observed.to_owned());
+        self.add_verification(&mut evidence);
+        evidence.with_files(files)
+    }
+
+    fn add_verification(&self, evidence: &mut ReviewEvidence) {
+        for entry in &self.verification {
+            evidence.add("prerequisite_verification", entry.clone());
+        }
+    }
+}
+
+fn task_hints(task: &Task) -> String {
+    format!(
+        " {} {} {} {} {}",
+        task.title,
+        task.description,
+        task.context,
+        task.requirements.join(" "),
+        task.regression_tests.join(" ")
+    )
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| {
+            word.len() > 2
+                && !matches!(
+                    *word,
+                    "src" | "test" | "tests" | "review" | "mode" | "and" | "the"
+                )
+        })
+}

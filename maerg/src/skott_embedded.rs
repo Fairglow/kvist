@@ -31,9 +31,8 @@ use sav::ReasoningEffort;
 use skott::{
     BlockBuffer, PromptSender, SessionHandle,
     config::{Config, Model},
-    context::ContextManager,
     executor::SandboxExecutor,
-    session::{AgentSession, Event, Recorder, RunLimits, StopReason},
+    session::{AgentSession, Event, Recorder, RunLimits, StopReason, TokenAccounting},
     start_session, system_prompt,
     toolchain::HostProbe,
     tools::ToolRegistry,
@@ -54,6 +53,31 @@ pub enum ActivePane {
     Both,
 }
 
+impl ActivePane {
+    pub(crate) fn for_key(self, key: KeyEvent) -> Option<Self> {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::F(3) => Some(self.next()),
+            KeyCode::Tab if control => Some(self.next()),
+            KeyCode::F(4) => Some(Self::Kvist),
+            KeyCode::PageUp if control => Some(Self::Kvist),
+            KeyCode::Left if alt => Some(Self::Kvist),
+            KeyCode::F(5) => Some(Self::Skott),
+            KeyCode::PageDown if control => Some(Self::Skott),
+            KeyCode::Right if alt => Some(Self::Skott),
+            _ => None,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Kvist => Self::Skott,
+            Self::Skott => Self::Both,
+            Self::Both => Self::Kvist,
+        }
+    }
+}
 /// Kvist's completion policy for one agent run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContinuationDecision {
@@ -79,6 +103,7 @@ pub fn continuation_decision(stop_reason: StopReason) -> ContinuationDecision {
         StopReason::Completed => ContinuationDecision::Finished,
         StopReason::Cancelled
         | StopReason::Stalled
+        | StopReason::ModelFailed
         | StopReason::GuidanceRequired
         | StopReason::Limit(_) => ContinuationDecision::Blocked,
         StopReason::NoWork | StopReason::Failed => ContinuationDecision::Continue,
@@ -308,6 +333,17 @@ fn skott_error(error: skott::Error) -> KvistError {
     }
 }
 
+#[derive(Default)]
+struct PromptTotals {
+    input: u64,
+    output: u64,
+    total: u64,
+    rollovers: u64,
+    decode_seconds: f64,
+    elapsed: f64,
+    accounting: Option<TokenAccounting>,
+}
+
 /// Embedded Skott session within Kvist.
 ///
 /// Owns the Skott session lifecycle (worker thread, event channel, and prompt
@@ -321,6 +357,8 @@ pub struct EmbeddedSkott {
     receiver: Option<mpsc::Receiver<Event>>,
     prompts: Option<PromptSender>,
     metrics: SkottMetrics,
+    prior_prompts: PromptTotals,
+    current_totals: PromptTotals,
     /// Skott's own App state, used for rich rendering of the detailed view.
     pub app: SkottApp,
     /// Plain-text event log, retained for tests and the compact view.
@@ -329,6 +367,8 @@ pub struct EmbeddedSkott {
     active_pane: ActivePane,
     model_id: Option<String>,
     started: Option<Instant>,
+    pending_tasks: usize,
+    effort: ReasoningEffort,
 }
 
 impl Default for EmbeddedSkott {
@@ -354,12 +394,16 @@ impl EmbeddedSkott {
             receiver: None,
             prompts: None,
             metrics: SkottMetrics::default(),
+            prior_prompts: PromptTotals::default(),
+            current_totals: PromptTotals::default(),
             app,
             log: SkottEventLog::default(),
             result: SkottResult::default(),
             active_pane: ActivePane::Kvist,
             model_id: None,
             started: None,
+            pending_tasks: 0,
+            effort: ReasoningEffort::Medium,
         }
     }
 
@@ -369,7 +413,7 @@ impl EmbeddedSkott {
     /// window, and conversation, then launches the Skott worker through
     /// [`skott::start_session`]. The returned instance owns the live session
     /// and opens on the detailed Skott view. `recorder` optionally captures a
-    /// durable session record; pass `None` for an in-memory session only.
+    /// durable session record; pass `None` for the default private recorder.
     pub fn start(
         config: Config,
         model: &Model,
@@ -400,7 +444,17 @@ impl EmbeddedSkott {
             tool_defs,
             system_prompt(&config.tool_policy.write_root),
         );
-        let context = ContextManager::for_model(budgets.context_limit);
+        let context = budgets.context();
+        let recorder = match recorder {
+            Some(recorder) => Some(recorder),
+            None => Some(Box::new(
+                skott::session_transcript::SessionTranscript::open_private_workspace(
+                    &config.working_directory,
+                    &model.id,
+                )
+                .map_err(skott_error)?,
+            ) as Box<dyn Recorder>),
+        };
         let (handle, receiver, prompts) = start_session(
             session,
             transport,
@@ -410,9 +464,7 @@ impl EmbeddedSkott {
             retry,
             max_turns,
             budgets.limits,
-            // Kvist applies its own task-aware continuation policy on top of
-            // the shared one, so the worker must not also auto-continue.
-            false,
+            true,
         )
         .map_err(skott_error)?;
         let app = SkottApp::new(
@@ -429,12 +481,16 @@ impl EmbeddedSkott {
             receiver: Some(receiver),
             prompts: Some(prompts),
             metrics: SkottMetrics::default(),
+            prior_prompts: PromptTotals::default(),
+            current_totals: PromptTotals::default(),
             app,
             log: SkottEventLog::default(),
             result: SkottResult::default(),
             active_pane: ActivePane::Skott,
             model_id: Some(model.id.clone()),
             started: Some(Instant::now()),
+            pending_tasks: 0,
+            effort,
         })
     }
 
@@ -453,7 +509,8 @@ impl EmbeddedSkott {
         };
         // Collect before observing: `observe` mutably borrows `self`, so the
         // immutable borrow of `self.receiver` must end first.
-        let events: Vec<Event> = receiver.try_iter().collect();
+        let events: Vec<Event> = receiver.try_iter().take(256).collect();
+        let drained = events.len() < 256;
         let mut changed = false;
         for event in events {
             self.observe(event);
@@ -467,7 +524,7 @@ impl EmbeddedSkott {
         // agent loop is the known cause). Surface it once so Kvist reports the
         // failure and tears the task down instead of hanging with the task
         // stuck in-progress and no explanation.
-        if !self.is_running() && !self.result.finished {
+        if drained && !self.is_running() && !self.result.finished {
             self.log.flush_pending();
             self.observe(Event::Failed(
                 "Kvist's agent session died unexpectedly while running the model (the \
@@ -486,7 +543,52 @@ impl EmbeddedSkott {
     /// result. Uses Skott's own `push_event` for rich rendering (reasoning
     /// blocks, markdown, tool decorations) and maintains a plain-text log for
     /// tests and the compact view.
-    fn observe(&mut self, event: Event) {
+    fn observe(&mut self, mut event: Event) {
+        if let Event::Progress {
+            token_accounting,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            telemetry,
+            average_tokens_per_sec,
+            elapsed_secs,
+            ..
+        } = &mut event
+        {
+            let prior = &self.prior_prompts;
+            let decode_seconds = if *average_tokens_per_sec > 0.0 {
+                *output_tokens as f64 / *average_tokens_per_sec
+            } else {
+                0.0
+            };
+            *input_tokens = prior.input.saturating_add(*input_tokens);
+            *output_tokens = prior.output.saturating_add(*output_tokens);
+            *total_tokens = prior.total.saturating_add(*total_tokens);
+            telemetry.rollovers = prior.rollovers.saturating_add(telemetry.rollovers);
+            *elapsed_secs += prior.elapsed;
+            *token_accounting = match (prior.accounting, *token_accounting) {
+                (Some(TokenAccounting::Unavailable), _) | (_, TokenAccounting::Unavailable) => {
+                    TokenAccounting::Unavailable
+                }
+                (Some(TokenAccounting::Estimated), _) | (_, TokenAccounting::Estimated) => {
+                    TokenAccounting::Estimated
+                }
+                _ => TokenAccounting::Provider,
+            };
+            let decode_seconds = prior.decode_seconds + decode_seconds;
+            if prior.accounting.is_some() && decode_seconds > 0.0 {
+                *average_tokens_per_sec = *output_tokens as f64 / decode_seconds;
+            }
+            self.current_totals = PromptTotals {
+                input: *input_tokens,
+                output: *output_tokens,
+                total: *total_tokens,
+                rollovers: telemetry.rollovers,
+                decode_seconds,
+                elapsed: *elapsed_secs,
+                accounting: Some(*token_accounting),
+            };
+        }
         match &event {
             Event::Reasoning(text) => {
                 self.log.push_reasoning(text);
@@ -495,6 +597,7 @@ impl EmbeddedSkott {
                 self.log.flush_reasoning();
                 self.log.push_text(text);
             }
+            Event::Progress { .. } => {}
             _ => {
                 self.log.flush_pending();
             }
@@ -527,7 +630,7 @@ impl EmbeddedSkott {
                 self.metrics.average_tokens_per_sec = *average_tokens_per_sec;
                 self.metrics.total_tokens = *total_tokens;
                 self.metrics.elapsed_secs = *elapsed_secs;
-                // Progress is shown in the header metrics, not the event log.
+                self.app.push_event(event);
                 return;
             }
             // `Finished` and `PromptEnd` are mutually exclusive: the runtime
@@ -535,17 +638,21 @@ impl EmbeddedSkott {
             // on every other loop exit. Both are terminal, so each sets the
             // stop reason; `Finished` is an unambiguous completion.
             Event::Finished { message } => {
+                self.pending_tasks = self.pending_tasks.saturating_sub(1);
                 self.result.answer = Some(message.clone());
                 self.result.stop_reason = Some(StopReason::Completed);
                 self.result.finished = true;
                 self.log.push(format!("✓ {}", message));
+                self.app.push_event(event);
                 return;
             }
             Event::PromptEnd { reason, .. } => {
+                self.pending_tasks = self.pending_tasks.saturating_sub(1);
                 self.result.stop_reason = Some(*reason);
                 self.result.finished = true;
             }
             Event::Failed(message) => {
+                self.pending_tasks = self.pending_tasks.saturating_sub(1);
                 self.result.failure = Some(message.clone());
                 self.result.stop_reason = Some(StopReason::Failed);
                 self.result.finished = true;
@@ -564,22 +671,44 @@ impl EmbeddedSkott {
     /// stop reason, failure) no longer applies, so the continuation policy must
     /// not re-fire on it. Session metrics accumulate across prompts.
     pub fn submit(&mut self, prompt: String) -> Result<()> {
+        self.send_prompt(prompt, true)
+    }
+
+    pub(crate) fn send_prompt(&mut self, prompt: String, echo: bool) -> Result<()> {
         let prompts =
             self.prompts
                 .as_ref()
                 .ok_or_else(|| KvistError::SkottCommunicationFailed {
                     reason: "no active Skott session".into(),
                 })?;
-        // Show the prompt in Skott's transcript.
-        self.app.push_event(Event::Note("You:".to_string()));
-        self.app.push_event(Event::Text(prompt.clone()));
+        let submission =
+            prompts
+                .send(prompt.clone())
+                .map_err(|error| KvistError::SkottCommunicationFailed {
+                    reason: error.describe(),
+                })?;
+        if submission.kind == skott::SubmissionKind::Task
+            && self.current_totals.accounting.is_some()
+        {
+            self.prior_prompts = std::mem::take(&mut self.current_totals);
+        }
+        if submission.kind == skott::SubmissionKind::Task {
+            self.pending_tasks = self.pending_tasks.saturating_add(1);
+        }
+        if echo {
+            self.app.push_event(Event::Note("You:".to_string()));
+            self.app.push_event(Event::Text(prompt));
+        }
         self.result = SkottResult::default();
-        prompts
-            .send(prompt)
-            .map(|_| ())
-            .map_err(|error| KvistError::SkottCommunicationFailed {
-                reason: error.describe(),
-            })
+        Ok(())
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.is_running() && self.pending_tasks != 0
+    }
+
+    pub(crate) fn effort(&self) -> ReasoningEffort {
+        self.effort
     }
 
     /// Requests cancellation of the active turn; observed effects are retained.
@@ -606,53 +735,8 @@ impl EmbeddedSkott {
     /// Left/Right and Home/End are never consumed here, so the Kvist
     /// transcript keeps its normal scrolling.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
-        // F-key shortcuts: unambiguous and reliable across all terminals.
-        match key.code {
-            KeyCode::F(3) => {
-                self.active_pane = match self.active_pane {
-                    ActivePane::Kvist => ActivePane::Skott,
-                    ActivePane::Skott => ActivePane::Both,
-                    ActivePane::Both => ActivePane::Kvist,
-                };
-                return true;
-            }
-            KeyCode::F(4) => {
-                self.active_pane = ActivePane::Kvist;
-                return true;
-            }
-            KeyCode::F(5) => {
-                self.active_pane = ActivePane::Skott;
-                return true;
-            }
-            _ => {}
-        }
-        // Modifier-based shortcuts: kept for backward compatibility, but
-        // unreliable on terminals that send the same sequence for Tab and
-        // Ctrl+Tab. Prefer the F-key shortcuts above.
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        if control && key.code == KeyCode::Tab {
-            self.active_pane = match self.active_pane {
-                ActivePane::Kvist => ActivePane::Skott,
-                ActivePane::Skott => ActivePane::Both,
-                ActivePane::Both => ActivePane::Kvist,
-            };
-            return true;
-        }
-        if control && key.code == KeyCode::PageUp {
-            self.active_pane = ActivePane::Kvist;
-            return true;
-        }
-        if control && key.code == KeyCode::PageDown {
-            self.active_pane = ActivePane::Skott;
-            return true;
-        }
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        if alt && key.code == KeyCode::Left {
-            self.active_pane = ActivePane::Kvist;
-            return true;
-        }
-        if alt && key.code == KeyCode::Right {
-            self.active_pane = ActivePane::Skott;
+        if let Some(pane) = self.active_pane.for_key(key) {
+            self.active_pane = pane;
             return true;
         }
         false
@@ -727,7 +811,7 @@ impl Drop for EmbeddedSkott {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -745,6 +829,7 @@ mod tests {
     #[derive(Default)]
     struct StubTransport {
         calls: Mutex<u32>,
+        guidance_fixture: Option<mpsc::Sender<ModelRequest>>,
     }
 
     impl ModelTransport for StubTransport {
@@ -758,11 +843,24 @@ mod tests {
         }
         fn stream(
             &self,
-            _request: &ModelRequest,
-            _cancellation: &CancellationToken,
+            request: &ModelRequest,
+            cancellation: &CancellationToken,
             on_event: &mut dyn FnMut(ModelStreamEvent) -> sav::Result<()>,
         ) -> sav::Result<ModelTurn> {
-            *self.calls.lock().unwrap() += 1;
+            let call = {
+                let mut calls = self.calls.lock().unwrap();
+                *calls += 1;
+                *calls
+            };
+            if let Some(requests) = &self.guidance_fixture {
+                requests.send(request.clone()).unwrap();
+                if call == 1 {
+                    while !cancellation.is_cancelled() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    return Err(sav::Error::ModelTransportCancelled);
+                }
+            }
             on_event(ModelStreamEvent::TextDelta("done".into()))?;
             Ok(turn())
         }
@@ -781,6 +879,7 @@ mod tests {
             model: "fixture".into(),
             response_id: None,
             provider_request_id: None,
+            timings: None,
             usage: Some(ModelUsage {
                 input_tokens: 10,
                 output_tokens: 5,
@@ -836,7 +935,22 @@ mod tests {
     /// Starts a session with a stub transport by driving the same construction
     /// path as [`EmbeddedSkott::start`], but injecting the stub transport and
     /// executor in place of the real model transport and sandbox executor.
-    fn start_stubbed() -> (EmbeddedSkott, PromptSender) {
+    /// Shared with the workspace view tests so they can drive a live embedded
+    /// session without a model.
+    pub(crate) fn start_stubbed() -> (EmbeddedSkott, PromptSender) {
+        start_with_stub(StubTransport::default())
+    }
+
+    pub(crate) fn start_steerable_stub() -> (EmbeddedSkott, mpsc::Receiver<ModelRequest>) {
+        let (sender, receiver) = mpsc::channel();
+        let (skott, _) = start_with_stub(StubTransport {
+            guidance_fixture: Some(sender),
+            ..StubTransport::default()
+        });
+        (skott, receiver)
+    }
+
+    fn start_with_stub(transport: StubTransport) -> (EmbeddedSkott, PromptSender) {
         let config = test_config();
         let model = test_model(&config).clone();
         let budgets = model
@@ -848,10 +962,10 @@ mod tests {
             vec![],
             system_prompt(&config.tool_policy.write_root),
         );
-        let context = ContextManager::for_model(budgets.context_limit);
+        let context = budgets.context();
         let (handle, receiver, prompts) = start_session(
             session,
-            StubTransport::default(),
+            transport,
             StubExecutor,
             context,
             None,
@@ -865,6 +979,7 @@ mod tests {
         embedded.handle = Some(handle);
         embedded.receiver = Some(receiver);
         embedded.prompts = Some(prompts.clone());
+        embedded.app.model = Some(model.id.clone());
         embedded.model_id = Some(model.id);
         embedded.started = Some(Instant::now());
         embedded.active_pane = ActivePane::Skott;
@@ -1005,6 +1120,56 @@ mod tests {
         assert!(!skott.result().finished);
         assert_eq!(skott.result().stop_reason, None);
         assert_eq!(skott.result().decision(), None);
+        let first_total = skott.metrics().total_tokens;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !skott.result().finished && Instant::now() < deadline {
+            skott.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(skott.result().finished, "the continuation should finish");
+        assert_eq!(skott.metrics().turns, 2);
+        assert_eq!(skott.metrics().total_tokens, 2 * first_total);
+    }
+
+    #[test]
+    fn embedded_metrics_render_provider_and_compaction_evidence() {
+        let mut skott = EmbeddedSkott::new();
+        skott.observe(Event::Note(
+            "Checking context and compacting eligible history…".into(),
+        ));
+        assert_eq!(skott.app.status, "compacting context");
+        skott.observe(Event::Progress {
+            token_accounting: TokenAccounting::Provider,
+            input_tokens: 1000,
+            output_tokens: 80,
+            context_tokens: 1080,
+            context_limit: 8192,
+            context_utilization: 1080.0 / 8192.0,
+            compaction_progress: 0.0,
+            telemetry: sav::runtime::ProgressTelemetry {
+                context_observed: true,
+                capacity_source: "provider",
+                generation_provider: true,
+                prompt_seconds: Some(0.5),
+                cached_input_tokens: Some(900),
+                rollovers: 1,
+            },
+            compactions: 2,
+            generation_tokens_per_sec: 40.0,
+            average_tokens_per_sec: 35.0,
+            total_tokens: 1080,
+            elapsed_secs: 3.0,
+        });
+        let line = skott.app.stats_line();
+        for value in [
+            "40 t/s",
+            "compactions 2",
+            "fresh 1",
+            "900 cached",
+            "prefill 0.5s",
+        ] {
+            assert!(line.contains(value), "{line}");
+        }
     }
 
     #[test]
@@ -1042,6 +1207,7 @@ mod tests {
                 context_limit: 4,
                 context_utilization: 0.5,
                 compaction_progress: 0.1,
+                telemetry: Default::default(),
                 compactions: 0,
                 generation_tokens_per_sec: 1.0,
                 average_tokens_per_sec: 1.0,

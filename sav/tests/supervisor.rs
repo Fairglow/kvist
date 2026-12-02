@@ -34,7 +34,7 @@ fn successful_process_returns_one_attempt() {
         ..policy(0)
     };
     let report = run_supervised(&descendant_policy, |_| {
-        Ok(CommandSpec::new("printf", ["completed"]))
+        Ok(CommandSpec::new("/bin/sh", ["-c", "printf completed"]))
     })
     .expect("supervised command succeeds");
 
@@ -53,14 +53,14 @@ fn retry_context_warns_about_prior_side_effects() {
             .push(context.clone());
         if context.attempt_number == 1 {
             Ok(CommandSpec::new(
-                "sh",
+                "/bin/sh",
                 [
                     "-c",
-                    "printf 'same-line\\nsame-line\\nsame-line\\nsame-line\\n'; sleep 1",
+                    "printf 'same-line\\nsame-line\\nsame-line\\nsame-line\\n'; /bin/sleep 1",
                 ],
             ))
         } else {
-            Ok(CommandSpec::new("true", std::iter::empty::<String>()))
+            Ok(CommandSpec::new("/bin/true", std::iter::empty::<String>()))
         }
     })
     .expect("second attempt succeeds");
@@ -80,7 +80,7 @@ fn nonzero_exit_is_not_retried() {
 
     let error = run_supervised(&policy(3), move |_| {
         *observed.lock().expect("lock count") += 1;
-        Ok(CommandSpec::new("false", std::iter::empty::<String>()))
+        Ok(CommandSpec::new("/bin/false", std::iter::empty::<String>()))
     })
     .expect_err("nonzero exit fails");
 
@@ -99,7 +99,7 @@ fn idle_process_is_terminated_before_retry_exhaustion_returns() {
     };
     let started = Instant::now();
 
-    let error = run_supervised(&policy, |_| Ok(CommandSpec::new("sleep", ["10"])))
+    let error = run_supervised(&policy, |_| Ok(CommandSpec::new("/bin/sleep", ["10"])))
         .expect_err("idle timeout fails");
 
     assert!(error.to_string().contains("idle timeout"));
@@ -119,8 +119,8 @@ fn attempt_timeout_is_independent_of_continuing_output() {
 
     let error = run_supervised(&policy, |_| {
         Ok(CommandSpec::new(
-            "sh",
-            ["-c", "while :; do printf x; sleep 0.05; done"],
+            "/bin/sh",
+            ["-c", "while :; do printf x; /bin/sleep 0.05; done"],
         ))
     })
     .expect_err("attempt timeout must be terminal");
@@ -140,7 +140,7 @@ fn rejects_unbounded_retry_configuration() {
     };
 
     let error = run_supervised(&policy, |_| {
-        Ok(CommandSpec::new("true", std::iter::empty::<String>()))
+        Ok(CommandSpec::new("/bin/true", std::iter::empty::<String>()))
     })
     .expect_err("invalid retry count");
 
@@ -161,7 +161,10 @@ fn output_limit_is_terminal_and_not_retried() {
 
     let error = run_supervised(&policy, move |_| {
         *observed.lock().expect("lock count") += 1;
-        Ok(CommandSpec::new("printf", ["more-than-sixteen-bytes"]))
+        Ok(CommandSpec::new(
+            "/bin/sh",
+            ["-c", "printf more-than-sixteen-bytes"],
+        ))
     })
     .expect_err("output limit fails");
 
@@ -196,7 +199,7 @@ fn escaped_descendant_retaining_output_fails_without_hanging() {
     let error = run_supervised(&policy(0), |_| {
         Ok(CommandSpec::new(
             "/bin/sh",
-            ["-c", "setsid /bin/sh -c '/bin/sleep 5 &'"],
+            ["-c", "/usr/bin/setsid /bin/sh -c '/bin/sleep 5 &'"],
         ))
     })
     .expect_err("retained output must be terminal");

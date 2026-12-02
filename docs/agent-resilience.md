@@ -13,8 +13,9 @@ review receipt.
 | 3: Progress | State-aware repeat protection; discovery/failure/observation tracking; bounded multi-action cycles; no-op resistance; fair batch intervention; pagination/reverification preservation | Alternating/long cycles, repeated refusals, changed-state testing, bulk investigation and compaction regressions | Complete |
 | 4: Operations | Typed failures/recovery/effect certainty; actionable TUI/headless/transcript output; first-cause resource termination; aggregate authoring/repair model budgets; recurring repair signatures; cancellable backpressure; honest external capabilities | Integrated terminal/headless and protected-task evidence, offline lint/build/tests, independent final observations/comparison | Complete |
 
-Each component phase has ordered `write_tests`, `implement_code`,
-`security_audit` and `compliance_review` tasks in its adjacent `TODOS.yaml`.
+New component delivery orders implementation with passing white-box tests,
+independent public-contract tests, source review, security audit and compliance review in
+`TODOS.yaml`. Completed historical queues retain their original order.
 Acceptance revisions are not rewritten to hide staleness. Advisory intent
 review is recorded as ordinary feedback, not an implemented receipt.
 
@@ -22,17 +23,40 @@ review is recorded as ordinary feedback, not an implemented receipt.
 
 Activity is not proof of progress. Useful evidence includes newly observed file
 pages/revisions and changed verification diagnostics. Repetitive generation is
-interrupted before accepting proposals; completed effects remain. Each stalled
-prompt (or protected authoring-and-repair sequence) allows two real correction
-opportunities, not one charge per duplicate call. Progress clears local streaks,
-not spent corrections. Guidance and compaction cannot replenish that allowance.
-Uncertain effects
+interrupted before accepting proposals; completed effects remain. Sav's native
+driver allows two corrections per prompt. For protected Kvist tasks, two
+generation corrections are shared across authoring and repair; progress, guidance
+and compaction do not replenish them.
+
+Repeated tool activity in a protected task instead triggers concise steering
+in the same attempt. Kvist says what repeated, points the model to a useful
+next action, and explains that completed effects remain and withheld calls
+did not run. Persistent recurrence prompts the model to return to the next
+unmet requirement, not to ask the user to clear a breaker. Operators see
+periodic notices; every intervention is recorded in the live journal. The
+approved limits and the decision workflow still apply. Uncertain effects
 require reconciliation, never blind replay.
+
+The steering follows [context-engineering guidance for long-running agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents):
+use a short directive and refer to evidence already in context instead of
+copying whole tool results or restarting on every stall.
 
 Failure messages identify what failed, what remains known, the recovery action
 and the next safe step. Missing offline resources are host prerequisites, not
 permission to download or broaden tool authority. Explicit budgets retain their
 resource identity. Opaque external-agent output is not native tool evidence.
+
+Protected task requests allow 4,096 processes and threads. If Galla ends
+a native Cargo verification stage at that limit, Kvist records the failure
+and retries the same check in the same attempt with one Cargo job and one
+libtest thread. This preserves the exact commands, test coverage and resource
+ceiling. If serial verification still hits the limit, the agent gets a focused
+recovery round to inspect task-owned worker pools, nested parallelism and
+child-process cleanup. It is not asked to fix an imaginary compiler error
+or skip a check. A persistent failure after recovery is reported as a
+process-limit blocker, not a task timeout. Upgrade Kvist and Galla together,
+then run `kvist task approve-policy` to approve the new runner and process
+allowance.
 
 ## Evidence ledger
 
@@ -311,10 +335,10 @@ detects repeated unchanged verification signatures, and preserves every
 decision/error/cancellation/effect fence. Verification keeps separate approved
 enforcement while its elapsed time consumes the model sequence deadline.
 
-Each local phase follows tests-before-code, independent source/security
-observation and separate source-blind comparison. Exact operational intent is
-recorded in each bundle before implementation under the existing human-directed
-advisory exception; no implemented review receipt or acceptance is invented.
+These completed phases used the then-current test-first order, independent
+source/security observation, and separate source-blind comparison. The
+human-directed advisory exception did not constitute a review receipt or
+acceptance.
 
 ### Phase 4 shared evidence
 

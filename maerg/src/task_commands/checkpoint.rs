@@ -16,11 +16,15 @@ use tempfile::NamedTempFile;
 
 use super::{
     MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES,
-    ScopeHashBudget, TaskContext,
+    ScopeHashBudget, TaskContext, digest,
 };
 use crate::{KvistError, Result};
 
+pub(super) mod baseline;
+mod inspection;
 mod process;
+pub(super) use inspection::inspect_scope;
+pub(super) use inspection::{DirtyPath, inspect_changes};
 use process::{advance, git};
 
 const COAUTHOR: &str = "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>";
@@ -34,6 +38,7 @@ const ROOTS: [&str; 5] = [
 const MAX_PATH: usize = 4096;
 const MAX_GIT_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_INDEX: u64 = 64 * 1024 * 1024;
+const CONTRACT_SCOPE: &str = "@contract";
 type Entries = BTreeMap<String, GitEntry>;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -170,6 +175,14 @@ fn component_name(context: &TaskContext) -> Result<String> {
 }
 
 impl Snapshot {
+    fn suite_path(&self) -> Result<Option<PathBuf>> {
+        crate::contract_tests::relative(Path::new(&self.component))
+    }
+
+    fn owns(&self, path: &str) -> Result<bool> {
+        Ok(owned(path) || (contract_file(path).is_some() && self.suite_path()?.is_some()))
+    }
+
     fn validate(&self, context: &TaskContext) -> Result<()> {
         reject(
             self.component != component_name(context)? || self.entries.len() > MAX_SCOPE_ENTRIES,
@@ -178,7 +191,7 @@ impl Snapshot {
         let mut bytes = 0u64;
         for (path, state) in &self.entries {
             reject(
-                !owned(path)
+                !self.owns(path)?
                     || path.split('/').count() > MAX_SCOPE_DEPTH
                     || !valid_mode(state.mode)
                     || state.size > MAX_SCOPE_FILE_BYTES
@@ -202,14 +215,28 @@ impl Snapshot {
     }
 
     fn repo_path(&self, local: &str) -> String {
-        if self.component.is_empty() {
+        if let Some(file) = contract_file(local) {
+            format!("tests/{}/{file}", self.component)
+        } else if self.component.is_empty() {
             local.to_owned()
         } else {
             format!("{}/{local}", self.component)
         }
     }
 
-    fn local_path<'a>(&self, repo: &'a str) -> Result<&'a str> {
+    fn local_path(&self, repo: &str) -> Result<String> {
+        if let Some(suite) = self.suite_path()?
+            && crate::contract_tests::immediate_file(&suite, Path::new(repo))
+            && let Ok(file) = Path::new(repo).strip_prefix(&suite)
+            && let Some(file) = file.to_str()
+        {
+            let local = format!("{CONTRACT_SCOPE}/{file}");
+            reject(
+                !self.owns(&local)?,
+                "invalid public-contract checkpoint path",
+            )?;
+            return Ok(local);
+        }
         let path = if self.component.is_empty() {
             repo
         } else {
@@ -221,8 +248,13 @@ impl Snapshot {
             !owned(path),
             "Git returned a path outside exact checkpoint ownership",
         )?;
-        Ok(path)
+        Ok(path.to_owned())
     }
+}
+
+fn contract_file(path: &str) -> Option<&str> {
+    let (scope, file) = path.split_once('/')?;
+    (scope == CONTRACT_SCOPE && valid_relative(path, false) && !file.contains('/')).then_some(file)
 }
 
 // Open every untrusted path component relative to an already-open directory.
@@ -288,6 +320,10 @@ fn state(file: &mut File) -> Result<(FileState, Vec<u8>)> {
     ))
 }
 
+fn matches_blob(state: &FileState, blob: &[u8]) -> bool {
+    state.size == blob.len() as u64 && state.digest == hex::encode(Sha256::digest(blob))
+}
+
 pub(super) fn capture(context: &TaskContext) -> Result<Snapshot> {
     let mut snapshot = Snapshot {
         component: component_name(context)?,
@@ -298,6 +334,18 @@ pub(super) fn capture(context: &TaskContext) -> Result<Snapshot> {
     for root in ROOTS {
         if let Some(file) = open_relative(&directory, root)? {
             walk(file, root, &mut snapshot, &mut budget)?;
+        }
+    }
+    if let Some(suite) = snapshot.suite_path()? {
+        let suite = suite
+            .to_str()
+            .ok_or_else(|| fail("contract suite path is not UTF-8"))?;
+        if let Some(file) = open_relative(&open_dir(&context.project_dir)?, suite)? {
+            reject(
+                !io(file.metadata())?.is_dir(),
+                "contract suite must be a directory",
+            )?;
+            walk(file, CONTRACT_SCOPE, &mut snapshot, &mut budget)?;
         }
     }
     snapshot.validate(context)?;
@@ -336,11 +384,17 @@ fn walk(
         children.sort();
         for child in children {
             if let Some(child_file) = open_child(&file, &child)? {
+                if path == CONTRACT_SCOPE && io(child_file.metadata())?.is_dir() {
+                    continue;
+                }
                 walk(child_file, &format!("{path}/{child}"), snapshot, budget)?;
             }
         }
     } else {
-        reject(!owned(path), "checkpoint scope root must be a directory")?;
+        reject(
+            !snapshot.owns(path)?,
+            "checkpoint scope root must be a directory",
+        )?;
         let (entry, _) = state(&mut file)?;
         budget.charge(Path::new(path), entry.size as usize)?;
         snapshot.entries.insert(path.to_owned(), entry);
@@ -360,8 +414,23 @@ fn open_relative(root: &File, path: &str) -> Result<Option<File>> {
 }
 
 fn read_local(context: &TaskContext, path: &str) -> Result<(FileState, Vec<u8>)> {
-    reject(!owned(path), "invalid owned checkpoint path")?;
-    let mut file = open_relative(&open_dir(&context.component_dir)?, path)?
+    let resolved;
+    let (root, path) = if let Some(file) = contract_file(path) {
+        let suite = crate::contract_tests::relative_to_project(
+            &context.project_dir,
+            &context.component_dir,
+        )?
+        .ok_or_else(|| fail("component has no public-contract checkpoint scope"))?;
+        resolved = suite.join(file);
+        let path = resolved
+            .to_str()
+            .ok_or_else(|| fail("contract suite path is not UTF-8"))?;
+        (&context.project_dir, path)
+    } else {
+        reject(!owned(path), "invalid owned checkpoint path")?;
+        (&context.component_dir, path)
+    };
+    let mut file = open_relative(&open_dir(root)?, path)?
         .ok_or_else(|| fail("checkpoint path disappeared"))?;
     state(&mut file)
 }
@@ -436,10 +505,14 @@ fn entries(
     } else {
         vec!["ls-files", "--stage", "-z", "--"]
     };
-    let paths: Vec<_> = ROOTS
+    let mut paths: Vec<_> = ROOTS
         .iter()
         .map(|root| format!(":(top,literal){}", snapshot.repo_path(root)))
         .collect();
+    let suite = snapshot.suite_path()?;
+    if let Some(suite) = &suite {
+        paths.push(format!(":(top,literal){}", suite.display()));
+    }
     args.extend(paths.iter().map(String::as_str));
     let output = git(context, index, &args, &[], MAX_GIT_OUTPUT)?;
     let mut result = BTreeMap::new();
@@ -450,6 +523,12 @@ fn entries(
         let (header, path) = record
             .split_once('\t')
             .ok_or_else(|| fail("malformed Git entry"))?;
+        if suite.as_ref().is_some_and(|suite| {
+            let path = Path::new(path);
+            path.starts_with(suite) && !crate::contract_tests::immediate_file(suite, path)
+        }) {
+            continue;
+        }
         let fields: Vec<_> = header.split(' ').collect();
         let (mode, oid) = match (fields.as_slice(), revision.is_some()) {
             ([mode, "blob", oid], true) | ([mode, oid, "0"], false) => (*mode, *oid),
@@ -466,7 +545,7 @@ fn entries(
             mode,
             oid: oid.to_owned(),
         };
-        let duplicate = result.insert(local.to_owned(), entry).is_some();
+        let duplicate = result.insert(local, entry).is_some();
         reject(
             !valid_mode(mode)
                 || !valid_oid(oid)
@@ -480,30 +559,154 @@ fn entries(
 }
 
 fn verify_tree(context: &TaskContext, snapshot: &Snapshot, tree: &Entries) -> Result<()> {
-    reject(
-        snapshot.entries.len() != tree.len(),
-        "dirty inventory: missing tracked or new untracked files; commit/stash explicitly",
-    )?;
-    let mut total = 0u64;
+    if snapshot.entries.len() != tree.len() {
+        return Err(dirty(
+            "dirty inventory: missing tracked or new untracked files; commit/stash explicitly",
+        ));
+    }
+    let blobs = inspection::read_blobs(context, snapshot, tree)?;
     for (path, expected) in &snapshot.entries {
         let entry = tree.get(path).ok_or_else(|| {
-            fail("dirty overlapping checkpoint path; commit or stash it explicitly")
+            dirty("dirty overlapping checkpoint path; commit or stash it explicitly")
         })?;
-        let blob = git(
+        if expected.mode != entry.mode
+            || !blobs
+                .get(entry.oid.as_str())
+                .is_some_and(|blob| matches_blob(expected, blob))
+        {
+            return Err(dirty(
+                "dirty overlapping content or mode; commit/stash explicitly",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn dirty(reason: impl Into<String>) -> KvistError {
+    KvistError::DirtyCheckpointScope {
+        reason: reason.into(),
+    }
+}
+
+pub(super) fn reconcile_baseline(
+    context: &TaskContext,
+    expected_head: &str,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<(String, Snapshot)> {
+    let ((head, _), rebased, _) = checked_baseline(context, expected_head, before, after)?;
+    Ok((head, rebased))
+}
+
+fn checked_baseline(
+    context: &TaskContext,
+    expected_head: &str,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<((String, String), Snapshot, Entries)> {
+    before.validate(context)?;
+    after.validate(context)?;
+    reject(
+        !valid_oid(expected_head),
+        "invalid recorded checkpoint HEAD",
+    )?;
+    let anchor = head_branch(context)?;
+    let original = entries(context, before, Some(expected_head), None)?;
+    verify_tree(context, before, &original)?;
+    let (tree, rebased) = if anchor.0 == expected_head {
+        (original, before.clone())
+    } else {
+        let tree = entries(context, before, Some(&anchor.0), None)?;
+        let rebased = reanchor(
             context,
-            None,
-            &["cat-file", "blob", &entry.oid],
-            &[],
-            MAX_SCOPE_FILE_BYTES,
+            expected_head,
+            &anchor.0,
+            &original,
+            &tree,
+            before,
+            after,
         )?;
-        total = total.saturating_add(blob.len() as u64);
-        reject(
-            total > MAX_SCOPE_TOTAL_BYTES
-                || expected.mode != entry.mode
-                || expected.size != blob.len() as u64
-                || expected.digest != hex::encode(Sha256::digest(&blob)),
-            "dirty overlapping content or mode; commit/stash explicitly",
-        )?;
+        (tree, rebased)
+    };
+    if entries(context, before, None, None)? != tree {
+        return Err(dirty(
+            "staged changes overlap the retained checkpoint; preserve or unstage them explicitly",
+        ));
+    }
+    if capture(context)? != *after || head_branch(context)? != anchor {
+        return Err(dirty(
+            "HEAD, branch or worktree changed during checkpoint inspection",
+        ));
+    }
+    Ok((anchor, rebased, tree))
+}
+
+fn reanchor(
+    context: &TaskContext,
+    expected_head: &str,
+    head: &str,
+    original: &Entries,
+    tree: &Entries,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<Snapshot> {
+    verify_descent(context, expected_head, head)?;
+    let mut rebased = before.clone();
+    let mut bytes = 0u64;
+    for path in original
+        .keys()
+        .chain(tree.keys().filter(|p| !original.contains_key(*p)))
+    {
+        if original.get(path) == tree.get(path) {
+            continue;
+        }
+        match (tree.get(path), after.entries.get(path)) {
+            (None, None) => {
+                rebased.entries.remove(path);
+            }
+            (Some(entry), Some(state)) if entry.mode == state.mode => {
+                let blob = git(
+                    context,
+                    None,
+                    &["cat-file", "blob", &entry.oid],
+                    &[],
+                    MAX_SCOPE_FILE_BYTES,
+                )?;
+                bytes = bytes.saturating_add(blob.len() as u64);
+                reject(
+                    bytes > MAX_SCOPE_TOTAL_BYTES,
+                    "published checkpoint changes exceed their byte limit",
+                )?;
+                if !matches_blob(state, &blob) {
+                    return Err(dirty(format!(
+                        "published change conflicts with retained checkpoint path {path:?}"
+                    )));
+                }
+                rebased.entries.insert(path.clone(), state.clone());
+            }
+            _ => {
+                return Err(dirty(format!(
+                    "published change conflicts with retained checkpoint path {path:?}"
+                )));
+            }
+        }
+    }
+    rebased.validate(context)?;
+    Ok(rebased)
+}
+
+fn verify_descent(context: &TaskContext, expected_head: &str, head: &str) -> Result<()> {
+    let ancestry = format!("--ancestry-path={expected_head}");
+    let exclude = format!("^{expected_head}");
+    if git_text(
+        context,
+        None,
+        &["rev-list", "--max-count=1", &ancestry, head, &exclude],
+    )? != head
+    {
+        return Err(dirty(
+            "current HEAD is not descended from the recorded checkpoint baseline",
+        ));
     }
     Ok(())
 }
@@ -522,15 +725,26 @@ pub(super) fn ensure_clean(context: &TaskContext, snapshot: &Snapshot) -> Result
     signing_policy(context)?;
     let tree = entries(context, snapshot, Some(&head), None)?;
     verify_tree(context, snapshot, &tree)?;
-    reject(
-        capture(context)? != *snapshot || entries(context, snapshot, None, None)? != tree,
-        "dirty overlapping worktree or staging; commit/stash explicitly",
-    )?;
+    if capture(context)? != *snapshot || entries(context, snapshot, None, None)? != tree {
+        return Err(dirty(
+            "dirty overlapping worktree or staging; commit/stash explicitly",
+        ));
+    }
     reject(
         head_branch(context)? != (head.clone(), branch),
         "HEAD or branch changed during preflight",
     )?;
     Ok(head)
+}
+
+pub(super) fn index_digest(context: &TaskContext, snapshot: &Snapshot) -> Result<String> {
+    digest_entries(&entries(context, snapshot, None, None)?)
+}
+
+fn digest_entries(index: &Entries) -> Result<String> {
+    let bytes = serde_json::to_vec(index)
+        .map_err(|error| fail(format!("cannot encode checkpoint index: {error}")))?;
+    Ok(digest(&bytes))
 }
 
 fn signing_policy(context: &TaskContext) -> Result<bool> {
@@ -623,28 +837,13 @@ pub(super) fn prepare(
     after: &Snapshot,
     message: &str,
 ) -> Result<PreparedCommit> {
-    before.validate(context)?;
-    after.validate(context)?;
     reject(
-        !valid_oid(expected_head)
-            || message.trim().is_empty()
-            || message.len() > 16384
-            || message.contains('\0'),
-        "invalid expected HEAD or checkpoint message",
+        message.trim().is_empty() || message.len() > 16384 || message.contains('\0'),
+        "invalid checkpoint message",
     )?;
-    let (head, branch) = head_branch(context)?;
+    let ((head, branch), before, baseline) =
+        checked_baseline(context, expected_head, before, after)?;
     let real_index = index_path(context)?;
-    let expected_baseline = entries(context, before, Some(expected_head), None)?;
-    verify_tree(context, before, &expected_baseline)?;
-    let baseline = if head == expected_head {
-        expected_baseline.clone()
-    } else {
-        entries(context, before, Some(&head), None)?
-    };
-    reject(
-        entries(context, before, None, None)? != baseline || capture(context)? != *after,
-        "worktree or staged overlap changed before preparation",
-    )?;
     let mut changes = BTreeMap::new();
     for path in before
         .entries
@@ -655,10 +854,7 @@ pub(super) fn prepare(
         if changes.contains_key(path) {
             continue;
         }
-        // Fast path: unchanged since the run started and HEAD is consistent.
-        if before.entries.get(path) == after.entries.get(path)
-            && baseline.get(path) == expected_baseline.get(path)
-        {
+        if before.entries.get(path) == after.entries.get(path) {
             continue;
         }
         let post = match after.entries.get(path) {
@@ -726,12 +922,14 @@ pub(super) fn prepare(
         MAX_GIT_OUTPUT,
     )?)?;
     reject(!valid_oid(&commit_id), "Git produced an invalid commit ID")?;
-    reject(
-        head_branch(context)? != (head.clone(), branch.clone())
-            || capture(context)? != *after
-            || entries(context, before, None, None)? != baseline,
-        "HEAD, branch, worktree or staged overlap changed during preparation",
-    )?;
+    if head_branch(context)? != (head.clone(), branch.clone())
+        || capture(context)? != *after
+        || entries(context, &before, None, None)? != baseline
+    {
+        return Err(dirty(
+            "HEAD, branch, worktree or staged overlap changed during preparation",
+        ));
+    }
     Ok(PreparedCommit {
         commit_id,
         expected_head: head,
@@ -757,9 +955,9 @@ impl PreparedCommit {
         let mut material = 0u64;
         for (path, change) in &self.changes {
             material = material.saturating_add(path.len() as u64);
-            if !owned(path) {
+            if !self.after.owns(path)? {
                 return Err(fail(format!(
-                    "changed path `{path}` is outside checkpoint ownership (src/, tests/, TODOS.yaml, IMPL.md, .kvist/continuous-reviews/); the run wrote a file the component does not own"
+                    "changed path `{path}` is outside checkpoint ownership (src/, tests/, external suite, TODOS.yaml, IMPL.md, .kvist/continuous-reviews/); the run wrote a file the component does not own"
                 )));
             }
             if path.split('/').count() > MAX_SCOPE_DEPTH {
@@ -951,7 +1149,7 @@ pub(super) fn reprepare(
     prepared: &PreparedCommit,
     message: &str,
 ) -> Result<PreparedCommit> {
-    prepared.after.validate(context)?;
+    let prepared = without_noops(prepared);
     reject(
         message.trim().is_empty() || message.len() > 16384 || message.contains('\0'),
         "invalid checkpoint message",
@@ -967,43 +1165,29 @@ pub(super) fn reprepare(
         capture(context)? != prepared.after,
         "worktree no longer matches the orphaned checkpoint's after-snapshot; inspect retained effects before re-preparing",
     )?;
+    let (original, post) = verify_prepared(context, &prepared, &prepared.expected_head, &branch)?;
+    verify_descent(context, &prepared.expected_head, &head)?;
     let real_index = index_path(context)?;
     let baseline = entries(context, &prepared.after, Some(&head), None)?;
-    let mut changes = BTreeMap::new();
-    for path in baseline.keys().chain(prepared.after.entries.keys()) {
-        if changes.contains_key(path) {
-            continue;
+    reject(
+        entries(context, &prepared.after, None, None)? != baseline,
+        "staged overlap changed before re-preparation",
+    )?;
+    for path in original
+        .keys()
+        .chain(baseline.keys().filter(|p| !original.contains_key(*p)))
+    {
+        if original.get(path) != baseline.get(path) && baseline.get(path) != post.get(path) {
+            return Err(dirty(format!(
+                "published change conflicts with prepared checkpoint path {path:?}"
+            )));
         }
-        let post = match prepared.after.entries.get(path) {
-            Some(expected) => {
-                let (actual, bytes) = read_local(context, path)?;
-                reject(actual != *expected, "content changed during re-preparation")?;
-                let oid = text(git(
-                    context,
-                    None,
-                    &["hash-object", "-w", "--no-filters", "--stdin"],
-                    &bytes,
-                    128,
-                )?)?;
-                reject(!valid_oid(&oid), "Git produced an invalid blob ID")?;
-                Some(GitEntry {
-                    mode: actual.mode,
-                    oid,
-                })
-            }
-            None => None,
-        };
-        if baseline.get(path) == post.as_ref() {
-            continue;
-        }
-        changes.insert(
-            path.clone(),
-            Change {
-                before: baseline.get(path).cloned(),
-                after: post,
-            },
-        );
     }
+    let changes: BTreeMap<_, _> = prepared
+        .changes
+        .into_iter()
+        .filter(|(path, change)| baseline.get(path) != change.after.as_ref())
+        .collect();
     reject(
         changes.is_empty(),
         "orphaned checkpoint has no inventory changes against the current HEAD",
@@ -1039,7 +1223,8 @@ pub(super) fn reprepare(
     reject(!valid_oid(&commit_id), "Git produced an invalid commit ID")?;
     reject(
         head_branch(context)? != (head.clone(), branch.clone())
-            || capture(context)? != prepared.after,
+            || capture(context)? != prepared.after
+            || entries(context, &prepared.after, None, None)? != baseline,
         "HEAD, branch, worktree or staged overlap changed during re-preparation",
     )?;
     Ok(PreparedCommit {
@@ -1051,10 +1236,25 @@ pub(super) fn reprepare(
     })
 }
 
-pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result<String> {
+pub(super) fn inspect_prepared(context: &TaskContext, prepared: &PreparedCommit) -> Result<()> {
     let prepared = without_noops(prepared);
-    prepared.validate(context)?;
     let (head, branch) = head_branch(context)?;
+    let (baseline, post) = verify_prepared(context, &prepared, &head, &branch)?;
+    reject(
+        capture(context)? != prepared.after,
+        "worktree differs from the prepared checkpoint",
+    )?;
+    let staged = entries(context, &prepared.after, None, None)?;
+    verify_prepared_index(&prepared, &head, &staged, &baseline, &post)
+}
+
+fn verify_prepared(
+    context: &TaskContext,
+    prepared: &PreparedCommit,
+    head: &str,
+    branch: &str,
+) -> Result<(Entries, Entries)> {
+    prepared.validate(context)?;
     reject(
         branch != prepared.branch || (head != prepared.expected_head && head != prepared.commit_id),
         "HEAD or branch changed; inspect retained checkpoint; do not replay tasks",
@@ -1098,10 +1298,10 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
             std::str::from_utf8(path).map_err(|_| fail("commit contains a non-UTF-8 path"))?;
         let local = prepared.after.local_path(path)?;
         actual.insert(
-            local.to_owned(),
+            local.clone(),
             Change {
-                before: baseline.get(local).cloned(),
-                after: post.get(local).cloned(),
+                before: baseline.get(&local).cloned(),
+                after: post.get(&local).cloned(),
             },
         );
     }
@@ -1112,8 +1312,127 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
         actual != prepared.changes,
         "prepared changes do not match their exact commit; the retained checkpoint lists changes the commit does not contain",
     )?;
+    Ok((baseline, post))
+}
+
+fn verify_prepared_index(
+    prepared: &PreparedCommit,
+    head: &str,
+    staged: &Entries,
+    baseline: &Entries,
+    post: &Entries,
+) -> Result<()> {
+    reject(
+        staged != baseline && !(head == prepared.commit_id && staged == post),
+        "staged overlap changed; preserve or unstage it explicitly before retrying",
+    )
+}
+
+pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result<String> {
+    let prepared = without_noops(prepared);
+    let (head, branch) = head_branch(context)?;
+    let (baseline, post) = verify_prepared(context, &prepared, &head, &branch)?;
+    publish_index(
+        context,
+        &prepared.commit_id,
+        &prepared.expected_head,
+        (&head, &branch),
+        "Kvist continuous checkpoint (UNACCEPTED)",
+        |index| {
+            let staged = entries(context, &prepared.after, None, Some(index))?;
+            verify_prepared_index(&prepared, &head, &staged, &baseline, &post)?;
+            write_entries(context, index, &prepared.after, &prepared.changes)
+        },
+        || {
+            reject(
+                capture(context)? != prepared.after,
+                "checkpoint worktree changed",
+            )
+        },
+    )?;
+    Ok(prepared.commit_id)
+}
+
+pub(crate) fn publish_accepted_index(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    branch: &str,
+    changes: &[(&str, Option<&str>)],
+    verify_worktree: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    reject(
+        !valid_oid(commit)
+            || !valid_oid(expected)
+            || changes.is_empty()
+            || changes.iter().any(|(path, oid)| {
+                !valid_relative(path, false) || oid.is_some_and(|oid| !valid_oid(oid))
+            }),
+        "invalid commit or accepted paths for index publication",
+    )?;
+    validate_branch(branch)?;
+    publish_index(
+        context,
+        commit,
+        expected,
+        (expected, branch),
+        "Kvist acceptance commit",
+        |index| {
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff-index",
+                "--cached",
+                "--name-only",
+                "-z",
+                expected,
+                "--",
+            ];
+            args.extend(changes.iter().map(|(path, _)| *path));
+            reject(
+                !git(context, Some(index), &args, &[], MAX_GIT_OUTPUT)?.is_empty(),
+                "accepted-path overlap: preserve or unstage changes to accepted paths before retrying",
+            )?;
+            let mut input = Vec::new();
+            let null_oid = "0".repeat(expected.len());
+            for (path, blob) in changes {
+                let (mode, oid) = blob.map_or(("0", null_oid.as_str()), |oid| ("100644", oid));
+                write!(input, "{mode} {oid}\t{path}\0").map_err(|error| fail(error.to_string()))?;
+            }
+            git(
+                context,
+                Some(index),
+                &["update-index", "-z", "--index-info"],
+                &input,
+                MAX_GIT_OUTPUT,
+            )?;
+            Ok(())
+        },
+        verify_worktree,
+    )
+    .map_err(|failure| {
+        if matches!(git_text(context, None, &["rev-parse", "--verify", branch]), Ok(oid) if oid == commit)
+        {
+            KvistError::AcceptanceIndexIncomplete {
+                commit: commit.to_owned(),
+                reason: failure.to_string(),
+            }
+        } else {
+            failure
+        }
+    })
+}
+
+fn publish_index(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    (head, branch): (&str, &str),
+    reflog: &str,
+    update_index: impl FnOnce(&Path) -> Result<()>,
+    verify_worktree: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let index = index_path(context)?;
-    let mut lock = IndexLock::acquire(&index, &prepared.commit_id)?;
+    let mut lock = IndexLock::acquire(&index, commit)?;
     let parent = parent_dir(&index)?;
     let held_parent = open_dir(parent)?;
     let mut source = open_child(&held_parent, name(&index)?)?
@@ -1128,38 +1447,35 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
         copied != metadata.len(),
         "Git index changed while it was copied",
     )?;
-    let staged = entries(context, &prepared.after, None, Some(isolated.path()))?;
-    reject(
-        staged != baseline && !(head == prepared.commit_id && staged == post),
-        "staged overlap changed; preserve or unstage it explicitly before retrying",
-    )?;
-    write_entries(context, isolated.path(), &prepared.after, &prepared.changes)?;
+    update_index(isolated.path())?;
     let mut staged_index = io(File::open(isolated.path()))?;
     io(std::io::copy(&mut staged_index, &mut lock.file))?;
     io(lock.file.set_permissions(metadata.permissions()))?;
     io(lock.file.sync_all())?;
+    verify_worktree()?;
     let current_index = io(source.metadata())?;
+    let current = head_branch(context)?;
     reject(
-        capture(context)? != prepared.after
-            || head_branch(context)? != (head.clone(), branch.clone())
+        current.0 != head
+            || current.1 != branch
             || !lock.owned()
             || !same_file(&source, &index)
             || stamp(&metadata) != stamp(&current_index),
         "worktree, branch or index lock changed before publication",
     )?;
-    if head == prepared.expected_head {
-        advance(context, &prepared)?;
+    if head == expected {
+        advance(context, commit, expected, branch, reflog)?;
     }
     // HEAD may already have advanced on a prior attempt. Replacing only this
     // copied index's changed entries makes that recovery idempotent.
+    let current = head_branch(context)?;
     reject(
-        !lock.owned() || head_branch(context)? != (prepared.commit_id.clone(), branch),
+        !lock.owned() || current.0 != commit || current.1 != branch,
         "index lock, HEAD or branch changed after ref advance; inspect/retry pending checkpoint",
     )?;
     io(fs::rename(&lock.path, &index))?;
     lock.installed = true;
-    crate::file_io::sync_directory(parent)?;
-    Ok(prepared.commit_id.clone())
+    crate::file_io::sync_directory(parent)
 }
 
 #[cfg(test)]

@@ -961,6 +961,7 @@ mod tests {
             "tree",
             "doctor",
             "repair",
+            "recover",
             "reverse-discover",
             "prompt",
             "status",
@@ -986,7 +987,7 @@ mod tests {
         ] {
             assert!(got.contains(&name), "missing {name} in {got:?}");
         }
-        assert_eq!(got.len(), 17 + 12);
+        assert_eq!(got.len(), 18 + 12);
     }
 
     #[test]
@@ -1095,6 +1096,8 @@ mod tests {
         let res = complete(&c, "task ");
         let got = positional_values(&res);
         for name in [
+            "plan",
+            "apply",
             "next",
             "transition",
             "run",
@@ -1107,7 +1110,7 @@ mod tests {
         ] {
             assert!(got.contains(&name), "missing task {name} in {got:?}");
         }
-        assert_eq!(got.len(), 9);
+        assert_eq!(got.len(), 11);
     }
 
     #[test]
@@ -1194,12 +1197,15 @@ mod tests {
     /// A minimal task record for fixtures.
     fn task(id: &str) -> Task {
         Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),
             context: String::new(),
             purpose: String::new(),
             expected_outcome: String::new(),
+            regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: TaskKind::Test,
             status: TaskStatus::Pending,
             depends_on: Vec::new(),

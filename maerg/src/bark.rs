@@ -599,24 +599,24 @@ impl Shell {
             return LoopAction::Continue;
         };
         let next_ready = task_queue::next_ready_task_id(&scope.tasks);
-        let total = scope.tasks.len();
+        let visible = task_queue::current_phases(&scope.tasks);
+        let total = visible.len();
         let ready_ids = task_queue::ready_task_ids(&scope.tasks);
         // Ready tasks are the default view; `--all` or an explicit `--status`
         // lists the rest. The full count is always reported so hidden tasks are
         // never silently dropped.
         let ready_only = !parsed.all && parsed.status.is_none();
-        let rows: Vec<TaskRow> = scope
-            .tasks
-            .iter()
+        let rows: Vec<TaskRow> = visible
+            .into_iter()
             .filter(|task| {
                 if ready_only {
-                    ready_ids.iter().any(|id| id == &task.id)
+                    ready_ids.iter().any(|id| id == task.public_id())
                 } else {
                     parsed.status.is_none_or(|s| s == task.status)
                 }
             })
             .map(|task| TaskRow {
-                id: task.id.clone(),
+                id: task.public_id().to_owned(),
                 status: task.status,
                 kind: task.kind,
                 title: task.title.clone(),
@@ -638,7 +638,7 @@ impl Shell {
         LoopAction::Continue
     }
 
-    /// `run COMPONENT_DIR [TASK_ID]`: one task or continuous component work.
+    /// `run [COMPONENT_DIR [TASK_ID]]`: one task or continuous work.
     fn handle_run(&mut self, args: &[String], line: &str) -> LoopAction {
         let (requested_component, task) = match parse_run_args(args) {
             Ok(parsed) => parsed,
@@ -649,19 +649,20 @@ impl Shell {
                 return LoopAction::Continue;
             }
         };
-        let hint = component_focus_hint(self.current_component().as_deref(), &requested_component);
-        let component = requested_component;
-        if let Some(hint) = hint {
-            println!("{}", self.theme.dim(&hint));
+        let mut command = "task run".to_owned();
+        if let Some(component) = requested_component {
+            if let Some(hint) =
+                component_focus_hint(self.current_component().as_deref(), &component)
+            {
+                println!("{}", self.theme.dim(&hint));
+            }
+            command.push(' ');
+            command.push_str(&task_commands::decisions::shell_token(&component));
+            if let Some(task) = task {
+                command.push(' ');
+                command.push_str(&task_commands::decisions::shell_token(&task));
+            }
         }
-        let component = crate::task_commands::decisions::shell_token(&component);
-        let command = match task {
-            Some(task) => format!(
-                "task run {component} {}",
-                crate::task_commands::decisions::shell_token(&task)
-            ),
-            None => format!("task run {component}"),
-        };
         self.dispatch_labeled(&command, line);
         LoopAction::Continue
     }
@@ -922,15 +923,14 @@ impl Shell {
                     },
             } => crate::context::ProjectContext::resolve(Some(&self.project_dir)).and_then(
                 |project| {
-                    let component = project.resolve_component(component_dir.as_deref())?;
-                    task_commands::run_task_or_item_with_controls(
-                        &project.project_dir,
-                        &component,
+                    task_commands::run_selection(
+                        &project,
+                        component_dir.as_deref(),
                         task_id.as_deref(),
                         stream,
                         allow_control,
                     )
-                    .map(cli::CommandOutput::message)
+                    .map(|(_, message)| cli::CommandOutput::message(message))
                 },
             ),
             cmd => cli::execute(Some(cmd), false),
@@ -1000,6 +1000,16 @@ impl Shell {
 /// Lists live and stale task locks; `locks clean` removes the stale ones.
 fn handle_locks(theme: Theme, clean: bool, journal: &SessionJournal) -> LoopAction {
     let command = if clean { "locks clean" } else { "locks" };
+    // `locks clean` is in the declared destructive set, so it requires the
+    // same explicit in-shell confirmation as every other state-removing
+    // operation before it removes stale lock files.
+    if let Some(gate) = destructive_gate(&cli::Command::Locks { clean })
+        && !confirm(&format!("confirm {gate}? [y/N] "))
+    {
+        println!("Operation cancelled.");
+        journal.append(journal_entry(command, "confirmation declined"));
+        return LoopAction::Continue;
+    }
     let entries = locks::scan();
     let cleaned = if clean {
         locks::clean_stale()
@@ -1017,6 +1027,22 @@ fn handle_locks(theme: Theme, clean: bool, journal: &SessionJournal) -> LoopActi
         &format!("{} locks, {} cleaned", entries.len(), cleaned.len()),
     ));
     LoopAction::Continue
+}
+
+/// Renders the `locks` command output for the standalone CLI (no session
+/// journal), mirroring the shell builtin's listing.
+pub(crate) fn locks_command_output(clean: bool) -> String {
+    let entries = locks::scan();
+    let cleaned = if clean {
+        locks::clean_stale()
+    } else {
+        Vec::new()
+    };
+    if entries.is_empty() {
+        "No task locks.".to_owned()
+    } else {
+        render_locks(Theme::plain(), &entries, &cleaned, clean)
+    }
 }
 
 /// Renders the task-lock listing (pure, so it is testable without user state).
@@ -1132,7 +1158,9 @@ pub(crate) fn status_label(status: TaskStatus) -> &'static str {
 fn kind_label(kind: TaskKind) -> &'static str {
     match kind {
         TaskKind::Test => "test",
+        TaskKind::ContractTest => "contract-test",
         TaskKind::Implementation => "implementation",
+        TaskKind::SourceReview => "source-review",
         TaskKind::SecurityAudit => "security-audit",
         TaskKind::ComplianceReview => "compliance-review",
     }
@@ -1203,15 +1231,16 @@ fn parse_tasks_args(args: &[String]) -> std::result::Result<TasksArgs, String> {
     })
 }
 
-/// Parsed `run` builtin arguments: the required component and optional task.
-type RunArgs = (String, Option<String>);
+/// Parsed `run` builtin arguments: an optional component and task.
+type RunArgs = (Option<String>, Option<String>);
 
-/// Parses `run COMPONENT_DIR [TASK_ID]` (pure).
+/// Parses `run [COMPONENT_DIR [TASK_ID]]` (pure).
 fn parse_run_args(args: &[String]) -> std::result::Result<RunArgs, String> {
     match args {
-        [component] => Ok((component.clone(), None)),
-        [component, task] => Ok((component.clone(), Some(task.clone()))),
-        _ => Err("usage: run COMPONENT_DIR [TASK_ID]".to_owned()),
+        [] => Ok((None, None)),
+        [component] => Ok((Some(component.clone()), None)),
+        [component, task] => Ok((Some(component.clone()), Some(task.clone()))),
+        _ => Err("usage: run [COMPONENT_DIR [TASK_ID]]".to_owned()),
     }
 }
 
@@ -1308,18 +1337,22 @@ pub(crate) fn next_command_for(
     match task.status {
         TaskStatus::Blocked => {
             let reopen = if task_queue::dependencies_completed(task, tasks) {
-                format!("kvist task transition {component} {} pending", task.id)
+                format!(
+                    "kvist task transition {component} {} pending",
+                    task.public_id()
+                )
             } else {
                 let n = task_queue::incomplete_dependency_count(task, tasks);
                 let unit = if n == 1 { "task" } else { "tasks" };
                 format!(
                     "kvist task transition {component} {} pending ({} dependency {unit} incomplete)",
-                    task.id, n
+                    task.public_id(),
+                    n
                 )
             };
             Some(format!(
                 "{reopen}; or analyze options: {}",
-                blocked_decision_command(component, &task.id)
+                blocked_decision_command(component, task.public_id())
             ))
         }
         TaskStatus::AwaitingDecision => {
@@ -1328,7 +1361,7 @@ pub(crate) fn next_command_for(
             );
             Some(format!(
                 "human decision needed; kvist decision {component} show {} (see 'kvist help task-states')",
-                crate::task_commands::decisions::shell_token(&task.id)
+                crate::task_commands::decisions::shell_token(task.public_id())
             ))
         }
         _ => None,
@@ -1491,9 +1524,7 @@ fn render_help(theme: Theme) -> String {
     text.push_str(
         "  tasks [COMPONENT] [--status S] list tasks; S: pending, in-progress, blocked, awaiting-decision, completed\n",
     );
-    text.push_str(
-        "  run COMPONENT [TASK]           run an exact task; omit TASK for continuous work\n",
-    );
+    text.push_str("  run [COMPONENT [TASK]]         run one task, one component, or the project\n");
     text.push_str("  last [COUNT]                   recent agent runs with tokens and log links\n");
     text.push_str("  history [COUNT]                recent editor history lines\n");
     text.push_str("  journal                        the append-only session journal\n");
@@ -1520,7 +1551,7 @@ fn render_help(theme: Theme) -> String {
     );
     text.push_str("\nWorkflow commands (after `cd COMPONENT`, omit the component argument):\n");
     text.push_str("  task next                show the next ready task\n");
-    text.push_str("  task run COMPONENT [TASK] run an exact task; omit TASK for continuous work\n");
+    text.push_str("  task run [COMPONENT [TASK]] run one task, one component, or the project\n");
     text.push_str(
         "  decision COMPONENT       inspect/discuss/plan; actions lists exact responses, do NUMBER invokes one\n",
     );
@@ -1584,6 +1615,7 @@ fn destructive_gate(command: &cli::Command) -> Option<&'static str> {
         cli::Command::Component {
             command: cli::ComponentCommand::Commit { .. },
         } => Some("component commit (creates an acceptance commit)"),
+        cli::Command::Locks { clean: true } => Some("locks clean (removes stale task lock files)"),
         _ => None,
     }
 }
@@ -2132,6 +2164,7 @@ mod tests {
                 component_dir: None,
                 commit: false,
                 message: None,
+                review_ack: None,
                 review_exception: None,
             },
         };
@@ -2361,27 +2394,30 @@ mod tests {
     }
 
     #[test]
-    fn parse_run_args_requires_component_and_accepts_optional_task() {
-        assert!(parse_run_args(&[]).is_err());
+    fn parse_run_args_accepts_optional_component_and_task() {
+        assert_eq!(parse_run_args(&[]).expect("valid"), (None, None));
         assert_eq!(
             parse_run_args(&["maerg".to_owned()]).expect("valid"),
-            ("maerg".to_owned(), None)
+            (Some("maerg".to_owned()), None)
         );
         assert_eq!(
             parse_run_args(&["maerg".to_owned(), "t-1".to_owned()]).expect("valid"),
-            ("maerg".to_owned(), Some("t-1".to_owned()))
+            (Some("maerg".to_owned()), Some("t-1".to_owned()))
         );
         assert!(parse_run_args(&["a".to_owned(), "b".to_owned(), "c".to_owned()]).is_err());
     }
 
     fn ready_task(id: &str, status: TaskStatus, deps: &[&str]) -> task_queue::Task {
         task_queue::Task {
+            item: None,
             id: id.to_owned(),
             title: id.to_owned(),
             description: String::new(),
             context: String::new(),
             purpose: String::new(),
             expected_outcome: String::new(),
+            regression_tests: Vec::new(),
+            required_read_paths: Vec::new(),
             kind: TaskKind::Test,
             status,
             depends_on: deps.iter().map(|dep| (*dep).to_owned()).collect(),
@@ -2739,6 +2775,7 @@ mod tests {
                 component_dir: Some(".".into()),
                 commit: true,
                 message: None,
+                review_ack: None,
                 review_exception: None,
             },
         };
@@ -2758,6 +2795,36 @@ mod tests {
             },
         };
         assert!(destructive_gate(&plain_run).is_none());
+    }
+
+    #[test]
+    fn locks_clean_is_in_the_declared_destructive_set() {
+        // `locks clean` removes user-state lock files, so it must be covered
+        // by the same in-shell confirmation rule as every other
+        // state-removing operation in the destructive set.
+        let locks_clean = cli::Command::Locks { clean: true };
+        assert!(
+            destructive_gate(&locks_clean).is_some(),
+            "`locks clean` must require an explicit in-shell confirmation"
+        );
+        // The confirmation prompt names the destructive part, consistent with
+        // the other declared destructive commands.
+        let gate = destructive_gate(&locks_clean).unwrap();
+        assert!(
+            gate.contains("locks clean"),
+            "gate prompt names the command: {gate}"
+        );
+        assert!(
+            gate.contains("stale"),
+            "gate prompt names what is removed: {gate}"
+        );
+    }
+
+    #[test]
+    fn plain_locks_listing_is_not_destructive() {
+        // `locks` (no `clean`) only inspects lock files and must not prompt.
+        let locks = cli::Command::Locks { clean: false };
+        assert!(destructive_gate(&locks).is_none());
     }
 
     fn lock_entry(live: bool, task: Option<&str>) -> locks::LockEntry {

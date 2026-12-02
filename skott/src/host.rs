@@ -3,8 +3,7 @@
 //! [`HostExecutor`] renders tool intents the same way the sandbox executor does,
 //! then runs the resulting commands directly on the host, with no namespace
 //! isolation. It is the privilege escape hatch: it is only ever selected when a
-//! caller explicitly requests `--allow-host-execution`, and an interactive host
-//! session is single-turn by default. Everything the agent can still do is
+//! caller explicitly requests `--allow-host-execution`. Each tool invocation is
 //! bounded in time and output. Native file primitives confine their own writes
 //! to the mapped working directory; arbitrary host shell commands do not.
 //! The shell denylist is only an advisory filter, not a confinement boundary.

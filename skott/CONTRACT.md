@@ -2,6 +2,11 @@
 
 # Skott — Contract
 
+The interactive renderer also accepts a caller-provided viewport and cursor
+ownership flag. Embedders can reuse the standalone transcript, status, menus
+and multiline prompt without taking over the terminal or running a second
+event loop.
+
 ## Native Cargo cache resources
 
 Under ADR 0020, Rust resources use `dependencies::rust::cache`: `home` selects
@@ -177,6 +182,13 @@ External-agent profiles are not native transports.
 
 ## Interactive startup and shutdown
 
+The provider's advertised serving context wins over a CLI or profile hint.
+On unsupported or temporarily unavailable metadata, the CLI hint wins over
+the profile hint. A rollover continues the submitted task without a terminal
+result between conversations. When recording, the next prompt identifies the
+previous `session.json` and explains its relative message paths. Private
+records outside the workspace are not exposed by new sandbox grants.
+
 The prompt is editable while model, toolchain and serving-capacity discovery
 run in the background. Submissions wait for validated startup resources and
 model selection. CLI and interactive model choices take precedence over late
@@ -349,21 +361,25 @@ The pre-release API has no compatibility or migration promise.
 
 `skott --headless PROMPT` runs without a terminal. `--json` selects
 NDJSON envelopes `{schema_version: 1, sequence: N, event: ...}` with a final
-run-summary event. Human diagnostics go to stderr. Headless mode rejects
-`--allow-host-execution`, `--host-turns`, and `--no-logs`; it uses exactly the
-same sandboxed loop as the UI, not the maerg's protected task broker.
+run-summary event. Human diagnostics go to stderr. Headless mode requires
+logging and uses the same model selection and execution scope as the UI.
+`--allow-host-execution` bypasses Galla; host mode cannot expose private
+operator controls. Neither path invokes Maerg's protected task broker.
 Neither interface authorizes maerg tasks or creates canonical evidence.
 The workspace remains fully writable; protected task execution must use the
 maerg's narrow broker, never this workspace shell.
 
 `--response-reserve TOKENS` sets the initial generation reserve; absent values
 use per-model configuration or a window-aware default. `--max-run-secs SECONDS`, `--max-run-tokens TOKENS` and `--max-turns N`
-are optional positive limits; sandboxed native runs have no default cutoff.
+are optional positive native limits; neither scope has a default turn cutoff.
 The turn cap counts model requests since the last delivered human guidance;
 wall time and estimated input/reserved-output tokens cover the entire task,
 including retries and steering. Each subsequent idle prompt starts fresh limits.
-`--max-turns` conflicts with host execution; host mode retains its explicit
-`--host-turns` policy. Per-request deadlines and stall protection remain.
+Per-request deadlines and stall protection remain. `--max-results N` is an
+optional positive cap across a Skott invocation: count only completed nonblank
+answers, not intermediate requests, tool results, incomplete runs, failures
+or cancellation. The UI presents the final answer and exits without starting
+queued prompts at the cap. Headless mode still handles at most one prompt.
 The top stats include `compactions N` even at zero and after context utilization
 falls; the count spans tasks in the same conversation and resets with a new
 session. Progress events expose the same count. Log budget metadata uses `null`
@@ -500,19 +516,246 @@ Acknowledgements remain queued/rejected, not a claim of model delivery.
 Without that capability the same keys confer no control. Closing the viewer
 never implicitly cancels execution.
 
-An explicitly selected shared external-agent profile is a different backend,
+An explicitly selected shared external-agent profile without session support
+is a different backend,
 not a native model. `--model NAME --allow-host-execution "PROMPT"`
 supports a terminal-owned, acknowledged **HOST UNCONFINED** opaque CLI run.
 Sav supervises its complete command once without a shell or automatic retry;
 the provider owns its internal loop. Mandatory private bounded journals support
 inspection and owner cancellation. Skott does not claim native tool, context,
-token or turn control over that CLI. Native-only overrides and headless external
-execution are refused. Protected Kvist tasks still refuse this backend.
+token or turn control over that CLI. Native-only overrides and headless runs
+are refused for the opaque backend. Protected Kvist tasks still refuse it.
 An external profile is never auto-selected from a model catalog.
 
 External-agent live steering is not implemented: agents that cannot accept a
 correlated in-run message are not given invented stdin protocols. Native
 guidance and separately authorized protected-task controls remain supported.
+
+### Sandboxed external-agent session (proposal `sandboxed-external-agents`)
+
+Select a shared Copilot or Gemini profile with `--model ID` or the normal
+model picker, with or without an initial prompt. Enabled profiles saved by
+`--setup` are available even if Skott uses inline native models, subject to
+registry filtering. A local ID cannot override an enabled Copilot profile
+in the resolved registry, even if the profile is filtered out. Skott uses the
+configured executable and model, not the registry's one-shot argv template.
+ACP passes the prompt over stdio. Shared Copilot launches ignore inherited
+offline, model, and custom-provider environment overrides. Selecting a profile
+never grants authority.
+`--allow-host-execution` selects where agent effects run, not the model or
+provider. Without it, a shared profile runs its provisioned ACP effect
+runtime in Galla, with only model input/output relayed to the provider.
+With it, shared Copilot and Gemini profiles run the selected executable and
+model in non-interactive prompt mode unless `--acp` is also supplied.
+Explicitly provisioned ACP-only adapters still use ACP. `--acp` requires
+`--allow-host-execution` and does not change model or grant permissions.
+Missing runtime, unavailable provider, authentication failure, or mismatched
+model fails the selected run; transport is never switched after failure.
+To run a standalone
+external agent, configure `[external_acp.ID]` with an installed executable, literal arguments, its
+SHA-256 identity, and an approved local inference endpoint if needed.
+`--max-results N` is an optional positive count
+of successful completed answers for the invocation (headless submits one
+prompt). There is no default completed-answer limit.
+
+Host prompt mode starts one bounded process per submitted prompt, without
+resume, native steering, or retries. The prompt is a literal argv value
+visible to local process inspection. Copilot is given approvals for built-in
+edits under the canonical workspace and for `cargo build`, `cargo check`,
+`cargo clippy`, `cargo fmt`, and `cargo test`. These are
+Copilot command-family rules, not an operating-system sandbox or argument
+validation. Skott does not pass blanket approval, trust overrides, or
+registry-provided flags, and removes Copilot's ambient auto-approval and
+assisted-approval switches. Gemini uses its `auto_edit` policy without
+bypassing trust. Provider configuration and organization policy still apply;
+tools needing additional approval can fail. A reported Copilot tool
+permission denial leaves the run incomplete even if the CLI exits zero.
+Skott records only redacted metadata and does not count failures toward
+`--max-results`. Copilot tool progress and assistant messages come from
+JSONL; Gemini supplies a final JSON response.
+
+A sandboxed external-agent session is a first-class path,
+distinct from the opaque host runner and the native loop. Skott places the
+Copilot CLI itself, its built-in file tools and every local subprocess, inside
+a Galla sandbox and drives it through Sav's ACP session backend. Skott owns
+the workspace grant, the inference channel, presentation, and operator
+controls; Sav owns protocol, mapping and lifecycle; Galla owns the namespace
+and reaps its descendants. The existing opaque host runner and the native
+loop are unchanged.
+
+Provisioning is explicit and versioned: Skott resolves the actual Linux
+executable/bundle (including interpreters and libraries), records the observed
+version and runtime identity, and never installs, auto-updates, or acquires
+dependencies on run startup. The profile pins the backend, transport, selected
+model, workspace, and network policy for the run. The launch target is an
+absolute, shell-free argv with sandbox-relative paths and a purpose-built
+environment: private `HOME`/`COPILOT_HOME`, a Skott-supplied secret-free
+provider configuration, and no inherited host tokens, credential sockets,
+SSH agents, Docker sockets, or operator controls.
+
+The workspace grant is minimized. A writable mount permits direct writes
+throughout that mount; `.gitignore` and Copilot tool settings are not
+exclusions. Secrets, canonical Kvist artifacts, logs, and control files stay
+out of the granted tree; Git administrative state is excluded initially unless
+deliberately included in a disposable scope. No host sockets or special files
+are exposed through workspace grants. Project hooks, plugins, extension
+servers, and user settings are not auto-trusted; the run starts with
+file/search/shell tools, no remote MCP or native Copilot delegation.
+
+Launch control is separated from payload input. Skott builds a versioned Galla
+session request with bounded launch metadata passed on a dedicated descriptor
+and stdio reserved for ACP. The prompt is not passed through argv. The Skott
+owner holds the session and cancellation capability; Galla owns and reaps the
+namespace. One-shot v1 behavior for existing tools is preserved.
+
+The inference boundary uses a run-private relay on sandbox loopback crossing
+the boundary only via an explicitly granted IPC capability. The broker binds
+one approved upstream and model server-side, constructs its own request, and
+adds no credentials. It allows only
+`POST /v1/chat/completions`; it rejects arbitrary authorities, redirects,
+payload-supplied authorization headers, and unrelated endpoints. Request and
+response bytes, exchange count, and run time are bounded. The broker serves
+one exchange at a time and requests one completion of at most 4,096 tokens.
+Broker lifetime and cancellation are tied to the run.
+The channel is usable by any process in the sandbox. It carries text, structured
+function definitions/calls/results and completion metadata, not media,
+arbitrary HTTP, host sockets, or credentials supplied by the harness. Text
+and tool data can contain workspace content; the configured inference server
+must be trusted to receive it. For a hosted profile, the provider owns remote
+communication and all authentication; Kvist never supplies or receives a token.
+
+#### Hosted provider relay
+
+The relay is built into the Skott and Galla Rust binaries. Skott activates it
+for a confined prompt with an inference grant and stops it with the prompt.
+There is nothing to install or start for the relay itself. Listing or picking
+a model and running it directly on the host do not start a relay or probe a
+provider socket.
+
+Configure the approved effect runtime once per provider in the active Skott
+configuration. The picker ID and explicit model come from the shared registry,
+not from this table. No native model or local inference server is needed.
+
+```toml
+[hosted_acp.copilot]
+executable = "/usr/path/to/the/copilot-elf"
+sha256 = "sha256:<64 lowercase hex digits>"
+```
+
+In confined mode the executable must be a pinned system ACP runtime for that
+provider. It receives `--acp`, `--model=MODEL` and a private Chat Completions
+base URL. Copilot uses its offline custom-provider transport **inside** Galla;
+this is not a switch to local inference. Other compatible ACP adapters use
+`OPENAI_BASE_URL` and the explicit model argument. No host configuration or
+credentials enter the runtime. An opaque CLI cannot be used as an
+inference-only service.
+
+Outside Galla the selected provider serves HTTP `POST /v1/chat/completions`
+on the owner-private Unix socket `$XDG_RUNTIME_DIR/skott-PROVIDER.sock`.
+The runtime directory must be canonical, owned by the operator and private;
+the socket must be owned by the same user with no group/other access. Only
+validated text chat and function/free-form tool definitions, calls and results
+pass, not caller-chosen HTTP
+headers or routes. The provider must perform inference only, return the exact
+requested model on each completion/chunk, and leave all tool calls as data.
+It must use the provider's existing sign-in, preserve message roles and tool
+call IDs, and never invoke its own agent loop, tools, or callbacks. Kvist
+does not open a credential store, request a token or require another login.
+Model calls may send workspace content to the selected provider and incur
+charges. Socket permissions authenticate the OS user, not an account.
+
+**Copilot availability:** the transport is implemented; no subscription
+connector implementing this service is shipped. A signed-in Copilot CLI and
+a runtime pin alone are not sufficient for hosted inference in Galla. A
+missing or non-private socket is reported before starting the effect runtime;
+loss of the provider during a turn fails the run. There is no editor
+dependency, separate relay installer, or host-agent fallback. See the
+[provider qualification](../docs/proposals/sandboxed-external-agents.md#copilot-subscription-qualification).
+
+Presentation: Skott exposes the same backend in TUI and headless mode with a
+scope badge. Live events show terminal-safe answer and reasoning text,
+agent-reported tool titles and outcomes, and reported token/context usage
+when available. Rates are not fabricated from time spent in external tools.
+Private journals retain redacted observation metadata, not raw text or tool
+arguments. Skott does not copy the opaque runner's raw-byte logging into
+the new path. Frame sizes,
+queue lengths, and total throughput are capped; protocol and stderr stay
+separate. Skott denies ACP permission callbacks in both execution scopes; it
+does not offer a permission dialog or grant filesystem or terminal callbacks.
+Each distinct denial (method, reason and reported standard tool kind) is
+shown once per prompt. All denials are journaled without raw request
+arguments, titles, or paths. A denial may block part of the task even if the
+agent finishes the turn. For shared Copilot profiles, a turn that ends with
+Copilot's `Info: Operation cancelled by user` notice after a tool permission
+denial is reported as an incomplete failure, not an operator cancellation.
+The journal keeps the raw ACP stop category and records `permission_blocked`
+as the run disposition; it does not consume `--max-results` or cause a replay.
+Lifecycle: cancellation acknowledges, asks ACP
+to stop, and enforces a deadline before tearing down the sandbox and broker.
+Dropping an observer does not cancel the owner; a mandatory recording failure
+does. The run reports whether the agent finished, was denied, failed, was
+cancelled, or left uncertain edits. Process exit is never presented as human
+acceptance or rollback. Follow-up prompts are supported at turn boundaries;
+there is no persisted Copilot resume. Live steering, resume, token or tool
+limits are exposed only when the selected transport implements them.
+
+#### Named ACP launcher profiles
+
+```toml
+schema_version = 1
+default_provider = "llama-server"
+
+[[models]]
+id = "local-model-id"
+provider = "llama-server"
+model = "local-served-model-name"
+base_url = "http://127.0.0.1:8080"
+
+[external_acp.copilot-local]
+executable = "/usr/path/to/the/copilot-elf"
+sha256 = "sha256:<64 lowercase hex digits>"
+arguments = ["--acp", "--disable-builtin-mcps", "--disable-client-telemetry", "--allow-tool=write"]
+inference_model = "local-model-id" # inline or shared native profile ID
+```
+
+Select `--model copilot-local` or pick it in the UI. A sole session-capable
+external profile with no native models is selected automatically. A launcher
+ID cannot reuse a configured native or imported shared profile ID, nor an
+enabled shared Copilot ID. The launcher can use its own
+configured local model, which Skott identifies in the transcript and journal.
+This does not change the provider or model of a hosted profile.
+
+`arguments` are literal strings; optional `environment` is a table
+of explicit payload values, not host environment inheritance. Do not configure
+secrets in it. Omitting `inference_model` disables the relay for a standalone launcher.
+The Copilot-compatible `inference_model` needs a
+literal loopback HTTP address and port and uses only Chat Completions.
+`skott --headless --config CONFIG --model copilot-local --cwd WORKSPACE PROMPT`
+runs the isolated launcher with mandatory private logging. Add
+`--allow-host-execution` only to explicitly run on the host without starting
+Galla. For a named launcher, a configured inference endpoint is then used directly.
+Host mode can stop the launcher process group but does not contain detached
+host subprocesses.
+
+The standalone local inference server must serve the model locally, not proxy to another
+service. It must already be running; if the relay cannot connect, Skott
+ends the prompt, reports the local endpoint, and does not fall back. Supply
+an owner-private disposable workspace containing only files the agent and
+local model may see or change. Logs go outside it; dotfiles, controlled
+component artifacts, symlinks, hardlinked files and special files are
+refused at preflight. Existing operator data must not be copied there. Do not mount
+other filesystems inside the workspace or modify it concurrently from the
+host. The installed ELF and its canonical system ancestors must be root-owned
+and not group- or world-writable.
+
+Each ACP prompt starts a fresh process/session. There is no persisted resume,
+native live guidance, or unconfined fallback. The sandboxed launcher does not
+inherit model credentials. The terminal
+command accepts Ctrl-C (exit 130 when cancellation and teardown succeed);
+`end_turn` exits 0; failures are nonzero. Cancellation does not roll back
+edits. Headless JSON uses the same typed live events as the TUI and never emits
+raw tool inputs, outputs, or protocol frames. Existing full-screen native
+interaction is unchanged.
 
 Native Skott prompt runs also produce a shared version-one
 `session-<identity>-<ordinal>.events.jsonl` journal beside existing private
@@ -550,6 +793,10 @@ is separate and explicit, and guidance cannot replace approved task intent.
 Exact command grammar is documented when each interface is delivered.
 
 ## Model selection and activation
+
+An embedding host can pin the thinking effort shown in the TUI to observed
+request metadata. Missing metadata displays `unknown`, distinct from a request
+for `none`; local effort shortcuts and the picker cannot override it.
 
 Interactive `skott` MUST prefer a model that the default provider already has loaded
 over a statically configured one, so an already-active model is used without
@@ -626,7 +873,9 @@ struct Config {
     working_directory: PathBuf,                // required, absolute, exists
     default_provider: ModelProvider,           // required, names the provider the session falls back to; see "Model selection and activation"
     default_thinking_effort: ReasoningEffort,  // required
-    models: Vec<Model>,                        // required, >= 1, unique ids
+    models: Vec<Model>,                        // unique native ids; may be empty for an external-only config
+    external_acp: BTreeMap<String, AcpProfile>, // standalone ACP launchers
+    hosted_acp: BTreeMap<String, HostedAcp>,    // provider-indexed confined runtime pins; never a model override
     tool_policy: ToolPolicy,                   // required
     tool_profiles: BTreeMap<ToolProfile, ProfileSetting>,  // per-language gating
     sandbox: SandboxPaths,                     // required
@@ -1198,8 +1447,10 @@ try. Cancellation is never retried. Between attempts the loop emits an
 `Event::Note` (`retrying N/M in Xs with a Ys budget`) so the user sees the retry
 is in progress and that a longer budget is being granted; the retry budget is
 `max_attempts` total tries. A turn that exhausts the budget, or one that fails
-with a non-retryable error, is surfaced as `Event::Failed` and stops the session
-while returning a failed [`RunSummary`] with `turns` set. Infrastructure,
+with a non-retryable transport error, is surfaced as `Event::Failed` and ends
+the prompt with `StopReason::ModelFailed`. Skott does not auto-continue or
+select another model in this case; the operator can submit a new prompt after
+addressing the provider issue. Infrastructure,
 recording and event-delivery errors return `Err`, never a successful default.
 Repeated identical argument hashes are rejected and eventually circuit-break;
 the detector does not observe or prove unchanged filesystem state.
@@ -1216,6 +1467,7 @@ task deadline. Cancellation remains cooperative for injected collaborators.
 
 ```
 struct RunSummary {
+    stop_reason: Option<StopReason>,
     answer: Option<String>,
     turns: u32,
     tools_executed: u32,
@@ -1376,8 +1628,9 @@ Options:
   --response-reserve <TOKENS> Initial output reserve (model config/window-aware otherwise)
   --max-run-secs <SECONDS>    Optional whole-task wall budget (no default cap)
   --max-run-tokens <TOKENS>   Optional cumulative estimated-token budget
-  --max-turns <N>            Optional sandboxed turns without human guidance
-  --headless <PROMPT>         Terminal-free, sandbox-only, required recording
+  --max-turns <N>            Optional native turns without human guidance
+  --max-results <N>          Stop after N completed answers
+  --headless <PROMPT>         Terminal-free, required recording
   --json                     Version-one ordered NDJSON (headless only)
   --no-logs                   Skip the durable session journal and transcript
   --list-models               Print the configured models and exit
@@ -1386,11 +1639,9 @@ Options:
   --force                    Persist failed setup qualification explicitly
       --allow-host-execution  Bypass the Bubblewrap sandbox and run the agent's
                               commands directly on the host. Never the default;
-                              without it the agent is confined to the sandbox and
-                              runs multi-turn.
-      --host-turns <N>        Maximum autonomous turns a single prompt may
-                              drive, only when --allow-host-execution is set
-                              (default 1, range 1..=500).
+                              without it agent effects are confined to Galla.
+      --acp                   Opt shared Copilot/Gemini into ACP on the host;
+                              requires --allow-host-execution.
       --review                Run the independent review phase after a
                               completed headless run (config `[review]`
                               otherwise; off by default)
@@ -1405,13 +1656,9 @@ Options:
 - A positional `PROMPT` starts the session and submits the first prompt; the
   session can continue with further input in the UI.
 - `--list-models` is non-interactive and exits zero.
-- The sandbox is the default execution scope with no default turn ceiling. The
-  `--allow-host-execution` flag opts out of the sandbox: the agent runs with host
-  privileges, so it is single-turn by default to prevent a single prompt from
-  driving an unbounded autonomous loop under those privileges. `--host-turns`
-  raises that cap (restricted to `1..=500`) and is only meaningful with
-  `--allow-host-execution`; a cap outside the range is rejected before the UI
-  starts. `--host-turns` requires `--allow-host-execution`.
+- No execution scope has a default turn ceiling. `--allow-host-execution`
+  grants host privileges; it does not change model selection or the result
+  limit.
 - `--config`, `--model`, `--effort`, `--cwd`, `--profile` override configuration
   and are validated before the UI starts. A `--profile` name is one of
   `generic`, `python`, `rust`, `javascript`, `go`, `c`; selecting an unavailable

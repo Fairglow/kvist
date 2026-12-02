@@ -4,6 +4,9 @@ This document is the authoritative design for the Kvist command-line surface.
 It explains the core ideas behind the commands, how they fit together into one
 workflow, and the rules that keep the interface simple, predictable, and
 self-explanatory. Implementation in `maerg/` MUST follow this document.
+The [proposed Krona-era grammar](#proposed-krona-era-cli-and-bark-scope)
+is a future change; the command forms in the rest of this document remain
+the current reference.
 
 ## 1. Goal
 
@@ -38,7 +41,8 @@ them, and the help text teaches them.
    `TODOS.yaml`, making them the accepted baseline.
 4. **Tasks.** Entries in `TODOS.yaml` with a durable status
    (`pending`, `in-progress`, `blocked`, `awaiting-decision`, `completed`).
-   `kvist task run` executes one ready task with a supervised agent.
+   `kvist task run` executes ready tasks with a supervised agent; an explicit
+   task selects just one.
 
 The lifecycle every component walks:
 
@@ -110,8 +114,9 @@ Removed from the previous surface (and why):
   root). When it is given, it is interpreted relative to the project's
   component root, as before.
 - **The shell's `cd` builtin** does the same job interactively: after
-  `cd maerg`, every dispatched command — `task next`, `component
-validate`, `task run`, ... — targets `maerg` without repetition. The
+  `cd maerg`, commands such as `task next` and `component validate`
+  target `maerg` without repetition. `task run` treats the editable component
+  prefill as an explicit argument; if omitted, it runs project-wide. The
   prompt shows the focus, and typing a command that names a _different_
   component prints a one-line reminder.
 - **Failure outside a project** is never cryptic: the error names what is
@@ -186,7 +191,10 @@ script: no confirmation, no pager, no terminal.
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `kvist`                                                                                                                                                                                | _(no args)_                                                                                                                                                                                                       | Open the workspace; redirected output is a finite overview. |
 | `kvist shell [PROJECT_DIR]`                                                                                                                                                            | explicit project selection for the same workspace                                                                                                                                                                 |
-| `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--format overview\|text\|json] [--only-documents] [--only-impls] [--unfinished]`                                    | One project table row per component; exact-component details or `--details` for the whole project; stable text/json for scripts. Positional project directories remain supported; `.` selects the root component. |
+| `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--format overview\|text\|json] [--only-documents] [--only-impls] [--unfinished]`                                    | One project table row per component; exact-component details or `--details` for the whole project. Distinguishes no ready work from known execution and checkpoint blockers. `--unfinished` retains blocked components even when all tasks are complete. Does not probe models or start work. Text/JSON remain available for scripts. `.` selects the root component. |
+| `kvist recover COMPONENT run [--archive\|--keep-work] [--approve SHA256]` | Preview or reconcile a retained run. `--keep-work` preserves staged and working files and disables automatic checkpoints for the replacement run. Its preview supports `--page N` and `--paths-per-page N`; see [recovery](recovery.md). |
+| `kvist recover COMPONENT task TASK_ID\|--all [--approve SHA256]` | Preview or return one or all unfinished tasks to pending without accepting results or rolling back files. |
+| `kvist recover COMPONENT attempts [--approve SHA256]` | Preview or preserve exact attempt journals of removed tasks, independently of retained-run recovery. |
 | `kvist tree [PROJECT_DIR]`                                                                                                                                                             | browse the component hierarchy                                                                                                                                                                                    |
 | `kvist doctor [PROJECT_DIR]`                                                                                                                                                           | verify root artifacts, VCS, versions (read-only health check)                                                                                                                                                     |
 | `kvist repair [PROJECT_DIR] [--dry-run] [--salvage] [--reset PATH]... [--clean-slate] [--component-root PATH] [--backup-dir PATH] [--approve SHA256] [--ai PROFILE] [--proposal PATH]` | default preservation-first salvage planning, valid blocked drafts, optional frozen AI proposals, and exactly approved backed-up resets; see [recovery](recovery.md)                                               |
@@ -214,12 +222,15 @@ A configured acquisition failure never falls back to host acquisition.
 
 ### 4.2 `kvist task`
 
-All component-scoped forms take an optional `COMPONENT_DIR` (P2):
+Most component-scoped forms take an optional `COMPONENT_DIR` (P2).
+Planning and applying new work require a deliberate component selection.
 
 | Command               | Form                                                                                           | Purpose                                                                                                                                                                                                                                                                                                               |
 | --------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task plan`           | `kvist task plan COMPONENT_DIR (--idea TEXT \| --import FILE) [--review-exception REASON]`       | draft, validate and preview new work; see [task authoring](task-authoring.md) |
+| `task apply`          | `kvist task apply COMPONENT_DIR PLAN_ID --approve SHA256`                                      | schedule the exact approved work without running it; the preview also prints a numbered approval |
 | `task next`           | `kvist task next [COMPONENT_DIR]`                                                              | print the first ready task (no state change)                                                                                                                                                                                                                                                                          |
-| `task run`            | `kvist task run COMPONENT_DIR [TASK_ID\|N] [--stream]`                                         | omit the target for continuous dependency-ready work with per-item local checkpoint commits; an exact TASK_ID runs only that task; a bare positive integer N runs the Nth ready task (1-based, matching the numbered `tasks` listing); stop for final approval, decisions, or blockers, without per-task confirmation |
+| `task run`            | `kvist task run [COMPONENT_DIR [TASK_ID\|N]] [--stream]`                                       | omit the component for project-wide work, or omit just the task for a single continuous component run. An exact TASK_ID runs only that task; N runs the Nth ready task (1-based, matching `tasks`). |
 | `task log`            | `kvist task log [COMPONENT_DIR] TASK_ID`                                                       | print the most recent bounded, redacted execution log                                                                                                                                                                                                                                                                 |
 | `task replay`         | `kvist task replay SESSION_JSONL [--max-turns N]`                                              | replay a recorded trajectory                                                                                                                                                                                                                                                                                          |
 | `task transition`     | `kvist task transition [COMPONENT_DIR] TASK_ID STATUS [--reason R]`                            | one audited manual status transition                                                                                                                                                                                                                                                                                  |
@@ -234,7 +245,8 @@ All component-scoped forms take an optional `COMPONENT_DIR` (P2):
 | -------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `component new`      | `kvist component new COMPONENT_DIR`                               | scaffold `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`            |
 | `component validate` | `kvist component validate [COMPONENT_DIR]`                        | validate the three intent documents                               |
-| `component accept`   | `kvist component accept [COMPONENT_DIR] [--commit] [--message M]` | record accepted revisions; `--commit` also creates the Git commit |
+| `component review`   | `kvist component review [COMPONENT_DIR]` | show advisory findings and the exact receipt acknowledgement action |
+| `component accept`   | `kvist component accept [COMPONENT_DIR] [--review-ack RECEIPT_ID \| --review-exception REASON] [--commit] [--message M]` | record accepted revisions; when `[review] required = true`, acknowledge the exact current receipt or record a deliberate exception |
 | `component commit`   | `kvist component commit ACCEPTANCE_ID`                            | (re)perform the isolated index commit for a pending acceptance    |
 
 ### 4.4 `kvist agent`
@@ -249,7 +261,7 @@ All component-scoped forms take an optional `COMPONENT_DIR` (P2):
 | `agent remove`       | `kvist agent remove MODEL_NAME [--registry PATH --expected-revision DIGEST] [--global]`                            | remove an unreferenced explicit registry or config-local definition     |
 | `agent remove --all` | `kvist agent remove --all [--global]`                                                                              | reset local agent configuration, never the shared registry              |
 | `agent check`        | `kvist agent check [--global]`                                                                                     | live-verify configured profiles                                         |
-| `agent role`         | `kvist agent role [list\|set ROLE MODEL [--thinking-effort E \| --inherit-effort]\|clear ROLE [--all]] [--global]` | inspect/edit developer, architect and security-reviewer assignments     |
+| `agent role`         | `kvist agent role [list\|set ROLE MODEL [--thinking-effort E \| --inherit-effort]\|clear ROLE [--all]] [--global]` | inspect/edit model and reasoning effort for developer, architect and security-reviewer; defaults to `xhigh` without an override or profile baseline for reasoning-capable models |
 
 Config-local removal and role set/clear accept `--expected-revision DIGEST`.
 Role set additionally accepts `--profile-source PATH --profile-revision DIGEST`.
@@ -307,6 +319,8 @@ standalone interactive command, not the embedded workspace.
 | Tab / Shift+Tab                | Open/cycle completions; Enter accepts a selection                   |
 | Up / Down                      | Command recall (or completion/menu selection)                       |
 | F1 / F2                        | Scrollable Markdown shortcut help / unified workspace menu          |
+| F3 / F4 / F5                  | Cycle views / Kvist only / Skott only                                |
+| F6 / F7                        | Change split input focus / switch last task and free-form Skott      |
 | PageUp / PageDown; mouse wheel | Browse transcript, including older segments                         |
 | Ctrl+Home / Ctrl+End           | Oldest history / resume following latest output                     |
 | Alt+Left / Alt+Right           | Horizontal transcript scrolling                                     |
@@ -326,8 +340,13 @@ explicitly. Do not treat transcript text as execution or compliance evidence.
 Unsupported/small terminals, `NO_COLOR`, `CLICOLOR=0` or `TERM=dumb` retain the
 line-oriented fallback.
 
-**Workspace menu.** Esc and F2 open Components, Role assignments, Models,
-Appearance, History, Help and Quit; Cancel command is available during work.
+**Workspace menu.** Esc in Kvist or F2 in either pane opens Components, Role
+assignments, Models, Appearance, View, History, Help and Quit; Cancel command is
+available during work. **View** offers Kvist only, Skott only and split during
+idle and active work. Split views stack on narrow terminals. The Skott prompt
+uses Ctrl+Enter or Enter twice to send. During a supervised native task this
+submits guidance, not stdin or a new task; independent review rejects it. F7
+returns to the free-form Skott conversation when the command ends.
 Esc returns one level and preserves parent cursor/filter and command draft.
 Current choices are preselected and independently marked. Type to filter
 component/model lists. Components has bounded recent/pinned shortcuts instead
@@ -344,11 +363,46 @@ fallback effects. Dark/light RGB palettes independently style transcript,
 raised/selected surfaces and Blad with measured contrast.
 
 **Run the whole component.** Bare `task run COMPONENT_DIR` iterates the
-component's tasks in dependency order, running each ready task, and stops when
-the component is complete, when a task becomes blocked, or when a task reaches
-an awaiting-decision point. It never auto-resolves a decision or unblocks a
-blocked task; it pauses and reports the exact state and the command that
-resolves it, leaving durable task state for explicit finalize or recovery.
+component's tasks in dependency order, running each ready task. A task awaiting
+a decision or blocked by a confirmed task-local verification or repetitive
+review failure leaves its dependents pending; unrelated ready work continues.
+Review repetition can regenerate the current request once under the original
+limits. A failed review is not a decision or a completed task.
+Final independent review reports aim for 8,192 characters for readability.
+Longer reports are accepted without a retry if valid and within the
+65,536-byte UTF-8 evidence cap. That separate cap keeps persisted reports
+bounded; it does not change model token, response, or fragment budgets.
+A rejected report names the phase and the actual violation, and blocks only
+its own task once the failure has been safely recorded.
+When the terminal shows an excerpt, it points to the full Markdown report
+under `.kvist/continuous-reviews/`.
+If llama-server reports the recognized grammar-stack failure during streaming
+authoring or verification repair, Kvist discards the incomplete turn and tries
+one focused restart with fresh context in the same attempt, if the shared
+correction allowance permits. It keeps confirmed changes and never dispatches
+unfinished tool calls. If the failure recurs, Kvist blocks only that task once
+the attempt is safely reconciled. The attention report points to recovery, not
+decision approval; check the provider log or select another authorized model
+before retrying a persistently failing task.
+Only a final audit or final source-blind comparison can queue a decision.
+It must give one unresolved choice tied to an exact requirement locator from
+the selected task, with rationale, distinct actions and consequences, and a
+recommendation. Missing evidence and routine fixes belong in the report.
+Source-only compliance observations and intermediate reports stay advisory;
+they do not automatically carry proposals into the final result. To dismiss
+a pause without planning a resolution, preview `kvist recover COMPONENT task
+TASK_ID` and apply its exact approval. A retry on unchanged evidence can pause
+again.
+Kvist leaves durable state for explicit decision resolution or recovery.
+With no component, `task run` visits components with current intent and ready
+work in path order. It reports and skips local admission fences such as a
+held lock, unresolved attempt, dirty new checkpoint scope, or an authenticated
+ledger whose task definitions cannot be updated. Naming that component still
+returns an error. Cancellation, shared execution failures, unauthenticated
+ledgers and failed checkpoints still stop the run. `.` targets only the root
+component. The result and live TUI header count tasks awaiting
+decisions in the run's scope, not dependents or other blockers. The project-wide
+result lists where to review queued decisions, even if no component ran.
 
 **Ready work and numbered runs.** The shell `tasks` builtin lists only the
 ready (schedulable) tasks, numbered in queue order so row 1 is the next task,
@@ -358,20 +412,52 @@ every task with its state. A bare positive integer targets the Nth ready task:
 the component is explicit (`kvist task run COMPONENT_DIR 3`); in the shell it
 comes from focus. An exact task ID always wins over a number, so an all-digit
 ID is never mistaken for a position.
+The ID represents a whole delivery task, not a phase. A selected run advances
+only that task; the phase appears as its current state.
 
 The default `[task_run] commit = "item"` checkpoints each complete TODO
-item, waiting for all its queued test, implementation and review stages. Item IDs use
-the shared prefix before those lifecycle suffixes, and item tasks must be
-contiguous. `"component"` checkpoints once at the end; `"manual"` leaves commits
-to the operator. Policy changes require `kvist task approve-policy`.
+delivery task, waiting for all its phases. Phase records share an explicit
+`item` ID. Dependencies can span tasks and their records need not be contiguous.
+`"task"` checkpoints each completed phase before starting the next;
+`"component"` checkpoints once at the end; `"manual"` leaves commits to the
+operator. In the TUI, press Esc and open **Auto-commit** to see or change the
+setting. The header shows the setting, executing component, task ID and queue
+position, and component completion. Policy changes require `kvist task approve-policy`;
+the menu never approves the change. A retained nonterminal run keeps its
+original checkpoint frequency.
+If independent work continues past an unfinished item or task, automatic
+checkpoints in that component are deferred until all its work completes.
 Automatic commits require an attached Git branch, existing HEAD, configured
 identity/signing and clean overlapping paths. Unrelated staged/unstaged changes
 are preserved. Commits are local unaccepted checkpoints, never pushes.
-On a checkpoint failure, fix the reported Git/signing problem and repeat bare
-run; retained completed tasks are not executed again. Decisions/failed or
+On a checkpoint failure, fix the reported Git/signing problem and rerun with
+the component explicitly named; retained completed tasks are not executed again. Decisions/failed or
 interrupted effects retain existing explicit resolution/recovery requirements.
 Final execution awaits human approval; `component accept` still accepts intent,
 not implementation results.
+
+For locked Rust projects, both TUI and CLI task runs require `cargo fmt --check`,
+strict Clippy (`--all-targets -- -D warnings`), `cargo build`, and `cargo test`
+before a test or implementation task can complete. Checks run in the
+network-denied verification sandbox using the pinned toolchain; install
+Rustfmt and Clippy for that toolchain first. Build, lint, and test use offline
+locked Cargo resolution. A failing check stops that verification pass before
+later stages; a task that cannot be repaired is blocked, not checkpointed.
+In continuous mode, a fully observed ordinary failure still blocks only that
+task and its dependents when repairs run out or the same failure recurs.
+A clean authoring run that explicitly reports a current-task blocker is also
+isolated once its attempt is recorded. Ordinary report prose, including notes
+about future work, does not stop scheduling. Neither outcome queues a decision.
+A truncated model generation is discarded and gets a focused correction within
+the existing limits. If that still cannot produce a complete turn, a clean,
+recorded failure blocks only that task and its dependents. Task attention
+reports put the final stopping cause first and retain the failing test output
+even when it follows a long list of passing tests.
+Tests must work with read-only project inputs, writable scratch, and no
+network. Tests that require checkout-local writes or undeclared host files
+need sandbox-compatible fixtures.
+Non-Rust projects continue to use their approved verification commands.
+Upgrade the installed Galla runner before reapproving execution policy.
 
 Task decisions and blockers name a human-readable Markdown brief under the
 component's `.kvist/attention/`. It retains agent explanations when available
@@ -393,6 +479,11 @@ commands are refused, never redirected. The advanced
 `apply PLAN_ID --approve SHA256 [--continue]` remains available. Apply calls no model and
 creates no Git commit. It validates frozen inputs, owns queue metadata and
 reopens only the selected resolved pause with approved prerequisites wired first.
+For a delivery task, `--continue` selects only that task. If remediation is
+scheduled as a separate prerequisite, run it by its public ID before retrying,
+or run the component to advance all ready tasks. When a contract failure pins a
+test suite, corrective implementation runs before the pinned assertions are
+reverified; new public-test authoring waits until that reverification succeeds.
 Changed inputs invalidate staged approval; interrupted application fences ordinary
 writers until the exact command completes. Withdrawal archives the full explicitly
 selected uncompleted dependant closure with reasons, never fake completion.
@@ -478,3 +569,75 @@ all commands`. Failure (not in a project) → print the top-level help
   guidance only.
 - No aliases: if two commands would be convenient, the answer is better
   context resolution, not a second verb.
+
+## Proposed Krona-era CLI and Bark scope
+
+**Status:** Proposed with [Krona](proposals/skott-kvist-mcp.md), not current
+command syntax. Keep CLI effects and report contracts independently
+testable. Migrate the parser, completion, diagnostics, printed commands and
+examples together when the new grammar is accepted.
+
+- Use `-c`, `--component COMPONENT` and `-t`, `--task TASK_ID` where a
+  command targets a component or task. Accept order-independent selectors
+  before, between or after command words until `--`, with validation
+  against the final command; do not silently ignore unsupported flags.
+  Keep actual payloads such as a plan ID, reason, attempt, or component
+  creation path separate from target selectors. Audit existing short and
+  long options for collisions, notably `import --component` (a source
+  selector, not local focus); give conflicting options a distinct meaning
+  and spelling in the accepted grammar. Support ordinary quoting and
+  `--option=value`; never rewrite a pasted command or parse tokens beyond
+  `--` as selectors.
+- Resolve component scope from **explicit flag → Bark focus (in Bark
+  only) → enclosing component in the current project**, where the operation
+  admits contextual selection. Otherwise use the documented project scope
+  for project-wide reads, or report a missing target. `.` explicitly means
+  the root component when one exists. A task ID belongs to one component;
+  never search sideways for a match or let a task selector override an
+  explicit component. Commands that need deliberate target identity can
+  require an explicit selector on the noninteractive path.
+- In **Bark**, `cd COMPONENT` sets visible component focus; a dedicated
+  `cd` with no argument returns to project focus. An explicit `-c` overrides
+  that focus for one command and does not change it. Remove editable scope
+  prefill; hand the resolved selectors to the same typed parser/dispatcher
+  and show the effective scope for completion and previews. Defer sticky
+  task selection: a disappeared or completed task is a poor invisible
+  default for a write. Offer completion and history for `-t`; a command
+  expecting one task must not guess when it is omitted.
+- Keep `--component` singular. Allow repeated `--task` only on commands
+  explicitly designed for a task set, starting with read-only inspection;
+  prefer repeated flags to comma splitting. Require one resolved component
+  for a set, reject duplicate, ambiguous or unknown IDs before dispatch,
+  and use the command's documented queue/dependency order, not flag order.
+  Keep single-task commands strict; no batch mutation or implicit fan-out
+  until its own exact approval, partial-failure and recovery rules exist.
+- For component-wide work, a resolved component with no task means the
+  command's documented component-wide operation. If `task run` has no
+  resolved component or task, require deliberate project-wide selection
+  (proposed `--all-components`); don't widen a run when context is missing.
+  An explicit `--all-components` overrides contextual defaults but
+  conflicts with an explicit `-c` or `-t`. Present the resolved scope before
+  protected or broad effects. Noninteractive commands still use explicit
+  arguments and existing exact approval mechanisms, not interactive prompts.
+
+Example target forms (after the change):
+
+```text
+kvist -c maerg task run -t inbox-tests
+kvist task run --component maerg
+kvist task run --all-components
+kvist task log -c maerg -t inbox-tests
+```
+
+In Bark, after `cd maerg`, `task run -t inbox-tests` targets the same
+component as the first example. Bare `kvist` at a terminal opens Krona;
+`kvist shell` explicitly opens Bark. Explicit commands and redirected
+invocations retain finite output. Linux shell completion and Bark use the
+same grammar and scope rules.
+
+Before delivery, cover all accepted flag positions, aliases for the long
+and short forms, `--`, paths with spaces and command names, missing values,
+repeated/conflicting selectors, CWD and Bark precedence, overrides that
+leave focus unchanged, project-wide guards, and non-TTY output. Verify the
+chosen normalized grammar through both shell completion and generated
+next-step commands, not just parser unit tests.

@@ -107,7 +107,8 @@ when those prerequisites are absent.
 
 ## Running `galla`
 
-`galla` accepts exactly one protocol mode argument:
+`galla` accepts one of the protocol modes, or a command line to run inside the
+sandbox:
 
 ```bash
 # Confirm production enforcement capabilities (verified Bubblewrap backend and
@@ -117,10 +118,68 @@ galla --kvist-sandbox-probe-v1
 # Read one bounded JSON request from standard input, validate it, and enforce
 # it via Bubblewrap-backed Linux isolation.
 galla --kvist-sandbox-request-v1
+
+# Run a command line inside the sandbox. The current working directory is
+# mounted read-write at /workspace and the standard system tree read-only at
+# /usr; nothing else is mounted. The command is resolved to an absolute path
+# (relative names are searched on the host PATH). The explicit `exec` keyword
+# is equivalent.
+galla /usr/bin/bash
+galla bash -c 'echo hello'
+galla exec /usr/bin/ls -la
+
+# Run a Rust command with the host Rust installation mounted. The `--rust`
+# flag takes the host Rust root directory and mounts its runtime, toolchain,
+# rustup home, offline registry, git dependencies, and user cargo binaries
+# read-only at the same /rust/* destinations Skott uses. A user home
+# directory /home/<username> is mounted as a writable tmpfs (the username is
+# inherited from the host USER environment variable), and the Rust setup runs
+# before the payload, bridging the read-only /rust/* mounts into $HOME/.rustup
+# and $HOME/.cargo so rustup and cargo find their state where a normal system
+# would have it. Relative Rust command names (cargo, rustc, ...) are resolved
+# from the Rust bin directories.
+galla --rust /rust cargo build
+galla --rust /rust rustc --version
+galla exec --rust /rust cargo test --offline
+
+# Run a Go, Node, or Python command with the host package cache mounted. The
+# `--go`, `--node`, and `--python` flags take the host cache directory and
+# mount it read-only at the expected $HOME-relative location ($HOME/go,
+# $HOME/.npm, $HOME/.cache/uv), so the tool finds its cache where a normal
+# system would have it. The interpreters and compilers (go, node, npm,
+# python3, pip3, uv) live in the system tree and need no flag; only the
+# offline cache does. The same /home/<username> home directory is mounted.
+galla --go /root/go go build
+galla --node /root/.npm npm install --offline
+galla --python /root/.cache/uv uv build
+
+# Combine toolchains: the same home directory is shared, and each cache is
+# mounted at its expected location.
+galla --rust /rust --go /root/go bash
 ```
 
-The accepted target interface is the redefined `kvist-sandbox-probe-v1` and
-`kvist-sandbox-request-v1` protocol described by
+The exec mode constructs a closed authoring-phase request — denied network,
+the working directory as the only writable grant, the system tree read-only,
+and the standard resource limits — and enforces it through the same
+Bubblewrap-backed isolation as the one-shot request mode. It never falls back
+to host execution. When any toolchain flag is given, a user home directory
+`/home/<username>` is mounted as a writable tmpfs (the username is inherited
+from the host `USER` environment variable), the toolchain caches are mounted
+read-only into their expected `$HOME`-relative locations, and the environment
+is extended with the toolchain variables. The sandbox resembles a normal
+system: the tools find their caches where they would on a host. The flags are
+opt-in: without them, only the system tree and the working directory are
+mounted, and `HOME` is the working directory.
+
+Run `galla /usr/bin/bash` from a terminal for a prompt. Type `exit` or press
+Ctrl-D to leave; Ctrl-C interrupts the foreground job. Interactive exec
+requires util-linux `setsid` at `/usr/bin/setsid` and keeps the normal
+exec limits (including the two-minute wall-time limit). Redirecting any
+standard stream keeps the noninteractive behavior: payload stdin is closed,
+and stdout and stderr stay separate.
+
+The accepted target interface for the protocol modes is the redefined
+`kvist-sandbox-probe-v1` and `kvist-sandbox-request-v1` protocol described by
 [ADR 0004](../docs/decisions/0004-bubblewrap-runner-and-sandbox-v1.md). Request
 parsing, validation, and Bubblewrap-backed isolation are fully implemented and
 active.
@@ -129,7 +188,8 @@ Nested Galla invocations are rejected with status 3 and a clear "already inside
 a Galla sandbox" diagnostic, before waiting for request input. Run the intended
 command directly in the existing sandbox instead. Detection uses a read-only
 namespace-local marker, not inherited environment variables. This notice does
-not authorize bypassing an enclosing tool's execution policy.
+not authorize bypassing an enclosing tool's execution policy. The exec mode
+fails closed with the same diagnostic when invoked from inside a sandbox.
 
 ## Documentation
 

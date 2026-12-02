@@ -202,6 +202,85 @@ discovery is performed. Setup alone performs explicit discovery/qualification.
 External executable/argv identity is collected structurally, never recovered
 from a command string. Empty capability lists are conservative defaults.
 
+## Sandboxed external-agent session backend
+
+The discovery-only ACP client in `catalog` is not the production engine. A
+separate session backend drives full ACP v1 turns against an external agent
+(Copilot first) that the embedding host has placed inside a Galla sandbox. It
+is a parallel path beside `ModelTransport`; it never replaces the native loop,
+never owns the workspace grant, and never mediates effects.
+
+`acp` owns the session: it negotiates `initialize` v1, opens a session in the
+sandbox cwd with an empty MCP-server list and no client filesystem, terminal,
+or MCP capabilities, sends prompt turns, and maps agent output, plans, tool
+updates and stop reasons into the common journal event stream. It shares the
+bounded newline-delimited JSON decoder with discovery and follows the same
+numeric response-ID correlation and reverse-request rejection rules. The
+embedding host owns process-group cleanup and keeps protocol output and stderr
+on separate streams. Sav advertises no host filesystem or terminal callbacks.
+
+The host injects the transport boundary. Sav opens no sandbox, grants no
+workspace, and binds no inference channel; the embedding host supplies the
+run-scoped, inference-only channel to its broker and the cancellation
+capability. The session backend owns turn lifecycle and observation mapping
+only. ACP is in public preview, so the embedding host must pin and qualify the
+CLI/protocol pair before enabling it. Sav surfaces unsupported capabilities
+rather than assuming them. It does not claim per-action authority: ACP reports
+what the agent says it did, and the host broker plus Galla remain the authority
+boundary.
+
+Use `agent-client-protocol-schema` 1.22.0 (default features disabled) for
+stable v1 payloads. Validate JSON-RPC version, message kind, method, numeric
+ID and session identity before using method-specific payload types. Keep
+framing, strict correlation, deadlines and cleanup in Sav/the host; do not
+use the full SDK transport. See `tests/fixtures/acp-v1-turn.jsonl` for the
+ordered happy-path exchange. For deeper questions the optional local offline
+bundle is indexed by `acp/README.md`. Read the small protocol pages directly:
+`acp/spec/docs/protocol/v1/initialization.mdx`,
+`acp/spec/docs/protocol/v1/session-setup.mdx`,
+`acp/spec/docs/protocol/v1/prompt-turn.mdx`, or
+`acp/spec/docs/protocol/v1/tool-calls.mdx`, not the full generated schema.
+
+The driver in `src/acp.rs` accepts host-supplied `BufRead` protocol input and
+`Write` protocol output. The host owns stdio preparation, stderr, interruption
+of blocking I/O, and process-group reaping. The driver tracks one numeric
+request at a time and calls a fallible event sink synchronously, so it
+never needs an internal queue. Check the joint byte budget as bytes are
+consumed or sent, and bound metadata before handing it to the sink. Use
+the schema's typed payloads, but never let its permissive deserializers
+silently replace malformed status or discard malformed plan entries.
+An in-memory test passes a `Cursor` and `Vec<u8>` for the streams and collects
+events; it must not launch a child. Keep the driver off CLI dispatch until
+the outer host can supply deadline-aware I/O, redaction and qualification.
+For the common observation journal use ordered `acp_output`, `acp_plan`, `acp_tool_call`,
+`acp_tool_call_update`, `acp_reasoning`, `acp_context`, `acp_usage` and `acp_stop`
+records, keeping ACP tool IDs only as
+observation correlation keys. Do not emit native tool dispatch or effect
+records from these updates. Thought text uses the same UTF-8 frame projection
+as answer text. Context occupancy and optional typed prompt-response token
+counters are distinct; ignore unrelated extension metadata. The embedding wrapper routes terminal errors,
+including sink failure, to its supplied lifecycle owner.
+
+On cancellation during an outstanding prompt, send a typed ACP
+`session/cancel` notification on the same writer, with no RPC ID. Do not send
+it after an incomplete write or after receiving the prompt result. Leave
+the final bounded process shutdown to the host rather than waiting
+indefinitely for an acknowledgment.
+
+**Handoff.** In the sandbox start at `/workspace/component/src/acp.rs` and
+`/workspace/component/tests/acp_session.rs`, using `src/acp.rs` and
+`tests/acp_session.rs` with the protected read broker. Cargo resolves the
+locked crate through `/rust/cargo-registry`, also linked at
+`/tmp/cargo-home/registry`. When extracted in the cache, module sources are
+under `/rust/cargo-registry/src/<registry-id>/agent-client-protocol-schema-1.22.0/src/v1/`
+(`agent.rs`, `client.rs`, `tool_call.rs`, `plan.rs`). An explicit vendor export
+may instead place the crate under `/rust/vendor`. Neither is a component-relative
+broker path; do not invoke a shell from protected authoring to inspect it.
+Build and run the in-memory cases via the normal offline verification lane.
+Finish the delivery with independent public tests, then host-owned integration
+against a qualified executable; do not reproduce the SDK transport or add
+provider-to-client callbacks.
+
 ## Loaded-model metadata
 
 Detect llama-server router mode explicitly from `/props.role` and query
@@ -212,8 +291,17 @@ before returning them. No model-qualified GET or inference is used.
 
 ## Selected-model capacity and usage
 
+Classify context rejection from bounded generation-error envelopes, not HTTP
+status or `finish_reason: length` alone. Rollover clears in-memory conversation
+and compaction summary, but keeps prompt-budget, control and tool-loop state.
+Do not replace the original task with a rolling summary. Refuse another
+rollover if a fresh conversation made no tool progress. Use terminal provider
+counts for observed occupancy and provider decode time for generation rate
+when supplied.
+
 Capacity fixtures model llama-server's initial `/models` request separately
-from the `/props?model=` fallback after HTTP 404. Ollama fixtures accept only
+from the `/props?model=` fallback when the listing lacks selected capacity
+or is unsupported. Ollama fixtures accept only
 `/api/ps`, without a llama-server preflight. Assert exact routes before replying;
 keep missing and invalid selected-model metadata distinct.
 
@@ -223,11 +311,14 @@ maximum. Preserve `min(profile_deadline, host_remaining)` construction and
 unchanged cadence, retry and byte bounds; perform validation before I/O.
 
 Direct transport reuses bounded loopback GET for llama-server router model
-capacity, falling back only on HTTP 404 to model-qualified properties, and for
-Ollama loaded-model metadata. Encode the model query as percent
-escaped UTF-8, validate positive integer capacity within 1048576 tokens, and
-return absent capacity distinctly. Limit discovery to 1 MiB and the caller's
-request deadline (at most 24 hours):
+capacity, falling back to model-qualified properties when needed, and for
+Ollama loaded-model metadata. Apply the capacity validator only to the
+provider's serving field, not to training fields. Encode the model query as
+percent-escaped UTF-8, validate positive integer capacity within 1048576
+tokens, and return absent capacity distinctly. The per-model context manager
+already owns the current limit and its source; retain these across same-model
+refresh failures without transport-global state. Limit discovery to 1 MiB and
+the caller's request deadline (at most 24 hours):
 the provider may have to load, or switch to, the selected model before it
 answers a bare metadata probe, and a large local model can take minutes.
 Represent the response-header watchdog as optional: absent for metadata and
@@ -237,6 +328,10 @@ know provider slot occupancy; prefer the overall timeout when it expires first.
 Classify socket EOF before headers, declared Content-Length, or HTTP chunks
 complete as `ModelTransportIo(UnexpectedEof)`, preserving safe host retry
 classification. Complete but invalid protocol records remain malformed.
+Decode error records before accumulating deltas. For llama-server SSE, check
+the known grammar-stack exception prefix only in the error message, not in
+assistant content. All other well-formed stream errors use the generic typed
+provider failure. Do not retain the message or finish buffered tool calls.
 Streaming OpenAI-compatible requests ask for include_usage, preserving nullable
 usage and finish classification. Raise only the complete request byte ceiling
 to 8 MiB so larger validated context is not constrained by the old 2-MiB wire
@@ -251,7 +346,13 @@ moving workspace tool implementations or maerg policy into Sav. A correlated,
 bounded control queue owns steering handoff; operation interruption cannot
 cancel the whole prompt or reset its accounting. Live event persistence is
 run-owned; observation and optional private control are separate interfaces.
-External agents use process supervision, not the native model/tool loop.
+Opaque external agents use process supervision, not the native model/tool loop.
+Caller-selected environment removals are applied on `Command` before spawn,
+never through a shell or by mutating the process environment.
+The sandboxed external-agent session backend (proposal
+`sandboxed-external-agents`) is a parallel path that drives ACP turns inside an
+externally enforced sandbox; the embedding host owns the workspace grant and the
+inference channel, and Sav owns protocol, mapping and lifecycle.
 
 `offline_rust` contains fixed sandbox-only initialization and runtime script
 generation shared by Skott and maerg. Initialization copies generated settings
@@ -289,10 +390,11 @@ effects. Shutdown stops acceptance and removes the ephemeral capability.
 | ------------------ | --------------------------------------------------------------------------------------------- |
 | `model`            | Canonical messages, turns, tool intent, capability and error types                            |
 | `command`          | Shell-free parsing, placeholders, and per-attempt command specs                               |
-| `prompt`           | Positional, file, standard-input, terminal, and editor acquisition                            |
+| `prompt`           | Positional, standard-input, terminal, and private editor-buffer acquisition                     |
 | `profile`          | Strict bounded profile parsing and formatting-preserving persistence                          |
 | `setup`            | Provider selection, probes, model/executable collection, qualification                        |
 | `catalog`          | Bounded HTTP, ACP, and fallback provider-model discovery                                      |
+| `acp`              | ACP v1 session backend: turn driving, event mapping, bounded framing, lifecycle               |
 | `supervisor`       | Process groups, forward-or-capture streams, idle/loop/wall/output limits, retry, cancellation |
 | `direct_transport` | Bounded loopback Ollama and llama-server HTTP adapters                                        |
 | `trajectory`       | Bounded recorded event stream for agent execution trajectories                                |
@@ -325,6 +427,15 @@ The native loop classifies final text, tool intent, malformed output, or
 refusal. Tool intent proceeds to the broker, which validates schema and
 resources, requests host authorization, invokes the selected backend only
 after allow, validates/redacts results, and returns them to the loop.
+
+The ACP session backend is a separate interaction path. The host opens the
+sandboxed agent process and hands the session backend its bounded stdio and a
+run-scoped inference channel. The backend sends the prompt turn, then consumes
+agent output, plans, tool updates and stop reasons, mapping each into a
+bounded journal event. It holds no effect authority: tool effects the agent
+performs are observed, not mediated, and the host broker plus Galla remain the
+authority boundary. Cancellation and mandatory recording failure both tear the
+session down through the host-owned process-group cleanup.
 
 ## Algorithms and decisions
 
@@ -363,7 +474,8 @@ Provider-model selection normalizes all discoverable providers into an ordered
 llama-server parse their bounded JSON list endpoints. Copilot and Gemini use a
 minimal ACP v1 client: spawn one process group, exchange only `initialize` and
 `session/new`, advertise no client filesystem, terminal, or MCP capabilities,
-send an empty MCP-server list, correlate numeric response IDs, reject
+encode the session/new payload with the pinned v1 schema and an empty
+MCP-server list, correlate numeric response IDs, reject
 provider-to-client requests, parse newline-delimited JSON within one deadline
 and byte budget, then terminate and reap the complete process group on every
 outcome. The external CLI may still initialize its own configured processes,
@@ -401,6 +513,11 @@ reason returns the same unknown sentinel as unary input. The Ollama-specific
 wrapper alone infers `Stop` or `ToolCalls` for absent/null native reasons and
 normal native stop. Other explicit reasons and malformed field failures pass
 through unchanged. Neither parsing path authorizes tools.
+
+Read llama-server `timings.prompt_n` and `timings.predicted_n` with the
+existing phase durations and cache count. Merge optional streaming fields
+independently so a final usage-only record cannot erase earlier measurements.
+Do not request extra progress traffic or infer lifecycle from timings.
 
 The private streaming body callback reports whether decoding advanced
 generation, independently of public event delivery. Decoder progress includes
@@ -445,7 +562,12 @@ deadline can complete once an attempt has room for the whole generation — whil
 a plain call keeps its fixed bound.
 
 Linux cleanup signals the process group, waits, drains bounded output, and
-fails if escaped descendants retain descriptors beyond the grace period.
+fails if a writer retains descriptors beyond the grace period. Drain tests
+hold a local writer open (idle or writing) without depending on external
+process utilities. Separate discovery fixtures exercise real process-group
+reaping using shell builtins inside the verification sandbox.
+Other process fixtures name required system executables by absolute path;
+the verification environment deliberately does not inherit the host `PATH`.
 Cancellation uses the same cleanup path. Configuration writes preserve the
 previous file unless validated replacement completes.
 
@@ -491,6 +613,37 @@ An explicitly acknowledged opaque host command is a distinct authority mode,
 not a protected-runtime fallback. Sav constructs no isolation namespaces and
 never substitutes an unconstrained executor when a host executor fails.
 
+The ACP session backend inherits these bounds. It parses newline-delimited
+JSON within one deadline and byte budget, correlates numeric response IDs,
+denies valid reverse requests during a prompt on the same connection, and
+hands off process-group termination and reaping on every outcome. It advertises
+no client filesystem, terminal, or MCP capabilities and sends an empty
+MCP-server list. It owns no workspace
+grant, no inference channel, and no host credentials; the embedding host
+supplies the run-scoped inference-only channel and the cancellation
+capability. Compare a reported current model in `session/new` or a model
+configuration update to the embedding host's explicit selection, before
+dispatching or continuing the turn. Copilot can send startup warnings as text
+`agent_message_chunk` notifications before its `session/new` response. The
+opening phase decodes and correlates these like other setup notifications but
+does not pass them to the turn recorder. ACP output is bounded and untrusted:
+it is mapped into the journal, never treated as native tool intent or as
+authority for an effect.
+Incoming request and response IDs are independent. Detect a reverse request
+by its method plus ID, validate its envelope and phase, and use the same
+bounded writer to send a denial without adding a client request. A permission
+request may be the first reference to a tool call; check its session, tool
+identity and unique option IDs rather than requiring a prior observation.
+Only a one-time refusal is selected; an approval or remembered choice would
+change authority. Unsupported callbacks receive a standard method error, and
+redacted observations distinguish denials from model output. Project only
+recognized tool-kind tags from permission requests, keeping missing and
+unrecognized kinds distinct from an explicitly reported `other`. Record the
+reply's denial reason rather than the proposed command or file. Ignore
+well-formed reserved optional notifications (`_` and `$/`) after the same
+envelope and resource checks; this does not relax validation of standard
+session updates.
+
 ## Verification strategy
 
 Unit tests cover parsing, placeholder encoding, canonical types, limits,
@@ -506,6 +659,20 @@ current-model defaults, custom fallback gating, process cleanup, and
 deterministic list output. Negative ACP cases cover wrong response IDs,
 unsolicited requests, incomplete initialization, empty or inconsistent model
 state, oversized records, timeout, cancellation, and retained descendants.
+
+ACP session-backend tests use a deterministic fake agent over bounded in-memory
+streams: a scripted turn that emits output, a plan,
+a tool update and a stop reason; a turn that denies an unsupported reverse
+request; an oversized frame; a truncated stream; and cancellation mid-turn.
+They assert bounded framing, numeric ID correlation, provider-to-client
+rejection, event mapping into the journal, and handoff to the supplied
+lifecycle owner. The startup regression accepts text before the open response
+without recording it, and rejects setup text with the wrong session identity
+or an unsupported payload. These cases do not spawn a process: separate
+host-lane tests cover launch and process-group reaping. This keeps protocol
+verification deterministic and independent of executable
+setup, shell behavior and process timing. Real-model compatibility is a
+separate qualification, not a unit test.
 
 Conformance tests compare canonical behavior across the direct Ollama and
 llama-server transports. Platform support requires native

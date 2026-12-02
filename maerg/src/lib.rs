@@ -19,6 +19,7 @@ pub mod cli;
 pub mod component_documents;
 pub mod config;
 pub mod context;
+mod contract_tests;
 pub mod conversion_state;
 pub mod convert;
 pub mod discovery;
@@ -53,6 +54,7 @@ pub mod vcs_commit;
 pub mod vendor_command;
 pub mod vendoring;
 pub mod wizard;
+mod workspace_feed;
 
 use clap::Parser;
 

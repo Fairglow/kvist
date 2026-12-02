@@ -29,9 +29,10 @@ protected wrappers retain their `/usr/bin/rustup` path.
 
 The native runtime provides shared, bounded stream/action/observation resilience.
 Detection is operational advice, never tool authorization or task acceptance.
-Two autonomous corrections are permitted per native prompt, or per protected
-authoring-and-repair sequence; the next detected stall ends explicitly.
-Guidance cannot replenish corrections.
+Sav's native driver permits two autonomous corrections per prompt; the next
+detected stall ends explicitly. Guidance cannot replenish corrections.
+Protected hosts using shared detectors and trackers own their continuation
+policy.
 Duplicate proposals in one assistant batch consume at most one correction.
 Observed relevant progress clears local streaks, not spent corrections;
 successful no-op output does not. A new human prompt starts a fresh allowance.
@@ -48,12 +49,20 @@ steering/replay capabilities are disclosed rather than emulated.
 
 ## Shared native runtime API (ADR 0015)
 
+`ModelContextExceeded` is not retryable against the same request. Native hosts
+can opt into rollover: a fresh conversation keeps the original task and
+latest operator guidance, and may link its exact predecessor. It does not
+copy tool results or create a new task allowance. `ModelTurn` reports optional provider timings.
+Progress distinguishes observed context from an estimate of the next request.
+
 ### Operational diagnostics and stopping causes
 
 `BudgetResource` is a stable snake-case enum: `WallTime`, `ModelTokens`,
 `Turns`, `ModelAttempts`, `Context`. `StopReason` is an adjacent-tagged
 `{kind, resource}` enum: `Completed`, `NoWork`, `Cancelled`, `Limit(resource)`,
-`Stalled`, `Failed`. `RunSummary::stop_reason: Option<StopReason>` records the
+`Stalled`, `Failed`, `GuidanceRequired`, `ModelFailed`. `ModelFailed` identifies
+a terminal model transport failure, independently of unfinished tool work.
+`RunSummary::stop_reason: Option<StopReason>` records the
 observed terminal cause (`None` before an entered run resolves);
 `Event::PromptEnd` includes `reason` alongside its existing flags.
 `Error::RunBudget` carries the typed resource, not just prose. The first
@@ -215,6 +224,12 @@ compaction metadata and retains the fitted conversation only on success.
 Preflight also compacts before exceeding the shared transport's 1024-message
 bound, even when a large token window has not reached its warm-up threshold.
 
+`ModelTurn.timings` may include `ModelTimings.prompt_eval_tokens` and
+`generation_tokens` in addition to the elapsed phase times and cached input
+count. Llama-server's phase counts represent actual evaluation, not the full
+context; missing optional measurements remain `None`. These are observations,
+not replacements for usage or enforcement counters.
+
 ## Shared registry configuration (ADR 0015)
 
 `sav::registry` owns the canonical schema-one TOML registry. Its root contains
@@ -309,6 +324,8 @@ mechanism, not isolation; the embedding host must explicitly choose an
 acknowledged host command or an approved enforcement command. Observer failure
 terminates and reaps the process and remains an error. External process output
 does not become native tool intent and cannot mint task approval.
+`CommandSpec::without_env` removes named inherited variables in the
+supervised child only, without modifying the parent environment.
 
 `sav::observation` exposes `RunJournal`, `JournalFollower`, `JournalRecord`,
 `ControlServer`, `ControlRequest`, `ControlAction`, `ControlReply` and
@@ -356,8 +373,11 @@ that watchdog; it does not observe or prove provider slot exhaustion. Overall
 deadline and cancellation still bound every I/O stage. The transport performs
 one request; the embedding host owns safe retries.
 Premature HTTP-framing EOF is `ModelTransportIo` with `UnexpectedEof`; invalid
-complete framing/payloads remain malformed responses. Partial stream events are
-provisional and never constitute a complete executable turn.
+complete framing/payloads remain malformed responses. Well-formed stream error
+records return `ModelProviderStreamError`; the recognized llama-server
+grammar-stack failure returns `ModelProviderGrammarError`. Neither exposes the
+provider's raw error text or opts in to same-request transport retries. Partial
+stream events are provisional and never constitute a complete executable turn.
 
 The shared runtime boundary described in ADR 0015 separates registry,
 native-loop, external-agent and observation interfaces. Registry facts and
@@ -367,6 +387,244 @@ canonical compliance evidence. Observers have no effect authority; controls
 require an explicitly granted private capability. Native hosts supply their
 own tools, execution and recorders; a refusal never selects another executor.
 Exact exported Rust APIs and CLI grammar are documented alongside delivery.
+
+### ACP v1 session API
+
+The ACP session backend is a parallel external-agent path, distinct from
+`ModelTransport` and from the opaque host-acknowledged runner. It drives ACP v1
+turns against an external agent in the effect scope selected by the embedding
+host. Sav does not select or substitute that scope, provider, or model. It
+negotiates `initialize` v1, opens a session in the selected cwd with an empty
+MCP-server list and no client
+filesystem, terminal, or MCP capabilities, sends prompt turns, and maps agent
+output, reasoning, reported usage, plans, tool updates and stop reasons into the common journal event
+stream. It uses bounded newline-delimited JSON framing and numeric response-ID
+correlation. Protocol output and stderr stay separate; the host owns
+process-group cleanup. Sav advertises no host filesystem or terminal
+callbacks and denies unsupported reverse requests. It owns no workspace grant,
+no inference channel, and no host credentials: the embedding host supplies the
+run-scoped inference-only channel and the cancellation capability. ACP output
+is bounded and untrusted; it is mapped into the journal, never treated as
+native tool intent or as authority for an effect. Cancellation and mandatory
+recording failure both tear the session down through the host-owned
+process-group cleanup. ACP is in public preview; the host must pin and qualify
+the CLI/protocol pair before enabling it. Sav surfaces unsupported
+capabilities rather than assuming them.
+
+#### Rust declarations
+
+The following interface is exported by `sav::acp`. `sav::Result<T>` is
+`std::result::Result<T, sav::Error>`, and the host creates and signals a
+`sav::CancellationToken` with `new()` and `cancel()`.
+
+```rust,ignore
+use std::{io::{BufRead, Write}, path::Path, time::Instant};
+use sav::{CancellationToken, Result};
+
+pub fn run_session(
+    reader: impl BufRead,
+    writer: impl Write,
+    request: SessionRequest<'_>,
+    record: impl FnMut(AcpEvent) -> Result<()>,
+    cleanup: impl FnOnce() -> Result<()>,
+) -> Result<AcpStopReason>;
+
+pub struct SessionRequest<'a> {
+    pub cwd: &'a Path,
+    pub prompts: &'a [&'a str],
+    pub expected_model: Option<&'a str>,
+    pub deadline: Instant,
+    pub cancellation: &'a CancellationToken,
+}
+
+pub enum AcpStopReason { EndTurn, MaxTokens, MaxTurnRequests, Refusal, Cancelled }
+
+pub struct AcpPlanEntry {
+    pub content: String,
+    pub priority: &'static str,
+    pub status: &'static str,
+}
+
+pub enum AcpEvent {
+    Output { text: String },
+    Reasoning { text: String },
+    Context { used: u64, size: u64 },
+    Usage { input_tokens: u64, output_tokens: u64, total_tokens: u64, cached_input_tokens: Option<u64> },
+    Plan { entries: Vec<AcpPlanEntry> },
+    ToolCall { id: String, title: String, status: &'static str },
+    ToolCallUpdate { id: String, title: Option<String>, status: Option<&'static str> },
+    RequestDenied { method: &'static str, tool_kind: Option<&'static str>, reason: AcpDenialReason },
+    Stop { reason: AcpStopReason },
+}
+
+pub enum AcpDenialReason { PermissionPolicy, NoOneTimeRejection, UnsupportedMethod }
+```
+
+`reader` carries agent stdout and `writer` carries agent stdin; the host
+keeps stderr separate. The cwd must be an absolute UTF-8 sandbox path,
+at most 4096 bytes, without `..` components or control characters.
+Supply one to 64 nonblank text prompts without NUL. Each encoded request
+must fit the frame limit. All prompts are supplied before `run_session`;
+the call does not expose a live prompt or steering handle.
+
+While `session/new` is pending, passive command, mode, configuration,
+session-info and usage notifications are accepted without being emitted.
+Text `agent_message_chunk` notifications are also accepted as startup
+messages, not emitted as prompt output.
+All must refer to the session returned by `session/new`. Other updates during
+setup, and any session update during `initialize`, fail closed.
+When an explicit model is supplied, a conflicting `models.currentModelId` or
+active model configuration option is an error, not permission to substitute
+another model. An agent need not implement model reporting.
+
+The host must provide I/O and a synchronous recorder that return within the
+shared deadline and unblock on cancellation. Sav checks both conditions at
+I/O and observation boundaries but cannot interrupt arbitrary blocking I/O
+or callbacks. `cleanup` runs once after Sav drops its stream handles, even
+when input validation, protocol, or recording fails. On host cancellation
+during a dispatched prompt, Sav attempts one ACP `session/cancel`
+notification with the open `sessionId` and no request ID, before handing off
+teardown. This is not a cancellation acknowledgment: the host must still
+enforce bounded process shutdown. There is no notification during setup or
+before a prompt, and no retry, next prompt or backend fallback after
+cancellation. Keep the writer usable for this last notification, bounded by
+the shared deadline; report a delivery failure without retrying it.
+`sav::Error::Cancelled` means host cancellation;
+`sav::Error::AcpSessionTimedOut` means the deadline elapsed;
+`sav::Error::AcpSession { reason }` covers invalid input and protocol/I/O
+failures. Recorder errors are propagated. `sav::Error::AcpCleanup { session,
+cleanup }` preserves the cleanup error (`Box<sav::Error>`) and any preceding
+session error (`Option<Box<sav::Error>>`). Earlier observations are not
+retracted when the session fails.
+
+#### Wire and observation records
+
+The wire protocol is ACP version 1 over JSON-RPC 2.0. Only one client request is
+outstanding; replies must echo its numeric ID and carry either `result` or
+`error`, not both. An update is a `session/update` notification without an
+`id`, with the matching `sessionId`. Except for the setup notifications
+described above, updates are accepted only while a prompt is pending.
+During a prompt, valid reverse requests with an integer or bounded string ID
+are denied on the wire without ending or replaying the prompt. For
+`session/request_permission`, the session and tool identity must be valid; Sav
+selects only a unique-ID `reject_once` option, or returns `-32602` if there is
+no such option. If already cancelling when handling a valid permission request,
+Sav sends the `cancelled` outcome instead. Other reverse methods receive
+`-32601` (`Method not found`). Sav never grants permission, remembers a
+decision, or executes a callback. Reverse requests during setup, malformed
+requests, wrong IDs, unknown update kinds, nontext agent output and wrong
+session identities fail closed. Well-formed, unrecognized `_` extension and
+`$/` protocol notifications are ignored, including during setup. They get
+no response and still count toward the existing frame and traffic limits.
+Baseline informational
+updates do not produce observations. Session and tool IDs must be nonblank,
+control-free and at most 256 bytes. A tool update must refer to a previously
+observed tool call; duplicate tool-call IDs fail closed.
+Frames are newline-delimited (LF or CRLF), at most 64 KiB excluding the
+terminator, with at most 4096 received frames and 4 MiB of traffic per
+connection across both directions, including framing.
+
+`AcpEvent` implements `serde::Serialize` as an object with a `type` string
+and a `data` object.
+Observations are delivered in wire order. The supported projections are:
+
+| Wire input | Serialized event `type` | `data` example |
+| --- | --- | --- |
+| `agent_message_chunk` with text `content` | `acp_output` | `{"text":"Ready."}` |
+| `agent_thought_chunk` with text `content` | `acp_reasoning` | `{"text":"Checking context."}` |
+| `usage_update` while prompting | `acp_context` | `{"used":128,"size":4096}` |
+| Prompt result with optional ACP token `usage` | `acp_usage` | `{"input_tokens":100,"output_tokens":28,"total_tokens":128,"cached_input_tokens":null}` |
+| `plan` with `entries` | `acp_plan` | `{"entries":[{"content":"Inspect the note","priority":"medium","status":"in_progress"}]}` |
+| `tool_call` with `toolCallId`, `title` and optional `status` | `acp_tool_call` | `{"id":"read-1","title":"Read note","status":"pending"}` |
+| `tool_call_update` with `toolCallId` and optional `title` and `status` | `acp_tool_call_update` | `{"id":"read-1","title":null,"status":"completed"}` |
+| Denied reverse request | `acp_request_denied` | `{"method":"session/request_permission","tool_kind":"edit","reason":"permission_policy"}` |
+| Prompt result with `stopReason` | `acp_stop` | `{"reason":"end_turn"}` |
+
+Empty output produces no event; nonempty text is split as needed into
+UTF-8 chunks of at most 8 KiB. Plans have at most 64 entries with content
+bounded to 128 bytes, priority `high`, `medium` or `low`, and status `pending`,
+`in_progress` or `completed`. Tool titles are bounded to 1024 bytes. Tool
+status is `pending`, `in_progress`, `completed` or `failed`; an omitted
+initial status is `pending`, and missing update fields serialize as `null`.
+Stop reasons are `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`
+and `cancelled` in both ACP and event JSON. Only `end_turn` advances to
+another supplied prompt. Other recognized stops are recorded and returned as
+`Ok(reason)`, not host acceptance.
+
+The sink must redact untrusted strings (including across chunk boundaries)
+before publication. No raw tool inputs, outputs, locations, or arbitrary
+extension metadata are passed to it. Denial observations contain an
+allowlisted standard method name or `unknown`, the denial reason, and the
+standard tool kind reported in the permission request, if recognized.
+Unreported or unrecognized kinds are `null`. Denials never contain request
+IDs, titles, paths, or payloads.
+Context updates describe window
+occupancy, not cumulative prompt tokens. Optional token usage is emitted
+before the corresponding stop; missing usage is not synthesized. Neither the driver nor its events grant
+tool, filesystem, terminal, or MCP authority. This interface does not launch
+an agent, select a profile, or qualify an executable.
+
+#### Scripted session example
+
+For cwd `/work` and prompt `Inspect the note.`, Sav writes the following
+requests with the respective peer responses from the Rust example below
+interleaved. The numbers are illustrative request IDs; an interactive peer
+echoes the IDs it receives. Compare parsed JSON rather than field order.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"note-session","prompt":[{"type":"text","text":"Inspect the note."}]}}
+```
+
+A deterministic consumer can preload peer frames with `Cursor` and capture
+outgoing frames with `Vec<u8>`. No filesystem access, real agent or model is
+needed. Each JSON object in `peer` is a separate line; preserve the final LF.
+
+```rust
+use std::{io::Cursor, path::Path, time::{Duration, Instant}};
+use sav::{CancellationToken, acp::{AcpEvent, AcpStopReason, SessionRequest, run_session}};
+
+fn main() -> sav::Result<()> {
+    let peer = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"note-session"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"note-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Ready."}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
+"#;
+    let cancellation = CancellationToken::new();
+    let mut sent = Vec::new();
+    let mut events = Vec::new();
+    let mut cleanup_count = 0;
+    let reason = run_session(
+        Cursor::new(peer.as_bytes()),
+        &mut sent,
+        SessionRequest {
+            cwd: Path::new("/work"),
+            prompts: &["Inspect the note."],
+            deadline: Instant::now() + Duration::from_secs(30),
+            cancellation: &cancellation,
+        },
+        |event| { events.push(event); Ok(()) },
+        || { cleanup_count += 1; Ok(()) },
+    )?;
+    assert_eq!(reason, AcpStopReason::EndTurn);
+    assert_eq!(events, [
+        AcpEvent::Output { text: "Ready.".into() },
+        AcpEvent::Stop { reason },
+    ]);
+    assert_eq!(cleanup_count, 1);
+    Ok(())
+}
+```
+
+For a failure case, change the last peer reply ID without changing the
+request. Expect `Error::AcpSession`, no stop event or replay, and one cleanup
+call. For a tool observation, use the same `session/update` envelope and set
+`params.update` first to `{"sessionUpdate":"tool_call","toolCallId":"read-1",
+"title":"Read note"}` and then to `{"sessionUpdate":"tool_call_update",
+"toolCallId":"read-1","status":"completed"}`.
+
+### Direct transport, offline Rust and CLI
 
 `DirectModelTransport::loaded_model` reads `/props` for standalone llama-server
 identity (`model`, `model_alias`, then `model_path`). Router-mode properties
@@ -408,8 +666,8 @@ The standalone `sav` CLI provides:
 - `registry [--registry PATH] [--profile NAME]` for filesystem-only JSON inspection;
 - `models --provider PROVIDER [--endpoint URL] [--executable PATH]
 [--allow-host-discovery] [--json]` for bounded provider-model discovery;
-- `run` for supervised provider command execution from positional, file,
-  editor, or redirected prompt input, with named profile selection,
+- `run` for supervised provider command execution from positional, editor,
+  or standard input, with named profile selection,
   `--reasoning-effort`, and optional `--json` output; and
 - `model` for text-only unary or streaming local model requests, with explicit
   provider/model selection or `--profile NAME [--registry PATH]`, an optional `--output-schema` JSON Schema,
@@ -419,6 +677,11 @@ The standalone `sav` CLI provides:
 `--allow-host-execution`. `model` exposes no tools and performs no host process
 execution. Multiple case-sensitive profiles from different providers and
 models MAY coexist in one configuration and are selected per `run` invocation.
+`--file -` accepts explicit operator input on stdin; `--file PATH` is
+rejected rather than embedding a file. Name artifacts in the prompt for a
+tool-capable agent to read. A text-only model cannot resolve artifact paths.
+`run --context PATH` includes only the named path as a prompt reference; it
+does not pass the path as a provider attachment argument.
 
 Typed external-agent profiles always use zero process retries; an explicit
 positive `--max-retries` is rejected before spawning. Raw `--command` retains
@@ -469,14 +732,22 @@ An absent bound leaves existing provider defaults unchanged.
 
 `DirectModelTransport::context_limit(model, cancellation)` discovers an
 optional effective serving capacity, bounded to 1..=1048576 tokens, without
-inference. llama-server first reads the selected model's `context_length` from
-`/models`; HTTP 404 alone selects model-qualified `/props` fallback. Ollama uses
-matching loaded-model `/api/ps` metadata (an untagged name also matches its
-`:latest` form). Absent metadata is `None`, malformed advertised
-metadata is an error. Discovery retains numeric-loopback-only transport,
-bounded responses and a bounded deadline. llama-server streaming requests
-include `stream_options.include_usage`; providers may still omit usage, which
+inference. llama-server first reads the selected model's runtime `meta.n_ctx`
+from `/models`, ignoring entries explicitly not loaded. If that field is
+absent or `/models` returns 404/405/501, it reads `default_generation_settings.n_ctx`
+from model-qualified `/props`. It never uses llama-server `context_length` or
+`n_ctx_train`. Ollama uses matching loaded-model `/api/ps` `context_length`
+(an untagged name also matches its `:latest` form). Absent serving metadata
+is `None`; malformed advertised serving metadata is an error. Discovery
+retains numeric-loopback-only transport, bounded responses and one bounded
+deadline. llama-server streaming requests include
+`stream_options.include_usage`; providers may still omit usage, which
 remains `None`. Canonical/wire requests fit 8 MiB, retaining all other bounds.
+
+`ContextManager::refresh_serving` refreshes the same selected model. Missing
+or temporarily unavailable capacity preserves the last provider-confirmed
+limit for that session, ahead of any local hint. Persistent failures,
+including malformed metadata, and cancellation still surface as errors.
 
 `{prompt}`, `{prompt_json}`, `{context_files}`, `{target_directory}`, and
 `{reasoning_effort}` are the documented command-template placeholders.

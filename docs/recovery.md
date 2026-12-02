@@ -1,5 +1,123 @@
 # Artifact recovery
 
+## Stale component intent
+
+Start with `kvist status COMPONENT`. If the requirements, contract, design, or
+declared context changed intentionally, review the final diff and run
+`kvist component review COMPONENT`. The architect starts with artifact
+references and can request scoped excerpts. The receipt binds the entire
+bundle, not the set of excerpts read. Inspect the advisory report, then run
+`kvist component accept COMPONENT --review-ack RECEIPT_ID` to accept that
+exact intent. If opting out of review for this bundle, record a deliberate
+`--review-exception REASON` instead. Neither operation accepts implementation.
+
+Check status again. Intent acceptance does not reconcile a stale run baseline
+or an unresolved attempt; follow the separate recovery diagnostic.
+
+## Retained continuous runs
+
+When status reports a changed task plan or a retained checkpoint, start with
+`kvist recover COMPONENT run`. A **Recovery preview** means nothing has
+changed yet. From a terminal, run the exact approval command shown. In the
+Kvist workspace, type `recover COMPONENT run`, review the plan, and press
+**y** to apply it or **Esc** to leave it untouched. If the editor fills in
+the focused component after `recover`, keep that argument and type `run`.
+For example, an
+old `running` ledger with no prepared checkpoint can be closed if the
+checkpoint scope is clean and its attempt evidence is reconciled. The next
+`kvist task run COMPONENT` starts against the current plan once normal
+admission checks pass. Previously completed tasks stay completed.
+
+If `kvist status --unfinished` reports **Retained run needs checkpoint
+recovery**, the queue can be complete even though the run was not finalized.
+`kvist task run COMPONENT` retries finalization without replaying completed
+tasks. Project-wide runs report a locally fenced component and continue
+eligible peers. If the recorded baseline cannot be verified or current files
+cannot be reconciled, use the keep-work preview below rather than editing
+the ledger.
+
+An eligible prepared checkpoint is published or recognized by its existing
+commit ID; no tasks replay and no new commit is created. If the original
+checkpoint cannot be applied, inspect and explicitly preserve any staged or
+working-tree changes, then use `kvist recover COMPONENT run --archive` to
+preview closing the run without publishing it. The same option can preserve
+an unauthenticated regular ledger verbatim without trusting it. An approved
+recovery keeps the original in the component's private `.kvist/run-recovery/`
+directory and does not resolve or accept any task.
+
+A held operation lock, unresolved attempt, or pending decision transaction
+stops run recovery. Ordinary closure also requires a clean checkpoint scope.
+Follow the diagnostic for that state; do not remove the ledger. `kvist task
+recover` and `kvist task finalize` remain available for exact task attempts.
+
+### Keep the current files or retry a task
+
+- **Keep work:** `kvist recover COMPONENT run --keep-work` previews archiving an
+  authenticated stale ledger that has no prepared checkpoint. It lists the
+  staged and working-tree paths to review, including ignored review evidence.
+  There is no separate changed-path cap. Use `--page 2` to see the next 50
+  paths or set `--paths-per-page 1000` for a larger one-off view. Each page's
+  approval binds all files, not just those displayed.
+  Exact approval records the current files as the baseline of a fresh paused
+  run. Then `kvist task run COMPONENT` can continue without automatic
+  checkpoints for that run. Nothing is staged or accepted. Files changing
+  after approval may require another preview. This is separate from
+  `run --archive`, which still needs a clean scope.
+- **Retry a task:** `kvist recover COMPONENT task TASK_ID` previews returning
+  one unfinished task to pending without accepting its result. Kvist selects
+  the current unresolved attempt when needed and keeps all previous evidence.
+  This resets the task, not Git or the worktree. If the retry needs clean
+  files, first back up and set aside the changes you know are disposable;
+  uncommitted changes may also be yours. Use `kvist status COMPONENT` before
+  retrying. An obsolete run, a live operation, a pending decision transaction,
+  or uncertain explicitly fenced execution still needs its own recovery. If
+  both the task and the run need recovery, reset the task first, then preview
+  normal run recovery or `--keep-work` against the updated queue.
+  This also dismisses an awaiting decision without a model call or an intent
+  change. Retrying on unchanged evidence may produce the same pause.
+- **Retry all unfinished tasks:** `kvist recover COMPONENT task --all`
+  previews one batch. Review the tasks returning to pending, including those
+  awaiting decisions, and the tasks already pending. Completed tasks and
+  prior evidence are untouched. A fenced task, ambiguous attempt, held lock,
+  or pending decision transaction prevents application. If interrupted after
+  approving, repeat the same approved command to finish; if it left a stale
+  lock, use `kvist task unlock COMPONENT` first. Do not edit the recovery marker.
+
+Keeping files is not accepting a task result. For a successfully executed
+and verified attempt awaiting disposition, use the exact `kvist task
+finalize COMPONENT TASK_ID ATTEMPT_ID accept` action instead.
+
+## Attempt journals for removed tasks
+
+When project status reports unmatched retained attempt journals, preview
+`kvist recover COMPONENT attempts`. Review the listed task IDs and journal
+digests alongside any source/test changes. A journal that ends at `prepared`
+does not prove that no effects ran. Apply only the displayed exact approval
+after reconciling those effects. Kvist moves only the listed files without
+replacing existing evidence, preserving their bytes in `.kvist/run-recovery/`.
+It does not change `TODOS.yaml`, source files, Git, or the retained run.
+
+If inputs change or archival is interrupted, preview again and inspect both
+directories. After the unmatched journals are handled, preview the separate
+`kvist recover COMPONENT run` operation. It may still require you to preserve
+or commit intended staged, modified, or untracked checkpoint files.
+
+## Dirty checkpoint baseline
+
+Start with `kvist recover COMPONENT baseline`. If an older queue-only
+acceptance left its previous `TODOS.yaml` in the index, Kvist can show the
+exact index-only correction. Apply the printed approval command, or confirm
+with **y** in the workspace. Nothing is committed, stashed, or written to
+the worktree. This is separate from retained-run recovery.
+
+If Kvist cannot verify that case, review the reported paths with Git and
+preserve intended changes explicitly. If you have independently verified
+that a staged entry is stale, not intentional, you can synchronize only
+that entry with `git restore --source=HEAD --staged -- PATH`. No second
+commit is needed for an already-published acceptance.
+
+## Managed artifacts
+
 `kvist repair` repairs managed metadata without asking you to edit YAML, TOML,
 or Markdown. It does not repair arbitrary source code or certify recovered
 intent. Destructive recovery always requires approval of an exact proposal.
@@ -143,9 +261,12 @@ stale, with synthetic unknown-history metadata and no completion/acceptance
 authority. AI cannot certify or silently apply its own proposal.
 
 Inference is limited to eight targets, 64 KiB per target, 256 KiB per local context
-and response, 8192 output tokens, and a shared 120-second deadline. Only local
-intent, the nearest parent contract and root contract accompany each target;
-peer implementations are excluded. Explicit native capacity is honored; absent
+and response, 8192 output tokens, and a shared 120-second deadline. The initial
+request names the target and relevant artifacts without embedding them. It can
+retrieve bounded excerpts of the frozen target, local intent, nearest parent
+contract and root contract, never peer implementations. If the model cannot
+recover enough authored data within those limits, use manual or deterministic
+recovery. Explicit native capacity is honored; absent
 capacity uses a provisional 32768-token bound without serving-capacity discovery.
 Malformed/incomplete output, unsupported schemas, active/fenced execution and
 exceeded bounds fail explicitly. Reset or clean slate remain the backed-up

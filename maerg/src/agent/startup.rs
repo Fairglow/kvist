@@ -5,6 +5,36 @@ use super::{LiveRun, TurnBudget, is_retryable_transport_error, redact_bounded};
 use crate::{KvistError, Result};
 use std::time::Duration;
 
+const RECOMMENDED_CONTEXT_TOKENS: usize = 65_536;
+
+fn capacity_deadline(budget: &TurnBudget) -> Duration {
+    Duration::from_secs(1).min(budget.remaining() / 10)
+}
+
+fn warn_small_capacity(live: &LiveRun, limit: usize, source: &str) -> Result<()> {
+    if limit < RECOMMENDED_CONTEXT_TOKENS {
+        let advice = if source == "configuration" {
+            "Check context_limit in the selected registry; use the actual per-request serving window."
+        } else {
+            "Increase the per-request serving window or select a model with a larger window."
+        };
+        let notice = format!(
+            "Warning: native context budget is {limit} tokens ({source}), below the recommended {RECOMMENDED_CONTEXT_TOKENS}. {advice}"
+        );
+        live.record(
+            &json!({"type":"capacity_below_recommended","data":{
+                "context_limit":limit,"source":source,
+                "recommended_minimum":RECOMMENDED_CONTEXT_TOKENS,"notice":notice
+            }}),
+            true,
+        )?;
+        if !live.presenting() {
+            eprintln!("{notice}");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn model_context(
     native: Option<&NativeModel>,
     initial_request: &ModelRequest,
@@ -22,8 +52,8 @@ pub(super) fn model_context(
     } else {
         "provisional"
     };
-    if let Some(native) = native.filter(|_| known_limit.is_none()) {
-        let deadline = Duration::from_secs(1).min(budget.remaining() / 10);
+    if let Some(native) = native {
+        let deadline = capacity_deadline(budget);
         let transport = native.transport_bounded(deadline, 1024 * 1024)?;
         live.record(
             &json!({"type":"capacity_probe","data":{
@@ -66,10 +96,14 @@ pub(super) fn model_context(
         // A metadata timeout is optional; cancellation or an expired task is not.
         budget.model_deadline(cancellation)?;
         if let Some(reason) = unavailable {
+            let fallback = known_limit.map_or_else(
+                || "using a provisional local budget; set context_limit to the actual serving window if known".into(),
+                |limit| format!("using the selected registry's configured {limit}-token hint"),
+            );
             live.record(
                 &json!({"type":"capacity_unavailable","data":{
                     "reason":redact_bounded(&reason,redactions,1024),
-                    "action":"continue with a provisional local working budget"
+                    "action":if known_limit.is_some() {"use configured hint"} else {"use provisional working budget"}
                 }}),
                 true,
             )?;
@@ -77,7 +111,7 @@ pub(super) fn model_context(
                 "{}",
                 redact_bounded(
                     &format!(
-                        "Warning: serving capacity is unknown ({reason}); continuing with a provisional local working budget, not an asserted server limit. Configure context_limit to pin the actual capacity."
+                        "Warning: serving capacity is unknown ({reason}); {fallback}. This is not a confirmed server limit."
                     ),
                     redactions,
                     2048,
@@ -106,13 +140,66 @@ pub(super) fn model_context(
     live.record(
         &json!({"type":"model_budget","data":{
             "context_limit":limit,"response_reserve":reserve,"source":source,
-            "serving_capacity_known":known_limit.is_some(),
+            "serving_capacity_known":source == "provider",
             "estimated_initial_input_tokens":estimated_input,
-            "remaining_ms":budget.remaining().as_millis()
+            "remaining_ms":budget.remaining_limit().map(|left| left.as_millis())
         }}),
         true,
     )?;
-    Ok((ContextManager::new(limit, 4), reserve))
+    let mut context = ContextManager::new(limit, 4);
+    if let Some(native) = native {
+        warn_small_capacity(live, limit, source)?;
+        context.set_serving_policy(
+            native.context_limit.map(|limit| (limit, "configuration")),
+            source,
+            native.response_reserve.is_none(),
+            false,
+        );
+    }
+    Ok((context, reserve))
+}
+
+pub(super) fn reprobe_capacity(
+    native: &NativeModel,
+    context: &mut ContextManager,
+    reserve: u32,
+    budget: &TurnBudget,
+    cancellation: &CancellationToken,
+    live: &LiveRun,
+) -> Result<u32> {
+    budget.model_deadline(cancellation)?;
+    let deadline = capacity_deadline(budget);
+    let transport = native.transport_bounded(deadline, 1024 * 1024)?;
+    let previous = context.limit_tokens();
+    live.record(
+        &json!({"type":"capacity_probe","data":{
+            "model":native.model,"endpoint":native.base_url,
+            "deadline_ms":deadline.as_millis(),"optional":true,"phase":"post_load"
+        }}),
+        true,
+    )?;
+    let reserve =
+        context.refresh_serving(&transport, &native.model, cancellation, deadline, reserve)?;
+    budget.model_deadline(cancellation)?;
+    let limit = context.limit_tokens();
+    let source = context.capacity_source();
+    live.record(
+        &json!({"type":"capacity_refresh","data":{
+            "previous_context_limit":previous,"context_limit":limit,
+            "response_reserve":reserve,"source":source
+        }}),
+        true,
+    )?;
+    live.present(&json!({"type":"workspace_context","data":{"limit":limit,"source":source}}));
+    if source == "provider" {
+        warn_small_capacity(live, limit, source)?;
+        eprintln!("Serving capacity confirmed after inference: {limit} tokens.");
+    } else {
+        eprintln!(
+            "Serving capacity is still unavailable after inference; keeping the {limit}-token local budget ({source})."
+        );
+    }
+    Ok(reserve)
 }
 
 fn provisional_limit(estimated_input: usize, reserve: u32) -> Result<usize> {
@@ -126,7 +213,7 @@ fn provisional_limit(estimated_input: usize, reserve: u32) -> Result<usize> {
         }
         .into());
     }
-    Ok(required.max(32768))
+    Ok(required.max(RECOMMENDED_CONTEXT_TOKENS))
 }
 
 #[cfg(test)]
@@ -231,7 +318,7 @@ mod tests {
 
     #[test]
     fn provisional_budget_preserves_headroom_at_the_exact_ceiling() {
-        assert_eq!(provisional_limit(100, 8192).unwrap(), 32768);
+        assert_eq!(provisional_limit(100, 8192).unwrap(), 65_536);
         assert_eq!(
             provisional_limit(1_048_576 - 16384, 8192).unwrap(),
             1_048_576

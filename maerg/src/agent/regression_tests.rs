@@ -428,6 +428,7 @@ fn host_turn_checks_cancellation_and_expiry_before_transport_construction() {
                 &budget,
                 &[],
                 &request,
+                8192,
                 &token,
                 &live,
                 &mut 0,
@@ -456,11 +457,9 @@ fn selected_context_is_bounded_and_never_follows_links_or_expands_source() {
     request.context_paths = &selected;
     let artifact = root.join("REQUIREMENTS.md");
     fs::write(&artifact, "chosen context").expect("artifact");
-    assert!(
-        context::system_context(&request, "")
-            .expect("context")
-            .contains("chosen context")
-    );
+    let prepared = context::system_context(&request, "").expect("context");
+    assert!(prepared.system.contains("REQUIREMENTS.md"));
+    assert!(!prepared.system.contains("chosen context"));
 
     fs::remove_file(&artifact).expect("remove");
     fs::write(root.join("outside"), "must not follow").expect("outside");
@@ -484,7 +483,7 @@ fn selected_context_is_bounded_and_never_follows_links_or_expands_source() {
 }
 
 #[test]
-fn selected_context_aggregate_bound_and_context_window_fail_without_omission() {
+fn large_selected_artifacts_fit_a_small_initial_prompt_but_remain_bounded() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
     let root = dir.path().canonicalize().expect("absolute workspace");
     let names = ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md", "IMPL.md"];
@@ -495,26 +494,23 @@ fn selected_context_aggregate_bound_and_context_window_fail_without_omission() {
     }
     let mut request = tests::test_execution_request(&root);
     request.context_paths = &selected;
-    let system = context::system_context(&request, "").expect("exactly 4 MiB");
+    let prepared = context::system_context(&request, "").expect("exactly 4 MiB");
     let mut model_request = ModelRequest {
         model: "fixture".into(),
         messages: vec![
-            sav::ModelMessage::System(system),
-            sav::ModelMessage::User("task".into()),
+            sav::ModelMessage::System(prepared.system),
+            sav::ModelMessage::User(request.prompt.into()),
         ],
-        tools: vec![],
-        tool_choice: sav::ToolChoice::None,
+        tools: authoring::authoring_tool_definitions(),
+        tool_choice: sav::ToolChoice::Auto,
         reasoning_effort: None,
         output_schema: None,
         max_output_tokens: None,
     };
-    let before = model_request.messages.clone();
     let mut manager = sav::runtime::ContextManager::new(8192, 4);
-    assert!(manager.prepare(&mut model_request, 256).is_err());
-    assert_eq!(
-        model_request.messages, before,
-        "selected context must not be dropped to fit"
-    );
+    assert_eq!(manager.prepare(&mut model_request, 256).expect("fit"), None);
+    let bytes = serde_json::to_vec(&model_request).unwrap().len();
+    assert!(bytes < 10 * 1024, "initial request = {bytes} bytes");
 
     fs::write(root.join("ROOT_CONTRACT.md"), "one byte beyond aggregate").expect("root");
     let mut extended = selected.clone();
@@ -548,7 +544,7 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
             "description":format!("description {id}"),
             "context":if id == "selected" { "exact selected context".into() } else { "unrelated history ".repeat(200).trim().to_owned() },
             "purpose":"fixture purpose", "expected_outcome":"fixture result",
-            "requirements":["REQUIREMENTS.md#REQ-FIXTURE"], "depends_on":previous,
+            "requirements":["REQUIREMENTS.md#REQ-FIXTURE", "ROOT_CONTRACT.md#Root-rules"], "depends_on":previous,
             "status":"pending",
             "timestamps":{"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","completed_at":null},
             "blocked_reason":null
@@ -558,15 +554,57 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     let contents = crate::task_queue::serialize(&queue).unwrap();
     fs::write(dir.path().join("TODOS.yaml"), &contents).unwrap();
     let mut request = tests::test_execution_request(dir.path());
-    let selected = [PathBuf::from("/workspace/component/TODOS.yaml")];
+    fs::write(
+        dir.path().join("REQUIREMENTS.md"),
+        format!(
+            "## REQ-FIXTURE\n\nThe linked clause.\n\n## Unrelated\n{}",
+            "large unrelated intent\n".repeat(10_000)
+        ),
+    )
+    .unwrap();
+    let root_contract = dir.path().join("ROOT_CONTRACT.md");
+    fs::write(&root_contract, "# Project\n\n## Root rules\n\nRoot text.\n").unwrap();
+    let root_alias = "/workspace/context/ROOT_CONTRACT.md";
+    let mounts = [sandbox::ReadOnlyMount::file(root_contract, root_alias)];
+    let selected = [
+        PathBuf::from("/workspace/component/TODOS.yaml"),
+        PathBuf::from("/workspace/component/REQUIREMENTS.md"),
+        PathBuf::from(root_alias),
+    ];
     request.context_paths = &selected;
+    request.read_only_mounts = &mounts;
     request.task_id = "selected";
-    let system = context::system_context(&request, "").unwrap();
-    assert!(system.contains("exact selected context"));
+    let prepared = context::system_context(&request, "private model preference").unwrap();
+    let system = &prepared.system;
+    assert!(system.contains("TASK_BRIEF.json") && system.contains("MODEL_GUIDANCE.txt"));
+    assert!(!system.contains("exact selected context"));
+    assert!(!system.contains("private model preference"));
+    assert!(!system.contains("The linked clause"));
+    let brief = &prepared.documents["TASK_BRIEF.json"];
+    assert!(brief.contains("exact selected context"));
+    assert!(brief.contains("REQUIREMENTS.md#REQ-FIXTURE"));
+    assert!(!brief.contains("The linked clause"));
+    let definition: serde_json::Value = serde_json::from_str(brief).unwrap();
+    assert_eq!(
+        definition["reference_lines"],
+        serde_json::json!([
+            {"reference":"REQUIREMENTS.md#REQ-FIXTURE","path":"REQUIREMENTS.md","line":1},
+            {"reference":"ROOT_CONTRACT.md#Root-rules","path":root_alias,"line":3}
+        ])
+    );
+    assert!(!system.contains("large unrelated intent"));
     assert!(!system.contains("unrelated history"));
     assert!(!system.contains("requirements_revision"));
     assert!(!system.contains("timestamps"));
     assert!(system.len() < 2048, "{} bytes", system.len());
+    fs::write(
+        dir.path().join("REQUIREMENTS.md"),
+        "## REQ-FIXTURE\n\nThis clause is the entire file.\n",
+    )
+    .unwrap();
+    let system = context::system_context(&request, "").unwrap().system;
+    assert!(system.contains("REQUIREMENTS.md"));
+    assert!(!system.contains("This clause is the entire file"));
     request.task_id = "absent";
     assert!(context::system_context(&request, "").is_err());
     request.task_id = "selected";
@@ -576,6 +614,70 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     )
     .unwrap();
     assert!(context::system_context(&request, "").is_err());
+}
+
+#[test]
+fn selected_context_rejects_an_oversize_escaped_task_without_truncating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = tests::test_execution_request(dir.path());
+    let escaped = "\"".repeat(4096);
+    request.prompt = &escaped;
+    let error = context::system_context(&request, "")
+        .err()
+        .expect("reject oversize escaped prompt");
+    assert!(error.to_string().contains("8 KiB"), "{error}");
+}
+
+#[test]
+fn selected_contract_snapshot_only_resolves_exact_read_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = tests::test_execution_request(dir.path());
+    let approved = "/workspace/context/ROOT_CONTRACT.md";
+    let unselected = "/workspace/context/PARENT_CONTRACT.md";
+    let root = dir.path().join("root-contract.md");
+    fs::write(&root, "# Root\nGoverning detail\n").unwrap();
+    let mounts = [sandbox::ReadOnlyMount::file(root.clone(), approved)];
+    let selected = [PathBuf::from(approved)];
+    request.context_paths = &selected;
+    request.read_only_mounts = &mounts;
+    let prepared = context::system_context(&request, "").unwrap();
+    assert!(prepared.system.contains(approved));
+    assert!(!prepared.system.contains("Governing detail"));
+    fs::write(&root, "changed after selection").unwrap();
+    let mut turn = effect_turn();
+    turn.tool_intents = [
+        ("read_file", approved),
+        ("read_file", unselected),
+        (
+            "read_file",
+            "/workspace/context/../context/ROOT_CONTRACT.md",
+        ),
+        ("list_files", approved),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (name, path))| sav::ToolIntent {
+        id: format!("context-{index}"),
+        provider_id: None,
+        name: name.into(),
+        arguments: serde_json::json!({"path":path}),
+    })
+    .collect();
+    let plan = authoring::authorize_turn_with_context(
+        request.target_dir,
+        &turn,
+        &BrokerPolicy::default(),
+        &prepared.documents,
+    );
+    assert_eq!(plan.dropped.len(), 1);
+    assert_eq!(plan.dropped[0].call_id, "context-2");
+    assert_eq!(plan.reads.len(), 3);
+    assert!(plan.reads[0].content.contains("Governing detail"));
+    assert!(!plan.reads[0].content.contains("changed after selection"));
+    for read in &plan.reads[1..] {
+        assert_eq!(read.outcome, ReadOutcome::ArgumentRevision);
+        assert!(!read.content.contains("Governing detail"));
+    }
 }
 
 fn effect_turn() -> ModelTurn {
@@ -597,6 +699,7 @@ fn effect_turn() -> ModelTurn {
         model: "fixture".into(),
         response_id: None,
         provider_request_id: None,
+        timings: None,
         usage: Some(sav::ModelUsage {
             input_tokens: 11,
             output_tokens: 7,
@@ -650,6 +753,8 @@ fn phase3_terminal_dispatch_failure_precedes_loop_protection() {
     let mut dispatched = 0;
     let report = apply_authoring_effects_with(
         &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
         &plan,
         &turn,
         "failed-effects",
@@ -679,6 +784,229 @@ fn phase3_terminal_dispatch_failure_precedes_loop_protection() {
         records[0]
             .detail
             .contains("original terminal dispatcher failure")
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".kvist/authoring"))
+            .expect("staging")
+            .count(),
+        0
+    );
+}
+
+fn edit_batch_turn() -> ModelTurn {
+    ModelTurn {
+        text: "apply an edit batch".into(),
+        reasoning: None,
+        tool_intents: [
+            sav::ToolIntent {
+                id: "edit-first".into(),
+                provider_id: None,
+                name: "edit_file".into(),
+                arguments: serde_json::json!({
+                    "destination": "src/batch.txt",
+                    "replace": "alpha",
+                    "content": "beta"
+                }),
+            },
+            sav::ToolIntent {
+                id: "edit-second".into(),
+                provider_id: None,
+                name: "edit_file".into(),
+                arguments: serde_json::json!({
+                    "destination": "src/batch.txt",
+                    "replace": "omega",
+                    "content": "end"
+                }),
+            },
+        ]
+        .into_iter()
+        .collect(),
+        finish_reason: sav::FinishReason::ToolCalls,
+        provider: LocalModelProvider::Ollama,
+        model: "fixture".into(),
+        response_id: None,
+        provider_request_id: None,
+        timings: None,
+        usage: Some(sav::ModelUsage {
+            input_tokens: 11,
+            output_tokens: 7,
+            total_tokens: 18,
+        }),
+    }
+}
+
+#[test]
+fn edit_batch_records_one_result_per_participating_call() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let root = dir.path().canonicalize().expect("absolute workspace");
+    fs::create_dir(root.join("src")).expect("source");
+    ensure_logs_directory(&root).expect("state");
+    fs::write(root.join("src/batch.txt"), "alpha\nmid\nomega\n").expect("fixture");
+    let request = tests::test_execution_request(&root);
+    let live = LiveRun::create(
+        &root.join("events.jsonl"),
+        "edit-batch",
+        "fixture",
+        "fixture",
+        &[],
+    )
+    .expect("live");
+    let controls = sav::runtime::ControlMailbox::default();
+    controls.begin_run().expect("begin");
+    let token = CancellationToken::new();
+    let steering = RunControls {
+        mailbox: &controls,
+        cancellation: &token,
+        live: &live,
+        redactions: &[],
+    };
+    let turn = edit_batch_turn();
+    let plan = authoring::authorize_turn(&root, &turn, &BrokerPolicy::default());
+    assert_eq!(
+        plan.effects.len(),
+        1,
+        "two edits must compose into one batch"
+    );
+    assert!(plan.dropped.is_empty());
+    let mut tracker = sav::loop_detection::ToolLoopTracker::default();
+    let mut records = Vec::new();
+    let mut dispatched = 0;
+    let report = apply_authoring_effects_with(
+        &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
+        &plan,
+        &turn,
+        "edit-batch",
+        &live,
+        &steering,
+        &mut records,
+        Some(&mut tracker),
+        None,
+        |staged| {
+            dispatched += 1;
+            let ack = authoring::apply::apply_intent(&root, staged)?;
+            let mut result = effect_result(false);
+            result.output.stdout = ack.into_bytes();
+            Ok(result)
+        },
+    )
+    .expect("record batch outcome");
+    assert!(report.is_none(), "no loop report for a clean batch");
+    assert_eq!(dispatched, 1, "one dispatch for the composed batch");
+    assert_eq!(records.len(), 2, "one result per participating model call");
+    assert_eq!(records[0].call_id, "edit-first");
+    assert_eq!(records[1].call_id, "edit-second");
+    for record in &records {
+        assert!(record.applied, "batch applied: {}", record.detail);
+        assert!(!record.uncertain);
+        assert!(record.changed);
+        assert_eq!(
+            record
+                .revisions
+                .as_ref()
+                .map(|(b, a)| (b.is_some(), a.len())),
+            Some((true, 64))
+        );
+    }
+    assert_eq!(
+        records[0].revisions, records[1].revisions,
+        "every participating call reports the same batch revision"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("src/batch.txt")).expect("edited"),
+        "beta\nmid\nend\n",
+        "the composed batch must commit ordered dependent edits once"
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".kvist/authoring"))
+            .expect("staging")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn edit_batch_stale_revision_records_a_confirmed_no_write_for_every_call() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let root = dir.path().canonicalize().expect("absolute workspace");
+    fs::create_dir(root.join("src")).expect("source");
+    ensure_logs_directory(&root).expect("state");
+    fs::write(root.join("src/batch.txt"), "alpha\nmid\nomega\n").expect("fixture");
+    let request = tests::test_execution_request(&root);
+    let live = LiveRun::create(
+        &root.join("events.jsonl"),
+        "edit-batch-stale",
+        "fixture",
+        "fixture",
+        &[],
+    )
+    .expect("live");
+    let controls = sav::runtime::ControlMailbox::default();
+    controls.begin_run().expect("begin");
+    let token = CancellationToken::new();
+    let steering = RunControls {
+        mailbox: &controls,
+        cancellation: &token,
+        live: &live,
+        redactions: &[],
+    };
+    let turn = edit_batch_turn();
+    let plan = authoring::authorize_turn(&root, &turn, &BrokerPolicy::default());
+    assert_eq!(plan.effects.len(), 1);
+    let mut tracker = sav::loop_detection::ToolLoopTracker::default();
+    let mut records = Vec::new();
+    let report = apply_authoring_effects_with(
+        &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
+        &plan,
+        &turn,
+        "edit-batch-stale",
+        &live,
+        &steering,
+        &mut records,
+        Some(&mut tracker),
+        None,
+        |staged| {
+            fs::write(root.join("src/batch.txt"), "drifted\n").expect("drift after authorization");
+            let ack = authoring::apply::apply_intent(&root, staged)?;
+            let mut result = effect_result(false);
+            result.output.stdout = ack.into_bytes();
+            Ok(result)
+        },
+    )
+    .expect("record confirmed rejection");
+    assert!(
+        report.is_none(),
+        "a confirmed no-write rejection is not a loop"
+    );
+    assert_eq!(records.len(), 2, "every participating call gets a result");
+    assert_eq!(records[0].call_id, "edit-first");
+    assert_eq!(records[1].call_id, "edit-second");
+    for record in &records {
+        assert!(
+            !record.applied,
+            "stale batch wrote nothing: {}",
+            record.detail
+        );
+        assert!(!record.uncertain, "a confirmed rejection is not uncertain");
+        assert!(!record.changed);
+        assert!(
+            record.detail.contains("changed after authorization"),
+            "rejection must steer: {}",
+            record.detail
+        );
+        assert!(
+            record
+                .detail
+                .contains("None of the edits in this batch were written")
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("src/batch.txt")).expect("unchanged"),
+        "drifted\n",
+        "the drifted revision must not be overwritten"
     );
     assert_eq!(
         fs::read_dir(root.join(".kvist/authoring"))
@@ -728,10 +1056,13 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
             drops: vec![],
             surfaced_decisions: vec![],
             accepted_requests: vec![],
+            result_report: None,
         };
         let mut calls = 0;
         let error = apply_authoring_effects_with(
             &request,
+            request.target_dir,
+            &BrokerPolicy::default(),
             &plan,
             &retained.turn,
             "effects",
@@ -740,7 +1071,7 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
             &mut retained.effects,
             None,
             None,
-            |_| {
+            |staged| {
                 calls += 1;
                 if interruption == "between-effects" {
                     token.cancel();
@@ -751,9 +1082,12 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
                         reason: "injected dispatch failure".into(),
                     });
                 }
-                Ok(effect_result(
-                    interruption == "cancelled-dispatch" && calls == 2,
-                ))
+                let mut result = effect_result(interruption == "cancelled-dispatch" && calls == 2);
+                if !result.cancelled {
+                    result.output.stdout =
+                        authoring::apply::apply_intent(&root, staged)?.into_bytes();
+                }
+                Ok(result)
             },
         )
         .expect_err("must preserve explicit interruption");
@@ -784,18 +1118,18 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
         let redactions = vec!["private-value".into(), "write_file".into()];
         let mut tokens = TokenBudget::new(None);
         tokens.finish(0, retained.turn.usage);
-        let result = record_turn_outcome(
-            &profile,
-            &request,
-            "effects",
-            &log,
-            &mut file,
-            &redactions,
-            &[retained],
-            Some(&TurnFailure::from_kvist_error(&error)),
-            &tokens,
-        )
-        .expect("retain evidence");
+        let mut history =
+            RunHistory::start(&request, "effects", &redactions, profile.max_output_bytes)
+                .expect("history");
+        history.record(&retained).expect("retain turn");
+        let result = history
+            .finish(
+                &log,
+                &mut file,
+                Some(&TurnFailure::from_kvist_error(&error)),
+                &tokens,
+            )
+            .expect("retain evidence");
         assert!(!result.success);
         assert_eq!(result.tokens_input, Some(11));
         assert_eq!(result.tokens_output, Some(7));
@@ -906,6 +1240,7 @@ fn outcome_reports_known_cumulative_usage_without_treating_missing_reports_as_ze
             drops: vec![],
             surfaced_decisions: vec![],
             accepted_requests: vec![],
+            result_report: None,
         });
     }
     let mut profile = tests::test_profile("");
@@ -914,18 +1249,14 @@ fn outcome_reports_known_cumulative_usage_without_treating_missing_reports_as_ze
     let path = root.join("usage.log");
     let mut log = fs::File::create(&path).expect("log");
     tokens.uncertain_attempts = 2;
-    let result = record_turn_outcome(
-        &profile,
-        &request,
-        "usage",
-        &path,
-        &mut log,
-        &[],
-        &turns,
-        None,
-        &tokens,
-    )
-    .expect("recorded");
+    let mut history =
+        RunHistory::start(&request, "usage", &[], profile.max_output_bytes).expect("history");
+    for turn in &turns {
+        history.record(turn).expect("retain turn");
+    }
+    let result = history
+        .finish(&path, &mut log, None, &tokens)
+        .expect("recorded");
     assert_eq!(result.tokens_input, Some(24));
     assert_eq!(result.tokens_output, Some(12));
     let text = fs::read_to_string(path).expect("text");

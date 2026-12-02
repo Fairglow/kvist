@@ -1,0 +1,219 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+const INITIAL_BYTES: usize = 8 * 1024;
+const EXCERPT_BYTES: usize = 2 * 1024;
+const EXCERPT_LINES: usize = 40;
+pub(crate) const ROUNDS: usize = 2;
+pub(crate) const REQUESTS_PER_ROUND: usize = 3;
+
+/// A phase-local snapshot; only its compact index and requested pages leave the host.
+pub(crate) struct ReviewEvidence {
+    initial: BTreeMap<&'static str, Vec<Value>>,
+    files: BTreeMap<String, String>,
+    omitted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EvidenceRequest {
+    path: String,
+    start_line: Option<usize>,
+    end_line: Option<usize>,
+    query: Option<String>,
+}
+
+impl ReviewEvidence {
+    pub(crate) fn new(files: BTreeMap<String, String>) -> Self {
+        Self {
+            initial: BTreeMap::new(),
+            files,
+            omitted: false,
+        }
+    }
+
+    pub(crate) fn add(&mut self, field: &'static str, value: Value) {
+        self.initial.entry(field).or_default().push(value);
+        if self.initial_text().len() > INITIAL_BYTES
+            && let Some(entries) = self.initial.get_mut(field)
+        {
+            entries.pop();
+            if entries.is_empty() {
+                self.initial.remove(field);
+            }
+            self.omitted = true;
+        }
+    }
+
+    pub(crate) fn files(&self) -> &BTreeMap<String, String> {
+        &self.files
+    }
+
+    pub(crate) fn insert(&mut self, path: &str, body: String) {
+        self.files.insert(path.to_owned(), body);
+    }
+
+    pub(crate) fn with_files(mut self, files: BTreeMap<String, String>) -> Self {
+        self.files = files;
+        self
+    }
+
+    pub(super) fn initial_text(&self) -> String {
+        json!({"evidence":self.initial,"budget_omissions":self.omitted}).to_string()
+    }
+
+    pub(super) fn advisory_text(&self, brief: Value) -> String {
+        let artifacts: BTreeMap<_, _> = self
+            .files
+            .keys()
+            .filter_map(|path| {
+                let purpose = match path.as_str() {
+                    "REQUIREMENTS.md" => "outcomes and verification obligations",
+                    "CONTRACT.md" => "consumer-facing behavior and authority",
+                    "DESIGN.md" => "internal design and constraints",
+                    "ROOT_CONTRACT.md" => "global project constraints",
+                    "PARENT_CONTRACT.md" => "immediate parent consumer contract",
+                    "TASK_PROJECTION" => "canonical authored task definitions",
+                    "TASK_GRAPH.json" => "ordered tasks, dependencies, and requirement references",
+                    "PAUSED_TASK.json" => "selected task and retained pause reason",
+                    "DISCUSSION.md" => "prior exchanges for this decision revision",
+                    "SELECTED_OPTION.json" => "option explicitly selected by the operator",
+                    "PROPOSED_DRAFT.json" => "proposed edits and paths to replacement documents",
+                    "PROPOSED_RATIONALE.md" => "the draft's rationale, not operator instructions",
+                    "candidate/REQUIREMENTS.md"
+                    | "candidate/CONTRACT.md"
+                    | "candidate/DESIGN.md" => {
+                        "proposed replacement; compare with the current document"
+                    }
+                    "EVIDENCE_INDEX" => {
+                        "paths to retained advisory reports, not compliance evidence"
+                    }
+                    _ => return None,
+                };
+                Some((path, purpose))
+            })
+            .collect();
+        json!({"brief":brief,"artifact_map":artifacts}).to_string()
+    }
+
+    pub(crate) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
+        let EvidenceRequest {
+            path,
+            start_line,
+            end_line,
+            query,
+        } = query;
+        if path.len() > 256 || path.chars().any(char::is_control) {
+            return json!({"error":"invalid evidence path; use an exact path from the map"});
+        }
+        let display_path = super::redact(path, redactions);
+        let Some(file) = self.files.get(path) else {
+            return json!({"path":display_path,"error":"not available in this review phase"});
+        };
+        let (start_line, end_line) = match (*start_line, *end_line, query.as_deref()) {
+            (Some(start), Some(end), None)
+                if start > 0 && end >= start && end - start < EXCERPT_LINES =>
+            {
+                (start, end)
+            }
+            (None, None, Some(query))
+                if !query.trim().is_empty()
+                    && query.len() <= 128
+                    && !query.chars().any(char::is_control) =>
+            {
+                let Some(index) = file.lines().position(|line| line.contains(query)) else {
+                    return json!({"path":display_path,"error":"literal not found in this path"});
+                };
+                (index.saturating_sub(2) + 1, index + 7)
+            }
+            _ => {
+                return json!({
+                    "path":display_path,
+                    "error":"give one literal query or a one-based range of at most 40 lines"
+                });
+            }
+        };
+        let mut lines = Vec::new();
+        let mut bytes = 0;
+        let mut truncated = false;
+        for line in file
+            .lines()
+            .skip(start_line - 1)
+            .take(end_line - start_line + 1)
+        {
+            if line.len() > EXCERPT_BYTES {
+                truncated = true;
+                break;
+            }
+            let line = super::redact(line, redactions);
+            let cost = json!(line).to_string().len() + 1;
+            if bytes + cost > EXCERPT_BYTES {
+                truncated = true;
+                break;
+            }
+            bytes += cost;
+            lines.push(line);
+        }
+        if lines.is_empty() {
+            let error = if truncated {
+                "first requested line exceeds the excerpt byte limit"
+            } else {
+                "range starts past end of file"
+            };
+            return json!({"path":display_path,"start_line":start_line,"error":error});
+        }
+        json!({
+            "path":display_path,"start_line":start_line,"end_line":start_line + lines.len() - 1,
+            "lines":lines,"byte_limited":truncated,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_lookup_returns_only_the_matching_area_and_caps_escaped_bytes() {
+        let contents = format!(
+            "unrelated\n{}\nneedle\n{}\n{}\ntail\n",
+            "\n".repeat(12),
+            "\\".repeat(800),
+            "\u{03bb}".repeat(600)
+        );
+        let evidence = ReviewEvidence::new(BTreeMap::from([("src/fixture.rs".into(), contents)]));
+        let query =
+            serde_json::from_value(json!({"path":"src/fixture.rs","query":"needle"})).unwrap();
+        let excerpt = evidence.excerpt(&query, &[]);
+        assert_eq!(excerpt["byte_limited"], true);
+        assert!(excerpt["lines"].to_string().len() <= EXCERPT_BYTES);
+        assert!(
+            excerpt["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry == "needle")
+        );
+        assert!(!excerpt.to_string().contains("unrelated"));
+        assert!(!excerpt.to_string().contains("tail"));
+
+        let query =
+            serde_json::from_value(json!({"path":"src/fixture.rs","start_line":1,"end_line":41}))
+                .unwrap();
+        assert!(evidence.excerpt(&query, &[]).get("lines").is_none());
+    }
+
+    #[test]
+    fn escaped_initial_evidence_budget_is_not_a_raw_string_length_limit() {
+        let mut evidence = ReviewEvidence::new(BTreeMap::new());
+        evidence.add("linked_clauses", json!("relevant"));
+        evidence.add("linked_clauses", json!("\0".repeat(2000)));
+        let initial = evidence.initial_text();
+        assert!(initial.len() <= INITIAL_BYTES);
+        let initial: Value = serde_json::from_str(&initial).unwrap();
+        assert_eq!(initial["evidence"]["linked_clauses"], json!(["relevant"]));
+        assert_eq!(initial["budget_omissions"], true);
+    }
+}

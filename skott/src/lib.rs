@@ -11,6 +11,8 @@
 
 mod blocks;
 mod cli;
+mod confined_external;
+mod confined_inference;
 mod continuation;
 mod host;
 mod logging;

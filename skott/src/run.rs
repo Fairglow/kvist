@@ -52,16 +52,60 @@ impl PromptSender {
     }
 }
 
+pub(crate) struct ResultBudget {
+    state: Mutex<(u32, Option<String>)>,
+}
+
+impl ResultBudget {
+    pub(crate) fn new(limit: u32) -> Self {
+        Self {
+            state: Mutex::new((limit, None)),
+        }
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, (u32, Option<String>)>> {
+        self.state.lock().map_err(|_| Error::EventDelivery {
+            reason: "completed-result budget unavailable".into(),
+        })
+    }
+
+    fn count(&self, answer: &str) -> Result<()> {
+        let mut state = self.lock()?;
+        if state.0 > 0 {
+            state.0 -= 1;
+            if state.0 == 0 {
+                state.1 = Some(answer.to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn exhausted(&self) -> Result<bool> {
+        Ok(self.lock()?.0 == 0)
+    }
+
+    pub(crate) fn take_final(&self) -> Result<Option<String>> {
+        Ok(self.lock()?.1.take())
+    }
+}
+
 /// Receives [`Event`]s from the worker; implements [`EventSink`].
 struct ChannelSink {
     sender: mpsc::SyncSender<Event>,
     shutdown: Arc<AtomicBool>,
     cancellation: CancellationToken,
     terminal: Arc<Mutex<Vec<Event>>>,
+    result_budget: Option<Arc<ResultBudget>>,
 }
 
 impl EventSink for ChannelSink {
     fn send(&self, event: Event) -> Result<()> {
+        if let Event::Finished { message } = &event
+            && !message.trim().is_empty()
+            && let Some(budget) = &self.result_budget
+        {
+            budget.count(message)?;
+        }
         let mut pending = event;
         loop {
             if self.shutdown.load(Ordering::SeqCst) {
@@ -221,10 +265,7 @@ impl Drop for SessionHandle {
 /// optional `recorder` captures the durable record (journal + transcript,
 /// including reasoning) for later inspection.
 ///
-/// `max_turns` caps how many model turns one submitted prompt may drive before
-/// the loop stops. A value of one yields a single-shot prompt (the model takes
-/// one turn, its tools run, and control returns); a larger value permits the
-/// autonomous multi-turn loop that a caller opts into explicitly.
+/// `max_turns` optionally caps model requests made while answering a prompt.
 #[allow(clippy::too_many_arguments)]
 pub fn start<M, E>(
     session: AgentSession,
@@ -283,6 +324,7 @@ where
             .with_limits(limits)?
             .with_continuation(continuation),
         controls,
+        None,
     )
 }
 
@@ -295,43 +337,19 @@ pub(crate) fn start_configured<M, E>(
     mut recorder: Option<Box<dyn Recorder>>,
     runner: Skott,
     controls: ControlMailbox,
+    result_budget: Option<Arc<ResultBudget>>,
 ) -> Result<(SessionHandle, mpsc::Receiver<Event>, PromptSender)>
 where
     M: ModelTransport + Send + 'static,
     E: ToolExecutor + Send + 'static,
 {
-    let prompt_tx = PromptSender {
-        controls: controls.clone(),
-        lifetime: Arc::new(()),
-    };
-    let prompt_lifetime = Arc::downgrade(&prompt_tx.lifetime);
-    let worker_controls = controls.clone();
-    let recording = recorder.is_some();
-    let (tx, rx) = mpsc::sync_channel(128);
-    let cancellation = CancellationToken::new();
-    let handle_cancellation = cancellation.clone();
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let worker_shutdown = Arc::clone(&shutdown);
-    let control_server = Arc::new(Mutex::new(None::<sav::observation::ControlServer>));
-    let worker_server = Arc::clone(&control_server);
-    let terminal = Arc::new(Mutex::new(Vec::new()));
-    let worker_terminal = terminal.clone();
-    let thread = thread::Builder::new()
-        .name("agent-session".into())
-        .spawn(move || {
-            let sink = ChannelSink {
-                sender: tx,
-                shutdown: Arc::clone(&worker_shutdown),
-                cancellation: cancellation.clone(),
-                terminal: worker_terminal,
-            };
-            // The worker stays alive until shutdown or prompt disconnection.
-            // `Skott::run` records each prompt's session
-            // boundary in the durable recorder, so the worker does not manage the
-            // record lifecycle itself. Cancellation re-arms the token after each
-            // turn so a cancelled turn does not end the session.
+    start_worker(
+        recorder.is_some(),
+        controls,
+        result_budget,
+        move |sink, cancellation, worker_controls, prompt_lifetime, worker_shutdown| {
             while let Some(text) =
-                wait_for_prompt(&worker_controls, &prompt_lifetime, &worker_shutdown)
+                wait_for_prompt(worker_controls, prompt_lifetime, worker_shutdown, sink)
             {
                 if worker_shutdown.load(Ordering::SeqCst) {
                     break;
@@ -346,7 +364,7 @@ where
                     }
                     break;
                 }
-                session.push_user(text);
+                session.begin_task(text);
                 // Skott owns the completion policy. The agent must reach one of
                 // the three accepted outcomes — complete, blocked for a concrete
                 // reason, or awaiting a human decision. When it returns control
@@ -366,11 +384,11 @@ where
                         &mut session,
                         &transport,
                         &executor,
-                        &sink,
-                        &cancellation,
+                        sink,
+                        cancellation,
                         &mut context,
                         borrow_recorder(&mut recorder),
-                        &worker_controls,
+                        worker_controls,
                     );
                     if worker_shutdown.load(Ordering::SeqCst) {
                         break;
@@ -395,7 +413,9 @@ where
                     if !runner.continuation_enabled
                         || continuations >= crate::continuation::MAX_CONTINUATIONS
                         || crate::continuation::continuation_decision(
-                            summary.stop_reason.unwrap_or(crate::session::StopReason::NoWork),
+                            summary
+                                .stop_reason
+                                .unwrap_or(crate::session::StopReason::NoWork),
                         ) != crate::continuation::ContinuationDecision::Continue
                     {
                         break;
@@ -416,6 +436,109 @@ where
                     session.push_user(prompt);
                 }
             }
+        },
+    )
+}
+
+pub(crate) fn start_external(
+    agent: crate::external::Session,
+    result_budget: Option<Arc<ResultBudget>>,
+) -> Result<(SessionHandle, mpsc::Receiver<Event>, PromptSender)> {
+    start_worker(
+        false,
+        ControlMailbox::default(),
+        result_budget,
+        move |sink, token, controls, lifetime, shutdown| {
+            while let Some(text) = wait_for_prompt(controls, lifetime, shutdown, sink) {
+                let result = agent.run(&text, token, sink);
+                token.reset();
+                match controls.end_run() {
+                    Ok(dropped) if dropped.is_empty() => {}
+                    Ok(_) => {
+                        if sink
+                            .send(Event::Note(
+                                "External agents do not support live guidance; resubmit when idle"
+                                    .into(),
+                            ))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "external agent control state cannot be reset");
+                        break;
+                    }
+                }
+                let event = match result {
+                    Ok(summary) if summary.cancelled => Event::PromptEnd {
+                        exhausted: false,
+                        cancelled: true,
+                        reason: crate::session::StopReason::Cancelled,
+                    },
+                    Ok(summary) => match summary.answer {
+                        Some(message) => Event::Finished { message },
+                        None => Event::Failed(
+                            summary
+                                .failure
+                                .unwrap_or_else(|| "external agent returned no answer".into()),
+                        ),
+                    },
+                    Err(error) => Event::Failed(error.describe()),
+                };
+                if sink.send(event).is_err() {
+                    break;
+                }
+            }
+        },
+    )
+}
+
+fn start_worker(
+    recording: bool,
+    controls: ControlMailbox,
+    result_budget: Option<Arc<ResultBudget>>,
+    work: impl FnOnce(
+        &ChannelSink,
+        &CancellationToken,
+        &ControlMailbox,
+        &std::sync::Weak<()>,
+        &AtomicBool,
+    ) + Send
+    + 'static,
+) -> Result<(SessionHandle, mpsc::Receiver<Event>, PromptSender)> {
+    let prompt_tx = PromptSender {
+        controls: controls.clone(),
+        lifetime: Arc::new(()),
+    };
+    let prompt_lifetime = Arc::downgrade(&prompt_tx.lifetime);
+    let worker_controls = controls.clone();
+    let (tx, rx) = mpsc::sync_channel(128);
+    let cancellation = CancellationToken::new();
+    let handle_cancellation = cancellation.clone();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let worker_shutdown = Arc::clone(&shutdown);
+    let control_server = Arc::new(Mutex::new(None::<sav::observation::ControlServer>));
+    let worker_server = Arc::clone(&control_server);
+    let terminal = Arc::new(Mutex::new(Vec::new()));
+    let worker_terminal = terminal.clone();
+    let thread = thread::Builder::new()
+        .name("agent-session".into())
+        .spawn(move || {
+            let sink = ChannelSink {
+                sender: tx,
+                shutdown: Arc::clone(&worker_shutdown),
+                cancellation: cancellation.clone(),
+                terminal: worker_terminal,
+                result_budget,
+            };
+            work(
+                &sink,
+                &cancellation,
+                &worker_controls,
+                &prompt_lifetime,
+                &worker_shutdown,
+            );
             worker_controls.shutdown();
             if let Ok(mut server) = worker_server.lock() {
                 server.take();
@@ -442,8 +565,19 @@ fn wait_for_prompt(
     controls: &ControlMailbox,
     lifetime: &std::sync::Weak<()>,
     shutdown: &AtomicBool,
+    sink: &ChannelSink,
 ) -> Option<String> {
     while !shutdown.load(Ordering::SeqCst) {
+        if let Some(budget) = &sink.result_budget {
+            match budget.exhausted() {
+                Ok(true) => return None,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::error!(%error, "cannot dispatch another prompt");
+                    return None;
+                }
+            }
+        }
         match controls.next_task() {
             Ok(Some(prompt)) => return Some(prompt),
             Err(error) => {
@@ -963,6 +1097,7 @@ mod tests {
                 model: "test".into(),
                 response_id: None,
                 provider_request_id: None,
+                timings: None,
                 usage: None,
             })
         }
@@ -1113,6 +1248,7 @@ mod tests {
                     model: "test".into(),
                     response_id: None,
                     provider_request_id: None,
+                    timings: None,
                     usage: None,
                 })
             } else {
@@ -1126,6 +1262,7 @@ mod tests {
                     model: "test".into(),
                     response_id: None,
                     provider_request_id: None,
+                    timings: None,
                     usage: None,
                 })
             }
@@ -1272,6 +1409,102 @@ mod tests {
         let recorded = prompts.lock().unwrap();
         assert_eq!(*recorded, vec!["original objective".to_string()]);
         drop(recorded);
+        handle.shutdown();
+    }
+
+    #[test]
+    fn worker_stops_after_model_retry_budget_and_accepts_a_new_prompt() {
+        struct RecoversAfterFailure(Arc<std::sync::atomic::AtomicUsize>);
+
+        impl ModelTransport for RecoversAfterFailure {
+            fn complete(
+                &self,
+                request: &ModelRequest,
+                cancellation: &CancellationToken,
+            ) -> sav::Result<ModelTurn> {
+                self.stream(request, cancellation, &mut |_| Ok(()))
+            }
+
+            fn stream(
+                &self,
+                request: &ModelRequest,
+                _: &CancellationToken,
+                _: &mut dyn FnMut(ModelStreamEvent) -> sav::Result<()>,
+            ) -> sav::Result<ModelTurn> {
+                if self.0.fetch_add(1, Ordering::SeqCst) < 3 {
+                    return Err(sav::Error::ModelTransportIo {
+                        operation: "connecting to local provider",
+                        source: std::io::ErrorKind::ConnectionRefused.into(),
+                    });
+                }
+                let Some(sav::ModelMessage::User(text)) = request.messages.last() else {
+                    panic!("expected user prompt");
+                };
+                Ok(ModelTurn {
+                    text: text.clone(),
+                    reasoning: None,
+                    tool_intents: vec![],
+                    finish_reason: sav::FinishReason::Stop,
+                    provider: sav::LocalModelProvider::LlamaServer,
+                    model: "test".into(),
+                    response_id: None,
+                    provider_request_id: None,
+                    timings: None,
+                    usage: None,
+                })
+            }
+
+            fn deadline(&self) -> Duration {
+                Duration::from_secs(5)
+            }
+        }
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (handle, events, prompts) = start(
+            test_session(),
+            RecoversAfterFailure(calls.clone()),
+            FailingExecutor,
+            ContextManager::new(DEFAULT_CONTEXT_TOKENS, 6),
+            None,
+            RetryPolicy::new(3, Duration::from_millis(1), Duration::from_millis(1)),
+            5,
+            RunLimits::default(),
+            true,
+        )
+        .unwrap();
+        prompts.send("first objective".into()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let next_event = || {
+            events
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+        };
+        let mut retries = 0;
+        loop {
+            match next_event() {
+                Event::Note(note) if note.contains("retrying") => retries += 1,
+                Event::Failed(error) => {
+                    assert!(error.contains("connecting to local provider"), "{error}");
+                    break;
+                }
+                Event::Finished { message } => panic!("unexpected answer: {message}"),
+                _ => {}
+            }
+        }
+        assert_eq!(retries, 2);
+        prompts.send("new objective".into()).unwrap();
+        loop {
+            match next_event() {
+                Event::Note(note) => assert!(!note.contains("continued the task"), "{note}"),
+                Event::Failed(error) => panic!("new prompt failed: {error}"),
+                Event::Finished { message } => {
+                    assert_eq!(message, "new objective");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
         handle.shutdown();
     }
 

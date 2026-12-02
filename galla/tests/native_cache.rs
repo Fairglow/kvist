@@ -4,6 +4,9 @@ use galla::validation;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+#[path = "support/mod.rs"]
+mod support;
+
 #[path = "native_cache/registry_aliases.rs"]
 mod registry_aliases;
 
@@ -164,6 +167,610 @@ fn native_metadata_accepts_exact_verification_with_optional_data_roots() {
 }
 
 #[test]
+fn native_cargo_serial_retry_requires_the_exact_pair_in_verification_only() {
+    let mut serial = request(false, false, false);
+    serial["resources"]["max_processes"] = json!(4096);
+    serial["environment"]["CARGO_BUILD_JOBS"] = json!("1");
+    serial["environment"]["RUST_TEST_THREADS"] = json!("1");
+    assert!(validate(&serial).is_ok());
+
+    for (name, value) in [
+        ("CARGO_BUILD_JOBS", Some("2")),
+        ("RUST_TEST_THREADS", Some("128")),
+        ("CARGO_BUILD_JOBS", None),
+        ("RUST_TEST_THREADS", None),
+        ("RUSTFLAGS", Some("-Awarnings")),
+    ] {
+        let mut invalid = serial.clone();
+        if let Some(value) = value {
+            invalid["environment"][name] = json!(value);
+        } else {
+            invalid["environment"].as_object_mut().unwrap().remove(name);
+        }
+        assert!(validate(&invalid).is_err(), "{invalid}");
+    }
+
+    let mut metadata = metadata_request(false, false);
+    assert!(validate(&metadata).is_ok());
+    metadata["environment"]["CARGO_BUILD_JOBS"] = json!("1");
+    metadata["environment"]["RUST_TEST_THREADS"] = json!("1");
+    assert!(validate(&metadata).is_err());
+}
+
+#[test]
+fn native_quality_accepts_exact_commands_and_only_projected_read_only_inputs() {
+    for argv in [
+        vec!["fmt", "--check"],
+        vec![
+            "clippy",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        vec!["build", "--offline", "--locked"],
+        vec!["test", "--offline", "--locked"],
+    ] {
+        let mut value = request(false, true, true);
+        value["argv"] = json!(
+            std::iter::once("/workspace/toolchain/bin/cargo")
+                .chain(argv)
+                .collect::<Vec<_>>()
+        );
+        validate(&value).unwrap();
+        let grants = value["grants"].as_array_mut().unwrap();
+        let workspace = grants
+            .iter_mut()
+            .find(|grant| grant["purpose"] == "verification")
+            .unwrap();
+        workspace["purpose"] = json!("context");
+        workspace["destination"] = json!("/rust/project/member/Cargo.toml");
+        value["working_directory"] = json!("/rust/project/member");
+        validate(&value).unwrap();
+
+        let mut extra_arg = value.clone();
+        extra_arg["argv"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("--workspace"));
+        assert!(validate(&extra_arg).is_err());
+        let mut outside_project = value.clone();
+        outside_project["grants"]
+            .as_array_mut()
+            .unwrap()
+            .push(grant("/unrelated", "context", "read-only"));
+        assert!(validate(&outside_project).is_err());
+        value["working_directory"] = json!("/rust/project/other");
+        assert!(validate(&value).is_err());
+    }
+}
+
+#[test]
+fn native_quality_rejects_argv_and_workspace_grant_mutations() {
+    let quality_commands: &[&[&str]] = &[
+        &["fmt", "--check"],
+        &[
+            "clippy",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        &["build", "--offline", "--locked"],
+    ];
+
+    // Build a valid quality verification request with a projected workspace.
+    fn projected_quality_request(argv: &[&str]) -> Value {
+        let mut value = request(false, true, true);
+        value["argv"] = json!(
+            std::iter::once("/workspace/toolchain/bin/cargo")
+                .chain(argv.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        // Convert the verification workspace grant into a projected context grant.
+        let grants = value["grants"].as_array_mut().unwrap();
+        let workspace = grants
+            .iter_mut()
+            .find(|grant| grant["purpose"] == "verification")
+            .unwrap();
+        workspace["purpose"] = json!("context");
+        workspace["destination"] = json!("/rust/project/member/Cargo.toml");
+        value["working_directory"] = json!("/rust/project/member");
+        value
+    }
+
+    // Each exact quality command must be accepted in both the single-workspace
+    // and the projected-input shape.
+    for argv in quality_commands {
+        validate(&projected_quality_request(argv)).unwrap();
+        validate(&request_with_quality_argv(argv)).unwrap();
+    }
+
+    // Mutate argv: every deviation from the exact quality argv must fail.
+    for argv in quality_commands {
+        let base = projected_quality_request(argv);
+        let cargo = "/workspace/toolchain/bin/cargo";
+
+        let mut mutations = vec![];
+
+        // Missing all arguments.
+        let mut v = base.clone();
+        v["argv"] = json!([cargo]);
+        mutations.push(v);
+
+        // Missing the last argument.
+        let tail: Vec<&str> = argv.to_vec();
+        let mut truncated = tail.clone();
+        truncated.pop();
+        let mut v = base.clone();
+        v["argv"] = json!(
+            std::iter::once(cargo)
+                .chain(truncated.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        mutations.push(v);
+
+        // Extra trailing argument.
+        let mut v = base.clone();
+        v["argv"] = json!(
+            std::iter::once(cargo)
+                .chain(tail.iter().copied())
+                .chain(std::iter::once("--workspace"))
+                .collect::<Vec<_>>()
+        );
+        mutations.push(v);
+
+        // Wrong subcommand.
+        let mut v = base.clone();
+        let mut wrong = tail.clone();
+        wrong[0] = "check";
+        v["argv"] = json!(
+            std::iter::once(cargo)
+                .chain(wrong.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        mutations.push(v);
+
+        // Reorder two adjacent arguments (if there are at least two).
+        if tail.len() >= 2 {
+            let mut swapped = tail.clone();
+            swapped.swap(0, 1);
+            let mut v = base.clone();
+            v["argv"] = json!(
+                std::iter::once(cargo)
+                    .chain(swapped.iter().copied())
+                    .collect::<Vec<_>>()
+            );
+            mutations.push(v);
+        }
+
+        // Replace a flag value.
+        if let Some(pos) = tail.iter().position(|arg| arg.starts_with('-')) {
+            let mut replaced = tail.clone();
+            replaced[pos] = "--bogus";
+            let mut v = base.clone();
+            v["argv"] = json!(
+                std::iter::once(cargo)
+                    .chain(replaced.iter().copied())
+                    .collect::<Vec<_>>()
+            );
+            mutations.push(v);
+        }
+
+        // Wrong cargo path.
+        let mut v = base.clone();
+        v["argv"] = json!(
+            std::iter::once("/workspace/other/cargo")
+                .chain(tail.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        mutations.push(v);
+
+        for value in mutations {
+            assert!(
+                validate(&value).is_err(),
+                "accepted quality argv mutation: {value}"
+            );
+        }
+    }
+
+    // Mutate workspace grants: quality commands must not accept a writable
+    // workspace, a missing manifest grant, or a context grant outside
+    // /rust/project.
+    for argv in quality_commands {
+        let base = projected_quality_request(argv);
+
+        // Writable context grant.
+        let mut writable = base.clone();
+        let grants = writable["grants"].as_array_mut().unwrap();
+        for grant in grants.iter_mut() {
+            if grant["purpose"] == "context" {
+                grant["access"] = json!("read-write");
+            }
+        }
+        assert!(
+            validate(&writable).is_err(),
+            "accepted writable context grant for quality: {writable}"
+        );
+
+        // Context grant outside /rust/project.
+        let mut outside = base.clone();
+        let grants = outside["grants"].as_array_mut().unwrap();
+        for grant in grants.iter_mut() {
+            if grant["purpose"] == "context" {
+                grant["destination"] = json!("/unrelated/Cargo.toml");
+            }
+        }
+        assert!(
+            validate(&outside).is_err(),
+            "accepted context grant outside /rust/project: {outside}"
+        );
+
+        // Missing the manifest grant entirely.
+        let mut missing = base.clone();
+        let grants = missing["grants"].as_array_mut().unwrap();
+        let kept: Vec<Value> = grants
+            .iter()
+            .filter(|grant| grant["purpose"] != "context")
+            .cloned()
+            .collect();
+        *grants = kept;
+        assert!(
+            validate(&missing).is_err(),
+            "accepted quality request with no manifest grant: {missing}"
+        );
+
+        // Working directory not under the manifest grant.
+        let mut wrong_dir = base.clone();
+        wrong_dir["working_directory"] = json!("/rust/project/other");
+        assert!(
+            validate(&wrong_dir).is_err(),
+            "accepted quality request with mismatched working directory: {wrong_dir}"
+        );
+
+        // Working directory outside /rust/project.
+        let mut outside_dir = base.clone();
+        outside_dir["working_directory"] = json!("/workspace/component");
+        assert!(
+            validate(&outside_dir).is_err(),
+            "accepted quality request with working directory outside /rust/project: {outside_dir}"
+        );
+
+        // Extra context grant outside /rust/project.
+        let mut extra = base.clone();
+        extra["grants"]
+            .as_array_mut()
+            .unwrap()
+            .push(grant("/unrelated", "context", "read-only"));
+        assert!(
+            validate(&extra).is_err(),
+            "accepted quality request with outside context grant: {extra}"
+        );
+    }
+
+    // Quality commands are not admitted in export mode (no native cache).
+    let mut export = request(false, true, true);
+    export["cache"]["native"] = Value::Null;
+    export["cache"]["approved"] = endpoint("/workspace/scratch/cargo-home");
+    export["argv"] = json!(
+        std::iter::once("/workspace/toolchain/bin/cargo")
+            .chain(["fmt", "--check"])
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        validate(&export).is_err(),
+        "export mode must not admit quality commands: {export}"
+    );
+}
+
+#[test]
+fn native_quality_rejects_environment_authority_and_topology_mutations() {
+    let quality_commands: &[&[&str]] = &[
+        &["fmt", "--check"],
+        &[
+            "clippy",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        &["build", "--offline", "--locked"],
+    ];
+
+    for argv in quality_commands {
+        let base = request_with_quality_argv(argv);
+        let mut mutations = vec![];
+
+        // Non-denied network.
+        let mut network = base.clone();
+        network["network"]["mode"] = json!("package-sources");
+        mutations.push(network);
+
+        // Mutable registry data in verification.
+        let mut writable_registry = base.clone();
+        writable_registry["grants"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|grant| grant["purpose"] == "registry")
+            .unwrap()["access"] = json!("read-write");
+        mutations.push(writable_registry);
+
+        // Mutable git data in verification.
+        let mut writable_git = base.clone();
+        writable_git["grants"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|grant| grant["purpose"] == "dependency-cache")
+            .unwrap()["access"] = json!("read-write");
+        mutations.push(writable_git);
+
+        // Wrong scratch destination.
+        let mut wrong_scratch = base.clone();
+        wrong_scratch["scratch"]["destination"] = json!("/workspace/other");
+        wrong_scratch["environment"]["CARGO_HOME"] = json!("/workspace/other/cargo-home");
+        mutations.push(wrong_scratch);
+
+        // Wrong cargo home.
+        let mut wrong_home = base.clone();
+        wrong_home["cache"]["cargo_home"] = json!("/workspace/scratch/other");
+        wrong_home["environment"]["CARGO_HOME"] = json!("/workspace/scratch/other");
+        mutations.push(wrong_home);
+
+        // Missing CARGO_NET_OFFLINE.
+        let mut missing_offline = base.clone();
+        missing_offline["environment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("CARGO_NET_OFFLINE");
+        mutations.push(missing_offline);
+
+        // Wrong CARGO_NET_OFFLINE value.
+        let mut wrong_offline = base.clone();
+        wrong_offline["environment"]["CARGO_NET_OFFLINE"] = json!("false");
+        mutations.push(wrong_offline);
+
+        // Extra environment variable.
+        let mut extra_env = base.clone();
+        extra_env["environment"]["RUSTFLAGS"] = json!("-Awarnings");
+        mutations.push(extra_env);
+
+        // Wrong PATH.
+        let mut wrong_path = base.clone();
+        wrong_path["environment"]["PATH"] = json!("/usr/bin");
+        mutations.push(wrong_path);
+
+        // Wrong HOME.
+        let mut wrong_home_env = base.clone();
+        wrong_home_env["environment"]["HOME"] = json!("/host/home");
+        mutations.push(wrong_home_env);
+
+        // Wrong CARGO_TARGET_DIR.
+        let mut wrong_target = base.clone();
+        wrong_target["environment"]["CARGO_TARGET_DIR"] = json!("/workspace/other");
+        mutations.push(wrong_target);
+
+        // Writable lockfile in verification.
+        let mut lockfile = base.clone();
+        lockfile["cache"]["lockfile"] = json!({
+            "destination": "/workspace/component",
+            "before_identity": digest("/workspace/component")
+        });
+        mutations.push(lockfile);
+
+        // Whole-home endpoint in native mode.
+        let mut whole_home = base.clone();
+        whole_home["cache"]["writable"] = endpoint("/workspace/scratch/cargo-home");
+        mutations.push(whole_home);
+
+        // Promotion in native mode.
+        let mut promotion = base.clone();
+        promotion["cache"]["promotion"] = json!({
+            "enabled": false,
+            "source": "/workspace/scratch/cargo-home"
+        });
+        mutations.push(promotion);
+
+        // Wrong toolchain identity.
+        let mut wrong_toolchain = base.clone();
+        wrong_toolchain["identities"]["toolchain"] = json!(digest("other-toolchain"));
+        mutations.push(wrong_toolchain);
+
+        // Wrong cargo path in argv.
+        let mut wrong_cargo = base.clone();
+        wrong_cargo["argv"] = json!(
+            std::iter::once("/workspace/other/cargo")
+                .chain(argv.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        mutations.push(wrong_cargo);
+
+        // Authoring phase.
+        let mut authoring = base.clone();
+        authoring["phase"] = json!("authoring");
+        mutations.push(authoring);
+
+        for value in mutations {
+            assert!(
+                validate(&value).is_err(),
+                "accepted quality mutation: {value}"
+            );
+        }
+    }
+}
+
+fn request_with_quality_argv(argv: &[&str]) -> Value {
+    let mut value = request(false, true, true);
+    value["argv"] = json!(
+        std::iter::once("/workspace/toolchain/bin/cargo")
+            .chain(argv.iter().copied())
+            .collect::<Vec<_>>()
+    );
+    value
+}
+
+#[test]
+#[ignore = "requires an outer Linux host with Bubblewrap, Rustfmt, and Clippy"]
+fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
+    use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
+
+    support::require_outer_host();
+
+    let root = tempfile::tempdir().unwrap();
+    for dir in ["app/src", "peer/src", "runtime", "scratch"] {
+        fs::create_dir_all(root.path().join(dir)).unwrap();
+    }
+    for (path, contents) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers=['app','peer']\nresolver='3'\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='app'\nversion='0.1.0'\ndependencies=['peer']\n[[package]]\nname='peer'\nversion='0.1.0'\n",
+        ),
+        (
+            "app/Cargo.toml",
+            "[package]\nname='app'\nversion='0.1.0'\nedition='2024'\n[dependencies]\npeer={path='../peer'}\n",
+        ),
+        (
+            "peer/Cargo.toml",
+            "[package]\nname='peer'\nversion='0.1.0'\nedition='2024'\n",
+        ),
+        ("peer/src/lib.rs", "pub fn value() -> u8 {\n    42\n}\n"),
+    ] {
+        fs::write(root.path().join(path), contents).unwrap();
+    }
+    let app_source = root.path().join("app/src/lib.rs");
+    fs::write(&app_source, "pub fn run()->u8{peer::value()}\n").unwrap();
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    assert!(sysroot.status.success(), "{sysroot:?}");
+    let sysroot = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim())
+        .canonicalize()
+        .unwrap();
+    for tool in [
+        "cargo",
+        "rustc",
+        "rustdoc",
+        "cargo-fmt",
+        "rustfmt",
+        "cargo-clippy",
+        "clippy-driver",
+    ] {
+        assert!(
+            sysroot.join("bin").join(tool).is_file(),
+            "missing Rust tool: {tool}"
+        );
+        symlink(
+            format!("/workspace/toolchain/bin/{tool}"),
+            root.path().join("runtime").join(tool),
+        )
+        .unwrap();
+    }
+    for tool in ["cc", "ar", "as"] {
+        symlink(
+            format!("/usr/bin/{tool}"),
+            root.path().join("runtime").join(tool),
+        )
+        .unwrap();
+    }
+    let probe = Command::new(env!("CARGO_BIN_EXE_galla"))
+        .arg("--kvist-sandbox-probe-v1")
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(probe.status.success(), "{probe:?}");
+    let probe: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let mut value = request(false, false, false);
+    value["identities"]["runner"] = probe["runner"]["digest"].clone();
+    value["identities"]["backend"] = json!({
+        "kind": "bubblewrap", "path": probe["backend"]["path"],
+        "digest": probe["backend"]["digest"]
+    });
+    value["working_directory"] = json!("/rust/project/app");
+    let grants = value["grants"].as_array_mut().unwrap();
+    grants.truncate(3);
+    for (grant, source) in grants.iter_mut().zip([
+        sysroot,
+        root.path().join("runtime"),
+        root.path().join("scratch"),
+    ]) {
+        grant["source"] = json!(source);
+    }
+    for relative in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "app/Cargo.toml",
+        "app/src",
+        "peer/Cargo.toml",
+        "peer/src",
+    ] {
+        let mut input = grant(&format!("/rust/project/{relative}"), "context", "read-only");
+        input["source"] = json!(root.path().join(relative));
+        grants.push(input);
+    }
+    value["identities"]["mount_plan"] = json!(galla::protocol::mount_plan_identity(
+        &validate(&value).unwrap().grants
+    ));
+    let mut run = |args: &[&str]| {
+        let argv = std::iter::once("/workspace/toolchain/bin/cargo")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        value["identities"]["command"] = json!(galla::protocol::command_identity(&argv));
+        value["argv"] = json!(argv);
+        let output = execute_request(&value);
+        fs::remove_dir(root.path().join("scratch/cargo-home")).unwrap_or_else(|error| {
+            panic!("could not reset private Cargo home: {error}; {output:?}");
+        });
+        output
+    };
+    let bad_format = run(&["fmt", "--check"]);
+    assert_eq!(bad_format.status.code(), Some(1), "{bad_format:?}");
+    assert!(String::from_utf8_lossy(&bad_format.stdout).contains("Diff in /rust/project/app"));
+    fs::write(
+        &app_source,
+        "#[test]\nfn calls_peer() {\n    assert_eq!(peer::value(), 42);\n}\n",
+    )
+    .unwrap();
+    for args in [
+        &["fmt", "--check"][..],
+        &[
+            "clippy",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ][..],
+        &["build", "--offline", "--locked"][..],
+        &["test", "--offline", "--locked"][..],
+    ] {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if args[0] == "test" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+    }
+    assert!(!root.path().join("target").exists());
+}
+
+#[test]
 fn native_metadata_rejects_other_commands_flags_authority_and_environment() {
     let original = metadata_request(true, true);
     let mut mutations = vec![];
@@ -275,20 +882,32 @@ fn native_metadata_rejects_other_commands_flags_authority_and_environment() {
 }
 
 #[test]
-fn native_cache_accepts_closed_verification_and_acquisition_with_optional_data() {
+fn native_cache_accepts_offline_verification_but_rejects_network_acquisition_with_optional_data() {
     for acquisition in [false, true] {
         for registry in [false, true] {
             for git in [false, true] {
                 let value = request(acquisition, registry, git);
-                validate(&value).unwrap_or_else(|error| panic!("{error}: {value}"));
                 let mut nulls = value;
+                let check = |value: &Value| {
+                    if acquisition {
+                        assert!(
+                            validate(value)
+                                .unwrap_err()
+                                .to_string()
+                                .contains("cross-boundary networking is forbidden")
+                        );
+                    } else {
+                        validate(value).unwrap();
+                    }
+                };
+                check(&nulls);
                 if !registry {
                     nulls["cache"]["native"]["registry"] = Value::Null;
                 }
                 if !git {
                     nulls["cache"]["native"]["git"] = Value::Null;
                 }
-                validate(&nulls).unwrap();
+                check(&nulls);
             }
         }
     }
@@ -340,6 +959,25 @@ fn native_cache_rejects_access_identity_path_and_mode_mutations() {
         for value in mutations {
             assert!(validate(&value).is_err(), "accepted mutation: {value}");
         }
+    }
+}
+
+#[test]
+fn native_contract_verification_accepts_only_the_fixed_external_target() {
+    let mut verify = request(false, false, false);
+    verify["argv"] = json!([
+        "/workspace/toolchain/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--test",
+        "kvist-contract"
+    ]);
+    assert!(validate(&verify).is_ok());
+    for target in ["other-test", "--no-fail-fast"] {
+        let mut changed = verify.clone();
+        changed["argv"][5] = json!(target);
+        assert!(validate(&changed).is_err());
     }
 }
 
@@ -437,6 +1075,8 @@ fn native_cache_schema_declares_optional_closed_endpoints() {
 fn native_runner_resolves_cached_registry_with_private_admin_and_no_network() {
     use std::os::unix::fs::symlink;
     use std::process::Command;
+
+    support::require_outer_host();
 
     let root = tempfile::Builder::new()
         .prefix(".native-cache-fixture-")
@@ -686,9 +1326,98 @@ fn native_runner_resolves_cached_registry_with_private_admin_and_no_network() {
 
 #[test]
 #[ignore = "explicit native trial requires installed Rust and Bubblewrap"]
+fn native_serial_retry_process_limit_reports_exact_terminal_diagnostic() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    support::require_outer_host();
+
+    // The serial retry pair is only admitted in native verification, so the
+    // fixture must be a native verification request carrying both variables.
+    let mut value = request(false, false, false);
+    value["environment"]["CARGO_BUILD_JOBS"] = json!("1");
+    value["environment"]["RUST_TEST_THREADS"] = json!("1");
+    // A real limit kill requires a small allowance: the payload forks 32
+    // sleep children, well above the limit but far below the 4096 allowance.
+    value["resources"]["max_processes"] = json!(4);
+    // The payload emits an unterminated stderr line before forking so the
+    // terminal diagnostic must appear on its own line after it.
+    value["argv"] = json!([
+        "/bin/sh",
+        "-c",
+        "printf 'unterminated payload stderr' >&2; for i in $(seq 1 32); do sleep 5 & done; wait"
+    ]);
+
+    // Bind the request to the actual runner, backend, and payload.
+    let probe = Command::new(env!("CARGO_BIN_EXE_galla"))
+        .arg("--kvist-sandbox-probe-v1")
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(
+        probe.status.success(),
+        "{}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let probe: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    value["identities"]["runner"] = probe["runner"]["digest"].clone();
+    value["identities"]["backend"]["path"] = probe["backend"]["path"].clone();
+    value["identities"]["backend"]["digest"] = probe["backend"]["digest"].clone();
+
+    // Author the payload at a real host origin the runner can mount.
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let scratch = temp.path().join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let runtime = temp.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    // The payload's argv[0] must be a canonical absolute path that the
+    // sandbox's /usr system tree can resolve.
+    let sh = std::fs::canonicalize("/bin/sh").unwrap();
+    value["argv"][0] = json!(sh);
+    // Point the request's runtime grant at the real runtime directory.
+    value["grants"][1]["source"] = json!(runtime);
+    value["grants"][2]["source"] = json!(scratch);
+    value["grants"][3]["source"] = json!(workspace);
+    // Re-bind the command and mount plan identities after changing argv and
+    // grant sources.
+    let typed: galla::protocol::SandboxRequest = serde_json::from_value(value.clone()).unwrap();
+    value["identities"]["command"] = json!(galla::protocol::command_identity(&typed.argv));
+    value["identities"]["mount_plan"] = json!(galla::protocol::mount_plan_identity(&typed.grants));
+    let bytes = serde_json::to_vec(&value).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_galla"))
+        .arg("--kvist-sandbox-request-v1")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    // The non-interactive process-limit kill must exit with the stable status
+    // and end stderr with the exact diagnostic on its own line, even after
+    // the unterminated payload output.
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr
+            .trim_end()
+            .ends_with("unterminated payload stderr\ngalla: process count limit exceeded"),
+        "{stderr}"
+    );
+}
+
+#[test]
+#[ignore = "explicit native trial requires installed Rust and Bubblewrap"]
 fn native_runner_fetches_locked_local_graph_without_endpoints_or_promotion() {
     use std::os::unix::fs::symlink;
     use std::process::Command;
+
+    support::require_outer_host();
 
     let root = tempfile::Builder::new()
         .prefix(".native-local-graph-")

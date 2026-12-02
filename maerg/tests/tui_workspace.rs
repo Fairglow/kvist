@@ -129,6 +129,26 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
             .unwrap()
             .success()
     );
+
+    assert!(
+        Command::new("git")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "-m",
+                "baseline",
+            ])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
     let size = Winsize {
         ws_row: 30,
         ws_col: 100,
@@ -142,6 +162,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
         FcntlArg::F_SETFL(OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK),
     )
     .unwrap();
+    let user_state = tempfile::tempdir().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_kvist"));
     command
         .current_dir(dir.path())
@@ -150,7 +171,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
         .env("TERM", "xterm-256color")
         .env("KVIST_SKOTT", &stub)
         .env("XDG_CONFIG_HOME", dir.path().join("user-config"))
-        .env("XDG_STATE_HOME", dir.path().join("user-state"))
+        .env("XDG_STATE_HOME", user_state.path())
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR")
         .env_remove("CLICOLOR_FORCE")
@@ -204,6 +225,27 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     wait_for(&pty.master, &mut output, || {
         transcript(&component).contains("# Agent report")
     });
+    // The prompt child is waiting on Kvist stdin. Switch views through the
+    // live menu without answering it, then use F4 to return to the command.
+    let before_skott = output.len();
+    write(&pty.master, b"\x1bOQ\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        pump(&pty.master, &mut output);
+        if String::from_utf8_lossy(&output[before_skott..]).contains("Skott setup required") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Skott view did not open during the command"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        transcript(&component).matches("Command finished").count(),
+        1
+    );
+    write(&pty.master, b"\x1bOS").unwrap();
     write(&pty.master, b"\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 2
@@ -216,23 +258,26 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
             .is_ok_and(|text| text.trim() == "light")
     });
     escape(&pty.master, 2);
-    write(&pty.master, b"\x1bOQ\x1b[B\r\r\r\x1b[B\r").unwrap();
+    write(
+        &pty.master,
+        b"\x1bOQ\x1b[B\r\r\r\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r",
+    )
+    .unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 3
     });
+    let updated = std::fs::read_to_string(dir.path().join("kvist.toml")).unwrap();
+    assert!(updated.contains("profile = \"fixture-b\""));
+    assert!(updated.contains("thinking_effort = \"high\""));
     escape(&pty.master, 3);
-    write(
-        &pty.master,
-        b"\x1bOQ\x1b[B\r\r\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r",
-    )
-    .unwrap();
+    write(&pty.master, b"\x1bOQ\x1b[B\r\r\x1b[B\r\x1b[B\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 4
     });
     assert!(
         std::fs::read_to_string(dir.path().join("kvist.toml"))
             .unwrap()
-            .contains("thinking_effort = \"high\"")
+            .contains("thinking_effort = \"xhigh\"")
     );
     assert!(
         std::fs::read_to_string(dir.path().join("kvist.toml"))
@@ -274,9 +319,52 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     wait_for(&pty.master, &mut output, || {
         transcript(dir.path()).contains("Command finished")
     });
+    write(&pty.master, b"task run\r").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        let stored = transcript(dir.path());
+        stored.contains("No more ready tasks") && stored.matches("Command finished").count() >= 2
+    });
     write(&pty.master, b"cd .\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("# Focus:").count() >= 2
+    });
+    write(&pty.master, b"task run ").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    write(&pty.master, b"\x7f\x7f\r").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        let stored = transcript(&component);
+        stored.contains("No more ready tasks") && stored.matches("Command finished").count() >= 7
+    });
+    let ledger = component.join(".kvist/continuous.json");
+    let original = b"invalid run ledger";
+    std::fs::write(&ledger, original).unwrap();
+    let queue = std::fs::read(component.join("TODOS.yaml")).unwrap();
+    write(&pty.master, b"recover run --archive\r").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        transcript(&component).contains("# Recovery preview")
+    });
+    assert_eq!(std::fs::read(&ledger).unwrap(), original);
+    write(&pty.master, b"n").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        transcript(&component).contains("Operation cancelled.")
+    });
+    assert_eq!(std::fs::read(&ledger).unwrap(), original);
+    write(&pty.master, b"recover run --archive\r").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        transcript(&component).matches("# Recovery preview").count() == 2
+    });
+    write(&pty.master, b"y").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        let stored = transcript(&component);
+        let result = stored.rsplit("# Recovery preview").next().unwrap();
+        assert!(!result.contains("**Command failed**"), "{result}");
+        result.contains("# Recovery applied") && result.contains("**Command finished**")
+    });
+    assert!(!ledger.exists());
+    assert_eq!(std::fs::read(component.join("TODOS.yaml")).unwrap(), queue);
+    write(&pty.master, b"recover run\r").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        transcript(&component).contains("# No retained run")
     });
     write(&pty.master, b"\x1b[5~").unwrap();
     std::thread::sleep(Duration::from_millis(100));

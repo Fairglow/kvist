@@ -20,8 +20,13 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
         path: "/usr/bin/bwrap".into(),
         digest: digest_label(b"backend"),
     };
-    for (present, command) in [false, true].into_iter().flat_map(|present| {
-        [OfflineCommand::Test, OfflineCommand::Metadata].map(|command| (present, command))
+    for (present, command, parallelism) in [false, true].into_iter().flat_map(|present| {
+        [
+            (OfflineCommand::Test, CargoParallelism::Normal),
+            (OfflineCommand::Test, CargoParallelism::Serial),
+            (OfflineCommand::Metadata, CargoParallelism::Normal),
+        ]
+        .map(|(command, parallelism)| (present, command, parallelism))
     }) {
         let encoded = Request {
             config: &config,
@@ -39,12 +44,21 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
             phase: Phase::Verification {
                 command,
                 lockfile_identity: &digest_label(b"lock"),
+                projection: None,
+                parallelism,
             },
         }
         .encode()
         .unwrap();
         let request = galla::validation::parse_and_validate(&encoded).unwrap();
         assert_eq!(&request.argv[1..], command.arguments());
+        assert_eq!(request.resources.max_processes, 4096);
+        for (name, value) in galla::protocol::SERIAL_CARGO_ENV {
+            assert_eq!(
+                request.environment.get(name).map(String::as_str),
+                (parallelism == CargoParallelism::Serial).then_some(value)
+            );
+        }
         let cache = request.cache.unwrap();
         assert_eq!(cache.cargo_home, HOME);
         assert!(cache.writable.is_none() && cache.approved.is_none());
@@ -100,6 +114,8 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
             phase: Phase::Verification {
                 command: OfflineCommand::Metadata,
                 lockfile_identity: &digest_label(b"lock"),
+                projection: None,
+                parallelism: CargoParallelism::Normal,
             },
         }
         .encode()
@@ -113,4 +129,41 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
     fs::write(root.path().join("workspace/Cargo.lock"), "version=4\n[[package]]\nsource='registry+https://registry.example.com/index/'\n[[package]]\nsource='sparse+https://registry.example.com/index/'\n").unwrap();
     let error = aliases::selected(&config, &root.path().join("workspace")).unwrap_err();
     assert!(error.to_string().contains("both Git and sparse"), "{error}");
+}
+
+#[test]
+fn mandatory_ordered_rust_verification_runs_format_lint_build_before_test() {
+    // REQ-TASK-RUN-FEEDBACK-AND-QUALITY: Rust test and implementation tasks
+    // MUST pass a formatter check, strict linter, build, and test in that
+    // order before recording completion. A failure at any pre-test stage
+    // prevents the test stage from running.
+    assert_eq!(
+        OfflineCommand::PRE_TEST_CHECKS,
+        [
+            OfflineCommand::Format,
+            OfflineCommand::Lint,
+            OfflineCommand::Build,
+        ]
+    );
+    assert_eq!(OfflineCommand::Format.arguments(), &["fmt", "--check"]);
+    assert_eq!(
+        OfflineCommand::Lint.arguments(),
+        &[
+            "clippy",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+        ]
+    );
+    assert_eq!(
+        OfflineCommand::Build.arguments(),
+        &["build", "--offline", "--locked"]
+    );
+    assert_eq!(
+        OfflineCommand::Test.arguments(),
+        &["test", "--offline", "--locked"]
+    );
 }

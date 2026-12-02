@@ -5,19 +5,22 @@ use super::*;
 const DIRECTORY: &str = ".kvist/attention";
 const MAX_BRIEF_BYTES: usize = 256 * 1024;
 
-pub(super) fn resolution(component: &Path, task: Option<&str>, decision: bool) -> String {
+fn resolution(component: &Path, task: Option<&str>) -> String {
     let component = decisions::component_argument(component);
     let resume = task.map_or_else(
         || format!("kvist task run {component}"),
         |task| format!("kvist task run {component} {}", argument(task)),
     );
-    let unblock = task.filter(|_| !decision).map_or_else(String::new, |task| {
+    let selection = task.map_or_else(String::new, |task| format!(" --task {}", argument(task)));
+    let retry = task.map_or_else(String::new, |task| {
         format!(
-            "\nFor a task durably marked blocked, after resolving its cause:\n\n    kvist task transition {component} {} pending\n\n",
+            "To discard this pause without a new decision plan, preview \
+             `kvist recover {component} task {}` and use the exact approval it prints. \
+             Recovery preserves files and evidence, returns the task to pending, and starts \
+             nothing. Retrying unchanged evidence may reproduce the pause.\n\n",
             argument(task)
         )
     });
-    let selection = task.map_or_else(String::new, |task| format!(" --task {}", argument(task)));
     format!(
         "## Choose or approve\n\n\
          List existing numbered responses with `kvist decision {component} actions`; \
@@ -37,6 +40,7 @@ pub(super) fn resolution(component: &Path, task: Option<&str>, decision: bool) -
          Follow-up questions share durable advisory discussion. Answers do not \
          change approved intent and are not compliance evidence.\n\n\
          ## Reject or redirect\n\n\
+         {retry}\
          Stage a new direction, or explicitly request withdrawal with reasons:\n\n\
              kvist decision {component} plan{selection} --guidance 'Reject the proposal; instead ...'\n\n\
          Withdrawal must include the entire dependent closure; completed/live/fenced \
@@ -49,8 +53,7 @@ pub(super) fn resolution(component: &Path, task: Option<&str>, decision: bool) -
          ## Resume after resolution\n\n\
          Run these commands from the project root only after reviewing retained \
          effects and resolving the issue. Unresolved attempts/fences still require \
-         explicit recovery/disposition; do not delete evidence or replay unknown effects.\
-         {unblock}\n\
+         explicit recovery/disposition; do not delete evidence or replay unknown effects.\n\n\
          An applied resolution makes approved follow-up work schedulable. Prefer \
          `apply ... --continue`, or `kvist task run {component}`. \
          For a manually resolved pause, explicitly retry the task or checkpoint \
@@ -74,12 +77,16 @@ pub(super) fn decision(
     redactions: &[String],
     lock: &TaskLock,
 ) -> Result<PathBuf> {
+    let queue = read_queue(&context.component_dir)?;
+    let item = task_by_id(&queue.tasks, task)
+        .ok_or_else(|| journal_error(&context.component_dir, "decision phase disappeared"))?
+        .public_id();
     persist(
         context,
         Some(task),
         &format!(
             "# Decision required\n\n\
-             Task: `{task}`. Attempt: `{attempt}`. Snapshot: awaiting-decision.\n\n\
+             Task: `{item}`. Attempt: `{attempt}`. Snapshot: awaiting-decision.\n\n\
              This is advisory evidence, not human acceptance. It describes the \
              retained attempt, not a guarantee of current source or task state.\n\n\
              ## Agent explanation (advisory)\n\n\
@@ -87,7 +94,7 @@ pub(super) fn decision(
              Markdown proposal/review companions for full evidence.\n\n{explanation}\n\n\
              ## Evidence\n\nRaw proposal/review evidence: {}\n\n{}",
             evidence.display(),
-            resolution(&context.component_path, Some(task), true)
+            resolution(&context.component_path, Some(item))
         ),
         redactions,
         Some(lock),
@@ -103,6 +110,8 @@ pub(super) fn failure(
     inherited_lock: Option<&TaskLock>,
 ) -> KvistError {
     // No queue/ledger mutation or model call: even preflight failures can be explained.
+    let deferred = matches!(error, KvistError::TaskDeferred { .. });
+    let task_only = deferred || matches!(error, KvistError::TaskLocallyBlocked { .. });
     let (component, config) = match context::normalize_component_path(component_path).and_then(
         |component| {
             let config = crate::config::load(project_dir)?;
@@ -150,9 +159,8 @@ pub(super) fn failure(
     let queued = match require_real_directory_chain(&context.project_dir, &context.component_dir)
         .and_then(|()| read_queue(&context.component_dir))
     {
-        Ok(queue) => queue
-            .tasks
-            .iter()
+        Ok(queue) => crate::task_queue::current_phases(&queue.tasks)
+            .into_iter()
             .filter(|task| {
                 matches!(
                     task.status,
@@ -162,8 +170,8 @@ pub(super) fn failure(
             .map(|task| {
                 format!(
                     "- `{}` ({}): {}\n",
-                    task.id,
-                    status_name(task.status),
+                    task.public_id(),
+                    crate::task_queue::visible_status(task, status_name(task.status)),
                     task.blocked_reason
                         .as_deref()
                         .unwrap_or("No reason recorded.")
@@ -172,21 +180,46 @@ pub(super) fn failure(
             .collect::<String>(),
         Err(recording) => format!("Current queue inspection is unavailable: {recording}"),
     };
-    let task_id = task.unwrap_or("continuous-run");
-    let component = context.component_path.to_string_lossy();
+    let public_id = task.map(|id| diagnostic_item(&context, id));
+    let task_id = public_id.as_deref().unwrap_or("continuous-run");
+    let component = decisions::component_argument(&context.component_path);
+    let actions = match public_id.as_deref().map(argument) {
+        Some(task) if deferred => format!(
+            "## Deferred\n\nThe task is pending. Independent ready work remains eligible. \
+             Inspect `kvist task log {component} {task}`; a later run can retry without a status reset.\n"
+        ),
+        Some(task) if task_only => format!(
+            "## Retry after review\n\n\
+             No human decision was requested for this failure. Independent ready tasks remain eligible.\n\n\
+             Inspect `kvist task log {component} {task}` and the retained evidence. \
+             When ready to retry, run `kvist task transition {component} {task} pending`, \
+             then `kvist task run {component}`.\n"
+        ),
+        Some(task) => format!(
+            "## Recover and retry\n\n\
+             Inspect `kvist task log {component} {task}` and `kvist status {component}`. \
+             Resolve the cause and reconcile any unresolved attempt before retrying. \
+             If the task is still marked blocked, run `kvist task transition {component} {task} pending`, \
+             then `kvist task run {component} {task}`.\n"
+        ),
+        None => format!(
+            "## Resume scheduling\n\n\
+             Inspect `kvist status {component}` for current blockers. \
+             Resolve the cause and reconcile retained evidence, then use \
+             `kvist task run {component}` to resume without rerunning completed tasks.\n"
+        ),
+    };
 
-    // Structured action list with shortcuts for the user
-    let actions = format!(
-        "## Available actions\n\n\
-         1. **[R] Review logs** → `kvist task log {component} {task_id}`\n\
-         2. **[T] Transition to pending** → `kvist task transition {component} {task_id} pending`\n\
-         3. **[R] Re-run** → `kvist task run {component} {task_id}`\n\n\
-         Replace `{component}` with the component path and `{task_id}` with the task ID.\n\n"
-    );
-
+    let title = if deferred {
+        "Task deferred"
+    } else if task_only {
+        "Task blocked"
+    } else {
+        "Work stopped"
+    };
     let text = format!(
-        "# Work stopped\n\n\
-         Scope: {}. This is a historical stop diagnostic; inspect current task state \
+        "# {title}\n\n\
+         Scope: {}. This is a historical diagnostic; inspect current task state \
          before acting. No completion or approval is implied.\n\n\
          ## Situation - Host diagnostic\n\n{cause}\n\n\
          {agent}\n\n\
@@ -201,24 +234,32 @@ pub(super) fn failure(
          ## Recommendation and rationale\n\n\
          Inspect the original cause and retained logs/attempts before retrying. \
          Lifecycle instructions and diagnostics are host-written; any available \
-         agent explanation is labelled above. No extra inference or automatic replay was attempted.\n\n{}\n\n{}",
-        task.unwrap_or("continuous component run"),
-        actions,
-        resolution(&context.component_path, task, false)
+         agent explanation is labelled above. No extra inference was performed to write this diagnostic. \
+         No whole-task replay was attempted.\n\n{actions}",
+        public_id.as_deref().unwrap_or("continuous component run"),
     );
-    let reason = match persist(&context, task, &text, &redactions, inherited_lock) {
-        Ok(path) => format!(
-            "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
-            path.display()
-        ),
-        Err(recording) => format!(
-            "{cause}\nMarkdown brief persistence also failed: {recording}. \
-             Retained effects and recovery evidence were not cleared."
-        ),
-    };
-    KvistError::TaskRunFailed {
-        task_id: task.unwrap_or("continuous-run").to_owned(),
-        reason,
+    let task_id = task_id.to_owned();
+    match persist(&context, task, &text, &redactions, inherited_lock) {
+        Ok(path) => {
+            let reason = format!(
+                "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
+                path.display()
+            );
+            if deferred {
+                KvistError::TaskDeferred { task_id, reason }
+            } else if task_only {
+                KvistError::TaskLocallyBlocked { task_id, reason }
+            } else {
+                KvistError::TaskRunFailed { task_id, reason }
+            }
+        }
+        Err(recording) => KvistError::TaskRunFailed {
+            task_id,
+            reason: format!(
+                "{cause}\nMarkdown brief persistence also failed: {recording}. \
+                 Retained effects and recovery evidence were not cleared."
+            ),
+        },
     }
 }
 
@@ -334,24 +375,33 @@ pub(super) fn review(
     context: &TaskContext,
     task: &str,
     attempt: &str,
+    recorded_at: &Timestamp,
     source_digest: &str,
     observed: Option<&crate::agent::review::ReviewReport>,
     report: &crate::agent::review::ReviewReport,
 ) -> String {
+    let decision = report.decision_markdown();
+    let arbitration = if decision.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "## Proposed decision\n\n{decision}\n{}",
+            resolution(&context.component_path, Some(task))
+        )
+    };
     format!(
-        "# Independent review report\n\nTask: `{task}`. Attempt: `{attempt}`.\n\
+        "# Independent review report\n\nTask: `{task}`. Attempt: `{attempt}`. Recorded at: `{recorded_at}`.\n\
          Source evidence digest: `{source_digest}`.\n\n\
          This is agent-written advisory evidence, not human acceptance or \
          verified facts. Inspect current source/evidence freshness before acting.\n\n\
          ## Source-only observation\n\n{}\n\n\
          ## Comparison or audit\n\n{}\n\n\
-         Raw machine evidence: {task}.{attempt}.json\n\n{}",
+         Raw machine evidence: {task}.{attempt}.json\n\n{arbitration}",
         observed.map_or(
             "Not a separate observation phase for this audit.",
             |report| report.report.as_str()
         ),
         report.report,
-        resolution(&context.component_path, Some(task), true),
     )
 }
 
@@ -484,7 +534,7 @@ mod tests {
     #[test]
     fn resolution_disambiguates_command_named_components() {
         for name in ["show", "plan", "apply", "help"] {
-            let instructions = resolution(Path::new(name), None, true);
+            let instructions = resolution(Path::new(name), None);
             assert!(instructions.contains(&format!("kvist decision ./{name} options")));
         }
     }
@@ -498,7 +548,7 @@ mod tests {
             context.component_dir.join(DIRECTORY)
         );
         context.component_path = PathBuf::from("-child's name");
-        let instructions = resolution(&context.component_path, Some("task"), true);
+        let instructions = resolution(&context.component_path, Some("task"));
         // The component name contains whitespace and a quote, so it is quoted;
         // the task name is whitespace-free, so it is emitted unquoted.
         assert!(instructions.contains("kvist task run './-child'\\''s name' task"));

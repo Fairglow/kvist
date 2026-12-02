@@ -149,77 +149,15 @@ fn dependency_paths(
     config: &SandboxConfig,
     value: &toml::Value,
     paths: &mut Vec<String>,
-    acquisition: bool,
 ) -> Result<()> {
     if let Some(table) = value.as_table() {
         for dependency in table.values().filter_map(toml::Value::as_table) {
-            if acquisition && let Some(repository) = dependency.get("git") {
-                let repository = repository
-                    .as_str()
-                    .ok_or_else(|| failure(config, "Cargo Git repository must be a string"))?;
-                let revision = dependency.get("rev").and_then(toml::Value::as_str)
-                    .ok_or_else(|| failure(config, "configured Git acquisition requires an approved full immutable revision; branch/tag-only declarations are unsupported"))?;
-                approved_git(config, repository, revision)?;
-            }
             if let Some(path) = dependency.get("path") {
                 paths.push(
                     path.as_str()
                         .ok_or_else(|| failure(config, "Cargo dependency path must be a string"))?
                         .to_owned(),
                 );
-            }
-        }
-    }
-    Ok(())
-}
-
-fn approved_git(config: &SandboxConfig, repository: &str, revision: &str) -> Result<()> {
-    if config.acquisition.additional_sources.iter().any(|source| {
-        matches!(source, crate::config::PackageSource::CargoGit {
-            repository: approved_repository, revision: approved_revision
-        } if repository == approved_repository && revision == approved_revision)
-    }) {
-        Ok(())
-    } else {
-        Err(failure(
-            config,
-            "Cargo Git source is not an exact approved HTTPS repository/revision; unsupported transports cannot be acquired; no host fallback",
-        ))
-    }
-}
-
-fn acquisition_lock_sources(config: &SandboxConfig, path: &Path, bytes: &[u8]) -> Result<()> {
-    let text = std::str::from_utf8(bytes).map_err(|e| {
-        path_failure(
-            config,
-            path,
-            format!("acquisition Cargo.lock must be UTF-8: {e}"),
-        )
-    })?;
-    let lock: toml::Value = toml::from_str(text).map_err(|e| {
-        path_failure(
-            config,
-            path,
-            format!("cannot parse acquisition Cargo.lock: {e}"),
-        )
-    })?;
-    if let Some(packages) = lock.get("package").and_then(toml::Value::as_array) {
-        for package in packages {
-            if let Some(source) = package
-                .get("source")
-                .and_then(toml::Value::as_str)
-                .and_then(|source| source.strip_prefix("git+"))
-            {
-                let (repository, revision) = source.rsplit_once('#').ok_or_else(|| {
-                    failure(
-                        config,
-                        "locked Git acquisition requires an immutable revision",
-                    )
-                })?;
-                let repository = repository
-                    .split_once('?')
-                    .map_or(repository, |(repository, _)| repository);
-                approved_git(config, repository, revision)?;
             }
         }
     }
@@ -464,10 +402,25 @@ pub(super) fn prepare(
     )
 }
 
+pub(super) fn prepare_verification(
+    config: &SandboxConfig,
+    project: &Path,
+    component: &Path,
+    started: Instant,
+) -> Result<CargoContext> {
+    prepare_with_policy(
+        config,
+        project,
+        component,
+        started,
+        SnapshotPurpose::Verification,
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotPurpose {
     Authoring,
-    Acquisition,
+    Verification,
     Admission,
 }
 
@@ -540,46 +493,26 @@ fn prepare_with_policy(
             "replace",
         ] {
             if let Some(table) = value.get(key) {
-                dependency_paths(
-                    config,
-                    table,
-                    &mut paths,
-                    purpose == SnapshotPurpose::Acquisition,
-                )?;
+                dependency_paths(config, table, &mut paths)?;
             }
         }
         if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
             for target in targets.values() {
                 for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
                     if let Some(table) = target.get(key) {
-                        dependency_paths(
-                            config,
-                            table,
-                            &mut paths,
-                            purpose == SnapshotPurpose::Acquisition,
-                        )?;
+                        dependency_paths(config, table, &mut paths)?;
                     }
                 }
             }
         }
         if let Some(patches) = value.get("patch").and_then(toml::Value::as_table) {
             for table in patches.values() {
-                dependency_paths(
-                    config,
-                    table,
-                    &mut paths,
-                    purpose == SnapshotPurpose::Acquisition,
-                )?;
+                dependency_paths(config, table, &mut paths)?;
             }
         }
         if let Some(workspace) = value.get("workspace") {
             if let Some(table) = workspace.get("dependencies") {
-                dependency_paths(
-                    config,
-                    table,
-                    &mut paths,
-                    purpose == SnapshotPurpose::Acquisition,
-                )?;
+                dependency_paths(config, table, &mut paths)?;
             }
             let mut exclusions = BTreeSet::new();
             if let Some(exclude) = workspace.get("exclude").and_then(toml::Value::as_array) {
@@ -623,7 +556,7 @@ fn prepare_with_policy(
         }
         roots.insert(root, value);
     }
-    if purpose != SnapshotPurpose::Authoring {
+    if purpose == SnapshotPurpose::Admission {
         let context = select_native_metadata(config, &project, &roots, started)?;
         for (path, expected) in &context.tracked {
             if manifest_inputs
@@ -648,8 +581,37 @@ fn prepare_with_policy(
             candidates.insert(root.join("Cargo.lock"));
             metadata.insert(root.join("Cargo.lock"));
         }
+        if purpose == SnapshotPurpose::Verification {
+            for name in [
+                ".rustfmt.toml",
+                "rustfmt.toml",
+                ".clippy.toml",
+                "clippy.toml",
+            ] {
+                let path = root.join(name);
+                match fs::symlink_metadata(&path) {
+                    Ok(_) => {
+                        candidates.insert(path);
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(sandbox_path_error(
+                            config,
+                            "inspect Rust quality configuration",
+                            &path,
+                            error,
+                        ));
+                    }
+                }
+            }
+        }
         if value.get("package").is_none() {
             continue;
+        }
+        if purpose == SnapshotPurpose::Verification
+            && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
+        {
+            candidates.extend(crate::contract_tests::registered_files(&suite)?);
         }
         for entry in fs::read_dir(root)
             .map_err(|e| sandbox_path_error(config, "select Cargo build resources", root, e))?
@@ -662,7 +624,10 @@ fn prepare_with_policy(
                 .to_str()
                 .ok_or_else(|| failure(config, "Cargo resource names must be UTF-8"))?;
             let path = entry.path();
-            if excluded(name)
+            if (excluded(name)
+                && !(purpose == SnapshotPurpose::Verification && name == "TODOS.yaml"))
+                || (purpose == SnapshotPurpose::Verification
+                    && matches!(name, "kvist.toml" | "skott.toml"))
                 || roots
                     .keys()
                     .any(|other| other != root && other.starts_with(&path))
@@ -686,9 +651,10 @@ fn prepare_with_policy(
         {
             continue;
         }
-        let local_writable_root = AUTHORING_WRITABLE_ROOTS
-            .iter()
-            .any(|name| path == component.join(name));
+        let local_writable_root = purpose == SnapshotPurpose::Authoring
+            && AUTHORING_WRITABLE_ROOTS
+                .iter()
+                .any(|name| path == component.join(name));
         selected.extend(track(
             config,
             &path,
@@ -1055,17 +1021,6 @@ fn select_native_metadata(
     })
 }
 
-/// Stage bounded manifests/lock bytes and empty target files, never source contents.
-pub(crate) fn stage_acquisition_workspace(
-    config: &SandboxConfig,
-    project: &Path,
-    destination: &Path,
-) -> Result<String> {
-    crate::acquisition::validate_acquisition_config(&config.acquisition)
-        .map_err(|e| failure(config, format!("invalid acquisition source policy: {e}")))?;
-    stage_native_workspace(config, project, destination, SnapshotPurpose::Acquisition)
-}
-
 /// Stage read-only offline resolver inputs without granting acquisition authority.
 pub(crate) fn stage_native_admission_workspace(
     config: &SandboxConfig,
@@ -1130,9 +1085,6 @@ fn stage_native_workspace(
             Vec::new()
         };
         if relative == Path::new("Cargo.lock") {
-            if purpose == SnapshotPurpose::Acquisition {
-                acquisition_lock_sources(config, source, &bytes)?;
-            }
             lock_identity = Some(crate::vendoring::lockfile_digest(&bytes));
         }
         let mut file = fs::OpenOptions::new()

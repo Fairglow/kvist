@@ -17,14 +17,18 @@ use redaction::StreamRedactor;
 mod accounting;
 mod cancellation;
 mod context;
+pub(crate) use context::guidance_path;
 mod failure;
 mod generation;
+mod history;
 mod progress;
 mod retry;
 pub(crate) mod review;
 mod sequence;
 mod startup;
+mod tool_budget;
 use accounting::TokenBudget;
+use history::RunHistory;
 use retry::ModelRetry;
 pub(crate) use sequence::AuthoringSequence;
 pub(crate) use sequence::error_stop;
@@ -80,6 +84,10 @@ pub struct AgentRunResult {
     /// True when the run paused for an impactful, uncovered decision the human
     /// must resolve; it is neither a success nor a failure.
     pub surfaced_decision: bool,
+    /// The run stopped for a requested or missing read prerequisite.
+    pub(crate) information_blocked: bool,
+    /// An explicit safety fence prevents the scheduler from continuing.
+    pub(crate) halt_scheduling: bool,
 }
 
 /// Inputs for one sandboxed agent task.
@@ -111,9 +119,7 @@ pub fn split_command(
 
 /// The brokered and applied outcomes of one model turn within a run.
 ///
-/// A run is a sequence of these; [`record_turn_outcome`](record_turn_outcome)
-/// folds them into the durable log and trajectory so intermediate turns are
-/// inspectable rather than lost.
+/// The authoring loop retains the active turn until its outcomes settle.
 struct RunTurn {
     /// The untrusted model turn.
     turn: ModelTurn,
@@ -128,6 +134,8 @@ struct RunTurn {
     surfaced_decisions: Vec<ProposedDecision>,
     /// In-policy dependency requests recorded for acquisition this turn.
     accepted_requests: Vec<DependencyRequest>,
+    /// Advisory report accepted for host verification.
+    result_report: Option<(String, String)>,
 }
 
 /// A resolved model identity plus the command template and system prompt for one selection.
@@ -304,7 +312,6 @@ pub fn get_effective_command_with_options(
 ) -> Result<(String, Vec<String>)> {
     let ModelChoice {
         command: selected_command,
-        system_prompt,
         is_none,
         ..
     } = select_model_choice(profile, role, model_override)?;
@@ -313,16 +320,15 @@ pub fn get_effective_command_with_options(
         return split_raw_command(&selected_command);
     }
 
-    let prompt = match system_prompt {
-        Some(sys) if !sys.is_empty() => format!("{sys}\n\n{prompt}"),
-        _ => prompt.to_owned(),
-    };
-
     let effort = match reasoning_effort {
         Some(explicit) => Some(explicit),
         None => {
             if selected_command.contains("{reasoning_effort}") {
-                profile.thinking_effort
+                Some(
+                    profile
+                        .thinking_effort
+                        .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT),
+                )
             } else {
                 None
             }
@@ -331,7 +337,7 @@ pub fn get_effective_command_with_options(
 
     sav::render_command_with_reasoning_effort(
         &selected_command,
-        &prompt,
+        prompt,
         context_paths,
         target_dir,
         effort,
@@ -413,31 +419,57 @@ const MODEL_TURN_MAX_ATTEMPTS: u32 = 3;
 /// In-sandbox mount destination of one staged authoring intent.
 const STAGED_INTENT_MOUNT_PATH: &str = "/workspace/authoring/intent.json";
 
-/// The shared wall-clock budget for the model phase of one task run.
-///
-/// The liveness probe, every turn attempt, and every retry backoff all draw
-/// from this single budget, so the model phase never exceeds the configured
-/// timeout by more than scheduling slack. The per-attempt transport deadline
-/// is whatever remains when the attempt starts.
+/// Optional shared wall budget; each operation retains its independent limit.
 struct TurnBudget {
     started: Instant,
-    total: Duration,
+    total: Option<Duration>,
 }
 
 impl TurnBudget {
     fn new(total: Duration) -> Self {
+        Self::with_limit(Some(total))
+    }
+
+    fn with_limit(total: Option<Duration>) -> Self {
         Self {
             started: Instant::now(),
             total,
         }
     }
 
-    /// The remaining budget, clamped at zero.
+    fn remaining_limit(&self) -> Option<Duration> {
+        self.total
+            .map(|total| total.saturating_sub(self.started.elapsed()))
+    }
+
+    /// Clip bounded operation durations against this value, never arm a timer with it.
     fn remaining(&self) -> Duration {
-        self.total.saturating_sub(self.started.elapsed())
+        self.remaining_limit().unwrap_or(Duration::MAX)
+    }
+
+    fn label(&self) -> String {
+        self.total.map_or_else(
+            || "not configured".into(),
+            |total| format!("{}s", total.as_secs()),
+        )
+    }
+
+    fn remaining_label(&self) -> String {
+        self.remaining_limit().map_or_else(
+            || "not configured".into(),
+            |left| format!("{:.1}s", left.as_secs_f64()),
+        )
     }
 
     fn model_deadline(&self, cancellation: &CancellationToken) -> Result<Duration> {
+        self.operation_deadline(cancellation, Duration::from_secs(86_400))
+    }
+
+    fn operation_deadline(
+        &self,
+        cancellation: &CancellationToken,
+        ceiling: Duration,
+    ) -> Result<Duration> {
         if cancellation.is_cancelled() {
             return Err(KvistError::Sav(ModelError::ModelTransportCancelled));
         }
@@ -445,7 +477,7 @@ impl TurnBudget {
         if remaining.is_zero() {
             return Err(KvistError::Sav(ModelError::ModelTransportTimedOut));
         }
-        Ok(remaining.min(Duration::from_secs(86_400)))
+        Ok(remaining.min(ceiling))
     }
 }
 
@@ -496,6 +528,41 @@ fn is_retryable_transport_error(error: &ModelError) -> bool {
         || matches!(error, ModelError::ModelTransportIo { source, .. } if source.kind() == io::ErrorKind::Interrupted)
 }
 
+pub(crate) fn transient_model_failure(error: &KvistError) -> bool {
+    matches!(
+        error,
+        KvistError::AgentModelRequestFailed { source, .. }
+            if is_retryable_transport_error(source)
+    )
+}
+
+pub(crate) fn isolated_model_failure(error: &KvistError) -> bool {
+    let source = match error {
+        KvistError::Sav(source) | KvistError::AgentModelRequestFailed { source, .. } => source,
+        KvistError::Runtime(
+            sav::runtime::Error::RunBudget { .. } | sav::runtime::Error::ContextBudget { .. },
+        ) => return true,
+        _ => return false,
+    };
+    is_retryable_transport_error(source)
+        || matches!(
+            source,
+            ModelError::InvalidModelRequest { .. }
+                | ModelError::InvalidModelTransport { .. }
+                | ModelError::UnsupportedCapability { .. }
+                | ModelError::ModelProviderStatus { .. }
+                | ModelError::ModelProviderStreamError
+                | ModelError::ModelProviderGrammarError
+                | ModelError::ModelContextExceeded
+                | ModelError::ModelResponseLimitExceeded { .. }
+                | ModelError::MalformedModelResponse { .. }
+                | ModelError::DuplicateToolCall
+                | ModelError::RepetitiveGeneration { .. }
+                | ModelError::ModelCatalogInvalid { .. }
+                | ModelError::ModelTransportFramework { .. }
+        )
+}
+
 /// Runs one streaming attempt, relaying redacted text deltas to standard
 /// output, and reports whether any model progress was published.
 ///
@@ -506,6 +573,7 @@ fn run_stream_attempt<T: ModelTransport>(
     request: &ModelRequest,
     cancellation: &CancellationToken,
     redactions: &[String],
+    display_text: bool,
 ) -> (sav::Result<ModelTurn>, bool) {
     let mut emitted = false;
     let mut printed_text_newline = false;
@@ -513,7 +581,7 @@ fn run_stream_attempt<T: ModelTransport>(
     let mut redactor = StreamRedactor::new(redactions);
     let mut relay = |event: ModelStreamEvent| -> sav::Result<()> {
         emitted = true;
-        if let ModelStreamEvent::TextDelta(delta) = event {
+        if display_text && let ModelStreamEvent::TextDelta(delta) = event {
             let chunk = redactor.absorb(&delta);
             if !chunk.is_empty() {
                 if is_tty && !printed_text_newline {
@@ -538,7 +606,7 @@ fn run_stream_attempt<T: ModelTransport>(
 
 fn parse_read_line_range(content: &str) -> Option<(usize, usize)> {
     let first_line = content.lines().next()?;
-    let (_, after) = first_line.split_once("(showing lines ")?;
+    let (_, after) = first_line.rsplit_once(" (showing lines ")?;
     let (range_part, _) = after.split_once(" of ")?;
     let (from_str, to_str) = range_part.split_once("..=")?;
     Some((from_str.parse().ok()?, to_str.parse().ok()?))
@@ -627,6 +695,7 @@ fn complete_turn_counted<T: ModelTransport>(
                 &request,
                 retry.cancellation,
                 redactions,
+                !retry.live.is_some_and(LiveRun::presenting),
             )
         } else {
             (transport.complete(&request, retry.cancellation), false)
@@ -711,6 +780,7 @@ fn execute_host_turn(
     budget: &TurnBudget,
     redactions: &[String],
     model_request: &ModelRequest,
+    context_limit: usize,
     cancellation: &CancellationToken,
     live: &LiveRun,
     attempts: &mut u32,
@@ -767,11 +837,7 @@ fn execute_host_turn(
     // carries no such identifier.
     let retry_policy = model_retry_policy(native);
     let estimated_input = sav::runtime::context::estimate_request(&model_request);
-    let max_context_reserve = native
-        .and_then(|model| model.context_limit)
-        .map_or(1_048_576, |limit| {
-            limit.saturating_sub(estimated_input).min(1_048_576) as u32
-        });
+    let max_context_reserve = context_limit.saturating_sub(estimated_input).min(1_048_576) as u32;
     let mut current_reserve = model_request.max_output_tokens.unwrap_or(1024);
     loop {
         model_request.max_output_tokens = Some(current_reserve);
@@ -874,6 +940,7 @@ struct EffectSandbox<'a> {
     probe: &'a crate::sandbox::SandboxProbe,
     steering: &'a RunControls<'a>,
     budget: &'a TurnBudget,
+    suite: Option<&'a Path>,
 }
 
 /// Bounded outcome of one authorized effect dispatch, for evidence.
@@ -887,6 +954,8 @@ struct EffectRecord {
     destination: String,
     /// True when the sandboxed applier confirmed the write.
     applied: bool,
+    changed: bool,
+    revisions: Option<(Option<String>, String)>,
     /// Dispatch may have mutated state, but completion was not confirmed.
     uncertain: bool,
     /// Bounded diagnostics when the effect did not apply.
@@ -897,6 +966,8 @@ struct EffectRecord {
     output_limit_exceeded: bool,
     cancelled: bool,
 }
+
+const EFFECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
 /// Dispatches one effect: the kvist binary itself runs inside the effect
 /// sandbox against a read-only staged-intent mount. The host never writes
@@ -928,27 +999,41 @@ fn dispatch_effect(
         backend: &sandbox.probe.backend,
         policy_identity: request.policy_identity,
     };
-    crate::sandbox::execute_with_cancellation(
-        sandbox.config,
-        execution_request,
-        crate::sandbox::ExecutionOptions {
-            timeout: Some(sandbox.budget.remaining().min(Duration::from_secs(86_400))),
-            output_limit: Some(profile.max_output_bytes),
-            live_stdout: None,
-        },
-        sandbox.expected_runner,
-        sandbox.steering.cancellation,
-    )
+    let options = crate::sandbox::ExecutionOptions {
+        timeout: Some(
+            sandbox
+                .budget
+                .operation_deadline(sandbox.steering.cancellation, EFFECT_DEADLINE)?,
+        ),
+        output_limit: Some(profile.max_output_bytes),
+        live_stdout: None,
+    };
+    if let Some(suite) = sandbox.suite {
+        crate::sandbox::execute_contract_test_effect(
+            sandbox.config,
+            execution_request,
+            options,
+            sandbox.expected_runner,
+            sandbox.steering.cancellation,
+            suite,
+        )
+    } else {
+        crate::sandbox::execute_with_cancellation(
+            sandbox.config,
+            execution_request,
+            options,
+            sandbox.expected_runner,
+            sandbox.steering.cancellation,
+        )
+    }
 }
 
 /// Stages and applies every authorized effect, one sandbox request per effect.
 ///
 /// The host stages each effect under the component state directory, dispatches
 /// the in-sandbox `authoring-apply` invocation, and removes the staged file
-/// once it is consumed. A sandbox infrastructure failure is fatal and
-/// propagates after removing the staged file; a dispatch that ran but failed
-/// is recorded as an unapplied effect so the turn fails closed rather than
-/// pretending the model's request was honored.
+/// once it is consumed. A confirmed pre-write rejection is returned to the
+/// model; infrastructure failures and uncertain effects fail closed.
 #[allow(clippy::too_many_arguments)]
 fn apply_authoring_effects(
     profile: &AgentProfile,
@@ -970,16 +1055,24 @@ fn apply_authoring_effects(
             ),
         })?;
     let program = kvist_binary.to_string_lossy().into_owned();
-    let arguments = [
+    let mut arguments = vec![
         "authoring-apply".to_owned(),
         "--component".to_owned(),
         "/workspace/component".to_owned(),
         "--intent-file".to_owned(),
         STAGED_INTENT_MOUNT_PATH.to_owned(),
     ];
+    let broker_policy = if sandbox.suite.is_some() {
+        arguments.push("--flat-suite".to_owned());
+        BrokerPolicy::contract_suite()
+    } else {
+        BrokerPolicy::default()
+    };
 
     apply_authoring_effects_with(
         request,
+        sandbox.suite.unwrap_or(request.target_dir),
+        &broker_policy,
         plan,
         turn,
         session_id,
@@ -995,6 +1088,8 @@ fn apply_authoring_effects(
 #[allow(clippy::too_many_arguments)]
 fn apply_authoring_effects_with(
     request: &AgentExecutionRequest<'_>,
+    authoring_root: &Path,
+    broker_policy: &BrokerPolicy,
     plan: &AuthoringPlan,
     turn: &ModelTurn,
     session_id: &str,
@@ -1020,69 +1115,119 @@ fn apply_authoring_effects_with(
                 call_id: effect.call_id.clone(),
                 reason: "the authorized effect lost its originating model intent".to_owned(),
             })?;
+        let starting_revision = effect.edit_revision();
+        // A reauthorized batch against a new revision is not a replay.
+        let edit_action = starting_revision.map(|revision| sav::ToolIntent {
+            id: raw.id.clone(),
+            provider_id: None,
+            name: effect.tool.clone(),
+            arguments: serde_json::json!({
+                "destination":effect.destination,
+                "starting_revision":revision,
+                "content_identity":effect.content_identity,
+            }),
+        });
+        let tracked_action = edit_action.as_ref().unwrap_or(raw);
         if let Some(tracker) = tracker.as_deref_mut()
-            && let Some(report) = tracker.propose(raw, false)
+            && let Some(report) = tracker.propose(tracked_action, false)
         {
             return Ok(Some(report));
         }
-        let before = progress::effect_revision(request.target_dir, effect)?;
+        let before = if let Some(revision) = starting_revision {
+            revision.strip_prefix("sha256:").map(str::to_owned)
+        } else {
+            progress::effect_revision(authoring_root, effect, broker_policy)?
+        };
         let staged_path =
             authoring::apply::stage_intent(request.target_dir, session_id, effect, raw)?;
         let _staged = StagedIntentCleanup(staged_path.clone());
-        live.record(
-            &serde_json::json!({"type":"tool_dispatch","data":{
-                "call_id":effect.call_id,"name":effect.tool
-            }}),
-            true,
-        )?;
+        for id in effect.calls() {
+            live.record(
+                &serde_json::json!({"type":"tool_dispatch","data":{
+                    "call_id":id,"name":effect.tool
+                }}),
+                true,
+            )?;
+        }
         if steering.cancellation.is_cancelled() {
             return Err(KvistError::Sav(ModelError::Cancelled));
         }
         if !steering.mailbox.dispatch_ready()? {
             break;
         }
-        records.push(EffectRecord {
-            call_id: effect.call_id.clone(),
+        let from = records.len();
+        records.extend(effect.calls().map(|id| EffectRecord {
+            call_id: id.to_owned(),
             tool: effect.tool.clone(),
             destination: effect.destination.clone(),
             applied: false,
+            changed: false,
+            revisions: None,
             uncertain: true,
             detail: "dispatch completion unknown; state may have mutated; do not replay".into(),
             timed_out: false,
             output_limit_exceeded: false,
             cancelled: false,
-        });
+        }));
         let result = dispatch(&staged_path)?;
         let cancelled = result.cancelled;
         let record = summarize_effect(effect, result);
-        if let Some(retained) = records.last_mut() {
-            *retained = record.clone();
+        for retained in &mut records[from..] {
+            *retained = EffectRecord {
+                call_id: retained.call_id.clone(),
+                ..record.clone()
+            };
         }
-        live.record(
-            &serde_json::json!({"type":"tool_result","data":{
-                "call_id":record.call_id,"name":record.tool,"applied":record.applied,
-                "uncertain":record.uncertain,
-                "timed_out":record.timed_out,"output_limit_exceeded":record.output_limit_exceeded
-            }}),
-            true,
-        )?;
-        if !record.applied {
-            failure::effect(live, &record, cancelled, steering.redactions)?;
+        for retained in &records[from..] {
+            live.record(
+                &serde_json::json!({"type":"tool_result","data":{
+                    "call_id":retained.call_id,"name":retained.tool,"applied":retained.applied,
+                    "uncertain":retained.uncertain,
+                    "timed_out":retained.timed_out,"output_limit_exceeded":retained.output_limit_exceeded
+                }}),
+                true,
+            )?;
+            if !retained.applied {
+                failure::effect(live, retained, cancelled, steering.redactions)?;
+            }
         }
         if cancelled {
             return Err(KvistError::Sav(sav::Error::Cancelled));
         }
-        if !record.applied {
+        if record.uncertain {
             return Ok(None);
         }
-        let after = progress::effect_revision(request.target_dir, effect)?;
-        let changed = record.applied && before != after;
+        let revisions = if record.applied
+            && let Some(expected) = effect.content_identity.strip_prefix("sha256:")
+            && progress::effect_revision(authoring_root, effect, broker_policy)?.as_deref()
+                == Some(expected)
+        {
+            Some((before, expected.to_owned()))
+        } else {
+            None
+        };
+        let changed = revisions
+            .as_ref()
+            .is_some_and(|(before, after)| before.as_deref() != Some(after.as_str()));
+        for retained in &mut records[from..] {
+            retained.changed = changed;
+            retained.revisions.clone_from(&revisions);
+        }
+        if changed {
+            live.record(
+                &serde_json::json!({"type":"authoring_file_changed","data":{
+                    "call_id":effect.call_id,
+                    "path":redact_bounded(&effect.destination, steering.redactions, 1024),
+                }}),
+                true,
+            )?;
+        }
         if changed && let Some(detector) = accepted_generation.as_deref_mut() {
             *detector = sav::loop_detection::StreamLoopDetector::default();
         }
         if let Some(tracker) = tracker.as_deref_mut()
             && let Some(report) = tracker.observe(
-                raw,
+                tracked_action,
                 &sav::runtime::ToolOutcome {
                     exited: true,
                     status: Some(if record.applied { 0 } else { 1 }),
@@ -1123,12 +1268,28 @@ fn summarize_effect(
     result: crate::sandbox::ExecutionResult,
 ) -> EffectRecord {
     let output = &result.output;
-    let applied = !result.timed_out
+    let completed = !result.timed_out
         && !result.output_limit_exceeded
         && !result.cancelled
         && output.status.success();
+    use authoring::apply::ApplyOutcome;
+    let outcome = completed
+        .then(|| authoring::apply::acknowledged_outcome(effect, &output.stdout))
+        .flatten();
+    let applied = outcome == Some(ApplyOutcome::Applied);
+    let rejection = match outcome {
+        Some(ApplyOutcome::StaleRevision) => Some("changed after authorization"),
+        Some(ApplyOutcome::MissingDestination) => Some("is no longer present"),
+        Some(ApplyOutcome::UnreadableRevision) => Some("is no longer bounded UTF-8 text"),
+        Some(ApplyOutcome::Applied) | None => None,
+    };
     let detail = if applied {
         String::new()
+    } else if let Some(reason) = rejection {
+        format!(
+            "The edit target `{}` {reason}. None of the edits in this batch were written. Reread the file with `read_file` and submit corrected edits against the current content, or choose a different authorized approach if the target cannot be edited.",
+            effect.destination
+        )
     } else {
         let mut text = format!(
             "effect for `{}` -> {} exited with {:?}",
@@ -1140,7 +1301,10 @@ fn summarize_effect(
             text.push_str(" after its wall-clock limit");
         } else if result.output_limit_exceeded {
             text.push_str(" after exceeding its output bound");
+        } else if completed {
+            text.push_str(" without a valid matching acknowledgment");
         }
+        text.push_str("\nstate may have mutated; completion unconfirmed; do not replay");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !stdout.trim().is_empty() {
@@ -1151,7 +1315,6 @@ fn summarize_effect(
             text.push_str("\nstderr:\n");
             text.push_str(&stderr);
         }
-        text.push_str("\nstate may have mutated; completion unconfirmed; do not replay");
         truncate_utf8(&mut text, 4096);
         text
     };
@@ -1160,7 +1323,9 @@ fn summarize_effect(
         tool: effect.tool.clone(),
         destination: effect.destination.clone(),
         applied,
-        uncertain: !applied,
+        changed: false,
+        revisions: None,
+        uncertain: outcome.is_none(),
         detail,
         timed_out: result.timed_out,
         output_limit_exceeded: result.output_limit_exceeded,
@@ -1168,7 +1333,14 @@ fn summarize_effect(
     }
 }
 
+const BLOCKED_REPORT_PREFIX: &str = "KVIST_TASK_BLOCKED:";
+const MAX_READ_ARGUMENT_CORRECTIONS: u8 = 2;
+const MAX_CONTEXT_CORRECTIONS: u8 = 2;
+const MAX_PROPOSAL_CORRECTIONS: u8 = 2;
+const MAX_RESULT_CORRECTIONS: u8 = 4;
+
 /// The bounded reason a model turn or its effects produced no usable result.
+#[derive(Clone)]
 struct TurnFailure {
     /// Bounded, redactable failure diagnostic.
     reason: String,
@@ -1179,9 +1351,21 @@ struct TurnFailure {
     /// True when the run was cancelled (SIGINT/SIGTERM) mid-effect.
     cancelled: bool,
     stop_reason: sav::runtime::StopReason,
+    halt_scheduling: bool,
 }
 
 impl TurnFailure {
+    fn blocked_information(reason: String) -> Self {
+        Self {
+            reason,
+            stop_reason: sav::runtime::StopReason::Failed,
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+            halt_scheduling: false,
+        }
+    }
+
     fn from_kvist_error(error: &KvistError) -> Self {
         let (timed_out, output_limit_exceeded, cancelled) = match error {
             KvistError::Runtime(sav::runtime::Error::Cancelled) => (false, false, true),
@@ -1210,8 +1394,59 @@ impl TurnFailure {
             output_limit_exceeded,
             cancelled,
             stop_reason: sequence::error_stop(error),
+            halt_scheduling: cancelled
+                || matches!(
+                    error,
+                    KvistError::AgentEvidenceFailed { .. }
+                        | KvistError::Sav(ModelError::Observation { .. } | ModelError::Io { .. })
+                        | KvistError::Runtime(
+                            sav::runtime::Error::Recording { .. }
+                                | sav::runtime::Error::Io(_)
+                                | sav::runtime::Error::Control { .. }
+                        )
+                ),
         }
     }
+}
+
+fn context_deferred(reason: String) -> TurnFailure {
+    TurnFailure {
+        reason: format!("Context recovery allowance exhausted: {reason}"),
+        timed_out: false,
+        output_limit_exceeded: false,
+        cancelled: false,
+        stop_reason: sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::Context),
+        halt_scheduling: false,
+    }
+}
+
+fn context_correction(
+    live: &LiveRun,
+    used: &mut u8,
+    reason: &str,
+    fresh: bool,
+) -> Result<Option<String>> {
+    let exhausted = *used >= MAX_CONTEXT_CORRECTIONS;
+    if !exhausted {
+        *used += 1;
+    }
+    let next = if fresh {
+        "Continue in fresh context: reissue only the needed call if it fits, or use a smaller focused proposal. Never replay effects."
+    } else {
+        "Use a smaller batch, shorter edit, or focused read/search page. Do not retry the same oversized proposal."
+    };
+    let notice = format!("{reason}\n{next}");
+    live.record(
+        &serde_json::json!({"type":"tool_recovery","data":{
+            "kind":"context_budget","notice":notice,"fresh_context":fresh && !exhausted,
+            "corrections_used":used,"exhausted":exhausted,"proposals_replayed":false
+        }}),
+        true,
+    )?;
+    if !exhausted && !live.presenting() {
+        eprintln!("{notice}");
+    }
+    Ok((!exhausted).then_some(notice))
 }
 
 /// Executes a supervised task's model turn on the host and applies every
@@ -1245,7 +1480,7 @@ fn drop_reason(dropped: &[DroppedIntent]) -> String {
 /// apply; partial application would misrepresent what the model requested.
 fn apply_reason(effects: &[EffectRecord]) -> String {
     let mut reason = String::new();
-    for record in effects.iter().filter(|record| !record.applied) {
+    for record in effects.iter().filter(|record| record.uncertain) {
         reason.push_str(&format!(
             "- effect call {} (tool `{}` -> {}): {}\n",
             record.call_id, record.tool, record.destination, record.detail
@@ -1286,6 +1521,8 @@ pub fn execute_agent_with_controls(
         expected_runner,
         probe,
         request,
+        None,
+        None,
         allow_control,
         &mut AuthoringSequence::new(profile)?,
     )
@@ -1307,11 +1544,18 @@ pub fn execute_agent_controlled(
         expected_runner,
         probe,
         request,
+        None,
+        None,
         controls,
         cancellation,
         false,
         &mut AuthoringSequence::with_cancellation(profile, cancellation.clone())?,
     )
+}
+
+pub(crate) struct VerificationRepair<'a> {
+    pub(crate) prompt: &'a str,
+    pub(crate) diagnostics: &'a str,
 }
 
 /// Continues the original protected authoring allowance during verification repair.
@@ -1322,6 +1566,8 @@ pub(crate) fn execute_agent_in_sequence(
     expected_runner: Option<&crate::sandbox::RunnerIdentity>,
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
+    repair: Option<VerificationRepair<'_>>,
+    suite: Option<&Path>,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
@@ -1333,6 +1579,8 @@ pub(crate) fn execute_agent_in_sequence(
         expected_runner,
         probe,
         request,
+        repair,
+        suite,
         &sav::runtime::ControlMailbox::default(),
         &cancellation,
         allow_control,
@@ -1347,22 +1595,39 @@ fn execute_agent_inner(
     expected_runner: Option<&crate::sandbox::RunnerIdentity>,
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
+    repair: Option<VerificationRepair<'_>>,
+    suite: Option<&Path>,
     controls: &sav::runtime::ControlMailbox,
     cancellation: &CancellationToken,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
+    let authoring_root = suite.unwrap_or(request.target_dir);
+    let mut tools = authoring::authoring_tool_definitions();
+    let broker_policy = if suite.is_some() {
+        tools.retain(|tool| tool.name != "request_dependency");
+        BrokerPolicy::contract_suite()
+    } else {
+        BrokerPolicy::default()
+    };
+    let execution_prompt = repair
+        .as_ref()
+        .map_or(request.prompt, |repair| repair.prompt);
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
     let choice = select_model_choice(profile, request.role, None)?;
+    let effort = profile
+        .thinking_effort
+        .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT);
     eprintln!(
         "{}",
         redact_bounded(
             &format!(
-                "Protected task `{}`: role `{}`, selected model `{}`.",
+                "Protected task `{}`: role `{}`, selected model `{}`, reasoning effort `{}`.",
                 request.task_id,
                 request.role.as_str(),
-                choice.model
+                choice.model,
+                effort.as_str()
             ),
             &profile.redaction_values,
             1024,
@@ -1391,13 +1656,14 @@ fn execute_agent_inner(
         task_id = %request.task_id,
         model = %choice.model,
         log_path = %log_path.display(),
-        timeout_seconds = profile.timeout_seconds,
+        timeout_seconds = ?profile.timeout_seconds,
         "prepared host-side agent model turn"
     );
     let runs_dir = request.target_dir.join(".kvist").join("runs");
     ensure_real_directory(&runs_dir, "create live run directory")?;
+    let live_path = runs_dir.join(format!("{session_id}.events.jsonl"));
     let live = LiveRun::create(
-        &runs_dir.join(format!("{session_id}.events.jsonl")),
+        &live_path,
         &session_id,
         request.task_id,
         &choice.model,
@@ -1407,12 +1673,15 @@ fn execute_agent_inner(
         live.record(
             &serde_json::json!({"type":"profile_selected","data":{
                 "profile":resolved.name,"source":resolved.source,"digest":resolved.digest,
-                "kind":"native","model":choice.model
+                "kind":"native","model":choice.model,"role":request.role.as_str(),
+                "reasoning_effort":effort.as_str()
             }}),
             true,
         )?;
     }
     let redactions = redaction_values(profile, sandbox_config);
+    let mut history =
+        RunHistory::start(&request, &session_id, &redactions, profile.max_output_bytes)?;
     controls.begin_run()?;
     let steering = RunControls {
         mailbox: controls,
@@ -1420,7 +1689,8 @@ fn execute_agent_inner(
         live: &live,
         redactions: &redactions,
     };
-    let mut run_turns: Vec<RunTurn> = Vec::new();
+    let mut current_turn: Option<RunTurn> = None;
+    let mut information_blocked = false;
     let AuthoringSequence {
         wall: budget,
         tokens,
@@ -1428,19 +1698,65 @@ fn execute_agent_inner(
         tools: tool_tracker,
         generation: accepted_generation,
         corrections_used,
+        provider_grammar_corrected,
+        read_argument_corrections,
+        context_corrections,
+        proposal_corrections,
+        tool_interventions,
         ..
     } = sequence;
     let outcome: Result<Option<TurnFailure>> = (|| {
         let _server = if allow_control {
             let server = sav::observation::bind_runtime_controls(controls, cancellation)?;
-            eprintln!(
-                "private run control: {}",
-                server.path().display().to_string().escape_debug()
-            );
+            live.control_path(server.path());
             Some(server)
         } else {
             None
         };
+        let mut task_context = context::system_context(
+            &request,
+            choice.system_prompt.as_deref().unwrap_or_default(),
+        )?;
+        if let Some(repair) = &repair {
+            task_context.add_verification_diagnostics(repair)?;
+        }
+        for path in &task_context.required_read_paths {
+            if let Err(reason) = authoring::check_required_read(
+                authoring_root,
+                path,
+                &broker_policy,
+                &task_context.documents,
+            ) {
+                let reason = redact_bounded(
+                    &format!(
+                        "Required authoring input `{}` is unavailable through `read_file`: {reason}. Supply a readable artifact at the declared path or correct the task definition before retrying. No model was invoked.",
+                        crate::presentation::literal(&redact(path, &redactions)),
+                        reason = crate::presentation::literal(&redact(&reason, &redactions)),
+                    ),
+                    &redactions,
+                    2048,
+                );
+                live.record(
+                    &serde_json::json!({"type":"required_input_unavailable","data":{
+                        "notice":reason,
+                    }}),
+                    true,
+                )?;
+                information_blocked = true;
+                return Ok(Some(TurnFailure::blocked_information(reason)));
+            }
+        }
+        live.record(
+            &serde_json::json!({"type":"task_context_prepared","data":{
+                "message_bytes":task_context.message_bytes,
+                "read_only_artifacts":task_context.documents.len()
+            }}),
+            true,
+        )?;
+        eprintln!(
+            "Task brief and original instructions: {} bytes (8 KiB limit; tool schemas and framing separate).",
+            task_context.message_bytes
+        );
         let mut conversation = sav::runtime::AgentSession::new(
             sav::runtime::ModelIdentity {
                 id: choice.model.clone(),
@@ -1451,22 +1767,17 @@ fn execute_agent_inner(
                     .or_else(|| extract_provider_model(&choice.command))
                     .unwrap_or_else(|| choice.model.clone()),
             },
-            profile
-                .thinking_effort
-                .unwrap_or(sav::ReasoningEffort::None),
-            authoring::authoring_tool_definitions(),
-            context::system_context(
-                &request,
-                choice.system_prompt.as_deref().unwrap_or_default(),
-            )?,
+            effort,
+            tools,
+            task_context.system,
         );
-        conversation.push_user(request.prompt);
+        conversation.begin_task(execution_prompt);
         let initial_request = conversation.next_request().ok_or_else(|| {
             KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
                 reason: "protected conversation lost its original task".into(),
             })
         })?;
-        let (mut context, reserve) = startup::model_context(
+        let (mut context, mut reserve) = startup::model_context(
             choice.native.as_ref(),
             &initial_request,
             budget,
@@ -1474,37 +1785,145 @@ fn execute_agent_inner(
             &live,
             &redactions,
         )?;
+        let mut post_load_probe_pending =
+            choice.native.is_some() && context.capacity_source() != "provider";
         let remaining = budget.model_deadline(cancellation)?;
         let request_deadline = choice.native.as_ref().map_or(remaining, |native| {
             remaining.min(Duration::from_secs(native.deadline_secs))
         });
+        live.present(&serde_json::json!({"type":"workspace_context","data":{
+            "limit":context.limit_tokens(),"source":context.capacity_source()
+        }}));
         live.record(
             &serde_json::json!({"type":"execution_limits","data":{
                 "task_timeout_seconds":profile.timeout_seconds,
                 "request_deadline_seconds":request_deadline.as_secs_f64(),
+                "effect_deadline_seconds":EFFECT_DEADLINE.as_secs(),
                 "max_response_bytes":profile.max_output_bytes
             }}),
             true,
         )?;
         eprintln!(
-            "Execution limits: task timeout {}s; per-request deadline at most {:.1}s; response limit {} bytes (includes protocol overhead and reasoning, not just visible text).",
-            profile.timeout_seconds,
+            "Execution limits: task timeout {}; per-request deadline at most {:.1}s; per-effect deadline at most {}s; response limit {} bytes (includes protocol overhead and reasoning, not just visible text).",
+            budget.label(),
             request_deadline.as_secs_f64(),
+            EFFECT_DEADLINE.as_secs(),
             profile.max_output_bytes,
         );
 
         let mut generations = 0u64;
         let mut model_attempts = 0;
         let mut observed_paths = std::collections::BTreeSet::new();
+        let mut report_evidence = std::collections::BTreeSet::new();
+        let mut report_baselines = std::collections::BTreeMap::new();
         let mut last_action_label = "init".to_owned();
+        let mut progress_since_rollover = true;
+        let mut focus = progress::Focus::new(Instant::now());
+        let mut last_file_rejection = None;
+        let mut budget_feedback: Option<String> = None;
+        let mut blocker_corrected = false;
+        let mut no_edit_corrected = false;
+        let mut result_corrections = 0;
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let correct_generation = |report: sav::loop_detection::RepetitionReport,
+                                  recovery: &mut sav::loop_detection::RecoveryBudget,
+                                  corrections_used: &mut u8,
+                                  conversation: &mut sav::runtime::AgentSession,
+                                  context: &mut sav::runtime::ContextManager,
+                                  reserve: u32,
+                                  last_file_rejection: Option<&str>|
+         -> Result<Option<TurnFailure>> {
+            let Some(step) = recovery.take() else {
+                live.record(
+                    &serde_json::json!({"type":"generation_stalled","data":{
+                        "report":report,"proposals_executed":false
+                    }}),
+                    true,
+                )?;
+                let mut reason = format!(
+                    "Generation stalled after the shared correction allowance was exhausted ({report}). No discarded tool calls ran; earlier confirmed changes are retained. Before retrying, inspect the last failed tool or verification result and narrow the next step, or select a different authorized model."
+                );
+                if let Some(rejection) = last_file_rejection {
+                    reason.push_str("\nLast file proposal rejected before writing: ");
+                    reason.push_str(rejection);
+                }
+                return Ok(Some(TurnFailure {
+                    stop_reason: sav::runtime::StopReason::Stalled,
+                    reason,
+                    timed_out: false,
+                    output_limit_exceeded: false,
+                    cancelled: false,
+                    halt_scheduling: false,
+                }));
+            };
+            let fresh_context = step.attempt == step.limit;
+            let mut feedback = report.feedback(step);
+            if fresh_context {
+                conversation.restart_context(execution_prompt, None);
+                context.clear_history();
+                feedback.push_str(
+                    " Fresh context: verify the latest relevant observation and take one concrete authorized step. For a rejected edit, reread only the affected file range and use a small exact replacement.",
+                );
+            }
+            *corrections_used = corrections_used.saturating_add(1);
+            live.record(
+                &serde_json::json!({"type":"generation_recovery","data":{
+                    "report":report,"attempt":step.attempt,"limit":step.limit,
+                    "proposals_executed":false,"response_reserve":reserve,
+                    "fresh_context":fresh_context,"feedback":feedback
+                }}),
+                true,
+            )?;
+            eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
+            conversation.push_user(feedback);
+            Ok(None)
+        };
 
         loop {
+            if let Some(turn) = current_turn.take() {
+                history.record(&turn)?;
+            }
             if cancellation.is_cancelled() || controls.is_shutdown() {
                 return Err(KvistError::Sav(ModelError::Cancelled));
             }
+            budget.model_deadline(cancellation)?;
             if steering.deliver(&mut conversation)? {
                 model_attempts = 0;
+                progress_since_rollover = true;
+                focus.reset(Instant::now());
+            }
+            if let Some(action) = focus.at_boundary(Instant::now()) {
+                action.apply(
+                    &focus,
+                    &live,
+                    &mut conversation,
+                    execution_prompt,
+                    &redactions,
+                )?;
+                if action == progress::Refocus::Exhausted {
+                    return Ok(Some(TurnFailure {
+                        reason: format!(
+                            "no confirmed file change after two refocus restarts; observed this run: {} successful inspections, {} other read or revision results, {} applied effects; last action: {last_action_label}. No specific missing information was established.",
+                            history.inspections,
+                            history.reads - history.inspections,
+                            history.edits
+                        ),
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
+                if action != progress::Refocus::Nudge {
+                    if let Some(notice) = budget_feedback.as_ref() {
+                        conversation.push_user(notice.clone());
+                    }
+                    context.clear_history();
+                    model_attempts = 0;
+                    progress_since_rollover = false;
+                }
+                last_action_label = "task refocus".into();
             }
 
             // 1. The model turn runs on the host: numeric loopback gateway only,
@@ -1513,15 +1932,43 @@ fn execute_agent_inner(
             //    as the durable log.
             generations = generations.saturating_add(1);
             let operation = sav::runtime::Operation::start(cancellation, controls)?;
-            let (model_request, compaction) = conversation
-                .prepare_request(&mut context, reserve)?
-                .ok_or_else(|| {
-                    KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
+            let preparation_started = Instant::now();
+            let (model_request, compaction) = match conversation
+                .prepare_request(&mut context, reserve)
+            {
+                Ok(Some(request)) => request,
+                Ok(None) => {
+                    return Err(sav::runtime::Error::InvalidModelTurn {
                         reason: "protected conversation lost its original task".into(),
-                    })
-                })?;
+                    }
+                    .into());
+                }
+                Err(error @ sav::runtime::Error::ContextBudget { .. }) => {
+                    let Some(notice) =
+                        context_correction(&live, context_corrections, &error.to_string(), true)?
+                    else {
+                        return Ok(Some(context_deferred(error.to_string())));
+                    };
+                    conversation.restart_context(execution_prompt, None);
+                    context.clear_history();
+                    if let Some(feedback) = budget_feedback.as_ref() {
+                        conversation.push_user(feedback.clone());
+                    }
+                    conversation.push_user(notice);
+                    model_attempts = 0;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             if let Some(compaction) = compaction {
-                live.record(&serde_json::json!({"type":"context_compaction","data":{"completed_groups":compaction.compacted_turns,"compactions":context.compactions(),"lossy":true,"canonical_evidence":false}}),true)?;
+                let preparation_seconds = preparation_started.elapsed().as_secs_f64();
+                let notice = format!(
+                    "Context compaction {}: condensed {} completed turn groups (local preparation {preparation_seconds:.3}s).",
+                    context.compactions(),
+                    compaction.compacted_turns
+                );
+                live.record(&serde_json::json!({"type":"context_compaction","data":{"completed_groups":compaction.compacted_turns,"compactions":context.compactions(),"lossy":true,"canonical_evidence":false,"preparation_seconds":preparation_seconds,"notice":notice}}),true)?;
+                eprintln!("{notice}");
             }
             let est_input = sav::runtime::context::estimate_request(&model_request);
             // One rich status line, rewritten in place every turn so the
@@ -1531,17 +1978,19 @@ fn execute_agent_inner(
             // leave stale characters; a piped stream gets a bare carriage
             // return that the capturing workspace collapses to the final update.
             {
-                let total_reads: usize = run_turns.iter().map(|t| t.reads.len()).sum();
-                let total_edits: usize = run_turns
-                    .iter()
-                    .flat_map(|t| t.effects.iter())
-                    .filter(|e| e.applied)
-                    .count();
-                let unique_files = observed_paths.len();
+                let total_reads = history.reads;
+                let total_edits = history.edits;
+                let unique_files = if observed_paths.len() == 4096 {
+                    "4096+".to_owned()
+                } else {
+                    observed_paths.len().to_string()
+                };
                 let elapsed = budget.started.elapsed().as_secs_f64();
-                let rem = budget.remaining().as_secs_f64();
+                let rem = budget.remaining_limit().map_or_else(String::new, |left| {
+                    format!(" ({:.0}s task time left)", left.as_secs_f64())
+                });
                 let line = format!(
-                    "⟳ Turn {} │ ~{:.1}k in ({:.1}k rsv) │ reads: {} ({} files) · edits: {} │ last: {} │ {:.1}s ({:.0}s rem)",
+                    "⟳ Turn {} │ ~{:.1}k in ({:.1}k rsv) │ reads: {} ({} files) · edits: {} │ last: {} │ {:.1}s{}",
                     generations,
                     est_input as f64 / 1000.0,
                     reserve as f64 / 1000.0,
@@ -1552,7 +2001,9 @@ fn execute_agent_inner(
                     elapsed,
                     rem,
                 );
-                if is_tty {
+                if live.presenting() {
+                    live.present(&serde_json::json!({"type":"workspace_turn","data":generations}));
+                } else if is_tty {
                     eprint!("\r\x1b[2K  {line}");
                 } else {
                     eprint!("\r{line}");
@@ -1567,6 +2018,7 @@ fn execute_agent_inner(
                 budget,
                 &redactions,
                 &model_request,
+                context.limit_tokens(),
                 operation.token(),
                 &live,
                 &mut model_attempts,
@@ -1579,13 +2031,14 @@ fn execute_agent_inner(
             // Retain a completed turn before validation, controls, or any
             // effect/error path can exit the owner.
             if let Ok(turn) = &generated {
-                run_turns.push(RunTurn {
+                current_turn = Some(RunTurn {
                     turn: turn.clone(),
                     reads: vec![],
                     effects: vec![],
                     drops: vec![],
                     surfaced_decisions: vec![],
                     accepted_requests: vec![],
+                    result_report: None,
                 });
                 tokens.check()?;
             }
@@ -1605,8 +2058,34 @@ fn execute_agent_inner(
                     ))
             {
                 live.record(&serde_json::json!({"type":"generation_interrupted","data":{"reason":"guidance","generation":generations}}),true)?;
-                if let Ok(turn) = generated {
-                    sav::runtime::validate_turn(&turn)?;
+                if let Ok(turn) = generated
+                    && turn.finish_reason != sav::FinishReason::Length
+                {
+                    if let Err(error) = sav::runtime::validate_turn(&turn) {
+                        let exhausted = *proposal_corrections >= MAX_PROPOSAL_CORRECTIONS;
+                        live.record(&serde_json::json!({"type":"tool_recovery","data":{
+                            "kind":"invalid_model_turn","exhausted":exhausted,"proposals_executed":false,
+                            "reason":error.to_string()
+                        }}), true)?;
+                        if exhausted {
+                            return Ok(Some(TurnFailure {
+                                reason: format!(
+                                    "Invalid model turn after the proposal correction allowance was exhausted: {error}"
+                                ),
+                                timed_out: false,
+                                output_limit_exceeded: false,
+                                cancelled: false,
+                                stop_reason: sav::runtime::StopReason::Stalled,
+                                halt_scheduling: false,
+                            }));
+                        }
+                        *proposal_corrections += 1;
+                        conversation.push_user(format!(
+                            "The previous model turn was rejected: {error}. No proposal ran. Return a valid focused tool turn or a concrete result."
+                        ));
+                        continue;
+                    }
+                    live.propose_tools(&turn.tool_intents, &redactions);
                     conversation.apply_assistant(turn.clone());
                     steering.skip_calls(turn.tool_intents.iter(), &[], &mut conversation)?;
                 }
@@ -1615,37 +2094,133 @@ fn execute_agent_inner(
             }
             drop(operation);
             let turn = match generated {
-                Ok(turn) => turn,
-                Err(KvistError::Sav(ModelError::RepetitiveGeneration { report })) => {
-                    let Some(step) = recovery.take() else {
-                        live.record(
-                            &serde_json::json!({"type":"generation_stalled","data":{
-                                "report":report,"proposals_executed":false
-                            }}),
-                            true,
+                Ok(turn) => {
+                    budget_feedback = None;
+                    turn
+                }
+                Err(
+                    KvistError::Sav(ModelError::ModelContextExceeded)
+                    | KvistError::AgentModelRequestFailed {
+                        source: ModelError::ModelContextExceeded,
+                        ..
+                    },
+                ) if progress_since_rollover => {
+                    let reason = format!(
+                        "Provider rejected generation {generations} at the current context size. No new call ran."
+                    );
+                    let Some(notice) =
+                        context_correction(&live, context_corrections, &reason, true)?
+                    else {
+                        return Ok(Some(context_deferred(reason)));
+                    };
+                    progress_since_rollover = false;
+                    let fresh = conversation.next_request().ok_or_else(|| {
+                        KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
+                            reason: "protected conversation lost its model selector".into(),
+                        })
+                    })?;
+                    if let Some(native) = choice.native.as_ref() {
+                        let remaining = budget.model_deadline(cancellation)?;
+                        let transport =
+                            native.transport_bounded(remaining, profile.max_output_bytes)?;
+                        reserve = context.refresh_serving(
+                            &transport,
+                            &fresh.model,
+                            cancellation,
+                            remaining,
+                            reserve,
                         )?;
+                    }
+                    budget.model_deadline(cancellation)?;
+                    live.record(&serde_json::json!({"type":"context_rollover","data":{
+                        "previous_generation":generations, "completed_turns":history.turns,
+                        "context_limit":context.limit_tokens(), "source":context.capacity_source(),
+                        "proposals_replayed":false
+                    }}), true)?;
+                    eprintln!(
+                        "Provider context exhausted after generation {generations}; opening a fresh conversation for the same task."
+                    );
+                    conversation.restart_context(execution_prompt, None);
+                    if let Some(feedback) = budget_feedback.as_ref() {
+                        conversation.push_user(feedback.clone());
+                    }
+                    conversation.push_user(notice);
+                    conversation.push_user(format!(
+                        "Predecessor: protected run {session_id}, generations through {generations}. The private operator journal at {} contains ordered JSONL model attempts, broker decisions and tool outcomes; it is not a sandbox input. Use approved workspace tools to reconcile prior work.",
+                        redact_bounded(&live_path.display().to_string(), &redactions, 4096),
+                    ));
+                    context.clear_history();
+                    model_attempts = 0;
+                    last_action_label = "context rollover".into();
+                    continue;
+                }
+                Err(KvistError::Sav(ModelError::RepetitiveGeneration { report })) => {
+                    if let Some(failure) = correct_generation(
+                        report,
+                        recovery,
+                        corrections_used,
+                        &mut conversation,
+                        &mut context,
+                        reserve,
+                        last_file_rejection.as_deref(),
+                    )? {
+                        return Ok(Some(failure));
+                    }
+                    model_attempts = 0;
+                    last_action_label = "generation correction".into();
+                    continue;
+                }
+                Err(KvistError::Sav(ModelError::ModelProviderGrammarError)) => {
+                    budget.model_deadline(cancellation)?;
+                    tokens.check()?;
+                    history.discard_answer();
+                    let step = (!*provider_grammar_corrected)
+                        .then(|| recovery.take())
+                        .flatten();
+                    let Some(step) = step else {
+                        let detail = if *provider_grammar_corrected {
+                            "after the focused fresh-context correction"
+                        } else {
+                            "with no shared correction allowance remaining"
+                        };
                         return Ok(Some(TurnFailure {
-                            stop_reason: sav::runtime::StopReason::Stalled,
-                            reason: report.exhausted_message(),
+                            reason: format!(
+                                "The llama-server grammar engine failed during generation {detail}. \
+                                 No calls from the failed turn ran; earlier confirmed changes are retained. \
+                                 Inspect the llama-server log or select another authorized model before retrying."
+                            ),
                             timed_out: false,
                             output_limit_exceeded: false,
                             cancelled: false,
+                            stop_reason: sav::runtime::StopReason::Failed,
+                            halt_scheduling: false,
                         }));
                     };
-                    let feedback = report.feedback(step);
-                    *corrections_used = corrections_used.saturating_add(1);
+                    let notice = "llama-server grammar failure: discarding this turn and making one focused correction in fresh context.";
                     live.record(
-                        &serde_json::json!({"type":"generation_recovery","data":{
-                            "report":report,"attempt":step.attempt,"limit":step.limit,
-                            "proposals_executed":false,"response_reserve":reserve,
-                            "feedback":feedback
+                        &serde_json::json!({"type":"context_rollover","data":{
+                            "reason":"provider_grammar_failure","notice":notice,
+                            "previous_generation":generations,"completed_turns":history.turns,
+                            "correction":step.attempt,"proposals_replayed":false
                         }}),
                         true,
                     )?;
-                    eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
-                    conversation.push_user(feedback);
+                    eprintln!("{notice}");
+                    *provider_grammar_corrected = true;
+                    *corrections_used = corrections_used.saturating_add(1);
+                    conversation.restart_context(execution_prompt, None);
+                    conversation.push_user(
+                        "The server could not finish the previous generation. None of that turn's \
+                         tool calls ran. Use the retained observations and confirmed workspace state. \
+                         Take one concrete authorized step with a small tool call, or give a brief final \
+                         answer if the work is ready."
+                            .to_owned(),
+                    );
+                    context.clear_history();
                     model_attempts = 0;
-                    last_action_label = "generation correction".into();
+                    progress_since_rollover = false;
+                    focus.reset(Instant::now());
+                    last_action_label = "provider grammar correction".into();
                     continue;
                 }
                 Err(source) => {
@@ -1654,6 +2229,9 @@ fn execute_agent_inner(
                         %source,
                         "agent model turn failed"
                     );
+                    if transient_model_failure(&source) {
+                        return Err(source);
+                    }
                     let failure = TurnFailure::from_kvist_error(&source);
                     if failure.cancelled {
                         return Err(source);
@@ -1661,9 +2239,94 @@ fn execute_agent_inner(
                     return Ok(Some(failure));
                 }
             };
+            if turn.finish_reason == sav::FinishReason::Length {
+                let step = recovery.take();
+                live.record(
+                    &serde_json::json!({"type":"model_length_correction","data":{
+                        "attempt":step.map(|step| step.attempt),
+                        "proposals_executed":false,"provisional_output_discarded":true
+                    }}),
+                    true,
+                )?;
+                let Some(step) = step else {
+                    return Ok(Some(TurnFailure {
+                        reason: "Model generation reached the provider's output-token limit (`length`) after the available corrections. No truncated tool calls ran; earlier confirmed changes are retained.".into(),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        halt_scheduling: false,
+                    }));
+                };
+                *corrections_used = corrections_used.saturating_add(1);
+                eprintln!(
+                    "Model output was truncated. Discarding the incomplete turn and refocusing in fresh context (correction {}/{}).",
+                    step.attempt, step.limit,
+                );
+                conversation.restart_context(execution_prompt, None);
+                context.clear_history();
+                conversation.push_user(
+                    "The previous generation hit the provider's output-token limit. Earlier confirmed edits are retained, but none of the incomplete turn's calls ran. Do not retrace the full investigation. Inspect only the most relevant evidence, then make one small authorized change or submit `report_result` with a confirmed change if the work is ready."
+                        .to_owned(),
+                );
+                model_attempts = 0;
+                focus.reset(Instant::now());
+                last_action_label = "output-token correction".into();
+                continue;
+            }
             sav::runtime::validate_turn(&turn)?;
-            let turn_index = run_turns.len() - 1;
+            if post_load_probe_pending
+                && context.capacity_source() != "provider"
+                && !turn.tool_intents.is_empty()
+                && let Some(native) = choice.native.as_ref()
+            {
+                post_load_probe_pending = false;
+                reserve = startup::reprobe_capacity(
+                    native,
+                    &mut context,
+                    reserve,
+                    budget,
+                    cancellation,
+                    &live,
+                )?;
+            }
+            let turn_index = history.turns;
+            let current = current_turn
+                .as_mut()
+                .ok_or_else(|| KvistError::AgentEvidenceFailed {
+                    reason: "completed model turn was not retained".into(),
+                })?;
             model_attempts = 0;
+
+            live.propose_tools(&turn.tool_intents, &redactions);
+            let read_page_bytes = match tool_budget::page_budget(
+                &model_request,
+                &initial_request,
+                &turn,
+                &context,
+                reserve,
+            ) {
+                Ok(bytes) => bytes,
+                Err(rejected) => {
+                    let Some(notice) = context_correction(
+                        &live,
+                        context_corrections,
+                        &rejected.reason,
+                        rejected.fits_fresh,
+                    )?
+                    else {
+                        return Ok(Some(context_deferred(rejected.reason)));
+                    };
+                    if rejected.fits_fresh {
+                        conversation.restart_context(execution_prompt, None);
+                        context.clear_history();
+                    }
+                    budget_feedback = Some(notice.clone());
+                    conversation.push_user(notice);
+                    last_action_label = "tool context budget correction".into();
+                    continue;
+                }
+            };
 
             // Feed the assistant message back so the model observes its own output.
             conversation.apply_assistant(turn.clone());
@@ -1673,14 +2336,164 @@ fn execute_agent_inner(
             }
 
             // 2. Broker: reduce untrusted intents to capability-bound effects.
-            let plan =
-                authoring::authorize_turn(request.target_dir, &turn, &BrokerPolicy::default());
-            run_turns[turn_index].drops = plan.dropped.clone();
+            let plan = authoring::authorize_turn_with_context(
+                authoring_root,
+                &turn,
+                &broker_policy,
+                &task_context.documents,
+            );
+            current.drops = plan.dropped.clone();
             live.record(&serde_json::json!({"type":"broker_decision","data":{
             "reads":plan.reads.len(),
             "authorized_effects":plan.effects.len(),"denied_intents":plan.dropped.len(),
-            "decisions":plan.decisions.len(),"dependency_requests":plan.dependency_requests.len()
+            "decisions":plan.decisions.len(),"dependency_requests":plan.dependency_requests.len(),
+            "information_request":plan.information_request.is_some()
         }}), true)?;
+
+            if let Some(request) = plan.information_request {
+                if !controls.finish_if_idle()? {
+                    progress::interrupt_batch(current, &steering, &mut conversation)?;
+                    continue;
+                }
+                let request = authoring::InformationRequest {
+                    need: redact_bounded(&request.need, &redactions, 512),
+                    checked: redact_bounded(&request.checked, &redactions, 1024),
+                    unblocks: redact_bounded(&request.unblocks, &redactions, 512),
+                };
+                live.record(
+                    &serde_json::json!({"type":"information_requested","data":{
+                        "request":request,"proposals_executed":false,"advisory":true,
+                    }}),
+                    true,
+                )?;
+                information_blocked = true;
+                return Ok(Some(TurnFailure::blocked_information(format!(
+                    "Information requested by the agent (advisory):\n\nNeed: {}\n\nChecked: {}\n\nUnblocks: {}\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.",
+                    crate::presentation::literal(&request.need),
+                    crate::presentation::literal(&request.checked),
+                    crate::presentation::literal(&request.unblocks),
+                ))));
+            }
+
+            let malformed_read = plan
+                .reads
+                .iter()
+                .find(|read| read.outcome == ReadOutcome::ArgumentRevision);
+            if let Some(read) = malformed_read
+                && plan.dropped.is_empty()
+            {
+                progress::reject_malformed_read_batch(
+                    current,
+                    &plan.reads,
+                    &steering,
+                    &mut conversation,
+                )?;
+                let exhausted = *read_argument_corrections == MAX_READ_ARGUMENT_CORRECTIONS;
+                let notice = if exhausted {
+                    format!(
+                        "Protected read argument correction allowance exhausted: {}: {}",
+                        read.tool, read.content
+                    )
+                } else {
+                    *read_argument_corrections += 1;
+                    format!(
+                        "Correcting {} arguments ({}/{}): {}",
+                        read.tool,
+                        *read_argument_corrections,
+                        MAX_READ_ARGUMENT_CORRECTIONS,
+                        read.content
+                    )
+                };
+                live.record(
+                    &serde_json::json!({"type":"tool_recovery","data":{
+                        "kind":"read_argument_revision","notice":notice,
+                        "corrections_used":*read_argument_corrections,"exhausted":exhausted
+                    }}),
+                    true,
+                )?;
+                if exhausted {
+                    return Ok(Some(TurnFailure {
+                        reason: notice,
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
+                if !live.presenting() {
+                    eprintln!("{notice}");
+                }
+                conversation.push_user(
+                    "Use a listed broker path or one focused component-relative lookup. If the required artifact is not accessible, call `request_information` alone.",
+                );
+                last_action_label = "read argument correction".into();
+                continue;
+            }
+
+            if plan.result_call.is_some() {
+                let intent = &turn.tool_intents[0];
+                let report = if turn.tool_intents.len() == 1 {
+                    authoring::report::ResultReport::parse(intent)
+                        .and_then(|report| report.changed_markdown(&report_evidence))
+                } else {
+                    Err("Call `report_result` alone after your changes have completed.".into())
+                };
+                match report {
+                    Ok(answer) => {
+                        if !controls.finish_if_idle()? {
+                            progress::interrupt_batch(current, &steering, &mut conversation)?;
+                            continue;
+                        }
+                        live.record(&serde_json::json!({"type":"result_report","data":{
+                            "call_id":intent.id,"report":redact_bounded(&answer, &redactions, 32768),
+                            "verification":"host_required",
+                        }}), true)?;
+                        current.result_report = Some((intent.id.clone(), answer));
+                        break;
+                    }
+                    Err(reason) => {
+                        if result_corrections >= MAX_RESULT_CORRECTIONS {
+                            return Ok(Some(TurnFailure {
+                                reason: format!(
+                                    "Result report correction allowance exhausted: {reason}"
+                                ),
+                                timed_out: false,
+                                output_limit_exceeded: false,
+                                cancelled: false,
+                                stop_reason: sav::runtime::StopReason::Stalled,
+                                halt_scheduling: false,
+                            }));
+                        }
+                        result_corrections += 1;
+                        let feedback = redact_bounded(
+                            &format!("Result not submitted: {reason}"),
+                            &redactions,
+                            320,
+                        );
+                        for intent in &turn.tool_intents {
+                            let message = if intent.name == authoring::report::NAME {
+                                current.reads.push(ReadRecord {
+                                    call_id: intent.id.clone(),
+                                    tool: intent.name.clone(),
+                                    path: "result-revision".into(),
+                                    content: feedback.clone(),
+                                    outcome: ReadOutcome::ResultRevision,
+                                });
+                                &feedback
+                            } else {
+                                "not executed: `report_result` must be submitted alone"
+                            };
+                            steering.skip_calls_with_reason(
+                                std::iter::once(intent),
+                                &mut conversation,
+                                message,
+                            )?;
+                        }
+                        continue;
+                    }
+                }
+            }
 
             // 2a. An impactful, uncovered decision pauses the run for the human
             //     before any effect applies: record each surfaced decision as durable
@@ -1688,7 +2501,7 @@ fn execute_agent_inner(
             //     decision takes precedence over a dropped intent so a decision-worthy
             //     issue is never masked by a turn failure; the turn still records the
             //     dropped intents for the evidence trail.
-            if !plan.decisions.is_empty() {
+            if malformed_read.is_none() && !plan.decisions.is_empty() {
                 let mut recorded = Vec::with_capacity(plan.decisions.len());
                 for (index, decision) in plan.decisions.iter().enumerate() {
                     let identity = format!("{session_id}:{turn_index}:{index}");
@@ -1706,16 +2519,84 @@ fn execute_agent_inner(
                     );
                     recorded.push(decision.clone());
                 }
-                run_turns[turn_index].surfaced_decisions = recorded;
-                run_turns[turn_index].accepted_requests = plan.dependency_requests.clone();
+                current.surfaced_decisions = recorded;
+                current.accepted_requests = plan.dependency_requests.clone();
                 return Ok(None);
+            }
+
+            if !plan.dropped.is_empty() {
+                for dropped in &plan.dropped {
+                    failure::record(
+                        &live,
+                        &dropped.tool,
+                        &dropped.call_id,
+                        sav::runtime::ToolFailureCategory::Denied,
+                        sav::runtime::EffectCertainty::NotExecuted,
+                        &dropped.reason,
+                        &redactions,
+                    )?;
+                }
+                let reason = drop_reason(&plan.dropped);
+                let exhausted = *proposal_corrections >= MAX_PROPOSAL_CORRECTIONS;
+                live.record(
+                    &serde_json::json!({"type":"tool_recovery","data":{
+                        "kind":"rejected_proposal","exhausted":exhausted,"proposals_executed":false
+                    }}),
+                    true,
+                )?;
+                if exhausted {
+                    return Ok(Some(TurnFailure {
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        reason: format!(
+                            "Protected proposal correction allowance exhausted: {reason}"
+                        ),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
+                *proposal_corrections += 1;
+                for intent in &turn.tool_intents {
+                    let reason = plan
+                        .dropped
+                        .iter()
+                        .find(|dropped| dropped.call_id == intent.id)
+                        .map_or("another proposal in this batch was refused", |dropped| {
+                            dropped.reason.as_str()
+                        });
+                    let feedback = redact_bounded(
+                        &format!(
+                            "Not executed: {reason}. Resubmit only necessary calls using the provided tool definitions."
+                        ),
+                        &redactions,
+                        320,
+                    );
+                    steering.skip_calls_with_reason(
+                        std::iter::once(intent),
+                        &mut conversation,
+                        &feedback,
+                    )?;
+                }
+                conversation.push_user(
+                    "Take one necessary step using the broker tools. There is no shell. If a necessary fact or artifact is unavailable after focused inspection, call `request_information` alone.",
+                );
+                continue;
             }
 
             // 2b. In-policy dependency requests are recorded as durable evidence and
             //     immediately trigger the acquisition phase. The agent continues
             //     without interruption after the new dependency is available.
+            let decision_revision = plan
+                .reads
+                .iter()
+                .any(|read| read.outcome == ReadOutcome::DecisionRevision);
             let mut accepted_requests = Vec::with_capacity(plan.dependency_requests.len());
-            for dep_request in &plan.dependency_requests {
+            for dep_request in plan
+                .dependency_requests
+                .iter()
+                .filter(|_| !decision_revision && malformed_read.is_none())
+            {
                 let path =
                     record_dependency_evidence(request.target_dir, dep_request, &redactions)?;
                 tracing::info!(
@@ -1725,9 +2606,7 @@ fn execute_agent_inner(
                     "accepted an in-policy dependency request for acquisition"
                 );
                 accepted_requests.push(dep_request.clone());
-                run_turns[turn_index]
-                    .accepted_requests
-                    .push(dep_request.clone());
+                current.accepted_requests.push(dep_request.clone());
             }
 
             // Trigger the acquisition phase if there were accepted dependency requests.
@@ -1765,32 +2644,6 @@ fn execute_agent_inner(
                 }
             }
 
-            // 3. A dropped intent fails the turn before any effect runs: partial
-            //    application would misrepresent what the model requested. The model
-            //    is told what was refused so it can pursue an authorized path.
-            if !plan.dropped.is_empty() {
-                for dropped in &plan.dropped {
-                    failure::record(
-                        &live,
-                        &dropped.tool,
-                        &dropped.call_id,
-                        sav::runtime::ToolFailureCategory::Denied,
-                        sav::runtime::EffectCertainty::NotExecuted,
-                        &dropped.reason,
-                        &redactions,
-                    )?;
-                }
-                let reason = drop_reason(&plan.dropped);
-                tracing::warn!(task_id = %request.task_id, %reason);
-                return Ok(Some(TurnFailure {
-                    stop_reason: sav::runtime::StopReason::Failed,
-                    reason,
-                    timed_out: false,
-                    output_limit_exceeded: false,
-                    cancelled: false,
-                }));
-            }
-
             let mut candidate = accepted_generation.clone();
             let report = candidate.observe_turn_while(&turn, &mut || {
                 !cancellation.is_cancelled() && !controls.is_shutdown() && !controls.has_pending()
@@ -1804,39 +2657,24 @@ fn execute_agent_inner(
             }
             *accepted_generation = candidate;
             if let Some(report) = report {
-                progress::interrupt_batch(&run_turns[turn_index], &steering, &mut conversation)?;
+                progress::interrupt_batch(current, &steering, &mut conversation)?;
                 if cancellation.is_cancelled() || controls.is_shutdown() {
                     return Err(KvistError::Sav(ModelError::Cancelled));
                 }
                 if controls.has_pending() {
                     continue;
                 }
-                let Some(step) = recovery.take() else {
-                    live.record(
-                        &serde_json::json!({"type":"generation_stalled","data":{
-                            "report":report,"proposals_executed":false
-                        }}),
-                        true,
-                    )?;
-                    return Ok(Some(TurnFailure {
-                        stop_reason: sav::runtime::StopReason::Stalled,
-                        reason: report.exhausted_message(),
-                        timed_out: false,
-                        output_limit_exceeded: false,
-                        cancelled: false,
-                    }));
-                };
-                let feedback = report.feedback(step);
-                *corrections_used = corrections_used.saturating_add(1);
-                live.record(
-                    &serde_json::json!({"type":"generation_recovery","data":{
-                        "report":report,"attempt":step.attempt,"limit":step.limit,
-                        "proposals_executed":false,"response_reserve":reserve,"feedback":feedback
-                    }}),
-                    true,
-                )?;
-                eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
-                conversation.push_user(feedback);
+                if let Some(failure) = correct_generation(
+                    report,
+                    recovery,
+                    corrections_used,
+                    &mut conversation,
+                    &mut context,
+                    reserve,
+                    last_file_rejection.as_deref(),
+                )? {
+                    return Ok(Some(failure));
+                }
                 last_action_label = "generation correction".into();
                 continue;
             }
@@ -1862,7 +2700,9 @@ fn execute_agent_inner(
                     None
                 };
                 if is_real_file_read {
-                    observed_paths.insert(read.path.clone());
+                    if observed_paths.len() < 4096 {
+                        observed_paths.insert(read.path.clone());
+                    }
                     last_action_label = if let Some((from, to)) = range_opt {
                         format!("read {}:{from}..{to}", read.path)
                     } else {
@@ -1879,89 +2719,113 @@ fn execute_agent_inner(
                         call_id: read.call_id.clone(),
                         reason: "broker observation lost its originating model intent".into(),
                     })?;
+                let timed_out = read.outcome == ReadOutcome::TimedOut;
                 let outcome = sav::runtime::ToolOutcome {
                     exited: true,
                     status: Some(read.outcome.exit_code()),
                     stdout: read.content.as_bytes().to_vec(),
                     stderr: vec![],
-                    timed_out: false,
+                    timed_out,
                     output_limit_exceeded: false,
                     cancelled: false,
                 };
-                if read.outcome == ReadOutcome::Failed {
+                if outcome.failed() {
+                    if matches!(read.tool.as_str(), "edit_file" | "write_file") {
+                        last_file_rejection = Some(redact_bounded(&read.content, &redactions, 768));
+                    }
                     failure::record(
                         &live,
                         &read.tool,
                         &read.call_id,
-                        sav::runtime::ToolFailureCategory::InvalidRequest,
+                        if timed_out {
+                            sav::runtime::ToolFailureCategory::Timeout
+                        } else {
+                            sav::runtime::ToolFailureCategory::InvalidRequest
+                        },
                         sav::runtime::EffectCertainty::NotExecuted,
                         &read.content,
                         &redactions,
                     )?;
                 }
-                let repeatable = matches!(raw.name.as_str(), "read_file" | "list_files");
-                if repeatable && tool_tracker.is_new_observation(raw, &outcome) {
+                let repeatable = matches!(
+                    raw.name.as_str(),
+                    "read_file" | "list_files" | "search_files"
+                );
+                if repeatable && !outcome.failed() && tool_tracker.is_new_observation(raw, &outcome)
+                {
+                    progress_since_rollover = true;
                     *accepted_generation = sav::loop_detection::StreamLoopDetector::default();
                 }
-                let redacted_content = redact_bounded(&read.content, &redactions, 65536);
+                let mut redacted_content = redact_bounded(&read.content, &redactions, 65536);
+                if read.tool == "read_file" && is_real_file_read {
+                    if raw.arguments.get("search").is_none() {
+                        redacted_content =
+                            tool_budget::read_preview(redacted_content, read_page_bytes);
+                    }
+                    focus.note_read(
+                        &read.path,
+                        parse_read_line_range(&redacted_content),
+                        &redactions,
+                    );
+                }
                 conversation.record_tool_result_with_limit(
                     &read.call_id,
                     &read.tool,
                     &sav::runtime::ToolOutcome {
-                        exited: true,
-                        status: Some(read.outcome.exit_code()),
                         stdout: redacted_content.into_bytes(),
-                        stderr: vec![],
-                        timed_out: false,
-                        output_limit_exceeded: false,
-                        cancelled: false,
+                        ..outcome.clone()
                     },
-                    96 * 1024,
+                    read_page_bytes,
                 );
-                run_turns[turn_index].reads.push(read.clone());
+                current.reads.push(read.clone());
                 live.record(
                     &serde_json::json!({"type":"tool_result","data":{
                         "call_id":read.call_id,"name":read.tool,
-                        "applied":read.outcome != ReadOutcome::Failed,
-                        "uncertain":false,"timed_out":false,"output_limit_exceeded":false
+                        "applied":!outcome.failed(),
+                        "uncertain":false,"timed_out":timed_out,"output_limit_exceeded":false
                     }}),
                     true,
                 )?;
-                if read.outcome != ReadOutcome::Completion {
-                    tool_report = tool_tracker.observe(
-                        raw,
-                        &outcome,
-                        repeatable,
-                        sav::loop_detection::ProgressEvidence::None,
-                    );
-                }
+                tool_report = tool_tracker.observe(
+                    raw,
+                    &outcome,
+                    repeatable,
+                    sav::loop_detection::ProgressEvidence::None,
+                );
                 if tool_report.is_some() {
                     break;
                 }
             }
             if controls.has_pending() {
-                progress::interrupt_batch(&run_turns[turn_index], &steering, &mut conversation)?;
+                progress::interrupt_batch(current, &steering, &mut conversation)?;
                 continue;
             }
             if let Some(report) = tool_report {
-                progress::interrupt_batch(&run_turns[turn_index], &steering, &mut conversation)?;
+                progress::interrupt_batch(current, &steering, &mut conversation)?;
                 if cancellation.is_cancelled() || controls.is_shutdown() {
                     return Err(KvistError::Sav(ModelError::Cancelled));
                 }
                 if controls.has_pending() {
                     continue;
                 }
-                if let Some(failure) = progress::correct(
+                focus.note_recurrence();
+                progress::steer(
                     &report,
-                    recovery,
-                    corrections_used,
+                    tool_interventions,
                     &live,
                     &mut conversation,
                     &redactions,
-                )? {
-                    return Ok(Some(failure));
-                }
-                last_action_label = "tool correction".into();
+                )?;
+                last_action_label = "tool steering".into();
+                continue;
+            }
+            if decision_revision {
+                progress::skip_remaining_batch(
+                    current,
+                    &steering,
+                    &mut conversation,
+                    "not executed: a decision proposal in this turn needs correction. Resubmit only actions that remain authorized and necessary.",
+                )?;
                 continue;
             }
 
@@ -1969,34 +2833,80 @@ fn execute_agent_inner(
             // the conversation so the model can act on those results; otherwise
             // the model produced a final answer and the run completes.
             if plan.effects.is_empty() {
-                let only_completion_note = !plan.reads.is_empty()
-                    && plan
-                        .reads
-                        .iter()
-                        .all(|read| read.outcome == ReadOutcome::Completion)
-                    && accepted_requests.is_empty();
-                if only_completion_note && turn.text.trim().is_empty() {
-                    run_turns[turn_index].turn.text = plan
-                        .reads
-                        .iter()
-                        .map(|read| read.content.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                }
-                if (!plan.reads.is_empty() && !only_completion_note)
-                    || !accepted_requests.is_empty()
-                {
+                if !plan.reads.is_empty() || !accepted_requests.is_empty() {
                     continue;
+                }
+                if let Some(reason) = current
+                    .turn
+                    .text
+                    .trim_start()
+                    .strip_prefix(BLOCKED_REPORT_PREFIX)
+                {
+                    let reason = reason.trim();
+                    let reason = if reason.is_empty() {
+                        "the model did not give a reason"
+                    } else {
+                        reason
+                    };
+                    if !blocker_corrected {
+                        blocker_corrected = true;
+                        live.record(
+                            &serde_json::json!({"type":"tool_recovery","data":{
+                                "kind":"blocker_confirmation",
+                                "reason":redact_bounded(reason, &redactions, 1024),
+                                "proposals_executed":false
+                            }}),
+                            true,
+                        )?;
+                        conversation.push_user(
+                            "A blocker must identify a concrete prerequisite that cannot be met through approved tools. Take a focused authorized step if possible. Use `request_information` alone for a missing fact or artifact, `propose_decision` for a choice requiring human authority, or restate the blocker only if no structured tool fits.",
+                        );
+                        continue;
+                    }
+                    return Ok(Some(TurnFailure {
+                        stop_reason: sav::runtime::StopReason::Failed,
+                        reason: format!(
+                            "agent repeated a blocker after focused guidance: {}",
+                            redact_bounded(reason, &redactions, 4096),
+                        ),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
+                }
+                if repair.is_none() && task_context.requires_net_edit && report_evidence.is_empty()
+                {
+                    if !no_edit_corrected {
+                        no_edit_corrected = true;
+                        live.record(
+                            &serde_json::json!({"type":"tool_recovery","data":{
+                                "kind":"completion_without_edits","proposals_executed":false
+                            }}),
+                            true,
+                        )?;
+                        conversation.push_user(
+                            "Kvist cannot verify a prose-only completion: there is no confirmed net file change. Make the smallest authorized test or implementation edit for the next unmet requirement and cite it with `report_result`. Do not invent an edit. If a concrete fact or artifact is missing, call `request_information` alone.",
+                        );
+                        continue;
+                    }
+                    return Ok(Some(TurnFailure {
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        reason: "authoring ended after focused guidance with no confirmed net file change".into(),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        halt_scheduling: false,
+                    }));
                 }
                 if !controls.finish_if_idle()? {
-                    progress::interrupt_batch(
-                        &run_turns[turn_index],
-                        &steering,
-                        &mut conversation,
-                    )?;
+                    progress::interrupt_batch(current, &steering, &mut conversation)?;
                     continue;
                 }
-                let final_text = &run_turns[turn_index].turn.text;
+                // An explicit marker is handled above; otherwise a final answer that plainly
+                // reports unfinished or blocked work (outside quotes/fences) is operational
+                // evidence the task is not complete, so it must not certify success.
+                let final_text = &current.turn.text;
                 if crate::authoring::explicit_incomplete_report(final_text) {
                     return Ok(Some(TurnFailure {
                         stop_reason: sav::runtime::StopReason::Failed,
@@ -2007,6 +2917,7 @@ fn execute_agent_inner(
                         timed_out: false,
                         output_limit_exceeded: false,
                         cancelled: false,
+                        halt_scheduling: false,
                     }));
                 }
                 break;
@@ -2027,6 +2938,7 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
+                    halt_scheduling: true,
                 }));
             };
 
@@ -2036,6 +2948,7 @@ fn execute_agent_inner(
                 probe,
                 steering: &steering,
                 budget,
+                suite,
             };
             let effect_report = apply_authoring_effects(
                 profile,
@@ -2045,25 +2958,49 @@ fn execute_agent_inner(
                 &turn,
                 &session_id,
                 &live,
-                &mut run_turns[turn_index].effects,
+                &mut current.effects,
                 tool_tracker,
                 accepted_generation,
             )?;
-            let effects = &run_turns[turn_index].effects;
+            let effects = &current.effects;
 
             // Feed each effect's outcome back to the model as a tool result so it
             // can react to a failed or skipped write on a later turn.
             for record in effects {
                 if record.applied {
+                    progress_since_rollover = true;
                     observed_paths.remove(&record.destination);
                     last_action_label = format!("{} {}", record.tool, record.destination);
                 }
-                let content = if record.applied {
-                    "applied. (Note: Kvist runs `cargo test` automatically in the verification sandbox after you finish. Once all required file edits are applied, reply with a brief final summary and NO tool calls.)".to_owned()
+                if let Some((before, after)) = &record.revisions
+                    && (report_baselines.len() < 4096
+                        || report_baselines.contains_key(&record.destination))
+                {
+                    let initial = report_baselines
+                        .entry(record.destination.clone())
+                        .or_insert_with(|| before.clone());
+                    if initial.as_deref() != Some(after.as_str()) {
+                        report_evidence.insert(record.destination.clone());
+                    } else {
+                        report_evidence.remove(&record.destination);
+                    }
+                } else if record.applied {
+                    report_evidence.remove(&record.destination);
+                }
+                if record.changed {
+                    focus.reset(Instant::now());
+                }
+                if !record.applied && !record.uncertain {
+                    last_file_rejection = Some(redact_bounded(&record.detail, &redactions, 768));
+                }
+                let content = if record.changed {
+                    "applied. File changed; cite this path in `report_result` when ready for host verification.".to_owned()
+                } else if record.applied {
+                    "applied. File contents unchanged; this does not count as `report_result` evidence.".to_owned()
                 } else {
                     format!("did not apply: {}", record.detail)
                 };
-                conversation.record_tool_result(
+                conversation.record_tool_result_with_limit(
                     &record.call_id,
                     &record.tool,
                     &sav::runtime::ToolOutcome {
@@ -2075,23 +3012,23 @@ fn execute_agent_inner(
                         output_limit_exceeded: record.output_limit_exceeded,
                         cancelled: false,
                     },
+                    read_page_bytes,
                 );
             }
-            if effect_report.is_none() && effects.len() < plan.effects.len() {
+            if effect_report.is_none() {
                 steering.skip_calls(
                     turn.tool_intents.iter().filter(|intent| {
                         plan.effects
                             .iter()
-                            .any(|effect| effect.call_id == intent.id)
+                            .any(|effect| effect.calls().any(|id| id == intent.id))
                     }),
                     effects,
                     &mut conversation,
                 )?;
             }
 
-            // An unapplied effect fails the turn: partial application would
-            // misrepresent what the model requested.
-            if effects.iter().any(|record| !record.applied) {
+            // Confirmed pre-write rejections are feedback, not a stop condition.
+            if effects.iter().any(|record| record.uncertain) {
                 let reason = apply_reason(effects);
                 tracing::warn!(task_id = %request.task_id, %reason);
                 return Ok(Some(TurnFailure {
@@ -2100,27 +3037,26 @@ fn execute_agent_inner(
                     timed_out: false,
                     output_limit_exceeded: false,
                     cancelled: false,
+                    halt_scheduling: true,
                 }));
             }
             if let Some(report) = effect_report {
-                progress::interrupt_batch(&run_turns[turn_index], &steering, &mut conversation)?;
+                progress::interrupt_batch(current, &steering, &mut conversation)?;
                 if cancellation.is_cancelled() || controls.is_shutdown() {
                     return Err(KvistError::Sav(ModelError::Cancelled));
                 }
                 if controls.has_pending() {
                     continue;
                 }
-                if let Some(failure) = progress::correct(
+                focus.note_recurrence();
+                progress::steer(
                     &report,
-                    recovery,
-                    corrections_used,
+                    tool_interventions,
                     &live,
                     &mut conversation,
                     &redactions,
-                )? {
-                    return Ok(Some(failure));
-                }
-                last_action_label = "tool correction".into();
+                )?;
+                last_action_label = "tool steering".into();
                 continue;
             }
         }
@@ -2132,28 +3068,22 @@ fn execute_agent_inner(
     // terminal or a captured pipe.
     eprintln!();
     let failure = match &outcome {
-        Ok(failure) => failure.as_ref().map(|failure| TurnFailure {
-            reason: failure.reason.clone(),
-            timed_out: failure.timed_out,
-            output_limit_exceeded: failure.output_limit_exceeded,
-            cancelled: failure.cancelled,
-            stop_reason: failure.stop_reason,
-        }),
+        Ok(failure) => failure.clone(),
         Err(error) => Some(TurnFailure::from_kvist_error(error)),
     };
     // Finalize once, outside the execution closure: errors must not discard
     // already completed turns or partially applied/uncertain effects.
-    let recorded = record_turn_outcome(
-        profile,
-        &request,
-        &session_id,
-        &log_path,
-        &mut log_file,
-        &redactions,
-        &run_turns,
-        failure.as_ref(),
-        tokens,
-    );
+    let final_turn = current_turn
+        .as_ref()
+        .map_or(Ok(()), |turn| history.record(turn));
+    let effect_cancelled = history.cancelled;
+    let effect_timed_out = history.timed_out;
+    let recorded = final_turn
+        .and_then(|()| history.finish(&log_path, &mut log_file, failure.as_ref(), tokens))
+        .map(|mut run| {
+            run.information_blocked = information_blocked;
+            run
+        });
     let outcome = match outcome {
         Err(error) => match recorded {
             Err(recording) => Err(KvistError::AgentEvidenceFailed {
@@ -2167,17 +3097,12 @@ fn execute_agent_inner(
     };
     let closed = steering.close();
     sequence.awaiting_decision = outcome.as_ref().is_ok_and(|run| run.surfaced_decision);
-    sequence.last_stop = if run_turns
-        .iter()
-        .flat_map(|turn| &turn.effects)
-        .any(|effect| effect.cancelled)
-    {
+    sequence.information_blocked = outcome
+        .as_ref()
+        .is_ok_and(|run| run.information_blocked && !run.halt_scheduling);
+    sequence.last_stop = if effect_cancelled {
         sav::runtime::StopReason::Cancelled
-    } else if run_turns
-        .iter()
-        .flat_map(|turn| &turn.effects)
-        .any(|effect| effect.timed_out)
-    {
+    } else if effect_timed_out {
         sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::WallTime)
     } else {
         failure
@@ -2187,13 +3112,18 @@ fn execute_agent_inner(
             })
     };
     let diagnostics = sequence.diagnostics(sequence.last_stop);
-    eprintln!("{}", diagnostics.message());
+    if !live.presenting() {
+        eprintln!("{}", diagnostics.message());
+    }
     let sequence_recorded = live.record(
         &serde_json::json!({"type":"sequence_accounting","data":diagnostics}),
         true,
     );
     let disposition = match &outcome {
         Ok(result) if result.surfaced_decision => "awaiting_decision",
+        Ok(result) if result.information_blocked && !result.halt_scheduling => {
+            "blocked_information"
+        }
         Ok(result) if result.success => "completed",
         Ok(_) => "failed",
         Err(KvistError::Sav(ModelError::Cancelled | ModelError::ModelTransportCancelled)) => {
@@ -2220,325 +3150,6 @@ fn execute_agent_inner(
         });
     }
     outcome
-}
-
-/// Assembles the bounded, redacted, durable evidence for one agent run (log
-/// file, trajectory journal, structured result) and returns the result.
-///
-/// Called exactly once per run, on the success and failure paths alike, so
-/// evidence can never diverge between them: stdout carries the model's text,
-/// stderr carries the failure diagnostic (empty on a clean run), and the log
-/// records both plus the broker's decision and every effect's outcome across
-/// every turn. The run succeeds only when the final turn is a usable answer,
-/// no proposed intent was dropped, and every authorized effect applied.
-#[allow(clippy::too_many_arguments)]
-fn record_turn_outcome(
-    profile: &AgentProfile,
-    request: &AgentExecutionRequest<'_>,
-    session_id: &str,
-    log_path: &Path,
-    log_file: &mut fs::File,
-    redactions: &[String],
-    run_turns: &[RunTurn],
-    failure: Option<&TurnFailure>,
-    tokens: &TokenBudget,
-) -> Result<AgentRunResult> {
-    // The final turn is the run's answer; the earlier turns are the steps that
-    // led to it. Aggregate effects and dropped intents across the whole run so
-    // the evidence is complete regardless of which turn produced them.
-    let all_reads: Vec<ReadRecord> = run_turns
-        .iter()
-        .flat_map(|run_turn| run_turn.reads.iter().cloned())
-        .collect();
-    let all_effects: Vec<EffectRecord> = run_turns
-        .iter()
-        .flat_map(|run_turn| run_turn.effects.iter().cloned())
-        .collect();
-    let all_dropped: Vec<DroppedIntent> = run_turns
-        .iter()
-        .flat_map(|run_turn| run_turn.drops.iter().cloned())
-        .collect();
-    let all_decisions: Vec<ProposedDecision> = run_turns
-        .iter()
-        .flat_map(|run_turn| run_turn.surfaced_decisions.iter().cloned())
-        .collect();
-    let all_accepted_requests: Vec<DependencyRequest> = run_turns
-        .iter()
-        .flat_map(|run_turn| run_turn.accepted_requests.iter().cloned())
-        .collect();
-    let last_turn = run_turns.last().map(|run_turn| run_turn.turn.clone());
-
-    let turn_ok = last_turn
-        .as_ref()
-        .is_some_and(|turn| !turn.text.trim().is_empty() || !turn.tool_intents.is_empty());
-    // A surfaced decision pauses the run for the human; it is neither a success
-    // nor a failure, so force success off and report it separately.
-    let surfaced_decision = !all_decisions.is_empty();
-    let success = last_turn.is_some()
-        && turn_ok
-        && failure.is_none()
-        && all_dropped.is_empty()
-        && all_effects.iter().all(|record| record.applied)
-        && !surfaced_decision;
-
-    let mut explanation = last_turn
-        .as_ref()
-        .map(|turn| turn.text.as_str())
-        .unwrap_or_default()
-        .to_owned();
-    for decision in &all_decisions {
-        explanation.push_str(&format!("\n\n{}", decision_markdown(decision)));
-    }
-    let stdout = redact_bounded(&explanation, redactions, profile.max_output_bytes);
-    let stderr = redact_bounded(
-        failure
-            .map(|failure| failure.reason.as_str())
-            .unwrap_or_default(),
-        redactions,
-        profile.max_output_bytes,
-    );
-    let timed_out = failure.is_some_and(|failure| failure.timed_out)
-        || all_effects.iter().any(|record| record.timed_out);
-    let output_limit_exceeded = failure.is_some_and(|failure| failure.output_limit_exceeded)
-        || all_effects
-            .iter()
-            .any(|record| record.output_limit_exceeded);
-
-    let known_usage = tokens.known_usage();
-    let tokens_input = known_usage.map(|usage| usage.input_tokens.min(usize::MAX as u64) as usize);
-    let tokens_output =
-        known_usage.map(|usage| usage.output_tokens.min(usize::MAX as u64) as usize);
-    let reported = run_turns
-        .iter()
-        .filter(|run_turn| run_turn.turn.usage.is_some())
-        .count();
-    let uncertain_attempts = tokens.uncertain_attempts;
-    let accounting = tokens.accounting();
-    let mut log = format!(
-        "token accounting: known input={tokens_input:?}, known output={tokens_output:?}; \
-         reported turns={reported}, unavailable turns={}, conservatively charged/unknown attempts={uncertain_attempts}\n\
-         cumulative provenance={}; returned attempts={}, known attempts={}; complete cumulative usage={:?}\n\n",
-        run_turns.len() - reported,
-        if accounting.provenance_complete {
-            "complete"
-        } else {
-            "unavailable"
-        },
-        accounting.returned_attempts,
-        accounting.known_attempts,
-        accounting.cumulative_usage,
-    );
-    for (index, run_turn) in run_turns.iter().enumerate() {
-        if index > 0 {
-            log.push_str("\n\n");
-        }
-        let turn = &run_turn.turn;
-        log.push_str(&format!("turn {}:\n", index + 1));
-        if let Some(reasoning) = turn
-            .reasoning
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-        {
-            log.push_str("reasoning:\n");
-            log.push_str(reasoning);
-            log.push_str("\n\n");
-        }
-        if !turn.text.trim().is_empty() {
-            log.push_str(&turn.text);
-            if !turn.text.ends_with('\n') {
-                log.push('\n');
-            }
-        }
-    }
-    if !all_reads.is_empty() || !all_effects.is_empty() || !all_dropped.is_empty() {
-        log.push_str("\n--- authoring broker ---\n");
-        for read in &all_reads {
-            log.push_str(&format!(
-                "read {} -> {} ({} bytes)\n",
-                read.tool,
-                read.path,
-                read.content.len()
-            ));
-        }
-        for record in &all_effects {
-            if record.applied {
-                log.push_str(&format!(
-                    "applied {} -> {}\n",
-                    record.tool, record.destination
-                ));
-            } else {
-                log.push_str(&format!(
-                    "FAILED {} -> {}\n{}\n",
-                    record.tool, record.destination, record.detail
-                ));
-            }
-        }
-        for dropped in &all_dropped {
-            log.push_str(&format!(
-                "dropped call {} (tool `{}`): {}\n",
-                dropped.call_id, dropped.tool, dropped.reason
-            ));
-        }
-    }
-    if !all_decisions.is_empty() || !all_accepted_requests.is_empty() {
-        log.push_str("\n--- surfaced decisions and dependency requests ---\n");
-        for decision in &all_decisions {
-            log.push_str(&format!(
-                "decision {id} ({summary}): {why}\n",
-                id = decision.call_id,
-                summary = decision.summary,
-                why = decision.why,
-            ));
-            if let Some(patch) = &decision.patch {
-                log.push_str(&format!("  patch:\n{}\n", patch));
-            }
-        }
-        for request in &all_accepted_requests {
-            log.push_str(&format!(
-                "dependency {} -> {} ({})\n",
-                request.name,
-                request.origin,
-                request.reason.as_deref().unwrap_or("accepted")
-            ));
-        }
-    }
-    if let Some(failure) = failure {
-        log.push_str("\n--- failure ---\n");
-        log.push_str(&failure.reason);
-        if !failure.reason.ends_with('\n') {
-            log.push('\n');
-        }
-    }
-    let redacted_log = redact_bounded(&log, redactions, profile.max_output_bytes);
-    log_file
-        .write_all(redacted_log.as_bytes())
-        .map_err(|source| KvistError::Io {
-            operation: "write agent log",
-            path: log_path.to_path_buf(),
-            source,
-        })?;
-    log_file.sync_all().map_err(|source| KvistError::Io {
-        operation: "sync agent log",
-        path: log_path.to_owned(),
-        source,
-    })?;
-
-    // Record the structured session trajectory journal: one dispatch/result
-    // pair per applied-or-failed effect across every turn, so `state_mutated`
-    // reflects effects that actually ran rather than the overall turn outcome.
-    let runs_dir = request.target_dir.join(".kvist").join("runs");
-    let trajectory_path = runs_dir.join(format!("{session_id}.trajectory.jsonl"));
-    let recorder = sav::TrajectoryRecorder::new(&trajectory_path);
-    let now_ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    recorder.record_event(&sav::TrajectoryEvent::SessionStart {
-        session_id: redact(session_id, redactions),
-        task_id: redact(request.task_id, redactions),
-        timestamp: now_ts,
-    })?;
-
-    for (index, run_turn) in run_turns.iter().enumerate() {
-        let turn = &run_turn.turn;
-        let turn_number = index + 1;
-        let usage = turn.usage;
-        let new_tokens = usage.map(|usage| usage.input_tokens);
-        let output_tokens = usage.map(|usage| usage.output_tokens);
-
-        recorder.record_event(&sav::TrajectoryEvent::TurnStart {
-            turn: turn_number,
-            timestamp: now_ts,
-        })?;
-        recorder.record_event(&sav::TrajectoryEvent::PromptEval {
-            turn: turn_number,
-            cached_tokens: None,
-            new_tokens,
-            eval_duration_ms: None,
-        })?;
-        for read in &run_turn.reads {
-            let args = serde_json::json!({ "path": redact(&read.path, redactions) });
-            let tool = redact(&read.tool, redactions);
-            let call_id = redact(&read.call_id, redactions);
-            recorder.record_event(&sav::TrajectoryEvent::ToolDispatch {
-                turn: turn_number,
-                call_id: call_id.clone(),
-                tool: tool.clone(),
-                args: args.clone(),
-                action_hash: sav::compute_action_hash(&tool, &args),
-            })?;
-            recorder.record_event(&sav::TrajectoryEvent::ToolResult {
-                turn: turn_number,
-                call_id,
-                tool,
-                stdout: redact_bounded(&read.content, redactions, profile.max_output_bytes),
-                stderr: String::new(),
-                exit_code: read.outcome.exit_code(),
-                bytes: read.content.len(),
-                state_mutated: false,
-            })?;
-        }
-        for record in &run_turn.effects {
-            let args =
-                serde_json::json!({ "destination": redact(&record.destination, redactions) });
-            let tool = redact(&record.tool, redactions);
-            let call_id = redact(&record.call_id, redactions);
-            recorder.record_event(&sav::TrajectoryEvent::ToolDispatch {
-                turn: turn_number,
-                call_id: call_id.clone(),
-                tool: tool.clone(),
-                args: args.clone(),
-                action_hash: sav::compute_action_hash(&tool, &args),
-            })?;
-            recorder.record_event(&sav::TrajectoryEvent::ToolResult {
-                turn: turn_number,
-                call_id,
-                tool,
-                stdout: if record.applied {
-                    "applied".to_owned()
-                } else {
-                    String::new()
-                },
-                stderr: redact_bounded(&record.detail, redactions, profile.max_output_bytes),
-                exit_code: if record.applied { 0 } else { 1 },
-                bytes: record.detail.len(),
-                // The legacy trajectory boolean cannot represent uncertainty;
-                // conservatively retain possible mutation and explain it in stderr.
-                state_mutated: record.applied || record.uncertain,
-            })?;
-        }
-        let finish_reason = serde_json::to_value(&turn.finish_reason)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "stop".to_owned());
-        recorder.record_event(&sav::TrajectoryEvent::TurnFinish {
-            turn: turn_number,
-            output_tokens,
-            finish_reason: redact(&finish_reason, redactions),
-        })?;
-    }
-
-    recorder.record_event(&sav::TrajectoryEvent::SessionFinish {
-        session_id: redact(session_id, redactions),
-        task_id: redact(request.task_id, redactions),
-        total_turns: run_turns.len(),
-        total_tokens: known_usage.map_or(0, |usage| {
-            usage.input_tokens.saturating_add(usage.output_tokens)
-        }),
-        success,
-    })?;
-
-    Ok(AgentRunResult {
-        success,
-        tokens_input,
-        tokens_output,
-        log_path: log_path.to_path_buf(),
-        stdout,
-        stderr,
-        timed_out,
-        output_limit_exceeded,
-        surfaced_decision,
-    })
 }
 
 fn create_run_log(logs_dir: &Path, stem: &str) -> Result<(String, PathBuf, fs::File)> {
@@ -2927,7 +3538,7 @@ mod tests {
             model: None,
             thinking_effort: None,
             token_limit: None,
-            timeout_seconds: 5,
+            timeout_seconds: Some(5),
             max_output_bytes: 1_024,
             redaction_values: vec![],
         };
@@ -3102,6 +3713,28 @@ mod tests {
         .unwrap();
     }
 
+    #[test]
+    fn authoring_effect_deadline_is_independent_and_a_shorter_task_deadline_clips_it() {
+        let token = CancellationToken::new();
+        let unlimited = TurnBudget::with_limit(None);
+        assert_eq!(
+            unlimited
+                .operation_deadline(&token, EFFECT_DEADLINE)
+                .unwrap(),
+            Duration::from_secs(1800),
+        );
+        let limit = Duration::from_secs(20);
+        let shorter = TurnBudget::new(limit)
+            .operation_deadline(&token, EFFECT_DEADLINE)
+            .unwrap();
+        assert!(!shorter.is_zero() && shorter <= limit);
+        let expired = TurnBudget::new(Duration::ZERO);
+        assert!(matches!(
+            expired.operation_deadline(&token, EFFECT_DEADLINE),
+            Err(KvistError::Sav(ModelError::ModelTransportTimedOut))
+        ));
+    }
+
     /// The failure class a scripted transport produces.
     #[derive(Clone, Copy)]
     enum FailureKind {
@@ -3175,6 +3808,7 @@ mod tests {
                 model: model.to_owned(),
                 response_id: None,
                 provider_request_id: None,
+                timings: None,
                 usage: None,
             }
         }
@@ -3408,7 +4042,7 @@ mod tests {
             model: None,
             thinking_effort: None,
             token_limit: None,
-            timeout_seconds: 5,
+            timeout_seconds: Some(5),
             max_output_bytes: 1_024,
             redaction_values: vec![],
         }
@@ -3443,6 +4077,7 @@ mod tests {
             &budget,
             &[],
             &test_request("fixture"),
+            8192,
             &sav::CancellationToken::new(),
             &live,
             &mut 0,
@@ -3485,6 +4120,7 @@ mod tests {
             &budget,
             &[],
             &test_request("fixture"),
+            8192,
             &sav::CancellationToken::new(),
             &live,
             &mut 0,
@@ -3547,7 +4183,7 @@ mod tests {
             destination: "tests/generated.rs".to_owned(),
             content_identity:
                 "sha256:0000000000000000000000000000000000000000000000000000000000000000".to_owned(),
-            replacement: None,
+            edit: None,
             content_bytes: 3,
             purpose: "test".to_owned(),
             execution_tier: crate::agn::ExecutionTier::Sandboxed,
@@ -3573,11 +4209,35 @@ mod tests {
 
     #[test]
     fn summarize_effect_records_success_without_detail() {
-        let record = summarize_effect(&effect("call-1"), execution_result(0, "", ""));
+        let record = summarize_effect(
+            &effect("call-1"),
+            execution_result(
+                0,
+                r#"{"result":"applied","call_id":"call-1","tool":"write_file","destination":"tests/generated.rs"}"#,
+                "",
+            ),
+        );
         assert!(record.applied);
         assert!(record.detail.is_empty());
         assert_eq!(record.call_id, "call-1");
         assert_eq!(record.destination, "tests/generated.rs");
+    }
+
+    #[test]
+    fn summarize_effect_treats_missing_or_mismatched_acknowledgment_as_uncertain() {
+        let effect = effect("call-1");
+        for stdout in [
+            "",
+            r#"{"result":"applied","call_id":"other","tool":"write_file","destination":"tests/generated.rs"}"#,
+        ] {
+            let record = summarize_effect(&effect, execution_result(0, stdout, ""));
+            assert!(record.uncertain);
+            assert!(
+                record
+                    .detail
+                    .contains("without a valid matching acknowledgment")
+            );
+        }
     }
 
     #[test]

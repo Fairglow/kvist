@@ -228,88 +228,6 @@ fn host_acquisition_timeout_preserves_last_diagnostic_without_retry() {
     assert!(error.contains("retained"), "{error}");
 }
 
-#[test]
-fn acquisition_failure_diagnostics_retain_status_and_captured_cause() {
-    use std::os::unix::process::ExitStatusExt;
-    let project = tempfile::tempdir().unwrap();
-    let result = crate::sandbox::ExecutionResult {
-        output: std::process::Output {
-            status: std::process::ExitStatus::from_raw(101 << 8),
-            stdout: b"unrelated stdout".to_vec(),
-            stderr: b"error: failed to resolve locked dependency".to_vec(),
-        },
-        timed_out: false,
-        output_limit_exceeded: false,
-        cancelled: false,
-    };
-    let error = check_acquisition_result(
-        project.path(),
-        &result,
-        &roetter::VendorLimits::default(),
-        &[],
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("101"), "{error}");
-    assert!(
-        error.contains("failed to resolve locked dependency"),
-        "{error}"
-    );
-    assert!(!error.contains("unrelated stdout"), "{error}");
-    assert!(error.contains("no host fallback"), "{error}");
-}
-
-#[test]
-fn acquisition_failure_diagnostics_name_each_limit_and_bound_redacted_output() {
-    use std::os::unix::process::ExitStatusExt;
-    let project = tempfile::tempdir().unwrap();
-    let mut result = crate::sandbox::ExecutionResult {
-        output: std::process::Output {
-            status: std::process::ExitStatus::from_raw(9),
-            stdout: "private-value ".repeat(1000).into_bytes(),
-            stderr: Vec::new(),
-        },
-        timed_out: true,
-        output_limit_exceeded: true,
-        cancelled: true,
-    };
-    let limits = roetter::VendorLimits::default();
-    let error =
-        check_acquisition_result(project.path(), &result, &limits, &["private-value".into()])
-            .unwrap_err()
-            .to_string();
-    for expected in [
-        "cancelled".into(),
-        format!("{} seconds", limits.timeout_secs),
-        format!("{} bytes", limits.max_output_bytes),
-        "[REDACTED]".into(),
-        "[truncated]".into(),
-    ] {
-        assert!(error.contains(&expected), "{error}");
-    }
-    assert!(!error.contains("private-value"), "{error}");
-    assert!(
-        error.len() < MAX_VENDOR_ERROR_BYTES + 1024,
-        "{}",
-        error.len()
-    );
-    result.timed_out = false;
-    result.output_limit_exceeded = false;
-    result.cancelled = false;
-    result.output.stdout.clear();
-    let error = check_acquisition_result(project.path(), &result, &limits, &[])
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("no stdout/stderr"), "{error}");
-    assert!(error.contains("signal"), "{error}");
-    result.output.stdout = format!("{}\x1b[31m", "\u{03bb}".repeat(3000)).into_bytes();
-    let error = check_acquisition_result(project.path(), &result, &limits, &[])
-        .unwrap_err()
-        .to_string();
-    assert!(!error.contains('\x1b'), "{error}");
-    assert!(error.contains("[truncated]"), "{error}");
-}
-
 /// Locate the native Galla runner built alongside this test binary.
 ///
 /// Older cargo places test executables in `target/debug/deps/`, while newer
@@ -484,7 +402,7 @@ fn protected_native_readiness_leaves_legacy_export_fences_untouched() {
 }
 
 #[test]
-fn native_acquisition_fetches_a_locked_workspace_without_building_or_downloading() {
+fn configured_acquisition_leaves_locked_workspace_and_cache_untouched() {
     let mut fixture = Fixture::new();
     let runner = native_runner();
     fixture.sandbox.runner = runner
@@ -532,7 +450,8 @@ fn native_acquisition_fetches_a_locked_workspace_without_building_or_downloading
     fs::create_dir(&stage).unwrap();
     let vendor = stage.join("vendor");
     fs::create_dir(&vendor).unwrap();
-    provision_rust_via_acquisition_sandbox(&fixture.project, &fixture.sandbox, &vendor).unwrap();
+    let error = provision_rust_via_acquisition_sandbox(&fixture.sandbox).unwrap_err();
+    assert!(error.to_string().contains("sandbox egress is forbidden"));
     assert_eq!(fs::read(fixture.project.join("Cargo.lock")).unwrap(), lock);
     assert!(!fixture.project.join("target").exists());
     assert_eq!(fs::read_dir(&vendor).unwrap().count(), 0);
@@ -658,26 +577,8 @@ fn native_configured_metadata_admits_cached_git_without_building_or_host_fallbac
 }
 
 #[test]
-#[ignore = "requires public crates.io access, installed Rust and Bubblewrap"]
-fn native_configured_fetch_downloads_missing_crate_over_https() {
-    let mut fixture = Fixture::new();
-    let runner = std::env::var_os("KVIST_GALLA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::current_exe()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join("galla")
-        });
-    fixture.sandbox.runner = runner
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    fixture.sandbox.backend = "/usr/bin/bwrap".into();
+fn configured_acquisition_leaves_a_cold_registry_cache_untouched() {
+    let fixture = Fixture::new();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let lock: toml::Value =
         toml::from_str(&fs::read_to_string(workspace.join("Cargo.lock")).unwrap()).unwrap();
@@ -709,9 +610,10 @@ fn native_configured_fetch_downloads_missing_crate_over_https() {
             .report
             .ready()
     );
-    provision_rust_via_acquisition_sandbox(&fixture.project, &fixture.sandbox, &home).unwrap();
+    let error = provision_rust_via_acquisition_sandbox(&fixture.sandbox).unwrap_err();
+    assert!(error.to_string().contains("sandbox egress is forbidden"));
     assert!(
-        roetter::rust::cache::view(&fixture.project, &home, &cancellation)
+        !roetter::rust::cache::view(&fixture.project, &home, &cancellation)
             .unwrap()
             .report
             .ready()

@@ -1,22 +1,182 @@
-use sav::loop_detection::{RecoveryBudget, ToolLoopReport};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+use sav::loop_detection::{ToolLoopKind, ToolLoopReport};
 use sav::runtime::AgentSession;
 
-use super::{LiveRun, RunControls, RunTurn, TurnFailure, redact_bounded};
+use super::{LiveRun, RunControls, RunTurn, redact_bounded};
 use crate::Result;
+
+const FOCUS_INTERVAL: Duration = Duration::from_secs(15 * 60);
+const MAX_RECURRENCES: u8 = 8;
+const MAX_REFOCUS_RESTARTS: u8 = 2;
+const MAX_RECENT_READS: usize = 6;
+
+#[derive(serde::Serialize)]
+struct ReadLocator {
+    path: String,
+    lines: Option<(usize, usize)>,
+}
+
+pub(super) struct Focus {
+    last_intervention: Instant,
+    warned: bool,
+    recurrences: u8,
+    restarts: u8,
+    recent_reads: VecDeque<ReadLocator>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Refocus {
+    Nudge,
+    Elapsed,
+    RepeatedTools,
+    Exhausted,
+}
+
+impl Focus {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            last_intervention: now,
+            warned: false,
+            recurrences: 0,
+            restarts: 0,
+            recent_reads: VecDeque::new(),
+        }
+    }
+
+    pub(super) fn note_recurrence(&mut self) {
+        self.recurrences = self.recurrences.saturating_add(1);
+    }
+
+    pub(super) fn note_read(
+        &mut self,
+        path: &str,
+        lines: Option<(usize, usize)>,
+        redactions: &[String],
+    ) {
+        if path.len() > 256 || redact_bounded(path, redactions, 256) != path {
+            return;
+        }
+        self.recent_reads.retain(|entry| entry.path != path);
+        if self.recent_reads.len() == MAX_RECENT_READS {
+            self.recent_reads.pop_front();
+        }
+        self.recent_reads.push_back(ReadLocator {
+            path: path.into(),
+            lines,
+        });
+    }
+
+    pub(super) fn reset(&mut self, now: Instant) {
+        *self = Self::new(now);
+    }
+
+    pub(super) fn at_boundary(&mut self, now: Instant) -> Option<Refocus> {
+        let action = if self.recurrences >= MAX_RECURRENCES {
+            Refocus::RepeatedTools
+        } else if now.saturating_duration_since(self.last_intervention) < FOCUS_INTERVAL {
+            return None;
+        } else if self.warned {
+            Refocus::Elapsed
+        } else {
+            Refocus::Nudge
+        };
+        self.last_intervention = now;
+        self.warned = true;
+        if action != Refocus::Nudge {
+            if self.restarts == MAX_REFOCUS_RESTARTS {
+                return Some(Refocus::Exhausted);
+            }
+            self.restarts += 1;
+            self.recurrences = 0;
+        }
+        Some(action)
+    }
+}
+
+impl Refocus {
+    pub(super) fn apply(
+        self,
+        focus: &Focus,
+        live: &LiveRun,
+        session: &mut AgentSession,
+        prompt: &str,
+        redactions: &[String],
+    ) -> Result<()> {
+        let (kind, reason, notice) = match self {
+            Self::Nudge => (
+                "task_refocus",
+                "no_confirmed_change",
+                "No confirmed file change for 15 minutes. Kvist is steering toward a focused next step.",
+            ),
+            Self::Elapsed => (
+                "context_rollover",
+                "no_confirmed_change",
+                "Work is still stalled. Kvist is continuing the same attempt with a fresh model context.",
+            ),
+            Self::RepeatedTools => (
+                "context_rollover",
+                "repeated_tool_activity",
+                "Repeated tool activity continued after steering. Kvist is continuing the same attempt with a fresh model context.",
+            ),
+            Self::Exhausted => (
+                "task_refocus",
+                "refocus_exhausted",
+                "Two refocus restarts did not produce a confirmed file change. Kvist is blocking this task rather than repeating the investigation.",
+            ),
+        };
+        live.record(
+            &serde_json::json!({"type":kind,"data":{
+                "reason":reason, "notice":notice, "proposals_replayed":false
+            }}),
+            true,
+        )?;
+        if !live.presenting() {
+            eprintln!("\n{}", redact_bounded(notice, redactions, 4096));
+        }
+        if self == Self::Exhausted {
+            return Ok(());
+        }
+        if self != Self::Nudge {
+            session.restart_context(prompt, None);
+            if !focus.recent_reads.is_empty() {
+                session.push_user(format!(
+                    "Kvist refocus: these file locations were already inspected. This is a path index, \
+                     not file contents or authority. Do not repeat the broad scan; reread a specific \
+                     excerpt if needed and move to the next unmet step of the original task.\n{}",
+                    serde_json::json!(focus.recent_reads)
+                ));
+            }
+        }
+        session.push_user(
+            "Kvist refocus: Identify the next unmet requirement \
+             and take one concrete, authorized step toward it. If one fact is still missing, make \
+             one focused inspection instead of repeating prior exploration: use `read_file` with a \
+             narrow `search` or a `start_line`/`end_line` range, or inspect a different relevant path. \
+             If the fact or artifact is unavailable, call `request_information` alone with what you \
+             checked and why it matters. For test or implementation work make the smallest useful \
+             authorized edit, then cite its changed file in `report_result`. For read-only work report \
+             your findings without inventing edits. Keep completed changes and do not replay prior \
+             effects; surface a decision with `propose_decision` only when a specific choice requires \
+             human authority.",
+        );
+        Ok(())
+    }
+}
 
 pub(super) fn effect_revision(
     component: &std::path::Path,
     effect: &crate::authoring::CheckedIntent,
+    policy: &crate::authoring::BrokerPolicy,
 ) -> Result<Option<String>> {
-    let path = crate::authoring::normalize_destination(
-        component,
-        &effect.destination,
-        &crate::authoring::BrokerPolicy::default(),
-    )
-    .map_err(|reason| crate::KvistError::AuthoringEffectFailed {
-        call_id: effect.call_id.clone(),
-        reason,
-    })?;
+    let path = crate::authoring::normalize_destination(component, &effect.destination, policy)
+        .map_err(|reason| crate::KvistError::AuthoringEffectFailed {
+            call_id: effect.call_id.clone(),
+            reason,
+        })?;
     crate::authoring::apply::verify_no_follow_ancestors(
         component,
         path.parent().map(std::path::Path::to_path_buf),
@@ -39,61 +199,130 @@ pub(super) fn interrupt_batch(
     steering: &RunControls<'_>,
     session: &mut AgentSession,
 ) -> Result<()> {
-    steering.skip_calls_with_reason(
-        turn.turn.tool_intents.iter().filter(|intent| {
-            !turn.reads.iter().any(|read| read.call_id == intent.id)
-                && !turn.effects.iter().any(|effect| effect.call_id == intent.id)
-                && !turn.accepted_requests.iter().any(|request| request.call_id == intent.id)
-        }),
+    skip_remaining_batch(
+        turn,
+        steering,
         session,
         "not executed: remaining batch interrupted before dispatch; reconcile completed results before proposing a different safe strategy",
     )
 }
 
-pub(super) fn correct(
+pub(super) fn reject_malformed_read_batch(
+    turn: &mut RunTurn,
+    reads: &[crate::authoring::ReadRecord],
+    steering: &RunControls<'_>,
+    session: &mut AgentSession,
+) -> Result<()> {
+    use sav::runtime::{EffectCertainty, ToolFailureCategory};
+
+    let mut revisions = reads
+        .iter()
+        .filter(|read| read.outcome == crate::authoring::ReadOutcome::ArgumentRevision)
+        .peekable();
+    for intent in &turn.turn.tool_intents {
+        let reason = if let Some(read) = revisions.next_if(|read| read.call_id == intent.id) {
+            super::failure::record(
+                steering.live,
+                &read.tool,
+                &read.call_id,
+                ToolFailureCategory::InvalidRequest,
+                EffectCertainty::NotExecuted,
+                &read.content,
+                steering.redactions,
+            )?;
+            turn.reads.push(read.clone());
+            &read.content
+        } else {
+            "not executed: another call in this batch needs corrected read arguments; resubmit only necessary calls"
+        };
+        steering.skip_calls_with_reason(std::iter::once(intent), session, reason)?;
+    }
+    Ok(())
+}
+
+pub(super) fn skip_remaining_batch(
+    turn: &RunTurn,
+    steering: &RunControls<'_>,
+    session: &mut AgentSession,
+    reason: &str,
+) -> Result<()> {
+    steering.skip_calls_with_reason(
+        turn.turn.tool_intents.iter().filter(|intent| {
+            !turn.reads.iter().any(|read| read.call_id == intent.id)
+                && !turn
+                    .effects
+                    .iter()
+                    .any(|effect| effect.call_id == intent.id)
+                && !turn
+                    .accepted_requests
+                    .iter()
+                    .any(|request| request.call_id == intent.id)
+        }),
+        session,
+        reason,
+    )
+}
+
+pub(super) fn steer(
     report: &ToolLoopReport,
-    recovery: &mut RecoveryBudget,
-    corrections_used: &mut u8,
+    interventions: &mut u64,
     live: &LiveRun,
     session: &mut AgentSession,
     redactions: &[String],
-) -> Result<Option<TurnFailure>> {
-    let Some(step) = recovery.take() else {
-        // Budget exhausted: provide guidance but DON'T stop the agent
-        // This allows the agent to continue with human guidance
-        live.record(
-            &serde_json::json!({"type":"tool_stalled","data":{
-                "kind":report.kind,"period":report.period,"copies":report.copies
-            }}),
-            true,
-        )?;
-
-        // Return a TurnFailure that indicates guidance is needed but work remains
-        return Ok(Some(TurnFailure {
-            stop_reason: sav::runtime::StopReason::GuidanceRequired,
-            reason: format!(
-                "{}. Recovery budget exhausted after {} correction attempts. {}",
-                report.exhausted_message(),
-                corrections_used,
-                "Remaining work must be completed - provide focused guidance or change approach."
-            ),
-            timed_out: false,
-            output_limit_exceeded: false,
-            cancelled: false,
-        }));
+) -> Result<()> {
+    let attempt = interventions.saturating_add(1);
+    let (cause, next_step) = match report.kind {
+        ToolLoopKind::RepeatedObservation => (
+            "The same tool call returned unchanged information",
+            "Use the result already in context. If a specific fact is still missing, use `read_file` with a focused `search` or a new `start_line`/`end_line` range, or inspect a different relevant path.",
+        ),
+        ToolLoopKind::RepeatedFailure => (
+            "Tool calls returned the same error",
+            "Read the error in the tool result and correct its cause before trying again, or choose another supported tool or path.",
+        ),
+        ToolLoopKind::RepeatedAction => (
+            "An effect was proposed again without an observed change",
+            "Check the prior result and current state. If a change is still needed, propose a small targeted edit based on what is actually present.",
+        ),
+        ToolLoopKind::ActionCycle => (
+            "A sequence of tool calls and results repeated",
+            "Stop repeating that sequence. Use the results already obtained to make the next targeted change or check one specific missing fact with a different call.",
+        ),
     };
-    let feedback = report.feedback(step);
-    *corrections_used = corrections_used.saturating_add(1);
+    let refocus = if attempt > 2 {
+        " Revisit the next unmet requirement and prefer a concrete step over more exploration."
+    } else {
+        ""
+    };
+    let feedback = format!(
+        "Kvist recovery: {cause}. {next_step}{refocus} \
+         Continue the original task. Keep completed changes; no effects ran for calls marked not executed. \
+         Do not replay completed or uncertain effects. \
+         If test or implementation work is complete, call `report_result` with a confirmed \
+         changed file. Only read-only work should finish with findings in plain text. \
+         Use `request_information` alone if a specific fact or artifact is unavailable after focused inspection. \
+         Use `propose_decision` only for a specific choice requiring human authority; explain why and give concrete alternatives."
+    );
+    let notice = attempt.is_power_of_two().then(|| {
+        format!(
+            "{cause} (tool steering #{attempt}). Kvist is guiding the model to a different step and continuing the task."
+        )
+    });
     live.record(
         &serde_json::json!({"type":"tool_recovery","data":{
             "kind":report.kind,"period":report.period,"copies":report.copies,
-            "attempt":step.attempt,"limit":step.limit,"feedback":feedback
+            "attempt":attempt,"feedback":feedback,"notice":notice
         }}),
         true,
     )?;
-    eprintln!("{}", redact_bounded(&feedback, redactions, 4096));
+    if let Some(notice) = notice
+        && !live.presenting()
+    {
+        eprintln!("\n{}", redact_bounded(&notice, redactions, 4096));
+    }
     session.push_user(feedback);
-    Ok(None)
+    *interventions = attempt;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -102,6 +331,52 @@ mod tests {
     use crate::authoring::{CheckedIntent, EffectOp};
     use std::fs;
 
+    #[test]
+    fn focus_nudges_then_refreshes_on_elapsed_stagnation_and_resets_after_progress() {
+        let start = Instant::now();
+        let interval = Duration::from_secs(900);
+        let mut focus = Focus::new(start);
+        assert_eq!(
+            focus.at_boundary(start + interval - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(focus.at_boundary(start + interval), Some(Refocus::Nudge));
+        assert_eq!(focus.at_boundary(start + interval), None);
+        assert_eq!(
+            focus.at_boundary(start + interval * 2),
+            Some(Refocus::Elapsed)
+        );
+        let progress = start + interval * 3;
+        for _ in 0..7 {
+            focus.note_recurrence();
+        }
+        focus.reset(progress);
+        focus.note_recurrence();
+        assert_eq!(focus.at_boundary(progress), None);
+        assert_eq!(focus.at_boundary(progress + interval), Some(Refocus::Nudge));
+    }
+
+    #[test]
+    fn repeated_inspection_cannot_keep_restarting_a_task() {
+        let now = Instant::now();
+        let mut focus = Focus::new(now);
+        for expected in [
+            Refocus::RepeatedTools,
+            Refocus::RepeatedTools,
+            Refocus::Exhausted,
+        ] {
+            for _ in 0..MAX_RECURRENCES {
+                focus.note_recurrence();
+            }
+            assert_eq!(focus.at_boundary(now), Some(expected));
+        }
+        focus.reset(now);
+        for _ in 0..MAX_RECURRENCES {
+            focus.note_recurrence();
+        }
+        assert_eq!(focus.at_boundary(now), Some(Refocus::RepeatedTools));
+    }
+
     fn effect() -> CheckedIntent {
         CheckedIntent {
             call_id: "fixture".into(),
@@ -109,7 +384,7 @@ mod tests {
             op: EffectOp::Create,
             destination: "src/file.rs".into(),
             content_identity: String::new(),
-            replacement: None,
+            edit: None,
             content_bytes: 0,
             purpose: "fixture".into(),
             execution_tier: crate::agn::ExecutionTier::Sandboxed,
@@ -121,15 +396,22 @@ mod tests {
         let dir = tempfile::tempdir_in(".").expect("workspace");
         fs::create_dir(dir.path().join("src")).expect("source");
         let effect = effect();
-        assert_eq!(effect_revision(dir.path(), &effect).expect("absent"), None);
+        let policy = crate::authoring::BrokerPolicy::default();
+        assert_eq!(
+            effect_revision(dir.path(), &effect, &policy).expect("absent"),
+            None
+        );
         fs::write(dir.path().join("src/file.rs"), "// initial\n").expect("file");
-        let before = effect_revision(dir.path(), &effect).expect("before");
+        let before = effect_revision(dir.path(), &effect, &policy).expect("before");
         assert_eq!(
             before,
-            effect_revision(dir.path(), &effect).expect("unchanged")
+            effect_revision(dir.path(), &effect, &policy).expect("unchanged")
         );
         fs::write(dir.path().join("src/file.rs"), "// changed\n").expect("change");
-        assert_ne!(before, effect_revision(dir.path(), &effect).expect("after"));
+        assert_ne!(
+            before,
+            effect_revision(dir.path(), &effect, &policy).expect("after")
+        );
     }
 
     #[test]
@@ -142,7 +424,7 @@ mod tests {
             dir.path().join("src"),
         )
         .expect("link");
-        assert!(effect_revision(dir.path(), &effect()).is_err());
+        assert!(effect_revision(dir.path(), &effect(), &Default::default()).is_err());
     }
 
     #[test]
@@ -154,6 +436,103 @@ mod tests {
             vec![b'x'; crate::authoring::MAX_CONTENT_BYTES + 1],
         )
         .expect("oversize");
-        assert!(effect_revision(dir.path(), &effect()).is_err());
+        assert!(effect_revision(dir.path(), &effect(), &Default::default()).is_err());
+    }
+
+    #[test]
+    fn malformed_read_batch_records_revision_and_withholds_siblings() {
+        use crate::authoring::{ReadOutcome, ReadRecord};
+        use sav::runtime::AgentSession;
+
+        let fixture = tempfile::tempdir_in(".").expect("workspace");
+        let path = fixture.path().join("malformed-batch.events.jsonl");
+        let live = LiveRun::create(&path, "malformed-batch", "task", "fixture", &[]).expect("live");
+        let mailbox = sav::runtime::ControlMailbox::default();
+        mailbox.begin_run().expect("begin");
+        let cancellation = sav::CancellationToken::new();
+        let steering = super::super::RunControls {
+            mailbox: &mailbox,
+            cancellation: &cancellation,
+            live: &live,
+            redactions: &[],
+        };
+        let turn = sav::ModelTurn {
+            text: "read two files".into(),
+            reasoning: None,
+            tool_intents: vec![
+                sav::ToolIntent {
+                    id: "call-a".into(),
+                    provider_id: None,
+                    name: "read_file".into(),
+                    arguments: serde_json::json!({"path":"src/a.rs"}),
+                },
+                sav::ToolIntent {
+                    id: "call-b".into(),
+                    provider_id: None,
+                    name: "read_file".into(),
+                    arguments: serde_json::json!({"path":"src/b.rs"}),
+                },
+            ],
+            finish_reason: sav::FinishReason::ToolCalls,
+            provider: sav::LocalModelProvider::Ollama,
+            model: "fixture".into(),
+            response_id: None,
+            provider_request_id: None,
+            timings: None,
+            usage: None,
+        };
+        let reads = vec![ReadRecord {
+            call_id: "call-a".into(),
+            tool: "read_file".into(),
+            path: "invalid-read-arguments".into(),
+            content: "not executed: missing required argument `path`".into(),
+            outcome: ReadOutcome::ArgumentRevision,
+        }];
+        let mut session = AgentSession::new(
+            sav::runtime::ModelIdentity {
+                id: "fixture".into(),
+                model: "fixture".into(),
+            },
+            sav::ReasoningEffort::None,
+            vec![],
+            "system".into(),
+        );
+        session.begin_task("task");
+        session.apply_assistant(turn.clone());
+        let mut current = super::super::RunTurn {
+            turn,
+            reads: Vec::new(),
+            effects: Vec::new(),
+            drops: Vec::new(),
+            surfaced_decisions: Vec::new(),
+            accepted_requests: Vec::new(),
+            result_report: None,
+        };
+        reject_malformed_read_batch(&mut current, &reads, &steering, &mut session).expect("reject");
+        assert_eq!(current.reads.len(), 1);
+        assert_eq!(current.reads[0].call_id, "call-a");
+        let events = fs::read_to_string(&path).expect("journal");
+        let lines: Vec<&str> = events.lines().collect();
+        let failures: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("\"type\":\"tool_failure\""))
+            .collect();
+        assert_eq!(
+            failures.len(),
+            1,
+            "only the malformed read records a failure"
+        );
+        assert!(failures[0].contains("call-a"));
+        assert!(!failures[0].contains("call-b"));
+        let withheld: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("\"not_executed\":true"))
+            .collect();
+        assert_eq!(withheld.len(), 2, "both calls receive a tool result");
+        assert!(withheld[0].contains("call-a"));
+        assert!(withheld[0].contains("missing required argument"));
+        assert!(withheld[1].contains("call-b"));
+        assert!(withheld[1].contains("another call in this batch needs corrected read arguments"));
+        live.finish("rejected").expect("finish");
     }
 }

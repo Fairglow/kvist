@@ -10,8 +10,10 @@ describes what is ready today. Its durable hierarchy is `VISION.md` ->
 `DESIGN.md` -> `TODOS.yaml` -> `IMPL.md`. Its current interface is
 Markdown-first, with an interactive terminal workspace launched by bare
 `kvist` and the same commands available for headless use. Graphical and editor
-integrations are planned without changing that model. Kvist currently builds
-and runs on Linux only. macOS and
+integrations are planned without changing that model. [Krona](docs/proposals/skott-kvist-mcp.md)
+is the proposed primary interactive workspace, based on the Skott TUI;
+Bark and the headless CLI remain the deterministic alternatives. Kvist
+currently builds and runs on Linux only. macOS and
 Windows support is intentionally deferred until native maintainers and test
 environments can validate their execution boundaries.
 The product vision is defined in [`VISION.md`](VISION.md), the approved system
@@ -134,7 +136,14 @@ Kvist's direction remains structure before syntax. The human architect starts
 with `VISION.md`, approves `ARCHITECTURE.md`, decomposes the system into
 components, and approves each component's requirements, consumer contract, and
 private design. A designer derives the traceable queue from those documents.
-Tests precede implementation, followed by security audit.
+Tests precede implementation, followed by security audit. New ideas enter
+that flow through discussion, a reviewed proposal where the change is
+material, human acceptance, and exact-preview approval of the resulting
+intent and queue changes; see
+[Forma: proposal lifecycle and new-work intake](docs/proposals/proposal-lifecycle.md)
+for the whole flow, including the retirement of obsolete work. See
+[Sovra](docs/proposals/decision-engine.md) for the proposed conversational
+path to review and resolve decisions about paused work.
 
 A clean-slate documenter then derives `IMPL.md` from source and test evidence
 without reading any intent artifact, queue, prior record, architecture/root
@@ -144,11 +153,10 @@ reviewer compares the fresh record and test evidence with `REQUIREMENTS.md`,
 `IMPL.md` is not user documentation; public integration material belongs under
 `docs/`.
 
-The CLI currently enforces queue ordering, continuous execution and staged deterministic human
-decision application. General architect/designer generation, the interview,
-editor integration,
-daemon, LSP, or web UI flows. Those are planned capabilities, not current
-commands. See
+The CLI currently enforces queue ordering, continuous execution, and staged
+deterministic human decision application. Project-level interview and
+acceptance workflows, editor integration, and daemon, LSP, or web UI flows
+remain planned rather than current interfaces. See
 [`GUIDE.md`](GUIDE.md) for the accurate manual workflow and
 [`KVIST_Architectural_Specification_Full.md`](KVIST_Architectural_Specification_Full.md)
 for the enduring architecture and phased direction.

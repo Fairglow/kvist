@@ -108,6 +108,35 @@ the implemented acquisition adapters.
 
 ## Contextual sandbox failures
 
+### Public-contract test lane
+
+The scheduler projects phase records sharing an explicit `item` into one
+user-facing task in queue order. Execution, dependency validation, scoped
+prompts, attempt journals and review evidence retain the phase ID. Selected
+execution uses the continuous runner and its operation lock, but only admits
+the selected item's next incomplete phase. Checkpoint ownership remains
+separate from the selection. Source-quality review uses a fresh Developer
+session with read-only source/test evidence; the Security Reviewer then
+examines that evidence separately. A material finding uses the existing
+retained decision and approval path.
+
+The host selects a fixed project-relative suite for the component. During
+contract-test authoring the broker resolves ordinary paths under that suite
+only, provides the component's requirements and contract by exact artifact
+lookup. The broker and trusted effect applier address only immediate files in
+the selected suite as `tests/<file>`. The Cargo verification projection selects
+suite files individually; source evidence and Git checkpoints exclude
+descendant suites from a parent's ownership.
+The Cargo verifier builds the component and the registered external integration
+target from read-only resources, using private build scratch. The external
+target consumes the crate as an ordinary downstream Rust crate. Named cases
+must run and pass; the full approved component suite must also pass.
+Verification failure in this lane blocks the task instead of giving the
+test author a repair turn that could alter the contract assertions. A separate
+implementation follow-up fixes the component and rechecks the unchanged suite.
+Task evidence and checkpoints include the suite alongside normal component
+scopes. Historical completed task records remain intact.
+
 Keep the existing sandbox error variant, but use neutral preparation/execution
 wording instead of claiming runner absence for input-validation failures.
 Cargo-context errors attach the operation and exact affected path. Reuse shared
@@ -196,8 +225,15 @@ This user-requested repair uses the scoped advisory exception, not acceptance.
 Use the shared 128-entry, 32-action-cycle tracker with actual broker outcomes
 and validated component revision changes. Record refused proposals as failures,
 inspect unchanged observations after reads, and stop the remaining batch with
-paired not-executed results when a report occurs. Append one recorded correction
-from the authoring recovery allowance, not one charge per duplicate call.
+paired not-executed results when a report occurs. Append one concise host
+message per reported batch: identify the kind of recurrence, point to existing
+tool results, and suggest a different safe next action. For persistent
+recurrence, ask the model to return to the next unmet requirement rather than
+read more by default. Give distinct paths for a real result or a concrete
+decision without treating stalled activity as either. Count steering across
+the sequence and present the first and successive power-of-two notices on
+stderr or the live workspace feed; record every intervention in the journal.
+This counting is diagnostic only and never spends the generation allowance.
 
 Bind suppressed read coverage to the observed revision; retain actual failed
 read/edit semantics. The model must receive changed bytes, not an assertion that
@@ -207,19 +243,41 @@ the same attempt before further verification; preserve both causes on failure.
 Use fallible source/test digests and aggregate model accounting shared across
 initial authoring and repair invocations. Sequence elapsed time includes
 verification, but verification retains its own approved enforcement ceiling
-and does not spend model tokens. Four repair rounds are the outer bound;
+and does not spend model tokens. Four ordinary source repair rounds are the bound;
 unknown verification outcomes never authorize replay. Fresh review contexts
 remain separate.
 
+Take the process/thread allowance directly from the runner protocol. Classify
+the runner's process-limit exit and terminal diagnostic before redacting or
+truncating output; host cancellation, timeout, and overflow take precedence.
+Treat the exit status and stderr diagnostic as a recovery hint, not
+authenticated attribution or proof of success: payload output shares the
+stream. The only possible replay runs the same checks with narrower parallelism.
+Record the interrupted stage before retrying it, discard its empty Cargo
+admin mountpoint, and recompute remaining time from the original pipeline
+start. Keep the successful stages and attempt-local throttling state.
+Persistent resource failures use separate recovery accounting and a focused
+prompt, not the source-repair signature or ordinary repair allowance.
+
+For completed failing Rust test stages, match the runner's exact nesting
+diagnostic within captured output before redaction or clipping. Libtest can
+embed it in a panic on stdout, while a direct probe can report it on stderr.
+Treat it conservatively: only focused repair or a clear blocker is permitted.
+Record the hint with the verification stage and one attempt-local recovery
+phase, independent of source and process-limit repair counters. Preserve
+the beginning and end of bounded failed streams after redaction; this keeps
+Cargo's context and libtest's final assertions without raising capture bounds.
+
 Own one sequence state across authoring and verification-repair calls: original
 start/deadline, cumulative conservative model debit and known/unknown usage,
-shared tool/accepted-generation history and the nonrenewable stall budget.
+shared tool/accepted-generation history and the nonrenewable generation
+correction budget.
 Clip each model invocation to remaining role resources, including elapsed
 verification time, without changing verification's independent approved ceiling.
 Hash complete verification outcome/status and source/test revisions for
 bounded recurring-repair detection. Repeated unchanged evidence stops with
 focused diagnostics; actual changes permit reverification, not a fresh budget.
-Keep at most four outer repairs and never schedule after cancellation, timeout,
+Keep at most four source repairs and never schedule after cancellation, timeout,
 overflow, missing outcome, uncertain effects or retained decision.
 Source/test digest failures propagate before scheduling. Sequence state and
 diagnostics belong to the attempt, not a global mutable singleton or chat-only
@@ -238,12 +296,31 @@ the opened descriptor as regular before reading. A substitution with a FIFO
 must fail rather than wait indefinitely for a writer. This does not promise
 preemption of unavoidable regular-file/kernel I/O or an atomic namespace.
 
-Share explicit incomplete-report and alternatives checks between completion
-and routine-note classification. Inspect all proposal fields for blockers and
-recognized alternatives rather than discarding a contradictory optional patch.
-On tool-free final output, reject clear current incomplete/blocker declarations
-while excluding fenced/quoted prior diagnostics. These bounded lexical checks
-are conservative operational evidence, not semantic completion certification.
+Instruct the model to put the blocked marker on the first nonblank line of a
+tool-free final report only for a current task blocker. Retain the typed cause
+in the authoring result; only clean effect accounting and durable attempt
+reconciliation allow independent scheduling. Leave surrounding prose advisory
+and retain normal verification and completion gates.
+
+After reserve growth can no longer recover a provider `Length` finish, keep
+the incomplete turn as diagnostic evidence only. Use the existing sequence
+correction allowance with a fresh conversation seeded by the current task or
+repair prompt and a focused instruction; do not replay tool proposals or
+increase approved limits. A clean exhaustion uses the task-local disposition
+after durable reconciliation. For repair diagnostics, show the current stop
+first and use bounded head-and-tail verification excerpts in newest-first
+order so an earlier repaired failure cannot crowd out the latest assertions.
+
+On Sav's typed llama-server grammar-stack failure, discard any provisional
+stream output before considering recovery; do not retry the same request.
+Use one shared correction slot, with a separate one-use guard in the sequence
+owner so verification repairs cannot repeat the grammar recovery. Keep the
+same model, tool policy and latest operator guidance in the fresh handoff.
+Do not copy prior tool results. Preserve cumulative charging and confirmed effects.
+An evidence write failure, cancellation, timeout or unresolved effects must
+not be reclassified as an isolated provider failure. Operational attention
+briefs show recovery commands for their scope; decision briefs alone show
+approval and planning commands.
 
 Mock gateways route capacity metadata before passing inference bodies to
 generation callbacks. Count generation callbacks, not metadata requests, when
@@ -252,23 +329,81 @@ control for capacity and retry tests.
 
 Build and validate the selected local context before probing metadata. Parse
 the entire bounded queue with the existing strict parser, select the exact task
-ID and serialize only its authored fields as quoted JSON data under the original
-artifact path. Missing tasks and malformed queues fail rather than disappearing.
-Keep raw-file byte accounting before projection; never truncate other artifacts.
+ID and serialize its authored fields as quoted data. Keep raw-file byte accounting
+and descriptor-relative no-follow validation before projection. Snapshot the
+selected documents once and reuse existing Markdown locators. Expose the
+projected task and prerequisite observations as `TASK_BRIEF.json`, and
+configured preferences as `AUTHORING_GUIDANCE.txt` or `MODEL_GUIDANCE.txt`.
+Initial instructions name those paths and describe their purpose; no artifact
+text is inserted. Keep unresolved links. Do not rank
+by guessed relevance or invoke another model. Exact artifact aliases resolve
+only in `read_file` using the existing search and page formatter; they cannot be
+used to list, edit, or resolve arbitrary mounted paths. Missing tasks and
+malformed queues fail before inference.
 
-Use one optional capacity probe, clipped to the smaller of one second and 10%
-of remaining task time. Do not retry metadata. Reuse transport transient-error
-classification plus explicit unsupported-route statuses 404/405/501; only these
-and absent capacity can select provisional operation. Propagate malformed input,
-cancellation, expired task time and required-recording failures. Keep configured
-limits authoritative. Estimate the initial complete canonical request with its
-output cap before choosing the provisional working budget and preserve a bounded
-8192-token history allowance. Reject provisional input/reserve/headroom totals
+Protected search opens paths relative to no-follow descriptors and traverses
+in bounded order. Charge each directory entry before storing it and each file
+read against the shared turn budget. Check time between entries, opens and
+reads; do not start a search worker or pre-enumerate the entire tree. Put
+coverage and narrowing guidance before matches so context fitting retains it.
+
+Surface retained-journal inventory and local admission checks in the compact
+status view before suggesting a runnable task. Retired-journal recovery uses
+the component lock and an exact approval binding the queue, journal bytes and
+observed checkpoint scope. Atomically archive only unmatched regular journals
+with valid task identities; preserve recognized retirement records and current
+task attempts. Reconciliation and ledger closure are separate actions.
+Keep-work binds the original authenticated ledger, queue, attempt journals,
+branch/HEAD, scoped index and exact worktree snapshot to approval. Persist
+the original in the existing archive before atomically saving a replacement
+paused ledger with an authenticated manual-checkpoint override. The scheduler
+does not group or publish checkpoints for that run. Task retry reuses the
+locked transition or exact attempt reset, choosing by whether the journal
+would be resolved at pending. Its approval binds the component, task,
+queue and selected journal, not the current checkpoint snapshot. A retry
+does not touch those files and remains available if drafts change after
+the preview; any run-baseline reconciliation is separate.
+Bulk retry classifies every unfinished task against its journal as if it were
+pending. Bind the checkout identity, original queue and the per-task journal
+plans to one approval. For journal changes, persist an authenticated pending
+plan with before/after hashes and a fixed queue timestamp, then atomically
+replace each affected journal with its exact original prefix plus one reset
+record. Publish all status changes in one atomic queue write, then remove the
+marker. Resumption only accepts recorded before/after states, and rejects a
+published queue whose journal changes are missing. Ordinary component writers
+check the marker after taking the operation lock. A queue-only batch needs only
+the atomic queue write.
+
+Observe provider timings on completed responses using Sav's optional typed
+measurements. Compute phase rates only with measured duration and known phase
+token counts, and attach a short note to the existing model-result event. Measure
+host preparation with a monotonic clock and attach it to successful compaction
+events; preparation time includes request fitting and isn't presented as llama
+evaluation. Measuring timings adds no requests or server process.
+
+Use one optional startup capacity probe, clipped to the smaller of one second
+and 10% of remaining task time. Reuse transport transient-error classification
+plus unsupported-route statuses 404/405/501; only these and absent capacity can
+select fallback operation. Propagate malformed input, cancellation, expired
+task time and required-recording failures. Estimate the initial complete
+canonical request with its output cap before choosing the provisional working
+budget with a 65,536-token floor and a bounded 8192-token history allowance.
+Reject provisional input/reserve/headroom totals
 above 1048576 rather than silently losing headroom at the ceiling; ordinary
-preflight still rejects irreducible overflow for known limits. Record provenance and warnings
-before inference, and announce inference separately with estimated input/reserve
-and remaining approved time. No capacity throughput or prefill-time prediction
-is inferred from context-window metadata.
+preflight still rejects irreducible overflow for known limits. Record provenance
+and warnings before inference, and announce inference separately with estimated
+input/reserve and remaining approved time. No capacity throughput or prefill-time
+prediction is inferred from context-window metadata.
+
+On the first valid response with tool intents, refresh any still-unconfirmed
+window once using Sav's same-model refresh under the startup time bound. Do so
+before sizing tool results or dispatching calls. Reuse the existing conversation
+and accounting; record the probe and outcome, and update the live budget
+presentation. Warn on effective native budgets below 65,536 tokens with the
+budget provenance; never substitute the recommendation for a hint or report.
+Do not start a new metadata request for a terminal plain answer
+or after the optional post-load probe is spent. The existing provider-overflow
+recovery remains independent. No capacity is cached across attempts.
 
 Long-running protected authoring removes only the hard-coded generation
 counter cutoff. `TurnBudget` and optional token accounting remain authoritative
@@ -328,7 +463,9 @@ logs. The outer execution owner finishes the diagnostic on every ordinary
 result/error path; an abrupt crash leaves a visibly incomplete journal. Model
 and authorization events precede execution, each dispatch is synchronized,
 and tool results follow observed sandbox completion. Stream text is redacted
-with the existing cross-delta redactor. The private control capability is
+with the existing cross-delta redactor. The embedded view forwards all metrics
+to the Skott App and derives task identity and phase from the Kvist harness,
+not from model text. The private control capability is
 created only on explicit CLI opt-in and is never placed in model context or
 the agent-readable journal. Controls are drained through the shared bounded
 runtime mailbox at safe boundaries; a currently executing effect completes
@@ -416,8 +553,10 @@ the completion timestamp. A repeated commit request does not create another
 commit; existing commit-pending recovery remains separate.
 
 The target dogfooding path splits this into recovery-safe supervised authoring,
-optional mediated dependency acquisition, isolated verification, and explicit
-human finalization. Each phase receives a separately canonicalized grant set.
+explicit operator dependency provisioning, isolated verification, and human
+finalization. Networked acquisition is not a Galla phase and no sandboxed
+attempt falls back to the host. Sandboxed phases receive separately
+canonicalized grant sets.
 
 Rust authoring selects native source-only registry/Git roots and mounts present
 data read-only at `/rust/cargo-registry` and `/rust/cargo-git`, outside writable
@@ -454,7 +593,10 @@ document changes are attributable without hidden normalization.
 
 Explicit prompt execution selects a configured model within the requested role,
 then renders typed reasoning effort only through the runtime's declared
-placeholder. Text mode uses live bounded supervision and returns no wrapper
+placeholder for external commands. Role configuration retains the raw override
+for editing and resolves effort before delegating a prompt or pinning a task
+or review profile. The approval digest uses the same resolved role policy.
+Text mode uses live bounded supervision and returns no wrapper
 message. JSON mode uses bounded capture and emits one escaped `content` value,
 replacing invalid UTF-8 sequences with U+FFFD so provider output cannot corrupt
 the command's structured response.
@@ -506,12 +648,24 @@ effect sandbox against a read-only staged-intent mount, so the host never writes
 component state for an effect. A turn succeeds only when it produced a usable
 result, no intent was dropped, and every authorized effect applied.
 
-The model phase runs under one shared wall-clock budget equal to the configured
-profile timeout, covering the liveness probe, every turn attempt, and every retry
-backoff; each per-attempt transport deadline is clipped to the remaining budget
-and independent transport/profile ceiling. Enforcement occurs at phase
+The authoring sequence owns an optional monotonic hard task deadline from the
+role. Each attempt, effect and retry clips its independent limit to the
+remaining task time when configured. Tool-free reviews keep their finite
+default. Enforcement occurs at phase
 boundaries and through cooperative transport/effect cancellation, not a
 preemptive whole-task watchdog for arbitrary synchronous work.
+At safe boundaries, a separate progress clock tracks confirmed changes and
+previous interventions. A first time-based intervention injects focused
+guidance; sustained stagnation or repeated tool recovery rolls over the
+conversation using the original goal and latest guidance, without resetting
+the tool tracker or accounting. A confirmed change or delivered human guidance
+restarts this soft clock. The scan budget counts entries before collecting or
+sorting them, including excluded or special entries; elapsed time is checked
+between filesystem operations. Sandbox supervisors bound dispatched effects
+independently; an uncertain write result is not eligible for automatic replay.
+The trajectory is appended as turns settle. Only the current turn and bounded
+redacted summary sections stay in memory; cumulative outcome flags and counts
+are retained without collecting all prior turns.
 Before constructing each transport, check cancellation and then require a
 nonzero remaining model budget. Expiry is a transport timeout, not an invalid
 endpoint/deadline configuration error; cancellation takes precedence.
@@ -684,12 +838,15 @@ the manifest are never candidates for the commit.
 
 The Git implementation creates a private temporary index outside the worktree,
 initializes it from the expected head, stages exact accepted paths including
-deletions, and constructs one commit without modifying the user's index.
+deletions, and constructs one commit without using the user's staged changes.
 Before updating the branch it verifies the complete commit tree against the
 expected head plus acceptance set and rechecks accepted paths, index overlap,
-worktree identity, and head identity. The ref update uses the expected old
-object as a compare-and-swap precondition. Temporary index cleanup never
-removes user state.
+worktree identity, and head identity. Under the real index lock it copies
+current staging and replaces only the accepted entries with the new tree
+entries. As with checkpoint publication, it advances the ref by compare-and-swap
+before installing the prepared index. A failure to install after ref publication
+must identify the published commit and the incomplete index update, not suggest
+creating another commit. Temporary index cleanup never removes user state.
 
 Commit messages are derived from trusted bounded task or document metadata and
 include stable acceptance and task trailers. Model output may be offered only
@@ -733,18 +890,80 @@ the run. The state machine advances turn by turn through a running state and
 terminates in one of complete, awaiting-decision, or fatal. A run reaches
 complete only
 when the agent reports completion, no decision worthy of intervention remains
-surfaced, and every authorized effect applied by the maerg. A decision worthy of
+surfaced, and no dispatched effect is unconfirmed. A decision worthy of
 intervention terminates the run in awaiting-decision rather than continuing, and
 a fatal
 transport or gateway failure terminates it in fatal.
+
+Validate read argument shape separately from path authorization. The broker
+returns a revision observation for malformed syntax or fields and for
+unrecognized absolute path spelling without traversal, without reading or
+rewriting that path.
+Other scope denials still use the proposal correction budget. An exact
+`read_file` snapshot alias remains valid. The supervised loop pairs that
+observation and withheld siblings
+with failed tool results before dispatching effects or publishing decisions.
+The authoring sequence owns the correction counter across context changes and
+verification repair; exhaustion uses the reconciled task-local stop path.
+
+Preflight the follow-up tool group against the actual context limit with
+bounded result envelopes, before broker dispatch. Use short observation pages
+when headroom is low. If the required group still does not fit, discard the
+unexecuted proposal, use a bounded fresh handoff with the original goal,
+and guidance, and let the model propose a new call.
+Exhaustion returns a durable pending disposition and a per-pass exclusion.
+The continuous loop revalidates the attempt journal before continuing; it
+never publishes an unfinished item's effects as another item's checkpoint.
+Completed and durably disposed task failures continue by default; unsafe
+effects, shared execution failures and recording errors remain fences.
+`report_result` refers only to paths observed changing through confirmed
+authoring effects. Its bounded summary is retained as advisory attempt
+evidence before host verification. Bind independent reviews to a
+host-timestamped report; the reviewer remains tool-free. Pass a bounded task
+brief as data in audit and comparison requests, including during synthesis.
+Budget it separately from the evidence frame. Source-only compliance
+observation remains unchanged in scope. Log provisional structured
+proposals separately from escalation; a request for more evidence has no
+decision authority. Accept at most the final review's single
+proposal, with a matching requirement locator, and distinguish missing
+evidence from choices the contract has not settled. For initial
+authoring of a task with named regressions, use the same baseline-relative confirmed file revisions to
+reject tool-free completion without a net edit. Give one correction before
+recording a task-local blocker; this does not change decision, review or
+verification-repair authority. The refocus tracker also counts its fresh
+contexts until a confirmed file change or new operator guidance; exhaust the
+allowance with a reconciled task-local stop rather than another restart. Carry
+at most six distinct recently read file locators across a refocus restart, using
+the delivered numbered range when available and no file contents, tool
+proposals, or host journal paths. A locator is a breadcrumb, not proof of
+current file contents. Use a typed
+transient model error after retry exhaustion to defer the task through the
+same durable pending disposition as context exhaustion. Record focused
+correction and withhold the entire rejected proposal group before deciding
+that a repeated proposal or unsupported blocker has stalled the task.
+
+Dispatch `request_information` as an exclusive broker outcome before
+classifying siblings. Validate its bounded data shape without trusting its
+claims. Malformed or mixed submissions use existing proposal correction.
+A valid submission uses the mailbox finish boundary, records a redacted
+structured event and routes to the reconciled task-local block path and
+attention brief. It is not a result report or a decision. Validate required
+task files by requesting one line with the normal read broker before model
+startup; discard the preflight contents and keep the path and diagnostic
+only. This never introduces a new mount or alias.
 
 Reads execute within a bounded read scope: the whole current project plus
 approved dependency source, constrained by per-file, per-turn, and directory-depth
 limits. Reads are logged to the per-run trajectory with the run's redaction
 values applied, so intermediate investigation is inspectable without being
-persisted as an effect. Only brokered write effects are applied by the maerg
+persisted as an effect. Size redacted numbered pages for the model using
+complete lines and JSON-encoded byte costs, reserving room for tool status and
+continuation. Keep the original broker result for the trajectory. Resolve
+authored clause names against selected snapshots and provide the matching read
+alias in the task brief, including exact root/parent mount paths.
+Only brokered write effects are applied by the maerg
 inside the effect sandbox against a read-only staged-intent mount; the host never
-writes component state, and only the final brokered effect of a run is persisted,
+writes component source or test files directly. Confirmed effects are persisted,
 preserving durable, inspectable state over in-chat reasoning.
 
 The write scope is the whole current component directory minus the excluded paths
@@ -801,8 +1020,15 @@ decision ([`ProposedDecision`]), an accepted dependency request
 [`AuthoringPlan`](src/authoring/mod.rs) now carries `decisions` and
 `dependency_requests` alongside `effects` and `dropped`.
 
-`propose_decision` takes `summary`, `why`, and an optional `patch`. It never
-writes a protected intent document; instead the maerg records a bounded,
+`authoring/decision.rs` owns the model tool schema and validates proposal
+fields before rendering the human brief into the existing evidence envelope.
+Do not guess at decisions, alternatives or completion from prose keywords.
+Return invalid proposals through failed tool observations so normal
+loop steering applies; defer all same-turn writes and acquisitions without
+replaying them. A valid decision or a host-generated policy escalation still
+takes precedence. The model must send a separate tool-free final report to
+enter verification. A proposal never writes a protected intent document;
+instead the maerg records a bounded,
 redacted proposal as durable, inspectable evidence under
 `<component>/.kvist/authoring/proposals/<id>.json`. When a turn contains a
 surfaced decision the loop stops before applying that turn's write effects, sets
@@ -837,6 +1063,32 @@ reserves estimated input plus bounded output before each attempt, replaces
 reservations with nonzero known provider totals, and retains conservative
 charges for absent or interrupted reports across retries and steering.
 Known usage and completed/uncertain effects survive terminal errors.
+
+The broker groups edits by normalized destination in first-proposal order.
+It reads each starting file once, composes replacements in memory, and stages
+only the final image and the starting and final SHA-256 identities. The trusted
+applier checks both identities before one synchronized atomic replacement.
+The existing plan budget charges each edit for the larger of its input and
+output sizes. Every intermediate image must fit the file bound; a batch
+above 32 edits is refused in full. No intermediate hash or file write is
+needed. A stale, missing, or oversized/non-UTF-8 input yields a closed, call-bound
+pre-write result from the trusted applier. The host continues only on a
+completed, uninterrupted matching result, never on a diagnostic string from a
+failed dispatch. It records a result for each participating model call. Loop
+tracking for a dispatched batch uses its destination, starting revision, and
+approved result so a new revision is not confused with an unchanged replay.
+No-write results are not progress; broker refusals without an authorized
+image continue through existing failed-tool tracking.
+Replacement diagnostics distinguish a missing match from multiple matches in
+the evolving image. Rust delimiter validation belongs to the approved verifier,
+not a lexical guess in the file broker.
+
+Both streaming and completed-turn repetition use the same recovery path.
+Correction two calls the existing conversation handoff before sending focused
+steering, and clears old context-compaction history. This does not renew budgets,
+clear retained effects, or replay any proposal. A terminal stall includes any
+recent confirmed file rejection as bounded, redacted context, not as the cause
+of the stop.
 
 The model is advertised exactly these tools, with schemas and the scope and
 protected-document notice, by [`authoring_tool_definitions`](src/authoring/mod.rs)
@@ -1278,6 +1530,133 @@ Skott's interaction conventions without adding a dependency on its internals.
 Quit routes through one idle/active-confirmation action for menu and Ctrl+Q.
 All keyboard hints/help derive from one local binding description.
 
+#### Sovra decision workspace
+
+In this design Sovra is a private Bark view. The
+[Krona-facing proposal](../docs/proposals/decision-engine.md) is not part of
+this design. Maerg retains queue, decision, lock and
+scheduling authority. Blad renders the background; a separate instance of
+Skott's conversation UI handles decision advice, not ordinary workspace
+tools or active-task steering. Do not start a second terminal session or add
+a standalone binary.
+
+Use explicit inbox, choices, background, discussion, and confirmation
+states. Keep stable component/task identities and separate cursors for
+choices and reading. In the inbox, `/` edits a filter, `r` refreshes and
+Enter opens the selected row. In Choices, Up/Down moves, Enter previews,
+`b` opens the background, `a` opens discussion, and `d` opens dismissal.
+Use F1 for contextual help. Show available actions and why others are
+unavailable; wrap long text by visible width and use one column on narrow
+terminals. F2 and view switches discard armed confirmations but preserve
+drafts. The final confirmation has a safe cancel default and requires fresh
+activation, never input repeat, navigation, paste, or a terminal control
+embedded in evidence. From a highlighted decision with a prepared plan, the
+path is Open, Preview, Apply; both deeper views remain optional.
+
+Read the validated queues for project scope and select only
+`awaiting-decision`. Keep the total separate from filtered results; show
+incomplete scans separately from empty state. Load detail on demand and cap
+reads and rendering work. The inspector must not invoke `decision show`,
+which can generate options, or a preflight that can recover checkpoints.
+Refresh on entry, relevant run events, return, mutation results, and
+explicit reload; coalesce events and use bounded refresh during a run so
+new decisions do not wait for the command to exit. Preserve selection by
+identity. After applying or recording an action, select the next open row
+in order (wrap) when possible, never auto-opening it. If a filter would hide
+all other open decisions, clear it.
+
+Keep discovery and decision work off the task subprocess pump and the draw
+loop. Use bounded workers and route replies by operation ID and decision
+revision. Keep the model request separate from inspection and action
+dispatch so a slow answer cannot hold up an approval in another component.
+Show a lightweight running-task indicator in Sovra without feeding run output
+into it. F4/F5 can always show the active run again. While a request is
+pending, allow navigation; the discussion's cancel path cannot send a task
+interrupt or steering message. Task stdin, task cancellation, and escalation
+remain with the existing run controls.
+
+Build the question and option cards from bounded typed current evidence;
+never scrape Markdown headings, commands or display position into a choice.
+Keep structured alternatives at Maerg producers that currently flatten them
+to Markdown. Prefer current typed catalogs, matching options and exact plans
+by validated identity. Bind raw alternatives to the proposal revision before
+preparing, never regenerate a catalog and substitute a similar option.
+Show the question, why now and relevant intent reference first. Compare
+action, consequence, and material uncertainty or reversibility when known.
+Label recommendation and its source without ranking or preselecting it.
+Keep older or invalid evidence non-actionable. If evidence lacks choices,
+explain what is missing and offer explicit generation and discussion. List
+current manual plans separately when no typed option matches.
+
+Resolve the Blad document through Maerg's bounded safe reader against the
+selected decision. A latest task-named alias alone is not proof of identity.
+Label historical material; report missing, oversized or untrusted evidence
+without substituting another task's brief. A queue-reason fallback is labeled
+as such. Render with the host's palette and width. Keep scroll position for
+the same document, reflow on resize, and do not activate paths, URLs,
+editor handoffs or terminal escapes.
+
+Use the existing planner and authenticated transaction for resolution. The
+final preview exposes intent changes, scheduling changes and prerequisites,
+rationale, and advisory review or its explicit exception. Apply pins the
+exact plan and input digests, with continuation disabled. For dismissal
+bind a short reason and optional note to the target pause and reuse the
+audited guarded transition to pending; retain the original evidence. Neither
+action goes through generic command input, weakens recovery fences, or
+starts a task. Reflection of later scheduler activity is not a Sovra action.
+
+Treat contention as component-local; do not gate Sovra actions on the TUI's
+global `running` flag. A continuous run owns its component lock across tasks,
+so don't assume the lock is free between tasks. If the target is safe and
+unlocked, apply directly. If a live operation owns it, atomically retain the
+typed apply-only or dismissal request in bounded, authenticated Maerg
+decision state, with a separate publication guard that grants no queue
+authority. Persist only exact human-approved identifiers, expected
+revisions, and disposition, not command strings. Do not write to the task
+queue, ledger or decision transaction on publication. Show unresolved
+approval separately from resolution.
+
+Use a supervised workspace worker to reconcile retained requests on relevant
+events and at a bounded interval when needed, including on workspace reopen.
+Do not hold a lock while waiting or require a daemon. Claim/apply using the
+ordinary target operation lock, checking current identity, exact inputs,
+pending transactions, unresolved effects and continuous ledger state.
+If only a live lock prevents admission, retain the request; if inputs changed,
+or recovery is required, retain the cause for human inspection and do not
+rebase or retry an uncertain effect. Correlate retries with existing durable
+receipts/journals so interruption after apply but before acknowledging the
+request cannot apply a later pause. A busy target may supply immutable,
+redacted context for choices or discussion; if preparing a new plan cannot
+freeze the exact inputs yet, retain the chosen direction as advisory guidance,
+not approval. Show the exact newly frozen plan for approval when available.
+
+Use Maerg's tool-free, bounded support path for discussion. Suggestions such
+as "Explain the tradeoffs" seed editable questions and do not send them.
+Build context from the selected decision's redacted, verified revision rather
+than a mutable snapshot of the active working tree. Publish only answers
+that still match that revision; isolate advisory persistence from queue and
+runner state. Late responses do not navigate the UI or change the selection.
+Retain discussion per revision; mark plans stale when their bound catalog or
+discussion inputs change. Report provider contention, failure, cancellation
+and retention limits without blocking local work.
+
+Keep the current Split entry and normal decision content during development.
+The final cutover makes Sovra the menu/F6 destination, includes it in F3 and
+changes the ordinary Kvist decision display together. Use a typed host
+decision signal for a concise count/link rather than text-matching agent
+output. Keep detailed headless inspection, retained evidence, old transcript
+segments and separate failure/recovery reporting unchanged.
+
+Tests use seeded queues in two components, a blocked non-decision, long and
+missing evidence, a fake model, and a supervised run held open. Check that a
+new decision appears live; another component's apply and dismissal need no
+run exit; a same-component action records approval while locked and applies
+only when admitted; and drift, restart and interrupted writes do not replay
+or silently resolve work. Exercise each Esc path, keyboard repeat, errors,
+narrow layout, contextual help, model loss, and the final empty inbox.
+Compare ready-path actions with the CLI from a prepared plan and verify the
+detail handoff does not suppress headless evidence or recovery diagnostics.
+
 Canvas colors remain the agent-result foreground/background, with explicit
 raised-panel and selected foreground/background palette roles. Dark/light bases
 are independent RGB tables, including secondary text and borders; Blad receives
@@ -1288,7 +1667,9 @@ asserting different color strings.
 Model/role pages consume typed filesystem-only inspection, never parse the
 human CLI listing. Preserve source paths/digests, profile scope and effective
 role effort inheritance. Mutations use CLI/domain operations with exact source
-and revision pins, and refuse referenced/disabled invalid selections. After the
+and revision pins, and refuse referenced/disabled invalid selections. Model
+selection opens an effort picker pinned to that model definition; choosing an
+effort submits one role mutation, and backing out changes neither value. After the
 owned child completes, rebuild from actual filesystem state even on failure;
 errors remain visible and never imply successful persistence. Do not refresh
 during a mutation. Source-specific model management edits
@@ -1427,15 +1808,44 @@ is the same closed help topic set as `kvist help` and the shell's `help`
 builtin, so it cannot drift.
 
 **Run the whole component.** Bare `task run COMPONENT_DIR` iterates the
-component's tasks in dependency order, running each ready task, and stops when
-the component is complete, when a task becomes blocked, or when a task reaches
-an awaiting-decision point. It reuses the existing `task run` selection and
+component's tasks in dependency order. Only the ready tasks run; waiting for
+a decision does not make a task a satisfied dependency. It reuses the existing `task run` selection and
 execution path for each task, so it respects the same locking, policy-approval,
 and evidence guarantees. It never auto-resolves a decision or unblocks a blocked
-task; it pauses and reports the exact state and the command that resolves it,
-leaving durable task state for explicit finalize or recovery. The loop is a
-pure function of the queue state and the per-task run result, so the stop
-conditions are unit-testable without a terminal.
+task. It reports remaining work when no further task is ready, leaving durable
+task state for explicit decision resolution, finalization or recovery.
+
+Project-wide `task run` walks components with current intent in sorted discovery
+path order and uses the component scheduler's readiness predicate on each queue.
+Task-level blockers are not component artifact recovery fences. The locked
+executor advances when its queue is complete or has decisions or blockers but
+no ready work. A nonzero verification exit may allow independent work to
+continue only after a durable blocked disposition and recovered attempt check.
+Ordinary verification uses the same disposition for an immediate failure and
+for the final observed failure after repair exhaustion or recurrence; retain
+the repair history and stop reason in the latter cases.
+Exclude cancellation, resource limits, nested-sandbox failures, and ambiguous
+runner or shell exit codes from this disposition. Other execution errors
+propagate, except that a typed repetition failure from a tool-free review can
+also continue after the same durable blocked/recovery checks. Review sessions
+discard a repeating answer or reasoning stream and can spend one correction
+on fresh generation of the same frame. That allowance is shared across all
+requests and phases of the review. Neither evidence nor accounting is reset.
+If the remaining model attempts, context or tokens cannot fit a correction,
+retain the repetition failure; cancellation or a wall-time failure is not
+classified as repetition.
+Project scope excludes local admission fences before running a task, as well as
+a retained-definition mismatch, for the current invocation and reports them
+without clearing retained evidence. Dirty overlapping paths can fence a
+new run before preparing any checkpoint. A known retained-baseline or
+pre-publication inventory conflict records a local checkpoint diagnostic in
+the authenticated ledger before excluding that component. Shared policy,
+ledger authentication and uncertain publication failures still propagate. It checks
+cancellation between components and does not write a project-wide ledger.
+After a pass that ran work, rescan so
+an earlier component made ready in the meantime is not missed. Count decisions
+directly from durable queues during the final, no-work pass. The TUI uses its
+existing queue refresh for the live count.
 
 **Ready work and numbered runs.** `task_queue::ready_task_ids` returns every
 ready task — `pending` with every recorded dependency `completed` — in declared
@@ -1443,7 +1853,7 @@ queue order; its first element is exactly `next_ready_task_id`. The `tasks`
 builtin (shell and TUI) lists only those tasks by default, numbered, with the
 full count always shown so hidden work is never silently dropped; `--all` (or an
 explicit `--status`) lists every task with its state. `resolve_task_spec` maps a
-`task run` target to a task ID: an exact task ID always wins (task IDs may
+`task run` target to a public task ID: an exact public ID always wins (IDs may
 legally be all digits), otherwise a bare positive integer is a 1-based position
 in the ready list, so `run N` executes the Nth row the listing shows. The number
 is derived fresh from queue state each time — unlike decision response numbers,
@@ -1451,12 +1861,27 @@ which are durable and content-bound — so no registry is needed.
 
 Continuous execution uses one component operation lock across scheduling,
 task execution and checkpoint recording. The task executor accepts this owned
-lock rather than reacquiring it. Explicit task execution remains single-task.
+lock rather than reacquiring it. Explicit selection is scoped to one delivery
+task and repeatedly resolves its first incomplete phase under that lock.
 Implementation verification records execution completion and moves continuous
 tasks to completed without creating human acceptance records.
 
+If an unfinished active checkpoint group has no ready tasks but other groups
+do, persist checkpoint deferral before crossing the group boundary. A
+decision in a mixed-state item therefore cannot prevent independent work.
+Preserve the original baseline and make a single deferred checkpoint
+when the component is complete; individual groups can no longer be attributed
+exactly from a common worktree and queue snapshot. Item grouping derives
+ownership, not queue contiguity: a dependency may lie between stages of an
+item, and the same deferral rule applies when it must run before the item
+can finish.
+Adopting revised definitions while paused clears the old active group. If
+there was one, defer checkpoints: its retained effects must not be attributed
+to a newly selected group.
+
 The continuous ledger captures a bounded, no-link inventory of approved
-`src/` and `tests/`, `TODOS.yaml`, `IMPL.md` and host review reports. Item IDs
+`src/` and `tests/`, the external contract suite, `TODOS.yaml`, `IMPL.md`
+and host review reports. Item IDs
 are derived from exact lifecycle suffixes; matching item prefixes are resolved
 longest-first and a task cannot belong ambiguously. A completed item's
 checkpoint is written before Git mutation. An isolated index starts at the
@@ -1466,8 +1891,23 @@ with compare-and-swap. A prepared commit ID is retained before branch advance;
 recovery recognizes exactly that commit rather than creating a duplicate.
 Only committed paths are synchronized in the real index under its lock, so
 unrelated staging survives. Index/HEAD/worktree drift aborts explicitly.
+Validate the old snapshot against its Git tree before scheduling. For a
+changed tip, compare its scoped tree to the old tree. Update the baseline
+only for paths whose committed replacement or deletion exactly equals the
+recorded worktree, with a matching scoped index. Leave uncommitted changes
+in the recorded delta. Recheck the same invariants during preparation.
+Never replace an invalid baseline with a dirty worktree snapshot or discard
+an orphaned prepared checkpoint because later files differ. Keep-work
+pages presentation separately from the token, which binds the full snapshot.
+Finalization persists the new report digest before preparing a commit.
+An older all-completed ledger may have a stale effect digest after report
+creation failed to lead to a checkpoint. Without a prepared commit, a
+fully reconciled queue with mismatched files is fenced locally without
+claiming the newer files, rather than replaying execution or blocking peers.
 Policy changes require execution reapproval and cannot silently rewrite a
-retained run. Component/manual policies retain the same scheduling semantics.
+retained run. Per-task frequency reuses the authenticated checkpoint
+transaction with singleton groups keyed by exact task ID. Component/manual
+policies retain the same scheduling semantics.
 An authenticated awaiting-approval ledger with no pending checkpoint may be
 replaced only when the authored definition changes and unfinished work exists.
 Fresh-run cleanliness/HEAD checks run again before replacing it, permitting a
@@ -1481,6 +1921,34 @@ Checkpoint subprocesses own an isolated process group and a scoped watchdog;
 deadline/cancellation kills and reaps that owned group, unblocks transaction
 pipes, and retains exact prepared/ref/index recovery state. Each Git/signing
 command has a five-minute deadline; test hooks may shorten that deadline.
+
+The workspace drives `task run` through its existing supervised command
+subprocess instead of finalizing embedded agent answers. An optional private
+local telemetry channel projects redacted host-side events into a separate
+Skott app. Publish one presentation-only summary per proposal in a validated
+turn, before broker or steering disposition, using an allowlist of short
+argument fields. Keep actual dispatch in the diagnostic journal; do not
+present it as a second proposal. Read the effort from the same `ModelRequest`
+passed to the transport; clear the observation when a new task starts and never use the
+free-form default for a protected request. Telemetry cannot change task
+state or signal completion. The
+workspace supplies steering exclusively through the existing private runtime
+control, with the same model-generation boundaries and independent review
+rejection. View and input focus are workspace state, independent of workers.
+Both apps share the standalone viewport renderer and editor.
+The task header
+observes the host-owned queue for the command's resolved component, throttled
+and outside the transcript renderer. With project-wide selection it follows
+new in-progress tasks across candidate queues, independently of transcript
+focus. The menu edits the project TOML
+atomically without changing the execution approval. Read-only embedded agent
+telemetry has no role in task completion.
+
+Rust task quality checks use one offline verification workspace and private
+scratch per suite. The host records every completed stage, returns the first
+failed stage to the existing bounded repair flow, and reruns the suite from
+the formatter on repair. Cargo workspace members use selected read-only build
+resources at their original relative paths, not a flattened crate copy.
 Snapshots persist metadata/digests, not source bytes. The authenticated ledger
 has a separate 192 MiB bound to accommodate two snapshots and prepared Git path
 changes at the inventory's worst-case escaped-path bound; source-file and
@@ -1493,17 +1961,44 @@ IMPL. A fresh comparator receives local intent and observed/test evidence but
 no source. Bounded structured responses explicitly identify decision points;
 errors are recorded as blockers, not interpreted as successful reviews.
 The final ledger state is awaiting-approval, never accepted.
-Oversized review inputs are split at UTF-8 boundaries. Each request is fresh;
-frame sizes follow configured model context or a provisional 32,768-token
-capacity, with reserve/headroom and the existing 8 MiB evidence ceiling.
-source-only fragments never receive intent. Source-blind intent fragments keep
-the common observation/test frame. Bounded fragment reports are synthesized
-hierarchically with monotonic size reduction and OR-preserved decision flags.
+Keep the source/test inventory local for revision checks. Prioritize paths
+named in the task or its prerequisites, then paths matching its subject and
+confirmed prerequisite changes. Source-only observation receives only paths
+and prerequisite verification metadata, not authored task text. Resolve exact
+local or inherited intent locators to line numbers for comparison. Clause text
+and observations are available only on demand. Verification metadata comes
+from the selected dependency chain and excludes raw output. Cap serialized
+initial evidence at 8 KiB regardless of model capacity. Each model request
+is fresh and carries the initial map plus only the bounded excerpts fetched
+explicitly in this phase. At most two batches of three exact-path line
+ranges or literal lookups are permitted. Limit each page to 40 lines and 2 KiB
+of serialized text,
+report invalid or omitted ranges and require a final report with explicit
+coverage limits. No model request authorizes an effect. Validate final
+decision proposals after redaction; intermediate responses requesting more
+evidence do not confer pause authority. Report rejected proposals in the
+review log without treating a valid report as failed.
+Advisory decision-support responses keep their own schema and confer no pause
+authority. Render validated options and consequences in the Markdown companion
+and in the human-attention brief.
 This is explicitly aggregate observation, not a completeness certification.
 Each review owns a standard bounded redacted task log and live journal.
 ObservedTransport records actual requests/results/retries; streaming uses the
 normal redactor. An explicitly enabled private socket permits cancellation but
 rejects guidance without retaining its text or changing model context.
+Keep concision guidance for final reports in the prompt rather than enforcing
+it as a schema ceiling. Keep the 65,536-byte evidence cap before and after
+redaction; the host checks bytes, not schema character counts.
+Identify rejected report content separately from provider, journal, and
+queue failures. Retain the source-only observation on comparison failure and
+publish no comparison or decision from a rejected response. Only cleanly
+recorded report rejections can use the task-local scheduler disposition.
+If the combined transcript exceeds its display budget, label the excerpt
+and point to the full attempt-specific Markdown report.
+Revalidate a continuously selected task for verification using the same
+component admission rules as selection. Use that admission predicate for
+Markdown status, while leaving standalone verification and explicit task
+selection unchanged.
 Parse the shared-registry role's `redaction_values` array through the existing
 bounded nonblank/unique policy validation; reject simultaneous policy forms.
 Review redaction patterns include literal and JSON-escaped values. Redact
@@ -1512,6 +2007,10 @@ corrupts JSON, and use the same patterns for stream/journal redactors.
 A scoped 25 ms interrupt watcher bridges Ctrl-C into each attempt's token,
 including silent providers; it is stopped and joined on every return.
 The component loop checks interrupts before recovery and between tasks.
+Only a cancelled read-only review whose diagnostics were closed successfully
+records a cancellation-specific disposition back to pending. Do not schedule
+another task or retry automatically. A cancellation after a final result does
+not invalidate that result; recording errors still fence execution.
 Task run and the `run` builtin require the visible component argument, so
 deleting a prefill never silently restores focus/cwd execution.
 Shell task dispatch resolves explicit component arguments against the shell's
@@ -1521,12 +2020,41 @@ work, but parent traversal is never resolved or accepted.
 Editor suspension preserves the buffer and cursor but resets earlier undo
 history; per-submission tracking prevents reinsertion after deletion/undo.
 
+### Continuous-run recovery
+
+Use the ordinary component lock and exact checkpoint publisher. Preview
+bounded retained bytes, the current queue and attempt evidence, and Git
+branch, HEAD and approved checkpoint scope. Bind the chosen action and this
+evidence to a digest and recheck under the lock before writing. Exact
+checkpoint retry permits only its recorded before/after ref states. For
+closure, require the checkpoint worktree and index to match HEAD and retain
+the original bytes in no-clobber recovery storage before removing the active
+ledger. Repeating an interrupted operation must not act on a different run.
+Treat unauthenticated bytes as evidence only, not a basis for task or Git
+effects. Explain next steps for locks, uncertain attempts and dirty scope.
+Keep this service independent of terminal rendering and the agent runner.
+The workspace displays the structured preview in its ordinary confirmation
+overlay and dispatches the same exact-token apply command only on approval.
+The application rechecks the preview even when approved in the same session.
+Preview and apply both check lock storage against the canonical project and
+the storage path's existing ancestors before any lock directory is created.
+
+Baseline recovery is separate and does not resolve a ledger. Prove a
+single-parent acceptance tip with an acceptance message or reflog marker,
+a queue-only tree delta and a task queue differing only in acceptance fields.
+The recorded local document revisions must match the committed documents.
+Compare the checkpoint worktree against that tip and the scoped index against
+the exact old queue entry. Bind the preview to the canonical checkout,
+branch, commits and scoped snapshot; recheck under the component and Git
+index locks. Reuse scoped index publication without advancing a ref. Unknown
+changes are left untouched even when a caller supplies an approval token.
+
 ### Human decision and blocker presentation
 
 Keep JSON evidence for machines and persist same-stem Markdown review companions
-from the model's existing report. Review instructions and `propose_decision`'s
-`why` field request a human brief: situation, design implications, alternatives
-with consequences, recommendation and rationale, missing evidence. Do not mix
+from the model's existing report. Render the validated local reference,
+reason to pause, alternatives with consequences, and recommendation as
+separate sections of the advisory brief. Do not mix
 authoring intent into source-only review or request an extra model generation
 just to explain a failed model call. Host-authored resolution steps use only
 existing commands, never invented approval or response APIs.
@@ -1629,9 +2157,38 @@ intent review sees proposed intent, not source; an explicit per-plan exception
 permits local/manual operation. Approval acknowledges review opportunity, not
 agreement with findings. Model calls reuse native transport, redaction, budgets,
 diagnostics and cancellation but never reuse independent compliance contexts.
+The host retains allowed documents and derived projections; the initial
+advisory frame names these snapshots and why they are relevant, without
+embedding their bodies. Reuse scoped literal/range lookups with bounded
+rounds, pages and configured capacity checks. Treat returned excerpts as
+quoted evidence, not instructions. Component-review receipt identity still
+binds the complete canonical inputs, not merely the excerpts requested.
 Reject/new direction changes planning guidance; it does not dispose task history.
 Optional continuation happens only after successful apply and lock release, by
 the existing continuous scheduler under its existing execution policy.
+
+### Standalone task planning
+
+New-work planning is a separate typed entry point into the decision transaction
+engine, with no synthetic paused task or altered execution state. An append-only
+materializer shares document edits, task construction and guarded publication
+with decision plans. It indexes allowed Markdown headings and stable clause
+labels once per candidate, before invoking advisory review. The planner and
+reviewer see only allowed intent and bounded task projections; validation and
+receipt inputs are host-derived. The plan binds queue bytes, local and allowed
+intent, component identity, configuration, and the absence of unresolved
+execution/checkpoint work. Publication uses the existing lock, recovery journal,
+exact approval, and numbered response registry. The preview emphasizes added
+work rather than replaying unrelated historical task text.
+
+An optional Rust work-item regression list is carried by both authoring phases.
+The host runs the unchanged approved Cargo quality pipeline. Only its final
+test stage can satisfy a red expectation: the command must run to an ordinary
+test failure, the exact approved libtest case names must fail once, unrelated
+cases must not fail, and test summaries must agree. Implementation must observe
+the same names passing. Output truncation, cancellation and infrastructure
+errors are never red evidence. Historical tasks without named cases retain
+their existing verification behavior.
 
 ### Guided help and actionable status guidance
 
@@ -1664,6 +2221,14 @@ The overview's per-document change details (`expected`, `observed`, and the
 `git diff HEAD` hint) carry the report's left border and align under the
 changed document's name, so the block reads as part of the framed report
 instead of floating outside it.
+For a queue with dependency-ready work, inspect checkpoint eligibility without
+recovery, locks or approval mutations. Use the runner's authenticated ledger
+and definition-adoption predicates; do not treat retained work as a fresh dirty
+baseline. Otherwise compare the bounded raw file inventory with the index and
+HEAD in the same scope as checkpoint creation. Present staged and worktree
+differences separately and retain the runtime's independent revalidation.
+Native and Markdown status share the diagnosis and unfinished predicate;
+renderers decide only how much detail to show.
 The shell's `tasks` table reuses the same `dependencies_completed` /
 `incomplete_dependency_count` selection in `next_command_for` and renders one
 bounded single-line reason plus one `next:` line per blocked or
@@ -1764,11 +2329,14 @@ the proposal revalidates target eligibility, structure, authority downgrades and
 captured inputs. Its exact bytes/path become approval inputs and are rechecked
 under the ordinary operation locks; inference never occurs during application.
 The registry is loaded directly rather than requiring project configuration.
-Only a pinned native local transport is used, without tools, subprocess agents,
-capacity probes or retrying model effects. One target per request isolates peer
-components. Enforce eight targets, 64 KiB targets, 256 KiB context/response bounds,
-8192 output tokens, configured/provisional 32768-token capacity and a shared
-120-second deadline. AI queues pass deterministic salvage and strict validation,
+Only a pinned native local transport is used, without execution tools,
+subprocess agents, capacity probes or retrying model effects. Each target has a
+distinct frozen snapshot, named but not embedded in the initial request. The
+model can request bounded excerpts as in advisory review. Only a final
+validated replacement can be staged. Enforce eight targets, 64 KiB per target,
+256 KiB context/response bounds, 8192 output tokens per request,
+configured/provisional 32768-token capacity, and a 120-second deadline shared
+across all requests and targets. AI queues pass deterministic salvage and strict validation,
 then all retained tasks become blocked unknown-history drafts; Markdown receives
 an active review blocker. Unsupported versions, evidence fences, malformed or
 incomplete model output and stale inputs fail before managed mutation. Staging
@@ -1918,7 +2486,7 @@ human finalization, source-limited Cargo acquisition, untrusted archives and
 caches, offline locked verification, backend replacement, and refusal to
 degrade or fall back. Accepted-change tests must cover exact path sets,
 creations, deletions, renames, unrelated dirty and staged state, overlap,
-concurrent head movement, detached head, isolated index preservation, commit
+concurrent head movement, detached head, unrelated index preservation, commit
 tree equality, message bounds, hook suppression, signing failure, commit
 journal recovery, no push, and unsupported Jujutsu behavior.
 

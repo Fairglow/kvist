@@ -11,7 +11,8 @@ use crate::{
     project_state::{
         ComponentInspection, ComponentState, ProjectInspection, ProjectState, RevalidationCause,
     },
-    task_queue::StalenessCauseKind,
+    task_commands::{self, CheckpointBlocker, TaskContext},
+    task_queue::{StalenessCauseKind, TaskQueue, TaskStatus},
 };
 
 /// Presentation format for the versioned status report.
@@ -25,7 +26,7 @@ pub enum StatusFormat {
     Overview,
 }
 
-/// Renders a completed project inspection without performing any filesystem I/O.
+/// Renders project inspection and read-only workflow diagnostics.
 pub fn render(
     inspection: &ProjectInspection,
     format: StatusFormat,
@@ -86,8 +87,21 @@ fn render_text(
         output.push_str("\nNext Step: ");
         output.push_str(&project_action_line(inspection));
     }
+    let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
-        if unfinished && component.state == ComponentState::Current {
+        let queue = read_component_queue(inspection, component);
+        let execution = execution_blocker(
+            inspection,
+            component,
+            queue.as_ref().ok(),
+            &execution_policy,
+        );
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        if unfinished
+            && execution.is_none()
+            && checkpoint.is_none()
+            && is_finished(component, queue.as_ref().ok())
+        {
             continue;
         }
         output.push_str("\ncomponent: ");
@@ -164,6 +178,47 @@ fn render_text(
             output.push_str(
                 "\n  Next Step: An artifact uses an unsupported schema version; upgrade the kvist binary ('kvist help concepts' explains the artifact set).",
             );
+        }
+        if let Some(reason) = execution {
+            output.push_str("\n  Execution unavailable: ");
+            output.push_str(&escape_text(&reason));
+        }
+        if let Some(blocker) = checkpoint {
+            output.push_str("\n  checkpoint: ");
+            output.push_str(checkpoint_label(&blocker));
+            match &blocker {
+                CheckpointBlocker::DirtyBaseline { paths } => {
+                    for path in paths {
+                        output.push_str(&format!(
+                            "\n    {}: {}",
+                            escape_text(&path.path),
+                            checkpoint_path_state(path.staged, path.worktree)
+                        ));
+                    }
+                }
+                CheckpointBlocker::DefinitionMismatch {
+                    ledger,
+                    active_item,
+                } => {
+                    output.push_str("\n    ledger: ");
+                    output.push_str(&escape_text(ledger));
+                    if let Some(item) = active_item {
+                        output.push_str("\n    active-item: ");
+                        output.push_str(&escape_text(item));
+                    }
+                }
+                CheckpointBlocker::Unavailable { reason }
+                | CheckpointBlocker::RetainedRecovery { reason } => {
+                    output.push_str("\n    ");
+                    output.push_str(&escape_text(reason));
+                }
+                CheckpointBlocker::PendingCheckpoint { commit } => {
+                    output.push_str("\n    prepared commit: ");
+                    output.push_str(&escape_text(commit));
+                }
+            }
+            output.push_str("\n  Next Step: ");
+            output.push_str(&checkpoint_guidance(&blocker, &component.path));
         }
     }
     output
@@ -245,6 +300,167 @@ fn component_directory(inspection: &ProjectInspection, component_path: &Path) ->
     }
 }
 
+pub(super) fn read_component_queue(
+    inspection: &ProjectInspection,
+    component: &ComponentInspection,
+) -> crate::Result<TaskQueue> {
+    task_commands::read_queue(&component_directory(inspection, &component.path))
+}
+
+pub(super) fn is_finished(component: &ComponentInspection, queue: Option<&TaskQueue>) -> bool {
+    component.state == ComponentState::Current
+        && queue.is_some_and(|queue| {
+            queue
+                .tasks
+                .iter()
+                .all(|task| task.status == TaskStatus::Completed)
+        })
+}
+
+pub(super) fn checkpoint_blocker(
+    inspection: &ProjectInspection,
+    component: &ComponentInspection,
+    queue: Option<&TaskQueue>,
+) -> Option<CheckpointBlocker> {
+    let queue = queue?;
+    if inspection.state != ProjectState::Current
+        || !matches!(
+            component.state,
+            ComponentState::Current | ComponentState::Blocked | ComponentState::Stale
+        )
+        || !component.recovery_blockers.is_empty()
+        || inspection.vcs.repository_root.is_none()
+    {
+        return None;
+    }
+    let component_dir = component_directory(inspection, &component.path);
+    task_commands::inspect_checkpoint(
+        &TaskContext {
+            project_dir: inspection.project_dir.clone(),
+            component_dir,
+            component_path: component.path.clone(),
+        },
+        queue,
+        component.state != ComponentState::Stale
+            && queue
+                .tasks
+                .iter()
+                .any(|task| task_commands::task_is_ready(task, &queue.tasks)),
+    )
+}
+
+pub(super) fn execution_blocker(
+    inspection: &ProjectInspection,
+    component: &ComponentInspection,
+    queue: Option<&TaskQueue>,
+    execution_policy: &std::cell::OnceCell<Option<String>>,
+) -> Option<String> {
+    if inspection.state != ProjectState::Current {
+        return Some(format!("project is {}", inspection.state.name()));
+    }
+    let Some(queue) = queue else {
+        return Some("task queue unavailable".into());
+    };
+    if !matches!(
+        component.state,
+        ComponentState::Current | ComponentState::Blocked | ComponentState::Stale
+    ) || !component.recovery_blockers.is_empty()
+    {
+        return Some(format!("component is {}", component.state.name()));
+    }
+    let context = TaskContext {
+        project_dir: inspection.project_dir.clone(),
+        component_dir: component_directory(inspection, &component.path),
+        component_path: component.path.clone(),
+    };
+    if let Err(error) = task_commands::inspect_execution_fence(&context, queue) {
+        return Some(match error {
+            crate::error::KvistError::RepairFailed { reason } => format!(
+                "{reason} Preview `{}`",
+                task_commands::attempt_archive_command(&component.path)
+            ),
+            error => error.to_string(),
+        });
+    }
+    if !task_commands::runnable_component(component) {
+        return Some(format!("component is {}", component.state.name()));
+    }
+    if queue
+        .tasks
+        .iter()
+        .any(|task| task_commands::task_is_ready(task, &queue.tasks))
+    {
+        return execution_policy
+            .get_or_init(|| {
+                task_commands::inspect_execution_policy(inspection)
+                    .err()
+                    .map(|error| error.to_string())
+            })
+            .clone();
+    }
+    None
+}
+
+pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
+    match blocker {
+        CheckpointBlocker::DirtyBaseline { .. } => "Checkpoint blocked: local edits",
+        CheckpointBlocker::DefinitionMismatch { .. } => {
+            "Checkpoint blocked: task definitions changed"
+        }
+        CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
+        CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
+        CheckpointBlocker::RetainedRecovery { .. } => "Retained run needs checkpoint recovery",
+    }
+}
+
+pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path) -> String {
+    match blocker {
+        CheckpointBlocker::DirtyBaseline { paths } => format!(
+            "{}Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution.",
+            if matches!(paths.as_slice(), [path] if path.staged && (path.path == "TODOS.yaml" || path.path.ends_with("/TODOS.yaml")))
+            {
+                format!(
+                    "Run `{}` to check for a recoverable stale acceptance index entry. ",
+                    task_commands::baseline_recovery_command(component)
+                )
+            } else {
+                String::new()
+            }
+        ),
+        CheckpointBlocker::DefinitionMismatch { .. } => format!(
+            "Preview `{}` for normal recovery, or `{}` to retain the files and suppress automatic checkpoints for the replacement run. A Git commit alone does not clear this blocker. To reset one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Do not remove or edit the ledger.",
+            task_commands::run_recovery_command(component),
+            task_commands::keep_run_work_command(component),
+            task_commands::decisions::component_argument(component),
+        ),
+        CheckpointBlocker::PendingCheckpoint { .. } => format!(
+            "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
+            task_commands::run_recovery_command(component)
+        ),
+        CheckpointBlocker::RetainedRecovery { .. } => format!(
+            "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work without automatic checkpoints.",
+            task_commands::run_recovery_command(component),
+            task_commands::decisions::component_argument(component),
+            task_commands::keep_run_work_command(component)
+        ),
+        CheckpointBlocker::Unavailable { .. } => {
+            format!(
+                "Resolve the reported inspection error or run `{}` to diagnose retained run state. This is not a clean-baseline verdict.",
+                task_commands::run_recovery_command(component)
+            )
+        }
+    }
+}
+
+pub(super) fn checkpoint_path_state(staged: bool, worktree: bool) -> &'static str {
+    match (staged, worktree) {
+        (true, true) => "staged and worktree",
+        (true, false) => "staged",
+        (false, true) => "worktree",
+        (false, false) => "unchanged",
+    }
+}
+
 /// Reads and parses a component's queue best-effort; a missing or malformed
 /// queue yields no entries rather than an error (status stays read-only).
 fn guidance_entries_for(
@@ -268,50 +484,74 @@ fn guidance_entries(
     component_path: &str,
 ) -> (Vec<GuidanceEntry>, Vec<GuidanceEntry>) {
     let mut blocked = Vec::new();
-    for task in queue
-        .tasks
-        .iter()
+    for task in crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|t| t.status == crate::task_queue::TaskStatus::Blocked)
     {
         let next = if crate::task_queue::dependencies_completed(task, &queue.tasks) {
-            format!("kvist task transition {component_path} {} pending", task.id)
+            format!(
+                "kvist task transition {component_path} {} pending",
+                task.public_id()
+            )
         } else {
             let n = crate::task_queue::incomplete_dependency_count(task, &queue.tasks);
             let unit = if n == 1 { "task" } else { "tasks" };
             format!(
                 "kvist task transition {component_path} {} pending ({} dependency {unit} incomplete)",
-                task.id, n
+                task.public_id(),
+                n
             )
         };
         let next = format!(
             "{next}; or analyze options: {}",
-            crate::bark::blocked_decision_command(component_path, &task.id)
+            crate::bark::blocked_decision_command(component_path, task.public_id())
         );
+        let next = with_retry_guidance(next, component_path, task);
         blocked.push(GuidanceEntry {
-            id: task.id.clone(),
-            reason: first_line(task.blocked_reason.as_deref().unwrap_or("")),
+            id: task.public_id().to_owned(),
+            reason: guidance_reason(task),
             next,
         });
     }
     let mut decisions = Vec::new();
-    for task in queue
-        .tasks
-        .iter()
+    for task in crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
         .filter(|t| t.status == crate::task_queue::TaskStatus::AwaitingDecision)
     {
         decisions.push(GuidanceEntry {
-            id: task.id.clone(),
-            reason: first_line(task.blocked_reason.as_deref().unwrap_or("")),
-            next: format!(
+            id: task.public_id().to_owned(),
+            reason: guidance_reason(task),
+            next: with_retry_guidance(format!(
                 "human decision needed; kvist decision {} show {} (see 'kvist help task-states')",
                 crate::task_commands::decisions::component_argument(std::path::Path::new(
                     component_path
                 )),
-                crate::task_commands::decisions::shell_token(&task.id),
-            ),
+                crate::task_commands::decisions::shell_token(task.public_id()),
+            ), component_path, task),
         });
     }
     (blocked, decisions)
+}
+
+fn with_retry_guidance(
+    next: String,
+    component_path: &str,
+    task: &crate::task_queue::Task,
+) -> String {
+    if task.recovery_state.is_some() {
+        return next;
+    }
+    let retry = task_commands::task_retry_command(Path::new(component_path), task.public_id());
+    format!("{next}; or preview retry without accepting: {retry}")
+}
+
+fn guidance_reason(task: &crate::task_queue::Task) -> String {
+    let reason = first_line(task.blocked_reason.as_deref().unwrap_or(""));
+    if task.item.is_some() {
+        format!("{}: {reason}", task.phase_label())
+    } else {
+        reason
+    }
 }
 
 /// Renders the text-report entries for blocked and decision tasks.
@@ -401,14 +641,34 @@ fn render_json(
     json_string(&mut output, &inspection.guidance);
     output.push_str(",\"components\":[");
     let mut rendered_any = false;
+    let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
-        if unfinished && component.state == ComponentState::Current {
+        let queue = read_component_queue(inspection, component);
+        let execution = execution_blocker(
+            inspection,
+            component,
+            queue.as_ref().ok(),
+            &execution_policy,
+        );
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        if unfinished
+            && execution.is_none()
+            && checkpoint.is_none()
+            && is_finished(component, queue.as_ref().ok())
+        {
             continue;
         }
         if rendered_any {
             output.push(',');
         }
-        append_component_json(&mut output, component, only_documents, only_impls);
+        append_component_json(
+            &mut output,
+            component,
+            only_documents,
+            only_impls,
+            checkpoint.as_ref(),
+            execution.as_deref(),
+        );
         rendered_any = true;
     }
     output.push_str("],\"discovery_error\":");
@@ -438,11 +698,17 @@ fn append_component_json(
     component: &ComponentInspection,
     only_documents: bool,
     only_impls: bool,
+    checkpoint: Option<&CheckpointBlocker>,
+    execution: Option<&str>,
 ) {
     output.push_str("{\"path\":");
     json_string(output, &component.path.to_string_lossy());
     output.push_str(",\"state\":");
     json_string(output, component.state.name());
+    if let Some(execution) = execution {
+        output.push_str(",\"execution_blocker\":");
+        json_string(output, execution);
+    }
     output.push_str(",\"artifacts\":[");
     let mut rendered_any_artifact = false;
     for artifact in &component.artifacts {
@@ -483,7 +749,18 @@ fn append_component_json(
         }
         json_string(output, path);
     }
-    output.push_str("]}");
+    output.push(']');
+    if let Some(checkpoint) = checkpoint {
+        output.push_str(",\"checkpoint\":");
+        output.push_str(
+            &serde_json::json!({
+                "blocker": checkpoint,
+                "guidance": checkpoint_guidance(checkpoint, &component.path),
+            })
+            .to_string(),
+        );
+    }
+    output.push('}');
 }
 
 fn append_cause_json(output: &mut String, cause: &RevalidationCause) {
@@ -579,10 +856,11 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
         stale_details: Option<String>,
         guidance: Option<String>,
         blocked_details: Option<String>,
+        execution: Option<String>,
     }
 
     let mut comp_summaries = Vec::new();
-
+    let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
         let comp_path_str = component.path.to_string_lossy().into_owned();
         let state_name = component.state.name();
@@ -613,91 +891,96 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             }
         };
 
-        let component_dir = match &inspection.component_root {
-            Some(root) => {
-                if root == Path::new(".") {
-                    inspection.project_dir.join(&component.path)
-                } else {
-                    inspection.project_dir.join(root).join(&component.path)
+        let queue = read_component_queue(inspection, component);
+        let execution = execution_blocker(
+            inspection,
+            component,
+            queue.as_ref().ok(),
+            &execution_policy,
+        );
+        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        let execution = match (execution, checkpoint) {
+            (execution, None) => execution,
+            (execution, Some(checkpoint)) => {
+                let mut reason = format!(
+                    "{}. {}",
+                    checkpoint_label(&checkpoint),
+                    checkpoint_guidance(&checkpoint, &component.path)
+                );
+                if let Some(execution) = execution {
+                    reason = format!("{execution} {reason}");
                 }
+                Some(reason)
             }
-            None => inspection.project_dir.join(&component.path),
         };
-
-        let (tasks_summary, next_task, blocked_entries, decision_entries) = if let Ok(content) =
-            fs::read_to_string(component_dir.join("TODOS.yaml"))
+        let (tasks_summary, next_task, blocked_entries, decision_entries) = if let Ok(queue) = queue
         {
-            if let Ok(queue) = crate::task_queue::parse(&content) {
-                let comp_total = queue.tasks.len();
-                let comp_completed = queue
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == crate::task_queue::TaskStatus::Completed)
-                    .count();
-                let comp_in_progress = queue
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == crate::task_queue::TaskStatus::InProgress)
-                    .count();
-                let comp_pending = queue
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == crate::task_queue::TaskStatus::Pending)
-                    .count();
-                let comp_blocked = queue
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == crate::task_queue::TaskStatus::Blocked)
-                    .count();
-                let comp_awaiting = queue
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == crate::task_queue::TaskStatus::AwaitingDecision)
-                    .count();
+            let visible = crate::task_queue::current_phases(&queue.tasks);
+            let comp_total = visible.len();
+            let comp_completed = visible
+                .iter()
+                .filter(|t| t.status == crate::task_queue::TaskStatus::Completed)
+                .count();
+            let comp_in_progress = visible
+                .iter()
+                .filter(|t| t.status == crate::task_queue::TaskStatus::InProgress)
+                .count();
+            let comp_pending = visible
+                .iter()
+                .filter(|t| t.status == crate::task_queue::TaskStatus::Pending)
+                .count();
+            let comp_blocked = visible
+                .iter()
+                .filter(|t| t.status == crate::task_queue::TaskStatus::Blocked)
+                .count();
+            let comp_awaiting = visible
+                .iter()
+                .filter(|t| t.status == crate::task_queue::TaskStatus::AwaitingDecision)
+                .count();
 
-                total_tasks += comp_total;
-                total_completed += comp_completed;
-                total_in_progress += comp_in_progress;
-                total_pending += comp_pending;
-                total_blocked += comp_blocked;
-                total_awaiting += comp_awaiting;
+            total_tasks += comp_total;
+            total_completed += comp_completed;
+            total_in_progress += comp_in_progress;
+            total_pending += comp_pending;
+            total_blocked += comp_blocked;
+            total_awaiting += comp_awaiting;
 
-                let pct = (comp_completed * 100)
-                    .checked_div(comp_total)
-                    .unwrap_or(100);
-                let mut detail_parts = Vec::new();
-                if comp_in_progress > 0 {
-                    detail_parts.push(format!("{comp_in_progress} in-progress"));
-                }
-                if comp_pending > 0 {
-                    detail_parts.push(format!("{comp_pending} pending"));
-                }
-                if comp_blocked > 0 {
-                    detail_parts.push(format!("{comp_blocked} blocked"));
-                }
-                if comp_awaiting > 0 {
-                    detail_parts.push(format!("{comp_awaiting} awaiting-decision"));
-                }
-
-                let summary = if detail_parts.is_empty() {
-                    format!("{comp_completed}/{comp_total} completed ({pct}%)")
-                } else {
-                    format!(
-                        "{comp_completed}/{comp_total} completed ({pct}%) [{}]",
-                        detail_parts.join(", ")
-                    )
-                };
-
-                let next = crate::task_queue::next_ready_task_id(&queue.tasks)
-                    .and_then(|id| queue.tasks.iter().find(|t| t.id == id))
-                    .map(|t| (t.id.clone(), t.title.clone()));
-
-                let (blocked_entries, decision_entries) = guidance_entries(&queue, &comp_path_str);
-
-                (Some(summary), next, blocked_entries, decision_entries)
-            } else {
-                (None, None, Vec::new(), Vec::new())
+            let pct = (comp_completed * 100)
+                .checked_div(comp_total)
+                .unwrap_or(100);
+            let mut detail_parts = Vec::new();
+            if comp_in_progress > 0 {
+                detail_parts.push(format!("{comp_in_progress} in-progress"));
             }
+            if comp_pending > 0 {
+                detail_parts.push(format!("{comp_pending} pending"));
+            }
+            if comp_blocked > 0 {
+                detail_parts.push(format!("{comp_blocked} blocked"));
+            }
+            if comp_awaiting > 0 {
+                detail_parts.push(format!("{comp_awaiting} awaiting-decision"));
+            }
+
+            let summary = if detail_parts.is_empty() {
+                format!("{comp_completed}/{comp_total} completed ({pct}%)")
+            } else {
+                format!(
+                    "{comp_completed}/{comp_total} completed ({pct}%) [{}]",
+                    detail_parts.join(", ")
+                )
+            };
+
+            let next = execution
+                .is_none()
+                .then(|| crate::task_queue::next_ready_task_id(&queue.tasks))
+                .flatten()
+                .and_then(|id| crate::task_queue::current_phase(&queue.tasks, &id))
+                .map(|t| (t.public_id().to_owned(), t.title.clone()));
+
+            let (blocked_entries, decision_entries) = guidance_entries(&queue, &comp_path_str);
+
+            (Some(summary), next, blocked_entries, decision_entries)
         } else {
             (None, None, Vec::new(), Vec::new())
         };
@@ -773,6 +1056,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             stale_details,
             guidance,
             blocked_details,
+            execution,
         });
     }
 
@@ -837,6 +1121,14 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
         output.push_str(&format!("│    Documents: {}\n", comp.docs_summary));
         if let Some(tasks) = comp.tasks_summary {
             output.push_str(&format!("│    Tasks:     {}\n", tasks));
+        }
+        if let Some(reason) = comp.execution {
+            output.push_str(&format!(
+                "│    Execution unavailable: {}\n",
+                escape_text(&reason)
+            ));
+        } else if comp.next_task.is_none() {
+            output.push_str("│    No ready task.\n");
         }
         if let Some((next_id, next_title)) = comp.next_task {
             output.push_str(&format!(
@@ -1038,6 +1330,30 @@ tasks:
         assert_eq!(
             normalize_relative_path(Path::new("..")),
             PathBuf::from("..")
+        );
+    }
+
+    #[test]
+    fn retained_run_status_directs_operators_to_recover_run() {
+        let blocker = CheckpointBlocker::RetainedRecovery {
+            reason: "All tasks completed, but the retained run still needs finalization.".into(),
+        };
+        let guidance = checkpoint_guidance(&blocker, Path::new("src"));
+        // REQ-RUN-RECOVERY: status must direct operators to run recovery when
+        // retained state prevents ordinary continuous execution.
+        assert!(
+            guidance.contains("`kvist recover src run`"),
+            "retained-run status must name the recovery command: {guidance}"
+        );
+        assert!(
+            guidance.contains("without invoking the runner"),
+            "recovery is a diagnosis, not an execution entry point: {guidance}"
+        );
+        // The existing retry and keep-work guidance is preserved.
+        assert!(guidance.contains("kvist task run src"), "{guidance}");
+        assert!(
+            guidance.contains("kvist recover src run --keep-work"),
+            "{guidance}"
         );
     }
 }

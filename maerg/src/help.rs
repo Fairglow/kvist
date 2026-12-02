@@ -99,10 +99,13 @@ Kvist core concepts
                as the baseline; later edits make the component STALE until it
                is reviewed and re-accepted.
   tasks        entries in TODOS.yaml: id, kind (test, implementation,
-               security-audit, compliance-review), status, depends_on, and
+               source-review, security-audit, compliance-review), status, depends_on, and
                requirement references. A task is ready when pending with every
                (transitive) dependency completed: `kvist task next [DIR]`.
-  supervision  `kvist task run DIR` executes ready work continuously under
+  planning     `kvist task plan DIR --idea 'desired outcome'` drafts new work.
+               Review the preview and select its numbered approval to schedule;
+               planning and approval do not run tasks.
+  supervision  `kvist task run [DIR]` executes ready work continuously under
                approved sandbox/test policy, checkpointing complete items.
                Execution and checkpoint commits are not human acceptance.
                An exact TASK runs only that task; explicit implementation
@@ -119,7 +122,9 @@ Kvist component lifecycle
 
   1. kvist component new [DIR]    scaffold REQUIREMENTS/CONTRACT/DESIGN
   2. kvist component validate     structural check of the three intent docs
-  3. kvist component accept [DIR] record accepted revisions (the baseline)
+  3. kvist task plan DIR --idea TEXT  draft work; use the displayed approval
+     to schedule it and record intent. For separately edited intent:
+     `kvist component review [DIR]`, then the displayed acceptance command.
   4. kvist task run DIR           execute ready work with complete-item checkpoints
   5. Review the component's .kvist/continuous-reviews/component.json and findings.
 
@@ -133,8 +138,9 @@ Kvist component lifecycle
   Manual: `plan --import draft.json --review-exception REASON`.
   Choosing only prepares; exact application calls no model or Git commit.
   Component implementation approval has no dedicated command yet.
-  An exact `task run DIR TASK` stops after one task; explicit implementation
-  attempts retain `task finalize DIR TASK ATTEMPT accept|block|reset`.
+  An exact `task run DIR TASK` runs the task's ordered phases until it finishes
+  or pauses. Phase IDs cannot be scheduled separately. Retained attempts use
+  the public TASK and exact ATTEMPT with `task finalize DIR TASK ATTEMPT`.
   The shell `tasks` builtin lists only ready (schedulable) tasks, numbered in
   queue order so row 1 is the next task, with the full count always shown;
   `tasks --all` (or an explicit `--status`) lists every task with its state.
@@ -191,8 +197,8 @@ How to achieve them
                               A blocked task is a decision point, not a dead end:
                               analyze the blocker and options for dealing with it via
                               kvist decision [DIR] show TASK (options / discuss / plan)
-  blocked -> in-progress      kvist task transition [DIR] TASK in-progress
-                              (dependency chain completed; then explicitly run TASK)
+  blocked -> in-progress      delivery tasks: reopen pending, then run the public TASK
+                              standalone tasks: kvist task transition [DIR] TASK in-progress
   awaiting-decision -> ...    kvist decision DIR plan --task TASK --guidance \"...\"
                               inspect the exact plan; use its numbered approval response
                               (reopens pending; schedules prerequisites first)

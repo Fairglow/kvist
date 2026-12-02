@@ -28,8 +28,16 @@ constraint set injected into component work.
   approval.
 - Keep authoring, dependency acquisition, verification, and promotion as
   distinct authority phases. Authoring receives only approved writable paths.
-  Dependency acquisition may reach exact configured package sources and may
-  write only explicitly granted dependency data and isolated workspace state.
+  Galla never permits cross-sandbox networking, including during acquisition.
+  An explicitly declared inference-only IPC capability can carry structured
+  model messages through a fixed host broker. This is data IPC, never a
+  network exception. Local and hosted providers are independent of effect
+  scope: provider communication is outside Galla; only agent input and output
+  cross the relay. The selected provider alone owns authentication. Kvist
+  neither acquires, reads, stores, nor forwards model credentials. Never
+  substitute the selected agent, model, or execution scope on failure.
+  Networked dependency acquisition must be an explicitly authorized host
+  operation, separate from Galla, limited to approved dependency sources and data.
   Shared dependency mechanics reuse native caches and acquire missing locked
   material incrementally (ADR 0020, Rust first; application authority remains
   separate). Rust uses Cargo.lock; Python/uv, Node/npm/yarn/pnpm, Go and
@@ -57,10 +65,10 @@ constraint set injected into component work.
   be necessary, minimally scoped, and justified by documented safety
   invariants, targeted verification, and independent review. Existing
   crate-level unsafe guards must not be broadly relaxed to bypass this rule.
-- Keep model networking and credentials outside the effect sandbox. Initial
-  task execution may use local agents; future remote agents require a
-  host-owned transport and typed tool broker rather than a mounted user home or
-  raw provider credential.
+- Native model transport runs on the host and is not exposed to the effect
+  sandbox. An agent process inside Galla may use sandbox-local services and the
+  explicitly declared inference-only IPC capability above. Never forward host
+  credentials into the sandbox.
 - Support executable agent workflows on Linux only until independently tested
   platform backends exist. Keep operating-system enforcement behind explicit
   interfaces so deferred platforms do not leak conditional behavior through
@@ -79,12 +87,21 @@ constraint set injected into component work.
   acceptance requires review plus explicit human acknowledgement, or a
   deliberate exception bound to the exact bundle digests. A persistent project
   opt-out may disable the per-bundle gate but must be visible and explicit.
-- Keep `component accept` deterministic and local. Current behavior only
-  validates structure and records revisions; advisory-review enforcement and
-  project-level acceptance are planned and must not be represented as already
-  implemented.
-- `TODOS.yaml` orders work as tests, implementation, security audit, then
-  compliance review.
+- Keep `component accept` deterministic and local. When component intent
+  review is required, validate the acknowledgement of a current `component
+  review` receipt or record a deliberate exception before recording revisions.
+  Project-level acceptance remains separate and planned.
+- `TODOS.yaml` orders new work as implementation with white-box tests,
+  independent public-contract tests, independent source-quality review,
+  specialist security audit, then independent compliance review. Each task
+  has one public identity; its serial phases are not individually schedulable.
+  Public-contract tests are authored outside the component from its contract
+  and public interface, without access to its implementation. A failing
+  contract test holds acceptance until separately scheduled development fixes
+  the behavior; do not make the test pass by weakening its assertions.
+- Every task must pass the approved component test suite before completion.
+  An expected failure, an ignored named test, or a compile failure is not a
+  successful verification result.
 - Requirements state what must be achieved, contracts state what consumers may
   rely on, and designs state how a component intends to satisfy them. Do not
   duplicate normative facts across these artifacts.
@@ -103,8 +120,9 @@ constraint set injected into component work.
 - A component run may execute dependency-ready tasks without per-task human
   scheduling. Successful execution is not human acceptance. Policy-controlled
   local item checkpoint commits may precede final component approval; they
-  must preserve unrelated changes, never push, retain exact evidence and stop
-  on decisions, ambiguous effects or commit failures.
+  must preserve unrelated changes, never push, and retain exact evidence.
+  A decision holds dependent work; ambiguous effects or commit failures stop
+  execution.
 - Keep acceptance distinct from VCS publication. An explicit commit option may
   create a local commit containing only the exact accepted paths and
   maerg-written evidence. It must preserve unrelated worktree and index state,

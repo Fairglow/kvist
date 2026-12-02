@@ -177,6 +177,108 @@ authorized operations, display truthful acknowledgements and preserve the run's
 existing grants and context. Protected task inspection MUST NOT expose Skott's
 workspace executor as a fallback. Private logs are not canonical evidence.
 
+## RUN-REQ-EXTERNAL-SESSION
+
+Native and ACP external profiles MUST be selectable through the same model
+selector, terminal UI, and `--headless` entry point. Shared Copilot and Gemini
+profiles saved by setup MUST be selectable regardless of execution scope and
+MUST NOT require a prompt to open the terminal UI. Without explicit
+`--allow-host-execution`, effects MUST remain in Galla, with no host network
+access. An ACP profile MAY declare a bounded, model-message-only relay to a
+local model or to a hosted provider's inference adapter on the host. Neither
+this grant nor sandbox-local networking authorizes external network access.
+The relay MUST ship as part of the Rust binaries, start only for a confined
+prompt with an inference grant, and require no separate install, editor,
+JavaScript runtime or persistent daemon. Hosted inference MUST delegate sign-in
+and refresh to the provider using its existing account; Kvist MUST NOT store
+tokens or integrate with password managers. A shared profile MUST
+retain its provider and model identity independent of execution scope. Skott
+MUST reject local definitions that reuse an enabled shared Copilot ID and
+refuse a hosted prompt when its provider cannot be reached in the selected
+scope. It MUST NOT switch to a local model or silently run on the host.
+If the relay cannot connect to the declared local server, Skott MUST identify
+the endpoint in the error without falling back to host execution.
+Explicit host execution in either entry point MUST NOT start Galla or
+impose a default turn count. Shared Copilot and Gemini profiles MUST use
+their non-interactive prompt CLI by default on the host. The operator MUST
+be able to select ACP explicitly. Skott MUST NOT widen provider permissions
+to restore prompt mode or retry a prompt on another transport after dispatch.
+Optional `--max-results` MUST count
+successful completed answers, not model/tool turns, for either profile and
+either execution scope. An incomplete, refused, or cancelled run MUST NOT
+consume the allowance. A provider interruption following a permission denial
+MUST NOT be reported as operator cancellation or a completed answer.
+
+Agent-reported reasoning, tool lifecycle, and usage MUST be presented through
+the same live transcript and statistics as native events. Missing measurements
+MUST remain unknown, and external tool observations MUST NOT be treated as
+native tool dispatch or effect evidence.
+
+Skott MUST support a sandboxed external-agent backend as a
+first-class path, distinct from the opaque host runner and the native loop.
+It MUST place the Copilot CLI itself, its built-in file tools and every local
+subprocess, inside a Galla sandbox and drive it through Sav's ACP session
+backend. Skott MUST own the workspace grant, the inference channel,
+presentation, and operator controls; Sav MUST own protocol, mapping and
+lifecycle; Galla MUST own the namespace and reap its descendants. The existing
+opaque host runner and the native loop MUST remain unchanged.
+
+Provisioning MUST be explicit and versioned: Skott MUST resolve the actual
+Linux executable/bundle (including interpreters and libraries), record the
+observed version and runtime identity, and MUST NOT install, auto-update, or
+acquire dependencies on run startup. The profile MUST pin the backend,
+transport, selected model, workspace, and network policy for the run. The
+launch target MUST be an absolute, shell-free argv with sandbox-relative paths
+and a purpose-built environment: private `HOME`/`COPILOT_HOME`, a Skott-
+supplied secret-free provider configuration, and no inherited host tokens,
+credential sockets, SSH agents, Docker sockets, or operator controls.
+
+The workspace grant MUST be minimized. A writable mount MUST permit direct
+writes throughout that mount; `.gitignore` and Copilot tool settings MUST NOT
+be exclusions. Secrets, canonical Kvist artifacts, logs, and control files
+MUST stay out of the granted tree; Git administrative state MUST be excluded
+initially unless deliberately included in a disposable scope. No host sockets
+or special files MUST be exposed through workspace grants. Project hooks,
+plugins, extension servers, and user settings MUST NOT be auto-trusted; the
+run MUST start with file/search/shell tools, no remote MCP or native Copilot
+delegation.
+
+Launch control MUST be separated from payload input. Skott MUST build a
+versioned Galla session request with bounded launch metadata passed on a
+dedicated descriptor and stdio reserved for ACP. The prompt MUST NOT be passed
+through argv. The Skott owner MUST hold the session and cancellation
+capability; Galla MUST own and reap the namespace. One-shot v1 behavior for
+existing tools MUST be preserved.
+
+The inference boundary MUST use a run-private relay on sandbox loopback
+crossing the boundary only via an explicitly granted IPC capability. The
+broker MUST bind one approved upstream and model server-side, construct its
+own credential-free request, and never run tools on the provider's behalf. It MUST allow
+only `POST /v1/chat/completions`; it MUST reject arbitrary authorities,
+redirects, payload-supplied authorization headers, and unrelated endpoints.
+Request and response size, concurrency, idle and total time, and observable
+model usage/cost MUST be bounded. Broker lifetime and cancellation MUST be
+tied to the run. The channel MUST carry only inference, not arbitrary HTTP,
+command spawning, or credentials. Hosted model I/O MUST use the exact
+selected provider and model; mismatched or unavailable responses MUST fail.
+Qualification MUST distinguish an offline protocol handshake and synthetic
+model I/O from an authorized live account and inference-only provider test.
+
+Presentation: Skott MUST expose the same backend in TUI and headless mode
+with a scope badge and a readable, bounded, redacted host-owned transcript. It
+MUST NOT copy the opaque runner's raw-byte logging into the new path. Frame
+sizes, queue lengths, and total throughput MUST be capped; protocol and stderr
+MUST stay separate. Interactive permission dialogs or a preapproved headless
+policy MUST only narrow the sandbox grant. Lifecycle: cancellation MUST
+acknowledge, ask ACP to stop, and enforce a deadline before tearing down the
+sandbox and broker. Dropping an observer MUST NOT cancel the owner; a
+mandatory recording failure MUST. The run MUST report whether the agent
+finished, was denied, failed, was cancelled, or left uncertain edits. Process
+exit MUST NOT be presented as human acceptance or rollback. Follow-up prompts
+MUST be supported at turn boundaries; there MUST be no persisted Copilot
+resume. Live steering, resume, token or tool limits MUST be exposed only when
+the selected transport implements them.
+
 ## RUN-REQ-PROMPT-STEERING
 
 Optional private IPC controls MUST be explicitly enabled and MUST NOT expose
@@ -519,6 +621,9 @@ remain required after implementation.
 
 ## RUN-REQ-MODEL-SELECTION
 
+When embedded as a viewer of host-supervised requests, the TUI MUST display
+the host-observed effort or an unknown value, not its free-form session default.
+
 Interactive model selection MUST prefer a model the default provider already
 has loaded over a statically configured one, when the user has not explicitly
 selected a model, so an already-active model starts with no load/switch cost.
@@ -775,7 +880,9 @@ Successful use produces:
   budget — so a turn that merely ran past one deadline can complete once an
   attempt has room for the whole generation rather than timing out identically
   on every identical try. Cancellation is never retried, and a failure that
-  exhausts the budget is reported, not hidden.
+  exhausts the budget is reported, not hidden. Automatic task continuation
+  MUST NOT restart a failed model request or change the selected model after
+  the turn's retry policy stops.
 - Shared mutable state, blocking I/O in async paths, and background processes
   MUST NOT be introduced without a documented boundary and targeted tests.
 - Filesystem data, configuration, YAML/TOML, subprocess output, environment
@@ -868,6 +975,15 @@ Successful use produces:
 
 ## Security-first runtime hardening
 
+### RUN-REQ-CONTEXT-ROLLOVER
+
+Skott MUST query serving capacity for each model session; configuration and
+CLI limits are hints when metadata is unavailable. Confirmed context exhaustion
+MUST continue the same task in a fresh model conversation, link the exact
+predecessor when recording is enabled, and preserve task allowances and
+authority. A fresh conversation that cannot make progress MUST fail explicitly.
+Both TUI hosts MUST show the same Skott metrics and compaction or rollover state.
+
 This extension implements the P0/P1 recommendations from an upstream
 coding-agent runtime comparison. The user's improvement
 request authorizes these conservative changes; remote authority and automatic
@@ -878,8 +994,8 @@ implemented and no acceptance receipt is claimed.
 
 This is an interactive workspace agent, not the maerg's
 protected-task broker. Sandboxed effects remain network-denied; host execution
-remains an explicit interactive opt-out. Headless execution MUST reject host
-opt-out and disabled recording. It MUST NOT authorize tasks, write maerg
+requires explicit opt-out. Headless execution MUST reject disabled recording.
+It MUST NOT authorize tasks, write maerg
 evidence, accept intent, or promote results.
 The UI and model instructions MUST identify the actual execution scope.
 Operational records MUST identify the scope, workspace, policy and limits

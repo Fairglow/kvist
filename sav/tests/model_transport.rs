@@ -2119,6 +2119,53 @@ fn caller_deadline_and_cancellation_still_bound_heartbeat_streams() {
 }
 
 #[test]
+fn llama_phase_measurements_survive_streaming_usage_chunks() {
+    let records = [
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"},\"finish_reason\":\"stop\"}],\"timings\":{\"prompt_ms\":2000,\"prompt_n\":20,\"cache_n\":80}}\n\n",
+        "data: {\"timings\":{\"prompt_n\":-1,\"predicted_n\":6,\"predicted_ms\":500}}\n\n",
+        "data: {\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":6,\"total_tokens\":106}}\n\n",
+        "data: [DONE]\n\n",
+    ];
+    let (endpoint, _) = serve_once(stream_response("text/event-stream", &records));
+    let turn = transport(LocalModelProvider::LlamaServer, &endpoint)
+        .stream(
+            &request(ToolChoice::None),
+            &CancellationToken::new(),
+            &mut |_| Ok(()),
+        )
+        .expect("complete measured turn");
+    let timings = turn.timings.expect("provider timings");
+    assert_eq!(timings.prompt_seconds, Some(2.0));
+    assert_eq!(timings.prompt_eval_tokens, Some(20));
+    assert_eq!(timings.cached_input_tokens, Some(80));
+    assert_eq!(timings.generation_seconds, Some(0.5));
+    assert_eq!(timings.generation_tokens, Some(6));
+    assert_eq!(turn.usage.unwrap().input_tokens, 100);
+}
+
+#[test]
+fn llama_unary_keeps_missing_phase_measurements_unknown() {
+    let response = r#"{"model":"fixture","choices":[{"message":{"content":"Done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}},"timings":{"prompt_n":2,"prompt_ms":20,"cache_n":1,"predicted_n":"invalid","predicted_ms":-1}}"#;
+    let (endpoint, _) = serve_once(vec![format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{response}",
+        response.len()
+    ).into_bytes()]);
+    let turn = transport(LocalModelProvider::LlamaServer, &endpoint)
+        .complete(&request(ToolChoice::None), &CancellationToken::new())
+        .expect("complete measured turn");
+    let timings = turn.timings.expect("provider timings");
+    assert_eq!(timings.prompt_seconds, Some(0.02));
+    assert_eq!(timings.prompt_eval_tokens, Some(2));
+    assert_eq!(timings.cached_input_tokens, Some(0));
+    assert_eq!(timings.generation_seconds, None);
+    assert_eq!(timings.generation_tokens, None);
+    assert_eq!(
+        turn.usage.expect("usage remains independent").output_tokens,
+        1
+    );
+}
+
+#[test]
 fn llama_server_stream_ignores_unsupported_sse_fields_and_continues() {
     let records = [
         "\u{feff}event: chat.completion.chunk\n",

@@ -20,7 +20,7 @@ use crate::project_state;
 pub struct RecentRun {
     /// Relative component path of the run; `None` for the project root.
     pub component: Option<String>,
-    /// Task ID parsed from the run file names.
+    /// Public task ID, or the recorded ID when no queue entry is available.
     pub task_id: Option<String>,
     /// Timestamp string parsed from the run file names.
     pub timestamp: Option<String>,
@@ -36,7 +36,7 @@ pub struct RecentRun {
 pub enum FeedbackTarget<'a> {
     /// No feedback section (e.g. a free prompt run records no trajectory).
     None,
-    /// Correlate with runs of one task ID (exact or item prefix match).
+    /// Correlate with runs of one public task ID.
     Task(&'a str),
     /// Correlate with the most recent run of any task.
     Latest,
@@ -114,6 +114,24 @@ pub fn scan_recent_runs(project_root: &Path, limit: usize) -> Vec<RecentRun> {
         let Ok(entries) = fs::read_dir(&runs_dir) else {
             continue;
         };
+        let queue = if component.is_some() {
+            runs_dir
+                .parent()
+                .and_then(Path::parent)
+                .and_then(|dir| crate::task_commands::read_queue(dir).ok())
+        } else {
+            let converted =
+                project_root.join(crate::conversion_state::CONVERSION_METADATA_DIRECTORY);
+            crate::task_commands::read_queue(&converted)
+                .or_else(|_| crate::task_commands::read_queue(project_root))
+                .ok()
+        };
+        let public_ids = queue
+            .as_ref()
+            .into_iter()
+            .flat_map(|queue| &queue.tasks)
+            .map(|task| (task.id.as_str(), task.public_id()))
+            .collect::<BTreeMap<_, _>>();
         for entry in entries.flatten() {
             let path = entry.path();
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -139,7 +157,13 @@ pub fn scan_recent_runs(project_root: &Path, limit: usize) -> Vec<RecentRun> {
 
             let modified = path.metadata().ok().and_then(|m| m.modified().ok());
             let slot = by_base.entry((component.clone(), base)).or_default();
-            slot.task_id = Some(task_id.to_owned());
+            slot.task_id = Some(
+                public_ids
+                    .get(task_id.as_str())
+                    .copied()
+                    .unwrap_or(&task_id)
+                    .to_owned(),
+            );
             slot.timestamp = Some(timestamp.to_owned());
             if let Some(newest) = modified
                 && slot.newest.as_ref().is_none_or(|best| newest > *best)
@@ -214,11 +238,9 @@ pub fn select_recent_run<'a>(
 ) -> Option<&'a RecentRun> {
     match target {
         FeedbackTarget::None => None,
-        FeedbackTarget::Task(task_id) => runs.iter().find(|run| {
-            run.task_id
-                .as_deref()
-                .is_some_and(|id| id == *task_id || id.starts_with(&format!("{task_id}-")))
-        }),
+        FeedbackTarget::Task(task_id) => runs
+            .iter()
+            .find(|run| run.task_id.as_deref() == Some(*task_id)),
         FeedbackTarget::Latest => runs.first(),
     }
 }
@@ -288,14 +310,14 @@ mod tests {
         let runs_dir = dir.path().join(".kvist").join("runs");
         fs::create_dir_all(&runs_dir).unwrap();
         write_trajectory(&runs_dir, "task-a", "2026-09-11T20-00-00Z");
-        write_trajectory(&runs_dir, "task-b", "2026-09-11T22-00-00Z");
+        write_trajectory(&runs_dir, "task-a-other", "2026-09-11T22-00-00Z");
 
         let runs = scan_recent_runs(dir.path(), 10);
         let picked = select_recent_run(&runs, &FeedbackTarget::Task("task-a"))
             .expect("the requested task run");
         assert_eq!(picked.task_id.as_deref(), Some("task-a"));
         let latest = select_recent_run(&runs, &FeedbackTarget::Latest).expect("a run");
-        assert_eq!(latest.task_id.as_deref(), Some("task-b"));
+        assert_eq!(latest.task_id.as_deref(), Some("task-a-other"));
         assert!(select_recent_run(&runs, &FeedbackTarget::None).is_none());
     }
 

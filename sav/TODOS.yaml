@@ -1,15 +1,405 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:3a7f12bd7aa9909342d79f3da374ddf698ffc1786949e69dd6357cfca344c91d"
-  contract_revision: "sha256:4e96c71a6b090b563a1f7953215ef049f718106051d2a674209a3538a732b15e"
-  design_revision: "sha256:410c1f2ce83ce3cd2f1a2ec6d602c345aabc81be5eaefe5f3a097bea0094b578"
+  requirements_revision: "sha256:33ca3699f677f06a8f1bdcfd3a67880040b8a24719fb3faea0391961caba17ec"
+  contract_revision: "sha256:1cd81a4da35b3b99fd2e6f9e4dfe297edc7f8d6fd33072e93a5b5b7e4e56f5db"
+  design_revision: "sha256:524c47ff4e074a521cd2f929662ab073af3e4dff60ded418a84652fbb11852ef"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-11-15T09:28:55Z"
+    checked_at: "2026-11-30T19:42:57Z"
     stale_since: null
     causes: []
 tasks:
+  - id: "supervised-child-environment-removal"
+    title: "Remove selected inherited variables from supervised commands"
+    description: "Allow the embedding host to name environment variables that a supervised subprocess must not inherit. Apply removals before spawn without changing the environment of the caller or other launches."
+    context: "The embedding host owns the child launch environment, not the process-wide environment of Sav or its caller."
+    purpose: "Let hosts suppress unrelated provider overrides and implicit approval switches."
+    expected_outcome: "A named variable is absent in the child, while unrelated inherited variables and the caller environment are unchanged."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "CONTRACT.md#live-diagnostic-journals-and-private-controls"
+    regression_tests:
+      - "supervision_removes_only_selected_environment_variables"
+    timestamps:
+      created_at: "2026-12-01T22:19:26Z"
+      updated_at: "2026-12-01T22:30:08Z"
+      completed_at: "2026-12-01T22:30:08Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-implement-code"
+    item: "acp-session"
+    title: "implement_code: bounded ACP v1 session backend"
+    description: "Start at src/acp.rs and tests/acp_session.rs. Review the supplied run_session implementation and named in-memory regression against DESIGN.md#Sandboxed-external-agent-session-backend and the fixture tests/fixtures/acp-v1-turn.jsonl. Fix concrete discrepancies without duplicating protocol types or rewriting catalog discovery. Use the pinned agent-client-protocol-schema only for v1 wire payloads; keep framing, correlation, observations and lifecycle in Sav and its embedding host. Do not launch a subprocess, contact a provider, or enable CLI dispatch."
+    context: "Files are inside /workspace/component; use component-relative paths with read_file. The design handoff names the read-only Cargo cache location and the host responsibilities. Use request_information for unavailable prerequisites."
+    purpose: "Drive and observe one ACP turn without treating agent-reported tools as authority."
+    expected_outcome: "acp_session_records_scripted_turn passes, with existing catalog behavior unchanged. All approved component tests pass."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "DESIGN.md#Sandboxed-external-agent-session-backend"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "acp_session_records_scripted_turn"
+    required_read_paths:
+      - "src/acp.rs"
+      - "tests/acp_session.rs"
+      - "tests/fixtures/acp-v1-turn.jsonl"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-30T16:51:16Z"
+      completed_at: "2026-11-30T16:51:16Z"
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "acp-session-limits-implement-code"
+    item: "acp-session"
+    title: "Implement fail-closed ACP session limits"
+    description: "Start with the existing acp_session_fails_closed regression in tests/acp_session.rs. Verify frame, byte and update bounds, strict correlation, recorder failure, cancellation, and exactly-once lifecycle handoff. Fix any concrete discrepancy and retain the scripted regression. No replay, agent-to-host callbacks, provider installation or credentials. Do not require a process namespace or real model."
+    context: "The outer host lane verifies actual descendant cleanup; portable tests exercise the owner handoff."
+    purpose: "Keep malformed or interrupted ACP sessions bounded with explicit disposition."
+    expected_outcome: "acp_session_fails_closed and the normal scripted turn pass offline. All approved component tests pass."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "acp-session-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    regression_tests:
+      - "acp_session_fails_closed"
+      - "acp_session_frame_limit_excludes_lf_and_crlf_terminators"
+    required_read_paths:
+      - "tests/acp_session.rs"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-30T17:15:12Z"
+      completed_at: "2026-11-30T17:15:12Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-startup-text-implement-code"
+    item: "acp-session"
+    title: "Handle ACP startup text without recording a prompt answer"
+    description: "Accept Copilot-style text notifications before the session/new response under existing framing and session identity checks. Test valid startup text, mismatched session IDs and unsupported opening updates with deterministic peer records. Do not retry or change launch authority."
+    context: "An ACP peer may emit startup notices while opening a session, before any prompt has been submitted."
+    purpose: "Keep provider startup warnings from blocking the first prompt or appearing as its answer."
+    expected_outcome: "The first prompt runs after correlated startup text, only real turn output is observed, and invalid opening frames still fail before prompt dispatch."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "acp-session-limits-implement-code"
+    requirements:
+      - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    regression_tests:
+      - "observes_only_correlated_setup_updates_while_opening"
+    timestamps:
+      created_at: "2026-12-01T20:39:15Z"
+      updated_at: "2026-12-01T20:42:36Z"
+      completed_at: "2026-12-01T20:42:36Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-deny-callbacks-implement-code"
+    item: "acp-session"
+    title: "Deny ACP callbacks without aborting the current prompt"
+    description: "Return a one-time denial for permission requests and a method error for unsupported callbacks. Validate envelopes and identities, record only safe method names, and keep the original prompt pending without replay."
+    context: "ACP peers can issue reverse requests while waiting on a prompt; replying does not grant filesystem or terminal authority."
+    purpose: "Allow the agent to adapt to a refused tool without expanding execution authority."
+    expected_outcome: "A peer that waits for denial replies can finish the original prompt; invalid frames still stop it."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "acp-session-startup-text-implement-code"
+    requirements:
+      - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    regression_tests:
+      - "acp_session_answers_reverse_requests_without_granting_or_replaying"
+    timestamps:
+      created_at: "2026-12-01T21:03:14Z"
+      updated_at: "2026-12-01T21:10:56Z"
+      completed_at: "2026-12-01T21:10:56Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-diagnostics-implement-code"
+    item: "acp-session"
+    title: "Record actionable ACP denials and tolerate optional notifications"
+    description: "Project safe permission categories and reply reasons into observations. Ignore only well-formed reserved extension notifications. Test redaction and strict handling of session updates."
+    context: "Actionable denial observations must remain separate from untrusted callback parameters and prompt output."
+    purpose: "Explain denied work without exposing commands or extending permissions, and keep optional traffic from aborting a turn."
+    expected_outcome: "A permission denial identifies the requested class of operation; optional notifications cannot derail a valid prompt."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "acp-session-deny-callbacks-implement-code"
+    requirements:
+      - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    regression_tests:
+      - "acp_session_answers_reverse_requests_without_granting_or_replaying"
+      - "acp_session_ignores_only_well_formed_optional_notifications"
+    timestamps:
+      created_at: "2026-12-01T21:17:57Z"
+      updated_at: "2026-12-01T21:20:29Z"
+      completed_at: "2026-12-01T21:20:29Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-write-tests"
+    item: "acp-session"
+    title: "Public contract: acp session"
+    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write an independent peer script to verify negotiation, sandbox cwd, denied client capabilities, suppression of startup text, and ordered observations including reasoning, context capacity and optional token usage. Do not read implementation files or reuse white-box fixtures. No subprocess, provider or network is needed."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_acp_session runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "acp-session-diagnostics-implement-code"
+    requirements:
+      - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "contract_acp_session"
+    required_read_paths:
+      - "CONTRACT.md"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-30T19:46:28Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "acp-session-limits-write-tests"
+    item: "acp-session"
+    title: "Public contract: acp session limits"
+    description: "Add contract_acp_session_limits to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use public error types, callbacks, and your own in-memory peer input to verify invalid or oversized input, cancellation, mandatory recorder failure, and exactly-once cleanup without replay. Do not read implementation files or reuse the white-box fixture. No subprocess, provider or network is needed."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_acp_session_limits runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "acp-session-write-tests"
+    requirements:
+      - "CONTRACT.md#acp-v1-session-api"
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    regression_tests:
+      - "contract_acp_session_limits"
+    required_read_paths:
+      - "CONTRACT.md"
+    timestamps:
+      created_at: "2026-11-28T11:34:38Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-source-review"
+    item: "acp-session"
+    title: "Independent source review: acp-session"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "acp-session-limits-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-security-audit"
+    item: "acp-session"
+    title: "security_audit: independently observe ACP session-backend bounds"
+    description: "Parent-arranged independent source/security observation of ACP session-backend framing bounds, numeric ID correlation, provider-to-client rejection, event mapping, and process-group cleanup on every outcome."
+    context: "No implementer self-certification or IMPL updates."
+    purpose: "Retain authority and privacy evidence."
+    expected_outcome: "Independent scoped observations for arbitration."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "acp-session-limits-write-tests"
+      - "acp-session-source-review"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-18T12:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "acp-session-compliance-review"
+    item: "acp-session"
+    title: "compliance_review: compare ACP session-backend evidence"
+    description: "Parent-arranged separate source-blind comparison of the ACP session-backend requirement, contract and design against independent observations and attributed tests."
+    context: "Independent records are linked from IMPL.md; evidence limits and historical arbitration remain, with no acceptance or fabricated receipt."
+    purpose: "Retain discrepancies and human arbitration."
+    expected_outcome: "Independent comparison and concrete evidence limits."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "acp-session-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-11-18T12:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "serving-window-write-tests"
+    title: "write_tests: selected llama-server serving window"
+    description: "Distinguish selected runtime capacity, model-qualified fallback, and training-only metadata; exercise rollover when refresh is unavailable."
+    context: "User-directed correction. Startup regressions failed before the fix; no component acceptance or advisory receipt is claimed."
+    purpose: "Prevent training capacity from becoming a session budget."
+    expected_outcome: "Loopback regressions catch an incorrect window and loss of a confirmed limit."
+    kind: test
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:35:05Z"
+      completed_at: "2026-11-22T23:35:05Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "serving-window-implement-code"
+    title: "implement_code: use and retain serving capacity"
+    description: "Read llama-server runtime metadata and preserve the provider-confirmed limit across unavailable same-model refreshes."
+    context: "175 affected integration tests and strict all-target Clippy passed. Existing loopback, discovery bounds and host fallback policies are retained."
+    purpose: "Budget requests against the actual selected serving window."
+    expected_outcome: "Only serving metadata sets a provider-confirmed limit."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "serving-window-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:36:25Z"
+      completed_at: "2026-11-22T23:36:25Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "serving-window-security-audit"
+    title: "security_audit: serving metadata trust boundary"
+    description: "Inspect model selection, metadata validation, cancellation and existing discovery bounds."
+    context: "Scoped review found no new endpoint or execution authority. Independent observation retained the limit that valid-range provider claims are not checked against a live serving slot."
+    purpose: "Check the scoped provider-response trust boundary."
+    expected_outcome: "Scoped findings or a documented no-finding result."
+    kind: security-audit
+    status: completed
+    depends_on:
+      - "serving-window-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:36:25Z"
+      completed_at: "2026-11-22T23:36:25Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "serving-window-compliance-review"
+    title: "compliance_review: serving capacity evidence"
+    description: "Compare independent observations and regression evidence against the scoped requirements, contract and design."
+    context: "Separate source-blind comparison found no concrete scoped discrepancy and retained the absence of live-model validation. No acceptance or certification."
+    purpose: "Retain any discrepancies for human arbitration."
+    expected_outcome: "Separate source-blind comparison and recorded evidence limits."
+    kind: compliance-review
+    status: completed
+    depends_on:
+      - "serving-window-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T23:33:37Z"
+      updated_at: "2026-11-22T23:37:00Z"
+      completed_at: "2026-11-22T23:37:00Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-context-write-tests"
+    title: "write_tests: provider context rejection and measured progress"
+    description: "Exercise typed provider context rejection, same-task rollover, no effect replay, and provider metrics."
+    context: "A provider can reject a request that fits the local context estimate."
+    purpose: "Pin recovery and accounting at the native boundary."
+    expected_outcome: "Fixture evidence covers ordinary errors, fresh-context success and no-progress rejection."
+    kind: test
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:06:39Z"
+      completed_at: "2026-11-22T18:06:39Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-context-implement-code"
+    title: "implement_code: provider context and rollover"
+    description: "Normalize provider errors and metrics and retain task budgets across a fresh conversation."
+    context: "Loopback and runtime fixtures pass for the recognized rejection, successor request and provider telemetry."
+    purpose: "Recover from context exhaustion without changing effect authority."
+    expected_outcome: "A rollover continues the exact logical task with observable usage and context provenance."
+    kind: implementation
+    status: completed
+    depends_on:
+      - "provider-context-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-22T18:24:12Z"
+      completed_at: "2026-11-22T18:24:12Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-context-security-audit"
+    title: "security_audit: context rollover authority"
+    description: "Independently inspect bounded diagnostics, replay behavior and existing task limits."
+    context: "The rollover keeps the existing execution owner and introduces a new provider-response classification."
+    purpose: "Check the provider and continuation trust boundaries."
+    expected_outcome: "Independent security findings or a scoped no-finding result."
+    kind: security-audit
+    status: completed
+    depends_on:
+      - "provider-context-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-29T13:13:23Z"
+      completed_at: "2026-11-29T13:13:23Z"
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "provider-context-compliance-review"
+    title: "compliance_review: provider context and metrics"
+    description: "Compare independent observations and tests with the controlled requirements, contract and design."
+    context: "Preliminary comparison leaves evidence gaps for budget continuity and provider-specific telemetry. Formal review follows the security audit."
+    purpose: "Retain discrepancies for human arbitration."
+    expected_outcome: "Separate source-blind comparison; no automatic acceptance."
+    kind: compliance-review
+    status: completed
+    depends_on:
+      - "provider-context-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-PROVIDER-CONTEXT"
+    timestamps:
+      created_at: "2026-11-22T18:06:39Z"
+      updated_at: "2026-11-29T13:20:37Z"
+      completed_at: "2026-11-29T13:20:37Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "native-cache-write-tests"
     title: "write_tests: native offline Cargo scripts"
     description: "Pin native wrapper defaults, explicit export configuration and private administration links."
@@ -854,15 +1244,15 @@ tasks:
     purpose: "Retain discrepancies for human arbitration."
     expected_outcome: "Observed behavior and comparison limits persist beside the component."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "shared-runtime-security-audit"
     requirements:
       - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-10-23T22:00:00Z"
-      updated_at: "2026-10-29T11:58:47Z"
-      completed_at: null
+      updated_at: "2026-11-21T04:41:34Z"
+      completed_at: "2026-11-21T04:41:34Z"
     blocked_reason: null
     recovery_state: null
   - id: "active-model-write-tests"
@@ -1379,15 +1769,15 @@ tasks:
     purpose: "Make delegation to the approved isolation layer executable and fail closed without it."
     expected_outcome: "Tests fail closed unless every declared filesystem, process, environment, network, and resource restriction is enforced."
     kind: test
-    status: pending
+    status: completed
     depends_on:
       - "sa-01-compliance-review"
     requirements:
       - "DESIGN.md#Security-and-resource-design"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T05:48:38Z"
+      completed_at: "2026-11-21T05:48:38Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-03-implement-code"
@@ -1397,15 +1787,15 @@ tasks:
     purpose: "Delegate least-authority isolation to the approved layer with no silent fallback when the runner or backend is unavailable."
     expected_outcome: "Strict Linux runs expose only approved resources and tools, report backend capabilities, and fail before launch on incomplete enforcement."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sa-03-write-tests"
     requirements:
       - "DESIGN.md#Security-and-resource-design"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T07:39:47Z"
+      completed_at: "2026-11-21T07:39:47Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-03-security-audit"
@@ -1415,7 +1805,7 @@ tasks:
     purpose: "Independently challenge every claimed Linux isolation guarantee."
     expected_outcome: "No strict mode ships with an unresolved high-confidence escape or silent degradation."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-03-implement-code"
     requirements:
@@ -1423,8 +1813,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T08:09:50Z"
+      completed_at: "2026-11-21T08:09:50Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-03-compliance-review"
@@ -1434,7 +1824,7 @@ tasks:
     purpose: "Retain independent assurance evidence and explicit limitations."
     expected_outcome: "The review either confirms the documented assurance tier or blocks release with precise discrepancies."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-03-security-audit"
     requirements:
@@ -1442,8 +1832,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T08:48:39Z"
+      completed_at: "2026-11-21T08:48:39Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-08-write-tests"
@@ -1471,7 +1861,7 @@ tasks:
     purpose: "Create a small stable seam that keeps provider libraries replaceable and leaves authorization, execution, promotion, and compliance evidence with the embedding host."
     expected_outcome: "Public runtime contracts contain no Kvist, Rig, or provider SDK type and cannot directly execute tools, access credentials, broaden resources, promote artifacts, or write canonical compliance evidence."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sa-08-write-tests"
     requirements:
@@ -1479,8 +1869,8 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-10-29T23:16:27Z"
-      completed_at: null
+      updated_at: "2026-11-21T09:45:25Z"
+      completed_at: "2026-11-21T09:45:25Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-08-security-audit"
@@ -1490,7 +1880,7 @@ tasks:
     purpose: "Find authority confusion and confused-deputy paths before host services or provider adapters depend on the interfaces."
     expected_outcome: "No model or adapter type can authorize or execute an effect, enable an untested capability, or insert unbounded unredacted provider state into host evidence."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-08-implement-code"
     requirements:
@@ -1498,8 +1888,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:33:10Z"
-      completed_at: null
+      updated_at: "2026-11-21T10:37:31Z"
+      completed_at: "2026-11-21T10:37:31Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-08-compliance-review"
@@ -1509,7 +1899,7 @@ tasks:
     purpose: "Record independent evidence that the canonical runtime seam is stable enough for host broker and transport experiments."
     expected_outcome: "The review classifies every interface and records provider leakage, host coupling, missing failure states, or authority ambiguity for arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-08-security-audit"
     requirements:
@@ -1517,8 +1907,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:33:10Z"
-      completed_at: null
+      updated_at: "2026-11-21T11:34:29Z"
+      completed_at: "2026-11-21T11:34:29Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-04-write-tests"
@@ -1528,7 +1918,7 @@ tasks:
     purpose: "Specify complete mediation and side-effect-aware retry behavior independently of a provider."
     expected_outcome: "Tests reject unknown tools, schemas, destinations, credentials, ambiguous outcomes, and unsafe retries."
     kind: test
-    status: pending
+    status: completed
     depends_on:
       - "sa-08-compliance-review"
     requirements:
@@ -1537,8 +1927,8 @@ tasks:
       - "DESIGN.md#Security-and-resource-design"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T13:38:52Z"
+      completed_at: "2026-11-21T13:38:52Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-04-implement-code"
@@ -1548,7 +1938,7 @@ tasks:
     purpose: "Give callers a provider-neutral pre-approved action contract with deterministic enforcement evidence."
     expected_outcome: "Every tool and provider action requires an explicit host authorization before execution and every retry has machine-verifiable rationale without the component inventing grants or compliance evidence."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sa-04-write-tests"
     requirements:
@@ -1557,8 +1947,8 @@ tasks:
       - "DESIGN.md#Security-and-resource-design"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T15:01:18Z"
+      completed_at: "2026-11-21T15:01:18Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-04-security-audit"
@@ -1568,7 +1958,7 @@ tasks:
     purpose: "Find authorization or data-exfiltration bypasses before strict contracts expose brokered capabilities."
     expected_outcome: "Independent review leaves no unresolved high-confidence authorization bypass."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-04-implement-code"
     requirements:
@@ -1577,8 +1967,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T15:36:24Z"
+      completed_at: "2026-11-21T15:36:24Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-04-compliance-review"
@@ -1588,7 +1978,7 @@ tasks:
     purpose: "Prevent provider-specific behavior from weakening the common contract unnoticed."
     expected_outcome: "The review records compliance by capability and provider or blocks unsupported combinations."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-04-security-audit"
     requirements:
@@ -1597,82 +1987,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "sa-05-write-tests"
-    title: "Define deferred platform conformance tests"
-    description: "Design a backend conformance suite and native CI prerequisites for macOS process containment and Windows AppContainer, restricted-token, and Job Object behavior."
-    context: "The Linux-only maintainer cannot responsibly enable platforms whose authority and termination semantics are not tested natively."
-    purpose: "Keep portable contracts explicit while preventing nominal support from outrunning evidence."
-    expected_outcome: "A common suite defines required behavior and each platform has a documented native test and maintenance owner."
-    kind: test
-    status: pending
-    depends_on:
-      - "sa-04-compliance-review"
-    requirements:
-      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
-    timestamps:
-      created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "sa-05-implement-code"
-    title: "Restore independently tested platforms"
-    description: "Implement platform backends only after selecting maintainable native macOS and Windows isolation mechanisms and provisioning their required native test matrices."
-    context: "Conditional compilation alone cannot establish equivalent filesystem, process-tree, credential, or network guarantees."
-    purpose: "Restore platforms without contaminating provider-neutral policy or silently weakening strict execution."
-    expected_outcome: "Each enabled platform advertises a tested assurance tier and fails closed for unsupported contract dimensions."
-    kind: implementation
-    status: pending
-    depends_on:
-      - "sa-05-write-tests"
-    requirements:
-      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
-    timestamps:
-      created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "sa-05-security-audit"
-    title: "Audit restored platform backends"
-    description: "Run platform-native security reviews covering containment, process trees, links and reparse points, credentials, environment, network, resources, and backend failure."
-    context: "Platform restoration changes the trusted computing base and cannot inherit Linux review evidence."
-    purpose: "Require native independent scrutiny before a platform is represented as supported."
-    expected_outcome: "Every enabled backend has platform-specific findings resolved or explicitly blocking release."
-    kind: security-audit
-    status: pending
-    depends_on:
-      - "sa-05-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "sa-05-compliance-review"
-    title: "Review restored platform compliance"
-    description: "Compare source-derived native behavior with the common contract and each platform assurance statement."
-    context: "Cross-platform labels must not imply guarantees that differ silently by operating system."
-    purpose: "Preserve an explicit evidence boundary for every supported platform."
-    expected_outcome: "A separate review certifies or rejects each platform and records non-equivalent behavior."
-    kind: compliance-review
-    status: pending
-    depends_on:
-      - "sa-05-security-audit"
-    requirements:
-      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
-    timestamps:
-      created_at: "2026-08-29T20:50:32Z"
-      updated_at: "2026-08-29T20:50:32Z"
-      completed_at: null
+      updated_at: "2026-11-21T16:32:48Z"
+      completed_at: "2026-11-21T16:32:48Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-06-write-tests"
@@ -1719,7 +2035,7 @@ tasks:
     purpose: "Find command, filesystem, and authority-boundary defects before other applications trust stored profiles."
     expected_outcome: "High-confidence setup vulnerabilities are remediated or retained as explicit blockers without treating provider verification as sandbox evidence."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-06-implement-code"
     requirements:
@@ -1727,8 +2043,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T21:30:04Z"
-      updated_at: "2026-08-29T21:30:04Z"
-      completed_at: null
+      updated_at: "2026-11-22T01:01:03Z"
+      completed_at: "2026-11-22T01:01:03Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-06-compliance-review"
@@ -1738,7 +2054,7 @@ tasks:
     purpose: "Preserve independent evidence for the extracted configuration boundary."
     expected_outcome: "The review classifies every setup and integration requirement and records discrepancies for explicit arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-06-security-audit"
     requirements:
@@ -1746,8 +2062,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T21:30:04Z"
-      updated_at: "2026-08-29T21:30:04Z"
-      completed_at: null
+      updated_at: "2026-11-22T04:18:52Z"
+      completed_at: "2026-11-22T04:18:52Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-07-write-tests"
@@ -1796,7 +2112,7 @@ tasks:
     purpose: "Find command substitution, interactive blocking, authority escalation, and misleading qualification defects before saved profiles are trusted."
     expected_outcome: "High-confidence provider qualification vulnerabilities are remediated or retained as explicit blockers."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-07-implement-code"
     requirements:
@@ -1804,8 +2120,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T22:42:17Z"
-      updated_at: "2026-08-29T22:42:17Z"
-      completed_at: null
+      updated_at: "2026-11-22T04:42:21Z"
+      completed_at: "2026-11-22T04:42:21Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-07-compliance-review"
@@ -1815,7 +2131,7 @@ tasks:
     purpose: "Preserve independent evidence for adopting provider-specific profiles."
     expected_outcome: "The review classifies every provider qualification requirement and records discrepancies for explicit arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-07-security-audit"
     requirements:
@@ -1823,8 +2139,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-29T22:42:17Z"
-      updated_at: "2026-08-29T22:42:17Z"
-      completed_at: null
+      updated_at: "2026-11-22T06:35:43Z"
+      completed_at: "2026-11-22T06:35:43Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-12-write-tests"
@@ -1873,7 +2189,7 @@ tasks:
     purpose: "Find network, deserialization, resource-exhaustion, leakage, and authority-confusion defects before the native loop relies on the transport."
     expected_outcome: "No unresolved high-confidence issue permits destination escape, secret disclosure, unbounded input, silent capability downgrade, tool execution, or false terminal success."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-12-implement-code"
     requirements:
@@ -1881,8 +2197,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:33:10Z"
-      updated_at: "2026-08-30T07:33:10Z"
-      completed_at: null
+      updated_at: "2026-11-22T08:17:29Z"
+      completed_at: "2026-11-22T08:17:29Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-12-compliance-review"
@@ -1892,7 +2208,7 @@ tasks:
     purpose: "Provide independent evidence that the first native transport is complete enough for the bounded loop and remains replaceable."
     expected_outcome: "The review approves exact provider/server/model combinations, records unsupported capabilities and objective supply-chain measurements, and blocks native-loop use for every unevaluated or discrepant deployment."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-12-security-audit"
     requirements:
@@ -1901,18 +2217,19 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:33:10Z"
-      updated_at: "2026-08-30T07:33:10Z"
-      completed_at: null
+      updated_at: "2026-11-22T09:40:31Z"
+      completed_at: "2026-11-22T09:40:31Z"
     blocked_reason: null
     recovery_state: null
-  - id: "sa-10-write-tests"
-    title: "Define native model agent tests"
-    description: "Write failing component tests with deterministic fake host-authority and evidence services for bounded sequential tool turns, context budgets, malformed intent repair, typed unsupported capabilities, policy denial, approved tool results, uncertain side effects, cancellation, checkpoint replay, and terminal runtime events over the selected model transport."
-    context: "Local inference reaches agent parity only when the standalone loop connects model intent to the independently reviewed broker and execution backend; real Kvist authority and compliance evidence are tracked by the root agn-authority task chain."
-    purpose: "Define enforceable native agent behavior without importing provider-specific loops or allowing a model to certify task completion."
-    expected_outcome: "Tests prove with fake host services that model output cannot cause an effect before typed authorization and that every terminal run emits bounded replayable events; enabling Kvist native mode still requires the root authority review."
-    kind: test
-    status: pending
+  - id: "sa-10-implement-code"
+    item: "sa-10"
+    title: "Implement bounded native agent loop"
+    description: "Implement the standalone-owned loop over the approved transport and typed broker mechanism with sequential calls, explicit budgets, deterministic context, typed recovery, runtime checkpoint events, cancellation, and no direct execution authority. White-box verification: Write passing component tests with deterministic fake host-authority and evidence services for bounded sequential tool turns, context budgets, malformed intent repair, typed unsupported capabilities, policy denial, approved tool results, uncertain side effects, cancellation, checkpoint replay, and terminal runtime events over the selected model transport."
+    context: "The native loop is the preferred path for llama-server, Ollama, and compatible hosted inference because the embedding host can authorize every proposed action."
+    purpose: "Bring inference backends to useful agent parity while preserving Kvist policy, sandbox, and evidence guarantees."
+    expected_outcome: "Approved native model profiles can complete a contract through mediated tools, while unsupported or denied behavior fails explicitly and no provider library type escapes the transport boundary. All approved component tests pass."
+    kind: implementation
+    status: completed
     depends_on:
       - "sa-04-compliance-review"
       - "sa-12-compliance-review"
@@ -1921,30 +2238,56 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
+      updated_at: "2026-11-30T17:47:30Z"
+      completed_at: "2026-11-30T17:47:30Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-10-write-tests"
+    item: "sa-10"
+    title: "Public contract: sa 10"
+    description: "Add a case named contract_sa_10 to the external test suite. Using only the public interface and deterministic fixtures, verify that the native runtime exposes bounded events and does not apply an effect without host approval. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_sa_10 runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-10-implement-code"
+    requirements:
+      - "CONTRACT.md#Security-and-authority"
+      - "REQUIREMENTS.md#AR-REQ-NATIVE-RUNTIME"
+    regression_tests:
+      - "contract_sa_10"
+    timestamps:
+      created_at: "2026-08-30T07:05:12Z"
+      updated_at: "2026-11-30T19:46:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-10-implement-code"
-    title: "Implement bounded native agent loop"
-    description: "Implement the standalone-owned loop over the approved transport and typed broker mechanism with sequential calls, explicit budgets, deterministic context, typed recovery, runtime checkpoint events, cancellation, and no direct execution authority."
-    context: "The native loop is the preferred path for llama-server, Ollama, and compatible hosted inference because the embedding host can authorize every proposed action."
-    purpose: "Bring inference backends to useful agent parity while preserving Kvist policy, sandbox, and evidence guarantees."
-    expected_outcome: "Approved native model profiles can complete a contract through mediated tools, while unsupported or denied behavior fails explicitly and no provider library type escapes the transport boundary."
-    kind: implementation
+    disposition: reset
+  - id: "sa-10-source-review"
+    item: "sa-10"
+    title: "Independent source review: sa-10"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
     status: pending
     depends_on:
       - "sa-10-write-tests"
     requirements:
-      - "DESIGN.md#Internal-structure"
-      - "ROOT_CONTRACT.md#Non-negotiable-architecture"
+      - "CONTRACT.md#Security-and-authority"
+      - "REQUIREMENTS.md#AR-REQ-NATIVE-RUNTIME"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
     timestamps:
-      created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "sa-10-security-audit"
+    item: "sa-10"
     title: "Audit native agent loop"
     description: "Independently review prompt and result trust, tool intent validation, policy sequencing, retries, uncertain effects, context poisoning, checkpoint integrity, capability downgrade, cancellation, and denial-of-service bounds."
     context: "A native loop becomes an authority-routing component even though it must never possess execution authority itself."
@@ -1953,7 +2296,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-10-implement-code"
+      - "sa-10-source-review"
+      - "sa-10-write-tests"
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -1964,6 +2308,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-10-compliance-review"
+    item: "sa-10"
     title: "Review native agent compliance"
     description: "Derive native loop behavior and evidence from code and tests without intended component documents, then compare it with the model, capability, broker, policy, execution, and journal contracts."
     context: "The implementer cannot certify that agent parity was achieved without weakening the authority boundaries."
@@ -1982,13 +2327,14 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-11-write-tests"
-    title: "Define opaque external-agent tests"
-    description: "Write failing tests for explicit external-agent classification, whole-process sandboxing, credential and network exclusion, structured event adapters, artifact and VCS diff capture, cancellation, and refusal when the selected execution tier cannot enforce policy."
-    context: "Gemini, Copilot, Aider, Goose, Cline, and similar agents retain opaque internal loops that cannot be mediated tool by tool."
-    purpose: "Preserve useful mature agents without misrepresenting their permission prompts as Kvist authorization."
-    expected_outcome: "Tests prove external agents run only within an approved outer execution boundary and produce attributable artifact evidence."
-    kind: test
+  - id: "sa-11-implement-code"
+    item: "sa-11"
+    title: "Harden opaque external-agent mode"
+    description: "Implement explicit external-agent profiles, mandatory execution-backend capability checks, structured output or ACP adapters where supported, artifact/VCS evidence capture, and removal of provider auto-approval defaults unless separately authorized. White-box verification: Write passing tests for explicit external-agent classification, whole-process sandboxing, credential and network exclusion, structured event adapters, artifact and VCS diff capture, cancellation, and refusal when the selected execution tier cannot enforce policy."
+    context: "External agents remain valuable compatibility backends but cannot share the trust claims of Kvist-native model and broker execution."
+    purpose: "Constrain mature provider-specific agents at process level while keeping their internal functionality available."
+    expected_outcome: "Every external-agent run advertises its coarse-grained assurance tier, fails closed without the required sandbox, and records exact executable, version, arguments, policy, workspace, and artifacts. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "sa-03-compliance-review"
@@ -1999,30 +2345,55 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
+      updated_at: "2026-11-30T19:46:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-11-implement-code"
-    title: "Harden opaque external-agent mode"
-    description: "Implement explicit external-agent profiles, mandatory execution-backend capability checks, structured output or ACP adapters where supported, artifact/VCS evidence capture, and removal of provider auto-approval defaults unless separately authorized."
-    context: "External agents remain valuable compatibility backends but cannot share the trust claims of Kvist-native model and broker execution."
-    purpose: "Constrain mature provider-specific agents at process level while keeping their internal functionality available."
-    expected_outcome: "Every external-agent run advertises its coarse-grained assurance tier, fails closed without the required sandbox, and records exact executable, version, arguments, policy, workspace, and artifacts."
-    kind: implementation
+    disposition: reset
+  - id: "sa-11-write-tests"
+    item: "sa-11"
+    title: "Public contract: sa 11"
+    description: "Add a case named contract_sa_11 to the external test suite. Using only the public interface and deterministic fixtures, verify that the selected external-agent tier fails closed when enforcement is unavailable and records bounded launch evidence. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_sa_11 runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-11-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
+      - "ROOT_CONTRACT.md#Non-negotiable-architecture"
+    regression_tests:
+      - "contract_sa_11"
+    timestamps:
+      created_at: "2026-08-30T07:05:12Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-11-source-review"
+    item: "sa-11"
+    title: "Independent source review: sa-11"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
     status: pending
     depends_on:
       - "sa-11-write-tests"
     requirements:
-      - "DESIGN.md#Internal-structure"
-      - "ROOT_CONTRACT.md#Non-negotiable-architecture"
+      - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
     timestamps:
-      created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "sa-11-security-audit"
+    item: "sa-11"
     title: "Audit opaque external-agent mode"
     description: "Independently review sandbox enforcement, inherited descriptors and credentials, network scope, provider permission flags, executable identity, structured event parsing, artifact attribution, cancellation, and escape behavior."
     context: "An opaque agent can invoke internal shell, filesystem, browser, Git, or MCP tools outside Kvist's typed broker."
@@ -2031,7 +2402,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-11-implement-code"
+      - "sa-11-source-review"
+      - "sa-11-write-tests"
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -2042,6 +2414,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-11-compliance-review"
+    item: "sa-11"
     title: "Review external-agent compliance"
     description: "Derive external-agent launch, containment, event, and artifact behavior without intended component documents, then compare it with the opaque-backend contract and declared assurance tiers."
     context: "Provider-specific functionality must not be described as fine-grained Kvist mediation when only process-level enforcement exists."
@@ -2060,13 +2433,14 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-13-write-tests"
-    title: "Define brokered MCP host tests"
-    description: "Write failing tests for importing versioned MCP server identities and schemas behind the reviewed broker, host authorization before every tools/call, bounded resource reads, credential and network bindings, cancellation, protocol errors, and redacted runtime events."
-    context: "MCP is an external tool transport, not authorization or isolation, and must not be placed on the first native-loop delivery path."
-    purpose: "Specify optional MCP interoperability without allowing servers or models to bypass the typed broker and host grants."
-    expected_outcome: "Tests reject unknown or changed servers, tools, schemas, resources, credentials, destinations, and calls lacking an exact host authorization."
-    kind: test
+  - id: "sa-13-implement-code"
+    item: "sa-13"
+    title: "Implement brokered MCP host adapter"
+    description: "Implement optional MCP server discovery and calls as versioned tool/resource transports behind canonical descriptors, broker sequencing, host authority, selected execution/network backends, and bounded redacted runtime events. White-box verification: Write passing tests for importing versioned MCP server identities and schemas behind the reviewed broker, host authorization before every tools/call, bounded resource reads, credential and network bindings, cancellation, protocol errors, and redacted runtime events."
+    context: "The reviewed native loop and broker establish the authority boundary that MCP must consume rather than replace."
+    purpose: "Reuse approved MCP tools while preserving standalone and host policy guarantees."
+    expected_outcome: "MCP behavior is disabled by default, capability-negotiated, bound to exact server and schema identity, and incapable of executing without the same authorization as a first-party tool. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "sa-04-compliance-review"
@@ -2081,26 +2455,51 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-13-implement-code"
-    title: "Implement brokered MCP host adapter"
-    description: "Implement optional MCP server discovery and calls as versioned tool/resource transports behind canonical descriptors, broker sequencing, host authority, selected execution/network backends, and bounded redacted runtime events."
-    context: "The reviewed native loop and broker establish the authority boundary that MCP must consume rather than replace."
-    purpose: "Reuse approved MCP tools while preserving standalone and host policy guarantees."
-    expected_outcome: "MCP behavior is disabled by default, capability-negotiated, bound to exact server and schema identity, and incapable of executing without the same authorization as a first-party tool."
-    kind: implementation
+  - id: "sa-13-write-tests"
+    item: "sa-13"
+    title: "Public contract: sa 13"
+    description: "Add a case named contract_sa_13 to the external test suite. Using only the public interface and deterministic fixtures, verify that a configured public MCP route rejects calls lacking an exact authorization without contacting a real server. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_sa_13 runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-13-implement-code"
+    requirements:
+      - "CONTRACT.md#Security-and-authority"
+      - "REQUIREMENTS.md#AR-REQ-NATIVE-RUNTIME"
+    regression_tests:
+      - "contract_sa_13"
+    timestamps:
+      created_at: "2026-08-30T07:33:10Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-13-source-review"
+    item: "sa-13"
+    title: "Independent source review: sa-13"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
     status: pending
     depends_on:
       - "sa-13-write-tests"
     requirements:
-      - "DESIGN.md#Internal-structure"
-      - "ROOT_CONTRACT.md#Non-negotiable-architecture"
+      - "CONTRACT.md#Security-and-authority"
+      - "REQUIREMENTS.md#AR-REQ-NATIVE-RUNTIME"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
     timestamps:
-      created_at: "2026-08-30T07:33:10Z"
-      updated_at: "2026-08-30T07:33:10Z"
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "sa-13-security-audit"
+    item: "sa-13"
     title: "Audit brokered MCP host"
     description: "Independently review server identity and launch, schema changes, transport parsing, resource and URI canonicalization, credentials, network scope, cancellation, output bounds, confused-deputy paths, and event redaction."
     context: "An imported MCP server is untrusted executable or networked code with a model-facing schema."
@@ -2109,7 +2508,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-13-implement-code"
+      - "sa-13-source-review"
+      - "sa-13-write-tests"
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -2120,6 +2520,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-13-compliance-review"
+    item: "sa-13"
     title: "Review MCP host compliance"
     description: "Derive MCP server, schema, call, resource, authorization, transport, and event behavior without intended component documents, then compare it with the brokered protocol contract."
     context: "Protocol compatibility cannot certify policy mediation or containment."
@@ -2138,13 +2539,14 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-15-write-tests"
-    title: "Define isolated stream delivery tests"
-    description: "Write failing contract tests for a pull-based or async model stream boundary covering ordered text and tool events, bounded buffering, slow-consumer backpressure, callback-free cancellation and deadlines, consumer failure, terminal-turn assembly, and clean shutdown without detached work."
-    context: "The current synchronous callback can be checked before and after invocation but cannot be preempted while arbitrary caller code executes."
-    purpose: "Define a stream interface whose transport deadlines and cancellation do not depend on a callback returning control."
-    expected_outcome: "Tests distinguish provider progress, bounded event delivery, consumer work, timeout, cancellation, and terminal assembly without permitting unbounded queues or background leaks."
-    kind: test
+  - id: "sa-15-implement-code"
+    item: "sa-15"
+    title: "Implement isolated stream delivery"
+    description: "Replace or supplement the synchronous callback with the approved pull-based or async boundary, preserving canonical event ordering, bounded backpressure, cancellation, deadlines, consumer errors, and terminal-turn ownership for the direct transport. White-box verification: Write passing component-local tests for a pull-based or async model stream boundary covering ordered text and tool events, bounded buffering, slow-consumer backpressure, callback-free cancellation and deadlines, consumer failure, terminal-turn assembly, and clean shutdown without detached work."
+    context: "Running a borrowed synchronous callback inside transport polling prevents safe preemption and makes arbitrary caller latency part of the transport control path."
+    purpose: "Keep provider I/O supervision enforceable independently of caller-controlled event processing."
+    expected_outcome: "A stalled consumer cannot block transport deadline or cancellation enforcement, exceed bounded memory, detach provider work, or reorder canonical stream events. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on:
       - "sa-12-implement-code"
@@ -2157,26 +2559,49 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "sa-15-implement-code"
-    title: "Implement isolated stream delivery"
-    description: "Replace or supplement the synchronous callback with the approved pull-based or async boundary, preserving canonical event ordering, bounded backpressure, cancellation, deadlines, consumer errors, and terminal-turn ownership for the direct transport."
-    context: "Running a borrowed synchronous callback inside transport polling prevents safe preemption and makes arbitrary caller latency part of the transport control path."
-    purpose: "Keep provider I/O supervision enforceable independently of caller-controlled event processing."
-    expected_outcome: "A stalled consumer cannot block transport deadline or cancellation enforcement, exceed bounded memory, detach provider work, or reorder canonical stream events."
-    kind: implementation
+  - id: "sa-15-write-tests"
+    item: "sa-15"
+    title: "Public contract: sa 15"
+    description: "Add a case named contract_sa_15 to the external test suite. Using only the public interface and deterministic fixtures, verify that the public stream preserves turn event order and bounded cancellation with a deterministic fake transport. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_sa_15 runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-15-implement-code"
+    requirements:
+      - "CONTRACT.md#Behavioral-guarantees"
+      - "ROOT_CONTRACT.md#Non-negotiable-architecture"
+    regression_tests:
+      - "contract_sa_15"
+    timestamps:
+      created_at: "2026-08-30T13:00:00Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-15-source-review"
+    item: "sa-15"
+    title: "Independent source review: sa-15"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
     status: pending
     depends_on:
       - "sa-15-write-tests"
     requirements:
       - "CONTRACT.md#Behavioral-guarantees"
-      - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
-      created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-08-30T13:00:00Z"
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "sa-15-security-audit"
+    item: "sa-15"
     title: "Audit isolated stream delivery"
     description: "Independently review queue bounds, wakeups, cancellation races, deadline ownership, consumer abandonment, thread and task lifetime, error redaction, event ordering, and cleanup for every stream transport."
     context: "Concurrency introduced to isolate caller work can create denial-of-service, detached-work, stale-borrow, ordering, or evidence-integrity failures."
@@ -2185,7 +2610,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-15-implement-code"
+      - "sa-15-source-review"
+      - "sa-15-write-tests"
     requirements:
       - "CONTRACT.md#Behavioral-guarantees"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -2196,6 +2622,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-15-compliance-review"
+    item: "sa-15"
     title: "Review isolated stream compliance"
     description: "Derive stream production, buffering, delivery, timeout, cancellation, failure, cleanup, and terminal assembly behavior from code without intended component documents, then compare it with the approved callback-free contract."
     context: "The implementation author cannot certify that concurrency preserves ordering, bounds, ownership, and deterministic shutdown."
@@ -2252,7 +2679,52 @@ tasks:
       completed_at: "2026-08-30T16:14:57Z"
     blocked_reason: null
     recovery_state: null
+  - id: "sa-16-contract-tests"
+    item: "sa-16"
+    title: "Verify Sav registry selection through the public CLI"
+    description: "Add contract_sa_16_registry_selection to the external suite. Invoke the documented sav registry inspection command with isolated HOME and XDG_CONFIG_HOME. Give the same named profile different valid values in explicit, project and user registries; check the documented precedence and that a missing explicit file is reported rather than silently falling back. Do not start a provider or rely on retired configuration paths."
+    context: "The current shared registry contract governs this follow-up, not the historical migration behavior."
+    purpose: "Verify the configuration-selection behavior visible to a standalone consumer."
+    expected_outcome: "contract_sa_16_registry_selection and the approved component suite pass."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-16-implement-code"
+    requirements:
+      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
+      - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
+    regression_tests:
+      - "contract_sa_16_registry_selection"
+    timestamps:
+      created_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-16-source-review"
+    item: "sa-16"
+    title: "Independent source review: sa-16"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sa-16-contract-tests"
+    requirements:
+      - "CONTRACT.md#Provided-interfaces"
+      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
+      - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "sa-16-security-audit"
+    item: "sa-16"
     title: "Audit agent runtime rename"
     description: "Independently review profile-path fallback, link handling, canonical-path precedence, Cargo feature containment, executable selection, and stale identifier paths that could load unintended configuration or bypass existing boundaries."
     context: "Configuration migration and executable renaming can accidentally select untrusted state or produce divergent security behavior."
@@ -2261,7 +2733,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-16-implement-code"
+      - "sa-16-contract-tests"
+      - "sa-16-source-review"
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -2272,6 +2745,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-16-compliance-review"
+    item: "sa-16"
     title: "Review agent runtime rename compliance"
     description: "Derive package, crate, executable, component path, profile resolution, and documentation behavior from source without intended component documents, then compare it with the accepted rename contract."
     context: "The implementation author cannot certify that a repository-wide rename is complete or compatibility-safe."
@@ -2330,7 +2804,51 @@ tasks:
       completed_at: "2026-08-30T16:51:44Z"
     blocked_reason: null
     recovery_state: null
+  - id: "sa-17-contract-tests"
+    item: "sa-17"
+    title: "Verify llama-server discovery through the public CLI"
+    description: "Add contract_sa_17_llama_catalog to the external suite. Point sav models at a deterministic numeric-loopback fixture serving documented llama-server catalog responses and assert that the public result retains the first occurrence of each valid model in provider order. A wholly invalid list must give an explicit error. Do not use a real provider, ambient registry, or internal discovery helper."
+    context: "Use the documented sav models CLI and public catalog behavior."
+    purpose: "Verify that a discovery consumer can distinguish an ordered usable catalog from an invalid one."
+    expected_outcome: "contract_sa_17_llama_catalog and the approved component suite pass."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-17-implement-code"
+    requirements:
+      - "CONTRACT.md#Behavioral-guarantees"
+      - "CONTRACT.md#Provided-interfaces"
+    regression_tests:
+      - "contract_sa_17_llama_catalog"
+    timestamps:
+      created_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-17-source-review"
+    item: "sa-17"
+    title: "Independent source review: sa-17"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sa-17-contract-tests"
+    requirements:
+      - "CONTRACT.md#Behavioral-guarantees"
+      - "CONTRACT.md#Provided-interfaces"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "sa-17-security-audit"
+    item: "sa-17"
     title: "Audit llama-server setup discovery"
     description: "Independently review URL construction, curl configuration isolation, subprocess bounds, JSON and model-ID validation, terminal output, selection parsing, command quoting, provider-response handling, and configuration persistence."
     context: "Model discovery consumes untrusted network JSON and reflects selected identifiers into terminal output and a persisted executable command."
@@ -2339,7 +2857,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-17-implement-code"
+      - "sa-17-contract-tests"
+      - "sa-17-source-review"
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -2350,6 +2869,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-17-compliance-review"
+    item: "sa-17"
     title: "Review llama-server setup compliance"
     description: "Derive probe, discovery, selection, qualification, and persisted-command behavior from source without intended component documents, then compare it with the accepted setup contract."
     context: "A successful request alone does not establish bounded discovery, deterministic selection, or configuration safety."
@@ -2532,7 +3052,50 @@ tasks:
       completed_at: "2026-09-01T07:01:22Z"
     blocked_reason: null
     recovery_state: null
+  - id: "sa-01-reverification-contract-tests"
+    item: "sa-01-reverification"
+    title: "Verify Sav's public host-execution consent boundary"
+    description: "Add contract_sa_01_host_consent to the external suite. Pass sav run a deterministic local command that writes a sentinel. Verify the CLI refuses to run it without explicit host-execution acknowledgement and produces no sentinel, then verify the acknowledged invocation can run the same command. Use only a temporary fixture and the public CLI."
+    context: "This follow-up checks a consumer-visible guarantee of the already implemented supervisor. No provider, network or nested sandbox is needed."
+    purpose: "Check that explicit consent distinguishes refusal from actual host execution."
+    expected_outcome: "contract_sa_01_host_consent and the approved component suite pass."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sa-01-implement-code"
+    requirements:
+      - "CONTRACT.md#Provided-interfaces"
+      - "CONTRACT.md#Security-and-authority"
+    regression_tests:
+      - "contract_sa_01_host_consent"
+    timestamps:
+      created_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sa-01-reverification-source-review"
+    item: "sa-01-reverification"
+    title: "Independent source review: sa-01-reverification"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "sa-01-reverification-contract-tests"
+    requirements:
+      - "CONTRACT.md#Provided-interfaces"
+      - "CONTRACT.md#Security-and-authority"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "sa-01-reverification-security-audit"
+    item: "sa-01-reverification"
     title: "Re-run standalone supervision security audit"
     description: "Independently re-run the extracted host execution security audit in a genuine agent context, covering process-group termination, stream handling, prompt files, command parsing, retry classification, and unsupported-platform gates."
     context: "The branch review found the placeholder-era attempt logs for the completed sa-01 security audit contain only echo-placeholder agent output, so the recorded completion is not valid independent evidence."
@@ -2541,7 +3104,8 @@ tasks:
     kind: security-audit
     status: pending
     depends_on:
-      - "sa-01-implement-code"
+      - "sa-01-reverification-contract-tests"
+      - "sa-01-reverification-source-review"
     requirements:
       - "CONTRACT.md#Security-and-authority"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
@@ -2552,6 +3116,7 @@ tasks:
     blocked_reason: null
     recovery_state: null
   - id: "sa-01-reverification-compliance-review"
+    item: "sa-01-reverification"
     title: "Re-run standalone supervision compliance review"
     description: "Re-derive the implementation record from source and test evidence in a clean-slate context, then compare it with the agent runtime requirements, contract, and design in a separate source-blind context."
     context: "The placeholder-era compliance receipts for the completed sa-01 review contain only echo-placeholder agent output, so the recorded completion is not valid independent evidence."
@@ -2571,13 +3136,14 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "msrv-195-docs-align-write-tests"
-    title: "Define MSRV statement consistency tests"
-    description: "Write tests that the MSRV declared by every workspace package manifest matches the toolchain pinned by the CI MSRV job and the just msrv recipe, and that intent documents stating the supported MSRV cite the same floor."
-    context: "The manifest MSRV moved to 1.95 while backlog, requirements, and evaluation documents still cite 1.94, and nothing currently detects that drift."
-    purpose: "Make MSRV drift between manifests, CI, and intent documents detectable."
-    expected_outcome: "Tests fail while the declared MSRV floor disagrees between sources and pass once every source matches the manifest floor."
-    kind: test
+  - id: "msrv-195-docs-align"
+    item: "msrv-195-docs-align"
+    title: "Align MSRV statements with the 1.95 manifest floor"
+    description: "Update the root TODO.md AGN-09 acceptance criteria, the sav quality constraints, and the Rig evaluation notes that still state Rust 1.94 as the supported MSRV to the 1.95 floor declared by the workspace manifests, retaining the historical 1.94 Rig rationale as history. White-box verification: Write tests that the MSRV declared by every workspace package manifest matches the toolchain pinned by the CI MSRV job and the just msrv recipe, and that intent documents stating the supported MSRV cite the same floor."
+    context: "The reedline 0.51 shell integration raised the manifest MSRV to 1.95, but intent and evaluation documents still cite 1.94, which a compliance review would flag as drift."
+    purpose: "Keep binding intent documents consistent with the declared toolchain floor."
+    expected_outcome: "Every MSRV statement in the root backlog, sav requirements, and evaluation docs matches the 1.95 manifest floor. All approved component tests pass."
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
@@ -2589,22 +3155,183 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "msrv-195-docs-align"
-    title: "Align MSRV statements with the 1.95 manifest floor"
-    description: "Update the root TODO.md AGN-09 acceptance criteria, the sav quality constraints, and the Rig evaluation notes that still state Rust 1.94 as the supported MSRV to the 1.95 floor declared by the workspace manifests, retaining the historical 1.94 Rig rationale as history."
-    context: "The reedline 0.51 shell integration raised the manifest MSRV to 1.95, but intent and evaluation documents still cite 1.94, which a compliance review would flag as drift."
-    purpose: "Keep binding intent documents consistent with the declared toolchain floor."
-    expected_outcome: "Every MSRV statement in the root backlog, sav requirements, and evaluation docs matches the 1.95 manifest floor."
-    kind: implementation
+  - id: "msrv-195-docs-align-write-tests"
+    item: "msrv-195-docs-align"
+    title: "Verify a Sav consumer builds and runs at the supported Rust floor"
+    description: "Add contract_msrv_195_consumer to the external suite. Write a small downstream-style example that uses Sav's public Registry parser and named-profile resolution to load and select a valid in-memory profile, then asserts an observable selection result. Use the existing exact Rust 1.95.0 CI or just msrv lane to confirm the public example builds and passes at the advertised floor; a run on newer stable alone is not MSRV evidence."
+    context: "The implementation task checks workspace manifest, CI and documentation alignment. This phase checks downstream use without reading those private inputs or invoking Cargo from the test."
+    purpose: "Catch public API or build compatibility drift at Sav's documented minimum compiler."
+    expected_outcome: "contract_msrv_195_consumer and the approved component suite pass, with a separate Rust 1.95.0 run recorded."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "msrv-195-docs-align"
+    requirements:
+      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    regression_tests:
+      - "contract_msrv_195_consumer"
+    timestamps:
+      created_at: "2026-09-15T13:15:00Z"
+      updated_at: "2026-11-29T15:57:11Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "msrv-195-docs-align-source-review"
+    item: "msrv-195-docs-align"
+    title: "Independent source review: msrv-195-docs-align"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
     status: pending
     depends_on:
       - "msrv-195-docs-align-write-tests"
     requirements:
+      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
-      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
-      created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-09-15T13:15:00Z"
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "msrv-195-docs-align-security-audit"
+    item: "msrv-195-docs-align"
+    title: "Independent security audit: msrv-195-docs-align"
+    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "msrv-195-docs-align-source-review"
+    requirements:
+      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "msrv-195-docs-align-compliance-review"
+    item: "msrv-195-docs-align"
+    title: "Independent compliance review: msrv-195-docs-align"
+    description: "Derive an independent source and test observation, then compare it against approved intent without source access. Record material discrepancies for human disposition."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "msrv-195-docs-align-security-audit"
+    requirements:
+      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-timings-implement-code"
+    item: "provider-timings"
+    title: "implement_code: expose optional provider phase counts"
+    description: "Normalize measured llama-server prompt and generation counts in terminal results. White-box verification: Exercise phase timings independently of usage, including partial streaming and missing fields."
+    context: "Reuse existing optional ModelTimings; do not make a new provider request."
+    purpose: "Permit accurate phase-specific observations."
+    expected_outcome: "Optional counts survive streaming merges without affecting usage or transport limits. All approved component tests pass."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-27T10:59:04Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-timings-write-tests"
+    item: "provider-timings"
+    title: "Public contract: provider timings"
+    description: "Add a case named contract_provider_timings to the external test suite. Using only the public interface and deterministic fixtures, verify that a public transport result distinguishes optional phase timings from token usage. Do not inspect or edit component internals."
+    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
+    purpose: "Check the promised behavior independently of implementation choices."
+    expected_outcome: "contract_provider_timings runs and passes with the approved component suite."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "provider-timings-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
+    regression_tests:
+      - "contract_provider_timings"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-29T14:53:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-timings-source-review"
+    item: "provider-timings"
+    title: "Independent source review: provider-timings"
+    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
+    context: "Independent review of the selected delivery task after its preceding phase passes."
+    purpose: "Find material defects before the task can advance."
+    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "provider-timings-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
+    timestamps:
+      created_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-11-29T16:21:52Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-timings-security-audit"
+    item: "provider-timings"
+    title: "security_audit: inspect optional timing parsing"
+    description: "Check malformed fields, bounded parsing, and unchanged transport authority."
+    context: "Timing fields remain advisory data from an untrusted provider."
+    purpose: "Keep measurements out of enforcement decisions."
+    expected_outcome: "Independent findings or evidence gaps are recorded."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "provider-timings-source-review"
+      - "provider-timings-write-tests"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-27T10:59:04Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "provider-timings-compliance-review"
+    item: "provider-timings"
+    title: "compliance_review: compare phase-count observations"
+    description: "Compare the contract with source-derived observations and transport evidence without source."
+    context: "Receipt-independent comparison does not imply acceptance."
+    purpose: "Retain independent evidence for the runtime contract."
+    expected_outcome: "Any discrepancy is reported for human disposition."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "provider-timings-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
+    timestamps:
+      created_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-11-27T10:59:04Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

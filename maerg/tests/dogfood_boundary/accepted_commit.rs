@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::support::{
     ACCEPTANCE_ID, ATTEMPT_ID, TASK_ID, assert_success, create_target_project, git, output_text,
     run, run_kvist, run_kvist_with_path, sha256_file, task_block, temporary_directory,
-    write_finalizable_attempt,
+    verification_scopes, write_finalizable_attempt,
 };
 
 fn parse_json_stdout(output: &std::process::Output, operation: &str) -> Value {
@@ -209,7 +209,11 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
         "unrelated untracked\n",
     )
     .expect("write unrelated untracked path");
-    let index_before = fs::read(project.path().join(".git/index")).expect("read user index");
+    let unrelated_index = git(
+        project.path(),
+        &["ls-files", "--stage", "--", "docs/staged-note.md"],
+    );
+    assert_success(&unrelated_index, "read unrelated index entry");
 
     let output = run_kvist(
         project.path(),
@@ -251,11 +255,12 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
             "the acceptance commit must explicitly exclude unrelated path {unrelated}"
         );
     }
-    assert_eq!(
-        fs::read(project.path().join(".git/index")).expect("read preserved user index"),
-        index_before,
-        "isolated commit creation must preserve the real Git index byte-for-byte"
+    let unrelated_after = git(
+        project.path(),
+        &["ls-files", "--stage", "--", "docs/staged-note.md"],
     );
+    assert_success(&unrelated_after, "read preserved unrelated index entry");
+    assert_eq!(unrelated_after.stdout, unrelated_index.stdout);
     assert_eq!(
         fs::read_to_string(project.path().join("maerg/src/lib.rs"))
             .expect("read unrelated unstaged path"),
@@ -269,11 +274,7 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
             &["diff", "--name-only"],
             "list unstaged paths"
         ),
-        BTreeSet::from([
-            "maerg/REQUIREMENTS.md".to_owned(),
-            "maerg/TODOS.yaml".to_owned(),
-            "maerg/src/lib.rs".to_owned()
-        ]),
+        BTreeSet::from(["maerg/src/lib.rs".to_owned()]),
         "the unrelated unstaged change must remain unstaged against the new HEAD"
     );
     assert_eq!(
@@ -282,12 +283,8 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
             &["diff", "--cached", "--name-only", "HEAD"],
             "list staged paths against HEAD"
         ),
-        BTreeSet::from([
-            "docs/staged-note.md".to_owned(),
-            "maerg/REQUIREMENTS.md".to_owned(),
-            "maerg/TODOS.yaml".to_owned()
-        ]),
-        "the unrelated staged change must remain staged against the new HEAD"
+        BTreeSet::from(["docs/staged-note.md".to_owned()]),
+        "only the unrelated staged change may remain against the new HEAD"
     );
     assert_eq!(
         git_path_set(
@@ -356,6 +353,156 @@ fn accepted_path_overlap_refuses_without_changing_head_or_index() {
     assert_eq!(
         fs::read(project.path().join(".git/index")).expect("read unchanged index"),
         index_before
+    );
+}
+
+#[test]
+fn baseline_recovery_repairs_only_the_exact_legacy_queue_entry() {
+    let project = create_target_project("pending");
+    let root = project.path();
+    let queue = "maerg/TODOS.yaml";
+    let old_head = head(root);
+    let accept = run_kvist(root, &["component", "accept", "maerg"]);
+    assert_success(&accept, "record intent acceptance without committing");
+    assert_success(
+        &git(
+            root,
+            &[
+                "commit",
+                "--only",
+                "-m",
+                "accept component document changes for .",
+                "--",
+                queue,
+            ],
+        ),
+        "publish a queue-only acceptance",
+    );
+    let accepted_head = head(root);
+    assert_success(
+        &git(
+            root,
+            &["restore", "--source", &old_head, "--staged", "--", queue],
+        ),
+        "reproduce legacy acceptance's stale index entry",
+    );
+    fs::write(root.join("docs/staged-note.md"), "preserve this staging\n").unwrap();
+    assert_success(
+        &git(root, &["add", "docs/staged-note.md"]),
+        "stage unrelated edit",
+    );
+    let index = || fs::read(root.join(".git/index")).unwrap();
+    let before = index();
+    let preview = run_kvist(root, &["--json", "recover", "maerg", "baseline"]);
+    assert_success(&preview, "preview baseline recovery");
+    let report = parse_json_stdout(&preview, "baseline preview");
+    assert_eq!(report["result"]["state"], "preview");
+    assert!(
+        report["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(queue)
+    );
+    let token = report["result"]["approval"].as_str().unwrap();
+    assert_eq!(index(), before);
+    let status = run_kvist(root, &["--json", "status", "maerg"]);
+    assert_success(&status, "recommend baseline inspection for a staged queue");
+    let status = parse_json_stdout(&status, "dirty baseline status");
+    assert!(
+        status["components"][0]["checkpoint"]["guidance"]
+            .as_str()
+            .unwrap()
+            .contains("kvist recover maerg baseline")
+            || status["components"][0]["checkpoint"]["guidance"]
+                .as_str()
+                .unwrap()
+                .contains("kvist recover . baseline"),
+        "{status}"
+    );
+
+    let ledger = root.join("maerg/.kvist/continuous.json");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    fs::write(&ledger, b"retained run fixture").unwrap();
+    let refused = run_kvist(root, &["recover", "maerg", "baseline", "--approve", token]);
+    assert!(!refused.status.success());
+    assert!(output_text(&refused).contains("kvist recover . run"));
+    assert_eq!(index(), before);
+    fs::remove_file(ledger).unwrap();
+
+    let accepted_queue = fs::read(root.join(queue)).unwrap();
+    let mut dirty = accepted_queue.clone();
+    dirty.extend_from_slice(b"\n# unrelated working edit\n");
+    fs::write(root.join(queue), dirty).unwrap();
+    let refused = run_kvist(root, &["recover", "maerg", "baseline", "--approve", token]);
+    assert!(!refused.status.success());
+    assert!(output_text(&refused).contains(queue));
+    assert_eq!(index(), before);
+    fs::write(root.join(queue), &accepted_queue).unwrap();
+
+    let different = git(root, &["rev-parse", "HEAD:maerg/REQUIREMENTS.md"]);
+    assert_success(&different, "find a distinct staged blob");
+    let distinct_blob = String::from_utf8_lossy(&different.stdout);
+    assert_success(
+        &git(
+            root,
+            &[
+                "update-index",
+                "--cacheinfo",
+                "100644",
+                distinct_blob.trim(),
+                queue,
+            ],
+        ),
+        "stage a different queue blob",
+    );
+    let genuine = index();
+    let refused = run_kvist(root, &["recover", "maerg", "baseline", "--approve", token]);
+    assert!(!refused.status.success());
+    assert_eq!(index(), genuine);
+    assert_success(
+        &git(
+            root,
+            &["restore", "--source", &old_head, "--staged", "--", queue],
+        ),
+        "restore the exact legacy fixture entry",
+    );
+    let before = index();
+    let stale = run_kvist(
+        root,
+        &[
+            "recover",
+            "maerg",
+            "baseline",
+            "--approve",
+            &format!("sha256:{}", "0".repeat(64)),
+        ],
+    );
+    assert!(!stale.status.success());
+    assert_eq!(index(), before);
+    let apply = run_kvist(
+        root,
+        &["--json", "recover", "maerg", "baseline", "--approve", token],
+    );
+    assert_success(&apply, "apply exact baseline recovery");
+    assert_eq!(
+        parse_json_stdout(&apply, "baseline apply")["result"]["state"],
+        "applied"
+    );
+    assert_eq!(head(root), accepted_head);
+    assert_eq!(fs::read(root.join(queue)).unwrap(), accepted_queue);
+    assert_eq!(
+        git_path_set(
+            root,
+            &["diff", "--cached", "--name-only"],
+            "inspect remaining staging"
+        ),
+        BTreeSet::from(["docs/staged-note.md".to_owned()]),
+    );
+    let clean = run_kvist(root, &["--json", "recover", "maerg", "baseline"]);
+    assert_success(&clean, "inspect the repaired baseline");
+    assert_eq!(
+        parse_json_stdout(&clean, "clean baseline")["result"]["state"],
+        "clean_baseline"
     );
 }
 
@@ -482,6 +629,32 @@ fn invalid_or_oversized_commit_messages_refuse_before_acceptance_mutation() {
 }
 
 #[test]
+fn change_outside_reported_edits_invalidates_verified_snapshot() {
+    let project = create_target_project("pending");
+    write_finalizable_attempt(project.path(), true);
+    let contract = project.path().join("tests/maerg");
+    fs::create_dir_all(&contract).unwrap();
+    fs::write(
+        contract.join("contract.rs"),
+        "#[test]\nfn newly_failing_contract() { panic!(\"broken contract\"); }\n",
+    )
+    .unwrap();
+
+    let output = run_kvist(
+        project.path(),
+        &["task", "finalize", ".", TASK_ID, ATTEMPT_ID, "accept"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        output_text(&output).contains("changed since verification"),
+        "{}",
+        output_text(&output)
+    );
+    let queue = fs::read_to_string(project.path().join("maerg/TODOS.yaml")).unwrap();
+    assert!(task_block(&queue, TASK_ID).contains("status: in-progress"));
+}
+
+#[test]
 fn tampered_attempt_evidence_cannot_be_finalized_and_committed() {
     let project = create_target_project("pending");
     commit_commit_policy(project.path(), "off");
@@ -597,7 +770,7 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
     let events = [
         json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"prepared"}),
         json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"execution-finished","result":"success","changes":changes}),
-        json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"verification-finished","result":"success"}),
+        json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"verification-finished","result":"success","exit_code":0,"source_scopes":verification_scopes(project.path())}),
         json!({"schema_version":1,"attempt_id":ATTEMPT_ID,"task_id":TASK_ID,"phase":"pending-human-disposition"}),
     ];
     fs::write(
@@ -608,7 +781,6 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
             .collect::<String>(),
     )
     .expect("write exact attempt journal");
-    let index_before = fs::read(project.path().join(".git/index")).expect("read index");
 
     let output = run_kvist(
         project.path(),
@@ -641,9 +813,21 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
         changed_paths(project.path(), &old_head, new_head),
         expected_accepted_paths
     );
-    assert_eq!(
-        fs::read(project.path().join(".git/index")).expect("read index after commit"),
-        index_before
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--cached", "--name-only"],
+            "inspect finalization index"
+        )
+        .is_empty()
+    );
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--name-only"],
+            "inspect finalization worktree"
+        )
+        .is_empty()
     );
     let committed_queue = git(
         project.path(),
@@ -741,6 +925,27 @@ fn required_signing_failure_keeps_acceptance_pending_for_exact_retry() {
         project.path(),
     );
     assert_success(&keygen, "generate signing key for retry");
+    assert_success(
+        &git(project.path(), &["add", "maerg/REQUIREMENTS.md"]),
+        "stage an overlapping entry after recording the acceptance",
+    );
+    let staged = fs::read(project.path().join(".git/index")).expect("read staged overlap");
+    let overlap = run_kvist(project.path(), &["component", "commit", acceptance_id]);
+    assert!(!overlap.status.success(), "{}", output_text(&overlap));
+    assert!(output_text(&overlap).contains("accepted-path overlap"));
+    assert_eq!(head(project.path()), old_head);
+    assert_eq!(
+        fs::read(project.path().join(".git/index")).expect("read preserved index"),
+        staged,
+    );
+    assert_success(
+        &git(
+            project.path(),
+            &["restore", "--staged", "--", "maerg/REQUIREMENTS.md"],
+        ),
+        "unstage the fixture's overlapping entry",
+    );
+
     let retry = run_kvist(
         project.path(),
         &["--json", "component", "commit", acceptance_id],
@@ -756,6 +961,36 @@ fn required_signing_failure_keeps_acceptance_pending_for_exact_retry() {
         Some(acceptance_id)
     );
     assert_ne!(head(project.path()), old_head);
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--cached", "--name-only"],
+            "inspect retry index"
+        )
+        .is_empty()
+    );
+    assert!(
+        git_path_set(
+            project.path(),
+            &["diff", "--name-only"],
+            "inspect retry worktree"
+        )
+        .is_empty()
+    );
+    let status = run_kvist(project.path(), &["--json", "status", "."]);
+    assert_success(
+        &status,
+        "inspect checkpoint readiness after acceptance retry",
+    );
+    let status = parse_json_stdout(&status, "checkpoint readiness");
+    assert_eq!(status["components"][0]["state"], "current", "{status}");
+    assert!(status["components"][0]["checkpoint"].is_null(), "{status}");
+    let next = run_kvist(project.path(), &["--json", "task", "next", "."]);
+    assert_success(&next, "find ready work after acceptance retry");
+    assert_eq!(
+        parse_json_stdout(&next, "next task")["ready_task_id"],
+        TASK_ID
+    );
 }
 
 #[test]

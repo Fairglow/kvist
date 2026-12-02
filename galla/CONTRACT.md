@@ -2,6 +2,20 @@
 
 # Galla Contract
 
+**Network invariant:** all launches use a private network namespace with
+sandbox-local loopback. `network.mode = "deny"` and an empty `allowed_sources`
+are the only accepted network policy. The only optional session IPC grant
+is the inference relay defined below; it conveys model input/output for local
+or hosted inference outside Galla, never networking outside the namespace.
+ACP stdio and the run-scoped shutdown pipe are not general network transports.
+This supersedes older acquisition
+sections that describe a `package-sources` launch. These requests are refused
+even for previously allowed sources; there is no fallback.
+Galla also requires Linux Landlock ABI 9 or later for pathname Unix socket
+isolation. Sockets can be created on private `/tmp` and `/run` mounts, not
+shared filesystem grants. Namespace-local TCP/UDP and abstract Unix sockets
+remain available. If any prerequisite is unavailable, no payload runs.
+
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT,
 RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as
 described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in
@@ -21,8 +35,8 @@ or mint Kvist evidence.
 
 ## Provided interfaces
 
-The executable is named `galla`. It accepts exactly one protocol
-mode argument:
+The executable is named `galla`. It accepts one of the protocol mode
+arguments, or a command line to run inside the sandbox:
 
 - `--kvist-sandbox-request-v1` reads one bounded JSON request from standard
   input, strictly parses and independently validates it, and either rejects it
@@ -33,8 +47,82 @@ mode argument:
   capabilities. When a verified Bubblewrap backend and namespace enforcement are
   available, it emits a confirmed probe response object; otherwise it fails closed
   with an actionable non-secret diagnostic.
+- `--kvist-sandbox-session-v1` (proposal `sandboxed-external-agents`) is a
+  separate, explicit session mode. It reads bounded launch metadata on a
+  dedicated descriptor (not through argv, so a large prompt and a full launch
+  plan cannot be smuggled through a 4 KiB argv slot) and reserves the payload's
+  stdio for ACP. It enforces the same closed version-one namespace, grant,
+  resource and identity contract as authoring, plus a bounded session block:
+  the reserved stdio role, an optional explicitly granted IPC capability for
+  the inference relay, and the run-scoped cancellation capability. The runner
+  owns and reaps the whole process group; the embedding host holds the session
+  and cancellation capability. The inference relay crosses the boundary only
+  through the explicitly granted IPC capability: a run-private relay on sandbox
+  loopback, with no host loopback sharing, general HTTP proxy, host socket
+  directory, or host filesystem grant. The channel is usable by any process in
+  the sandbox, so it carries only inference, not arbitrary HTTP, command
+  spawning, or credentials. One-shot v1 behavior for existing tools and
+  verification is preserved unchanged.
 
-The accepted target interface is the redefined
+  Session stdin must be a pipe, never a preconnected socket.
+  `KVIST_SESSION_FD` names an inherited regular-file descriptor holding the
+  launch JSON. An optional `KVIST_SESSION_SHUTDOWN_FD` names the read end of
+  a separate pipe; data or EOF requests teardown. With an inference grant,
+  `KVIST_SESSION_RELAY_FD` must name one end of a separate connected unnamed
+  Unix socket pair. The runner serves `127.0.0.1:27453` inside the session's
+  private network namespace. The socket carries one length-prefixed JSON
+  request body at a time (four-byte big-endian size followed by bytes), and
+  a stream of length-prefixed HTTP response chunks ending with a zero size.
+  The host must enforce upstream policy; presence of a descriptor is not
+  authorization for any other host service.
+- A command line (`galla <command> <args...>`, or the explicit
+  `galla exec <command> <args...>`) runs that command inside the sandbox. The
+  command is resolved to a canonical absolute host path (relative names are
+  searched on the host `PATH`, with the standard system directories always
+  consulted), the current working directory is mounted read-write at
+  `/workspace`, and the standard system tree is mounted read-only at `/usr`.
+  No other host path is mounted. The runner constructs a closed authoring-phase
+  request — denied network, the working directory as the only writable grant,
+  a system toolchain, and the standard resource limits — and enforces it
+  through the same Bubblewrap-backed isolation as the one-shot request mode.
+  It never falls back to host execution, and the no-nesting guard applies
+  unchanged.
+  When stdin, stdout, and stderr are terminals, debug commands use a private
+  controlling terminal. Input is relayed live, stdout and stderr are combined
+  on the terminal, and the payload receives terminal size and `TERM` (or `dumb`
+  if unset or empty). The combined stream counts toward the output limit. If
+  any standard stream is redirected, debug commands keep null payload stdin
+  and separate bounded output streams. This does not change any protocol mode.
+- The opt-in toolchain flags (`--rust <root>`, `--go <root>`, `--node <root>`,
+  `--python <root>`) mount the host toolchain resources read-only and a user
+  home directory `/home/<username>` as a writable tmpfs, where `<username>` is
+  inherited from the host `USER` environment variable. The sandbox resembles a
+  normal system: the tools find their caches where they would on a host.
+  - `--rust` mounts the host Rust installation at `<root>` at the same
+    `/rust/*` destinations Skott uses: the runtime, toolchain, rustup home,
+    rustup launcher, offline registry, git dependencies, user cargo binaries,
+    and each installed toolchain. The Rust setup runs before the payload,
+    bridging the read-only `/rust/*` mounts into `$HOME/.rustup` and
+    `$HOME/.cargo` so rustup and cargo find their state where a normal system
+    would have it, with no `RUSTUP_HOME` or `CARGO_HOME` overrides. Relative
+    Rust command names (`cargo`, `rustc`, ...) are resolved from the Rust bin
+    directories.
+  - `--go` mounts the host Go module cache at `<root>` read-only at
+    `$HOME/go`. The Go interpreter and `GOROOT` live in the system tree, so
+    only the module cache needs mounting.
+  - `--node` mounts the host npm cache at `<root>` read-only at `$HOME/.npm`.
+    The Node interpreter and `npm` live in the system tree, so only the cache
+    needs mounting.
+  - `--python` mounts the host uv cache at `<root>` read-only at
+    `$HOME/.cache/uv`. The Python interpreter, `pip`, and `uv` live in the
+    system tree, so only the cache needs mounting.
+  The flags may be combined; the same home directory is shared and each cache
+  is mounted at its expected location. Without any toolchain flag, only the
+  system tree and the working directory are mounted, and `HOME` is the working
+  directory. The flags are opt-in so galla does not assume a host toolchain
+  installation exists or lives at a particular path.
+
+The accepted target interface for the protocol modes is the redefined
 `kvist-sandbox-probe-v1` and `kvist-sandbox-request-v1` protocol described by
 ADR 0004. Request parsing, validation, and Bubblewrap-backed isolation are
 fully implemented and active.
@@ -111,7 +199,7 @@ runner's own typed Rust parser in `src/protocol.rs`, which is authoritative.
 The closed request models a disjoint execution phase (`authoring`,
 `verification`, or `dependency-acquisition`), a bounded argument vector, a
 canonical absolute working directory, portable environment entries, a network
-profile (`deny`, or `package-sources` for mediated acquisition), bounded
+profile (`deny` with no allowed sources), bounded
 resources (including an optional `max_cache_bytes`), approval-bound identities,
 typed mount grants, a `system` or `cargo` toolchain, an optional mediated
 dependency cache (`cargo_home`/`registry`/`git`, either explicit `native` data
@@ -120,8 +208,9 @@ acquisition lockfile workspace, and export promotion intent), and scratch.
 Cargo phases have exact allowlisted environments, exact
 argv, and exact toolchain/grant/cache topology. The runner independently
 derives source identities using documented domain-separated encodings and
-rejects a mismatch. Network egress is strictly mediated via the source-aware proxy,
-and namespace, mount, and process isolation are enforced via Bubblewrap.
+rejects a mismatch. The source-aware proxy is no longer a sandbox network
+policy. Network, mount, and process namespaces are enforced via Bubblewrap;
+Landlock scopes pathname Unix sockets to the sandbox domain.
 
 Source identity is the SHA-256 label of a domain followed by each field's
 eight-byte big-endian byte length and bytes, with no implicit normalization:
@@ -296,6 +385,9 @@ and never contain submitted headers or tunneled bytes.
 threads; it is not a kernel admission ceiling and may overshoot between samples.
 Process names containing spaces or parentheses must not corrupt accounting.
 UID-wide NPROC limits are not imposed on unrelated host users/jobs.
+The maximum accepted allowance is 4096. A non-interactive process-limit
+termination exits 3 and ends stderr with the separate line
+`galla: process count limit exceeded`.
 
 The runner rejects unknown fields, unknown enumerants, wrong types, malformed
 `sha256:` digests, oversized input, non-canonical paths (duplicate `/`
@@ -309,11 +401,20 @@ request shape. Acquisition additionally rejects anything but `<cargo> fetch --lo
 a mismatched Cargo toolchain/grant, wrong Cargo home, lockfile workspace,
 scratch target/HOME, path, source identity, or export promotion intent.
 Cargo verification rejects anything but the exact test operation or, only in
-native mode, the exact metadata admission operation. It rejects non-denied network,
+native mode, the exact metadata admission, `test --offline --locked --test
+kvist-contract`, `fmt --check`, `clippy --offline
+--locked --all-targets -- -D warnings`, or `build --offline --locked`
+operation. Native task verification can use disjoint read-only build inputs
+under `/rust/project`, including the selected working directory's `Cargo.toml`,
+instead of the single verification workspace grant. Metadata admission retains
+the single workspace grant. It rejects non-denied network,
 non-offline environment, mutable cache data, or wrong cache/scratch/workspace
-topology. The runner exposes validated transport-policy value types and
+topology. Only native task verification (not metadata, acquisition or export)
+may supply the exact pair
+`CARGO_BUILD_JOBS=1` and `RUST_TEST_THREADS=1`; neither variable alone nor other
+values are admitted. The runner exposes validated transport-policy value types and
 descriptor-relative immutable generation construction, and enforces namespace,
-mount, resource, and network isolation via Bubblewrap and a local source-aware proxy;
+mount, resource, and network isolation via Bubblewrap and Landlock;
 if enforcement prerequisites are not met, a request fails closed and never falls
 back to host execution.
 
@@ -365,6 +466,16 @@ a project's export generation is not implemented. Native acquisition instead
 uses the exact approved data-root grants and private Cargo administration.
 
 ## Compatibility and verification
+
+`cargo test --offline --locked -p kvist-galla` runs the portable lane; tests
+that need to start or probe a new sandbox are explicitly ignored unless
+selected. The host conformance trial verifies the nesting guard in a sandbox
+it starts from outer Linux; portable rejection assertions do not require a new
+sandbox. `bash tools/test-galla-host.sh` from the repository
+root runs the mandatory CI host lane on an outer Linux host, including the
+native quality fixture. A missing native prerequisite is a failure of that
+lane, not a test pass. Specialized native-cache trials with additional data
+prerequisites retain their separate selectors.
 
 Native inventory tests may supply multiple explicit read-only toolchain grants
 and a private generated rustup home whose registrations refer to sandbox paths.

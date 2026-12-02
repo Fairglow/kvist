@@ -108,6 +108,135 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+/// Recovery targets, each with its own approval and effect boundary.
+#[derive(Debug, Subcommand)]
+pub enum RecoveryCommand {
+    /// Preview or reconcile the component's retained continuous run.
+    Run {
+        /// Preserve the ledger without publishing its checkpoint.
+        #[arg(long, conflicts_with = "keep_work")]
+        archive: bool,
+        /// Preserve current files and continue without automatic checkpoints.
+        #[arg(long)]
+        keep_work: bool,
+        /// Select a page of changed paths in the keep-work preview (default: 1).
+        #[arg(long, requires = "keep_work", conflicts_with = "approve")]
+        page: Option<usize>,
+        /// Show this many paths per keep-work preview page (default: 50, maximum: 1000).
+        #[arg(long, requires = "keep_work", conflicts_with = "approve")]
+        paths_per_page: Option<usize>,
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
+    /// Preview or repair a verified stale queue entry in the Git index.
+    Baseline {
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
+    /// Preview or archive unmatched journals of removed tasks without inferring an outcome.
+    Attempts {
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
+    /// Preview or return unfinished tasks to pending without rolling back files.
+    Task {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        task_id: Option<String>,
+        /// Select all unfinished tasks in the component.
+        #[arg(long)]
+        all: bool,
+        /// Apply the exact displayed retry preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
+}
+
+impl RecoveryCommand {
+    pub(crate) fn is_preview(&self) -> bool {
+        matches!(
+            self,
+            Self::Run { approve: None, .. }
+                | Self::Baseline { approve: None }
+                | Self::Attempts { approve: None }
+                | Self::Task { approve: None, .. }
+        )
+    }
+}
+
+pub(crate) fn recover_in_project(
+    project: &context::ProjectContext,
+    component_dir: &Path,
+    command: &RecoveryCommand,
+) -> Result<task_commands::RecoveryReport> {
+    let component = project.resolve_component(Some(component_dir))?;
+    match command {
+        RecoveryCommand::Run {
+            keep_work: true,
+            approve,
+            page,
+            paths_per_page,
+            ..
+        } => task_commands::keep_run_work(
+            &project.project_dir,
+            &component,
+            approve.as_deref(),
+            page.unwrap_or(1),
+            paths_per_page.unwrap_or(50),
+        ),
+        RecoveryCommand::Run {
+            archive, approve, ..
+        } => task_commands::recover_run(
+            &project.project_dir,
+            &component,
+            *archive,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Baseline { approve } => {
+            task_commands::recover_baseline(&project.project_dir, &component, approve.as_deref())
+        }
+        RecoveryCommand::Attempts { approve } => task_commands::recover_retired_attempts(
+            &project.project_dir,
+            &component,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Task {
+            task_id: Some(task_id),
+            approve,
+            ..
+        } => task_commands::recover_task_retry(
+            &project.project_dir,
+            &component,
+            task_id,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Task {
+            all: true, approve, ..
+        } => task_commands::recover_all_task_retries(
+            &project.project_dir,
+            &component,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Task { .. } => Err(KvistError::TaskQueueUnavailable {
+            path: component,
+            reason: "task recovery requires TASK_ID or --all".into(),
+        }),
+    }
+}
+
+fn recover(
+    component_dir: &Path,
+    command: RecoveryCommand,
+) -> Result<task_commands::RecoveryReport> {
+    recover_in_project(
+        &context::ProjectContext::resolve(None)?,
+        component_dir,
+        &command,
+    )
+}
+
 /// Commands that form Kvist's public CLI contract.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -183,6 +312,13 @@ pub enum Command {
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
     },
+    /// Diagnose or recover retained component workflow state.
+    Recover {
+        #[arg(value_name = "COMPONENT_DIR")]
+        component_dir: PathBuf,
+        #[command(subcommand)]
+        command: RecoveryCommand,
+    },
     /// Recover artifacts with backups and exact approval for destructive changes.
     Repair {
         /// Project directory; defaults to the nearest Kvist project at or
@@ -229,7 +365,8 @@ pub enum Command {
         #[arg(value_name = "PROMPT", conflicts_with_all = ["file", "editor"])]
         prompt: Option<String>,
         /// Read the prompt from a UTF-8 file; use `-` for standard input.
-        #[arg(short, long, value_name = "PROMPT_FILE", conflicts_with_all = ["prompt", "editor"])]
+        /// Read operator-authored text from stdin (`-`); files are not attached.
+        #[arg(short, long, value_name = "-", conflicts_with_all = ["prompt", "editor"])]
         file: Option<PathBuf>,
         /// Author the prompt in VISUAL, EDITOR, or vi.
         #[arg(long, conflicts_with_all = ["prompt", "file"])]
@@ -279,7 +416,7 @@ pub enum Command {
         /// Filter report to show only implementation artifacts (IMPL.md).
         #[arg(long)]
         only_impls: bool,
-        /// Filter report to show only blocked, stale, or incomplete components (omitting finished ones).
+        /// Show non-current components and current components with incomplete tasks.
         #[arg(long)]
         unfinished: bool,
     },
@@ -309,6 +446,19 @@ pub enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
+    /// Inspect or clean task locks in the user-state directory.
+    ///
+    /// The interactive shell dispatches `locks` as a builtin before a line is
+    /// re-parsed by clap, so this variant is hidden from help and completion
+    /// (the shell's `locks` builtin is the user-facing surface); it is retained
+    /// so the destructive-confirmation gate can name `locks clean` and the
+    /// standalone CLI can still execute it.
+    #[command(hide = true)]
+    Locks {
+        /// Remove stale (non-live) lock files; requires confirmation.
+        #[arg(long)]
+        clean: bool,
+    },
     /// Generate shell completion scripts on stdout.
     Completions {
         /// Target shell for completion generation.
@@ -335,6 +485,9 @@ pub enum Command {
         /// Read-only staged intent file to apply.
         #[arg(long, value_name = "INTENT_FILE")]
         intent_file: PathBuf,
+        /// Restrict effects to immediate files in the contract suite.
+        #[arg(long)]
+        flat_suite: bool,
     },
 }
 
@@ -388,8 +541,10 @@ pub enum ComponentCommand {
         /// Explicit commit message when --commit is used.
         #[arg(long)]
         message: Option<String>,
-        /// Explicit exception when project review is required but no current
-        /// review receipt exists. Records the reason with the acceptance.
+        /// Acknowledge the exact receipt ID printed by component review.
+        #[arg(long, value_name = "RECEIPT_ID", conflicts_with = "review_exception")]
+        review_ack: Option<String>,
+        /// Record an explicit exception for this bundle instead of a review.
         #[arg(long, value_name = "REASON")]
         review_exception: Option<String>,
     },
@@ -584,6 +739,28 @@ impl From<ReasoningEffortArgument> for sav::ReasoningEffort {
 /// Task selection and state-transition operations.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
+    /// Draft and review new component work; scheduling requires separate approval.
+    Plan {
+        #[arg(value_name = "COMPONENT_DIR")]
+        component_dir: PathBuf,
+        /// Describe the desired result for the architect model.
+        #[arg(long, required_unless_present = "import", conflicts_with = "import")]
+        idea: Option<String>,
+        /// Read a manually prepared v1 JSON work-item draft.
+        #[arg(long, value_name = "FILE")]
+        import: Option<PathBuf>,
+        /// Deliberately skip advisory review for this exact plan.
+        #[arg(long, value_name = "REASON")]
+        review_exception: Option<String>,
+    },
+    /// Schedule one reviewed plan using its exact approval; do not run it.
+    Apply {
+        #[arg(value_name = "COMPONENT_DIR")]
+        component_dir: PathBuf,
+        plan_id: String,
+        #[arg(long, value_name = "SHA256")]
+        approve: String,
+    },
     /// Print the first ready task without changing durable state.
     Next {
         /// Component directory; defaults to the component containing the
@@ -618,14 +795,15 @@ pub enum TaskCommand {
     },
     /// Run an external AI agent to execute a task, tracking progress and token usage.
     ///
-    /// An exact TASK_ID runs only that task. Without it, execute ready tasks
-    /// continuously, checkpointing complete items until final approval,
-    /// a decision, or a blocker. No confirmation or `all` selector is needed.
+    /// An exact public TASK_ID runs all remaining phases of that task in order.
+    /// Phase IDs are not selectors. Without a task ID, execute ready tasks
+    /// continuously with the configured checkpoint policy. Decisions hold
+    /// dependent work, not independent ready tasks. No confirmation is needed.
     Run {
-        /// Explicit component directory; omit to run across all components continuously.
+        /// Component directory; omit to run ready work across the project.
         #[arg(value_name = "COMPONENT_DIR")]
         component_dir: Option<PathBuf>,
-        /// Exact task ID; omit to run component work continuously.
+        /// Exact task ID or numbered ready task; omit for continuous work.
         #[arg(value_name = "TASK_ID")]
         task_id: Option<String>,
         /// Optional flag to stream agent stdout and stderr directly to the console.
@@ -837,6 +1015,7 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         Some(Command::Component { .. }) => "Component Result",
         Some(Command::Decision { .. }) => "Decision",
         Some(Command::Repair { .. }) => "Artifact Recovery",
+        Some(Command::Recover { .. }) => "Run Recovery",
         Some(Command::Agent { .. }) => "Agent Configuration",
         _ => "Kvist",
     };
@@ -877,9 +1056,10 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     if let Command::AuthoringApply {
         component,
         intent_file,
+        flat_suite,
     } = &command
     {
-        return crate::authoring::apply::apply_intent(component, intent_file)
+        return crate::authoring::apply::apply_scoped_intent(component, intent_file, *flat_suite)
             .map(CommandOutput::message);
     }
     let command = normalize_task_positionals(command)?;
@@ -1136,6 +1316,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     "status":"success","command":"decision","result":result,
                 }).to_string()))
             }
+            Command::Recover { component_dir, command } => {
+                let result = recover(&component_dir, command).map_err(|error| {
+                    KvistError::JsonCommandFailure {
+                        output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
+                    }
+                })?;
+                Ok(CommandOutput::message(serde_json::json!({
+                    "status":"success","command":"recover","result":result,
+                }).to_string()))
+            }
             Command::Tree { path } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
                 let configuration = config::load(&project.project_dir)?;
@@ -1258,6 +1448,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     component.to_string_lossy().replace('\\', "\\\\"),
                 )))
             }
+            Command::Task { command: TaskCommand::Plan { component_dir, idea, import, review_exception } } => {
+                task_planning_output(&component_dir, |project, component| task_commands::decisions::planning::stage(
+                    project, component, idea.as_deref(), import.as_deref(), review_exception.as_deref()), true)
+            }
+            Command::Task { command: TaskCommand::Apply { component_dir, plan_id, approve } } => {
+                task_planning_output(&component_dir, |project, component| task_commands::decisions::planning::apply(
+                    project, component, &plan_id, &approve), true)
+            }
             Command::Task {
                 command: TaskCommand::Transition {
                     component_dir,
@@ -1293,23 +1491,20 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let message = task_commands::run_task_or_item_with_controls(
-                    &project.project_dir,
-                    &component,
+                let (component, message) = task_commands::run_selection(
+                    &project,
+                    component_dir.as_deref(),
                     task_id.as_deref(),
                     stream,
                     allow_control,
                 )?;
-                let task_id_field = match task_id.as_deref() {
-                    Some(id) => format!("\"{id}\""),
-                    None => "null".to_owned(),
-                };
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-run\",\"component_dir\":\"{}\",\"task_id\":{task_id_field},\"message\":\"{}\"}}",
-                    component.to_string_lossy().replace('\\', "\\\\"),
-                    message.replace('\n', "\\n").replace('"', "\\\"")
-                )))
+                Ok(CommandOutput::message(serde_json::json!({
+                    "status": "success",
+                    "command": "task-run",
+                    "component_dir": component.as_deref().map(Path::to_string_lossy),
+                    "task_id": task_id,
+                    "message": message,
+                }).to_string()))
             }
             Command::Task {
                 command: TaskCommand::Log {
@@ -1493,13 +1688,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                         component_dir,
                         commit,
                         message,
+                        review_ack,
                         review_exception,
                     },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
                 let response =
-                    task_commands::accept(&project.project_dir, &component, commit, message.as_deref(), review_exception.as_deref(), true)?;
+                    task_commands::accept(&project.project_dir, &component, commit, message.as_deref(), review_ack.as_deref(), review_exception.as_deref(), true)?;
                 Ok(CommandOutput::message(response))
             }
             Command::Component {
@@ -1512,19 +1708,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Component {
                 command: ComponentCommand::Review { component_dir },
             } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let config = config::load(&project.project_dir)?;
-                let context = task_commands::validate_accept_context(&project.project_dir, &component)?;
-                let (receipt_path, report) = task_commands::review::review_intent(&context, &config)?;
-                let response = serde_json::json!({
-                    "status": "success",
-                    "command": "component-review",
-                    "component_dir": context.component_dir.to_string_lossy(),
-                    "receipt_path": receipt_path.to_string_lossy(),
-                    "report": report,
-                }).to_string();
-                Ok(CommandOutput::message(response))
+                component_review_output(component_dir.as_deref(), true)
             }
             Command::Completions { shell } => {
                 use clap::CommandFactory;
@@ -1554,16 +1738,25 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     r#"{{"status":"success","command":"help","topic":{topic_json},"text":{text_json}}}"#
                 )))
             }
+            Command::Locks { clean } => Ok(CommandOutput::message(
+                crate::bark::locks_command_output(clean),
+            )),
             // Dispatched above before presentation handling; retained so the
             // match stays total and the JSON branch never sees it.
             Command::AuthoringApply {
                 component,
                 intent_file,
-            } => crate::authoring::apply::apply_intent(&component, &intent_file)
+                flat_suite,
+            } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
                 .map(CommandOutput::message),
         }
     } else {
         match command {
+            Command::Recover {
+                component_dir,
+                command,
+            } => recover(&component_dir, command)
+                .map(|report| CommandOutput::message(report.markdown())),
             Command::Decision {
                 component_dir,
                 command,
@@ -1898,6 +2091,43 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Task {
                 command:
+                    TaskCommand::Plan {
+                        component_dir,
+                        idea,
+                        import,
+                        review_exception,
+                    },
+            } => task_planning_output(
+                &component_dir,
+                |project, component| {
+                    task_commands::decisions::planning::stage(
+                        project,
+                        component,
+                        idea.as_deref(),
+                        import.as_deref(),
+                        review_exception.as_deref(),
+                    )
+                },
+                false,
+            ),
+            Command::Task {
+                command:
+                    TaskCommand::Apply {
+                        component_dir,
+                        plan_id,
+                        approve,
+                    },
+            } => task_planning_output(
+                &component_dir,
+                |project, component| {
+                    task_commands::decisions::planning::apply(
+                        project, component, &plan_id, &approve,
+                    )
+                },
+                false,
+            ),
+            Command::Task {
+                command:
                     TaskCommand::Transition {
                         component_dir,
                         task_id,
@@ -1927,15 +2157,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::run_task_or_item_with_controls(
-                    &project.project_dir,
-                    &component,
+                task_commands::run_selection(
+                    &project,
+                    component_dir.as_deref(),
                     task_id.as_deref(),
                     stream,
                     allow_control,
                 )
-                .map(CommandOutput::message)
+                .map(|(_, message)| CommandOutput::message(message))
             }
             Command::Task {
                 command:
@@ -2084,6 +2313,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                         component_dir,
                         commit,
                         message,
+                        review_ack,
                         review_exception,
                     },
             } => {
@@ -2094,6 +2324,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     &component,
                     commit,
                     message.as_deref(),
+                    review_ack.as_deref(),
                     review_exception.as_deref(),
                     false,
                 )?;
@@ -2108,24 +2339,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Component {
                 command: ComponentCommand::Review { component_dir },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let config = config::load(&project.project_dir)?;
-                let context =
-                    task_commands::validate_accept_context(&project.project_dir, &component)?;
-                let (receipt_path, report) =
-                    task_commands::review::review_intent(&context, &config)?;
-                let receipt_rel = receipt_path
-                    .strip_prefix(&project.project_dir)
-                    .unwrap_or(&receipt_path);
-                Ok(CommandOutput::message(format!(
-                    "completed component intent review for {}\nreceipt: {}\n\n{}",
-                    component.display(),
-                    receipt_rel.display(),
-                    report
-                )))
-            }
+            } => component_review_output(component_dir.as_deref(), false),
             Command::Completions { shell } => {
                 use clap::CommandFactory;
                 let mut cmd = Cli::command();
@@ -2136,12 +2350,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 Ok(CommandOutput::message(script))
             }
             Command::Help { topic } => Ok(CommandOutput::message(crate::help::render(topic))),
+            Command::Locks { clean } => Ok(CommandOutput::message(
+                crate::bark::locks_command_output(clean),
+            )),
             // Dispatched above before presentation handling; retained so the
             // match stays total and the plain branch never sees it.
             Command::AuthoringApply {
                 component,
                 intent_file,
-            } => crate::authoring::apply::apply_intent(&component, &intent_file)
+                flat_suite,
+            } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
                 .map(CommandOutput::message),
         }
     }
@@ -2324,6 +2542,52 @@ fn task_status_name(status: crate::task_queue::TaskStatus) -> &'static str {
     }
 }
 
+fn component_review_output(component: Option<&Path>, json: bool) -> Result<CommandOutput> {
+    let project = context::ProjectContext::resolve(None)?;
+    let component = project.resolve_component(component)?;
+    let config = config::load(&project.project_dir)?;
+    let context = task_commands::validate_accept_context(&project.project_dir, &component)?;
+    let (path, report) = task_commands::review::review_intent(&context, &config)?;
+    let id = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".receipt.json"))
+        .ok_or_else(|| KvistError::AgentEvidenceFailed {
+            reason: "invalid written review receipt identity".into(),
+        })?;
+    let next = format!(
+        "kvist component accept {} --review-ack {id}",
+        task_commands::decisions::shell_token(&component.to_string_lossy())
+    );
+    Ok(CommandOutput::message(if json {
+        serde_json::json!({
+            "status":"success","command":"component-review","component_dir":context.component_dir,
+            "receipt_id":id,"receipt_path":path,"report":report,"next_command":next
+        })
+        .to_string()
+    } else {
+        format!(
+            "## Advisory component intent review\n\n{report}\n\nReceipt: `{}`\n\nTo acknowledge this receipt and accept this intent, run `{next}`. This does not certify implementation.",
+            path.display()
+        )
+    }))
+}
+
+fn task_planning_output(
+    component: &Path,
+    operation: impl FnOnce(&Path, &Path) -> Result<task_commands::decisions::Output>,
+    json: bool,
+) -> Result<CommandOutput> {
+    let project = context::ProjectContext::resolve(None)?;
+    let component = project.resolve_component(Some(component))?;
+    let output = operation(&project.project_dir, &component)?;
+    Ok(CommandOutput::message(if json {
+        serde_json::json!({"status":"success","component_dir":component,"plan":output}).to_string()
+    } else {
+        output.message
+    }))
+}
+
 fn json_string_escape(output: &mut String, value: &str) {
     output.push('"');
     for character in value.chars() {
@@ -2410,10 +2674,6 @@ fn resolve_role_config<'a>(
     Ok(profile)
 }
 
-/// The autonomous turn cap the maerg grants when a user opts into multi-turn
-/// host execution via `kvist prompt --allow-host-execution --multi-turn`. It
-/// mirrors the sandbox's own default cap: sandboxed interactive work is
-/// multi-turn by default, while host work is single-turn unless this opts in.
 const HOST_AUTONOMOUS_CAP: u32 = 50;
 
 /// Launch the standalone `skott` shell for an interactive, sandboxed
@@ -2449,8 +2709,8 @@ fn delegate_interactive_prompt(
     let role_config = resolve_role_config(&config, role_name)?;
     // Preselect the model the role is configured to use; an explicit `--model`
     // override wins. The id must exist in skott's own configuration.
-    let model = model.or(Some(role_config.profile.as_str()));
-    let effort = effort.or(role_config.thinking_effort);
+    let model = model.unwrap_or(&role_config.profile);
+    let effort = effort.unwrap_or_else(|| config.agent.effort_for_model(role_config.role, model));
 
     let mut command = std::process::Command::new(&binary);
     command
@@ -2458,22 +2718,13 @@ fn delegate_interactive_prompt(
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
         .current_dir(&current_dir);
-    if let Some(model) = model {
-        command.arg("--model").arg(model);
-    }
-    if let Some(effort) = effort {
-        command.arg("--effort").arg(effort.as_str());
-    }
-    // Bypassing the Bubblewrap sandbox runs the agent with host privileges, so it
-    // is single-turn by default; --multi-turn lifts that cap only in the
-    // elevated (host) case, where sandboxed multi-turn is already the default.
+    command.args(["--model", model, "--effort", effort.as_str()]);
     if allow_host_execution {
-        command.arg("--allow-host-execution");
-        if multi_turn {
-            command
-                .arg("--host-turns")
-                .arg(HOST_AUTONOMOUS_CAP.to_string());
-        }
+        let turns = if multi_turn { HOST_AUTONOMOUS_CAP } else { 1 };
+        command
+            .arg("--allow-host-execution")
+            .arg("--max-turns")
+            .arg(turns.to_string());
     }
     // The prompt is positional; skott prefills and auto-starts it.
     command.arg(prompt);
@@ -2497,7 +2748,7 @@ fn delegate_interactive_prompt(
 /// inherited by the caller, stderr carries diagnostics, and the child's exit
 /// status is surfaced.
 ///
-/// Headless execution is sandbox-only by skott contract, so
+/// Maerg chooses sandbox-only headless execution, so
 /// `--allow-host-execution` is rejected here; the host-execution opt-out
 /// remains an interactive escape hatch only.
 fn run_headless_prompt(
@@ -2531,8 +2782,8 @@ fn run_headless_prompt(
     let role_config = resolve_role_config(&config, role_name)?;
     // Preselect the model the role is configured to use; an explicit `--model`
     // override wins. The id must exist in skott's own configuration.
-    let model = model.or(Some(role_config.profile.as_str()));
-    let effort = effort.or(role_config.thinking_effort);
+    let model = model.unwrap_or(&role_config.profile);
+    let effort = effort.unwrap_or_else(|| config.agent.effort_for_model(role_config.role, model));
 
     let mut command = std::process::Command::new(&binary);
     command
@@ -2544,12 +2795,7 @@ fn run_headless_prompt(
     if json_output {
         command.arg("--json");
     }
-    if let Some(model) = model {
-        command.arg("--model").arg(model);
-    }
-    if let Some(effort) = effort {
-        command.arg("--effort").arg(effort.as_str());
-    }
+    command.args(["--model", model, "--effort", effort.as_str()]);
     // The prompt is positional; skott submits it and exits after the
     // run, reporting the final disposition through the NDJSON stream.
     command.arg(prompt);
@@ -3340,6 +3586,7 @@ mod tests {
             help.contains("Exact task ID"),
             "help missing exact task ID form"
         );
+        assert!(help.contains("across the project"));
     }
 
     #[test]

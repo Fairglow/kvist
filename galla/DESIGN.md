@@ -2,12 +2,29 @@
 
 # Galla Design
 
+## Unconditional network isolation
+
+Always create private user, network and related namespaces, drop capabilities,
+and disable nested user namespaces. Before Bubblewrap exec, mark inherited
+descriptors close-on-exec except the mount sources and any declared inference
+socketpair. Inside the namespace, a pinned Galla helper scopes pathname Unix
+socket resolution with Landlock ABI 9 before applying the request environment
+or starting the payload. This leaves local IPC usable even when a host pathname
+socket is visible through a mount. Limit pathname socket creation to `/tmp`
+and `/run` so a payload cannot publish a socket to the host through a writable
+grant. Preserve cross-directory renames and links within the permissions
+already granted by the mounts. Reserve the helper, dynamic-loader layout
+and sandbox marker against grant/home overlays. Qualify the same helper path in
+the probe and fail closed on missing support. Package-source proxy startup is
+retired; earlier acquisition design below is historical. The ACP-only fixed
+inference socketpair remains separate from the network namespace.
+
 ### Hermetic transport DNS tests
 
 The private transport constructor accepts an address-lookup function so named
 origin, bounded resolver-queue and pinned-address relay tests require no ambient
-`/etc/hosts` or resolver configuration. Production startup always supplies the
-native standard-library lookup; normalization, address bounds, policy checks
+`/etc/hosts` or resolver configuration. This legacy proxy is not launched
+by Galla. Normalization, address bounds, policy checks
 and deadlines remain shared with the fixture path. Testability does not grant
 host configuration or networking to the workspace sandbox.
 
@@ -108,7 +125,7 @@ configuration or native-cache copy is involved. Return no config descriptor
 for absent/empty aliases. Scratch conflict checks still precede mutation.
 
 This explicit native-mode increment uses the human-approved local advisory
-exception. Focused failing tests precede code; security/compliance and IMPL
+exception. Focused verification accompanies the code; security/compliance and IMPL
 derivation are left to independent contexts, with no acceptance claim.
 
 ### Bounded package transport increment
@@ -150,7 +167,7 @@ worker's response. The 2026-11-08 repair uses the scoped advisory exception.
 
 Scoped intent and the four ordered transport task definitions use the explicit
 human-approved advisory exception; no acceptance/review receipt is emitted.
-Focused real-socket tests precede code. Independent contexts will observe and
+Focused real-socket tests cover the transport. Independent contexts will observe and
 review implementation; this implementer does not write IMPL or certify compliance.
 
 Before probe/enforcement work (and CLI request input), inspect the fixed
@@ -212,6 +229,7 @@ or host-content drift comparison.
 | `src/enforcement.rs`   | Bubblewrap execution, namespace boundaries, `prlimit` resource caps, network guard proxy, and execution supervision                                                   |
 | `src/lib.rs`           | Module surface and status constants                                                                                                                                   |
 | `src/main.rs`          | Command boundary for probe and request protocol modes                                                                                                                 |
+| `src/session.rs`       | Versioned session mode: bounded launch metadata on a dedicated descriptor, stdio reserved for ACP, IPC capability for the inference relay, and process-group ownership and reap |
 | `schema/*.json`        | Non-normative JSON Schema 2020-12 aids mirroring `src/protocol.rs`                                                                                                    |
 | `tests/conformance.rs` | Accepted shape, canonical serialization, malformed/oversized/unknown, legacy rejection, acquisition source/argv/environment policy, probe, and executable enforcement |
 | `tests/scaffold.rs`    | Structural and capability probe evidence                                                                                                                              |
@@ -239,6 +257,59 @@ a substitute for its own. The enforcement path constructs one explicit
 Bubblewrap execution from a validated request, supervises it, enforces
 resources, cleans up the process tree, and returns bounded results.
 
+### Interactive debug commands
+
+Select terminal I/O locally at the debug entry point; it is not a wire
+request field. Keep Bubblewrap's new session and namespace setup. Give the
+backend only a fresh PTY slave on stdio and run util-linux
+`/usr/bin/setsid --ctty --wait` inside the sandbox to acquire that slave as
+the controlling terminal. The sandbox never receives the host terminal or
+the master descriptor. Resolve the terminal type through the existing
+validated environment; inherit no other variable for terminal support.
+
+The runner keeps the master and copies bytes in both directions using bounded
+buffers and nonblocking descriptor polling. The operator terminal is raw
+while relaying so editing and job-control keys are interpreted by the
+slave's line discipline, not by the host. Propagate window-size changes
+while polling. Account for PTY output before writing it to the host terminal
+and retain wall-time and sampled process supervision even when input is idle
+or output is blocked. On failure or host cancellation kill and reap the
+backend as needed; restore terminal attributes on normal or handled exits.
+
+### Versioned session mode (proposal `sandboxed-external-agents`)
+
+Session mode is a separate, explicit protocol mode beside the one-shot v1
+request. It is not a reinterpretation of the existing v1 JSON after EOF: the
+runner reads bounded launch metadata on a dedicated descriptor (not through
+argv, so a 64 KiB prompt and a full launch plan cannot be smuggled through a
+4 KiB argv slot), and reserves the payload's stdio for ACP. The existing
+one-shot v1 request keeps its captured-output, null-stdin behavior unchanged.
+
+The session request carries the same closed version-one namespace, grant,
+resource and identity contract as authoring, plus a bounded session block:
+the reserved stdio role, an optional explicitly granted IPC capability for the
+inference relay, and the run-scoped cancellation capability. The runner owns
+and reaps the whole process group; the embedding host (Skott) holds the
+session and cancellation capability. Runner lifecycle evidence stays
+distinguishable from payload output.
+
+The executable keeps session stdin separate from the metadata descriptor and
+inherits it only for the session child. The session supervisor bounds and
+forwards stdout/stderr separately and kills the sandbox process group on
+shutdown. A launcher must keep its own run-scoped process handle; the
+metadata descriptor is never a cancellation authority.
+
+The inference relay crosses the boundary only through the explicitly granted
+IPC capability: a run-private relay on sandbox loopback, with no host loopback
+sharing, general HTTP proxy, host socket directory, or host filesystem grant.
+The broker on the host side binds one approved upstream and model server-side
+and allows only the approved route (initially `POST /v1/chat/completions`),
+rejecting arbitrary authorities, redirects, payload-supplied authorization
+headers, and unrelated endpoints. The channel is usable by any process in the
+sandbox, so it carries only inference, not arbitrary HTTP, command spawning,
+or credentials. This is data IPC, not a network exception. Local and hosted
+providers outside Galla use the same boundary.
+
 ## Algorithms and decisions
 
 Input is bounded before parsing. The strict serde parser rejects unknown
@@ -251,6 +322,10 @@ acquisition is only `<cargo> fetch --locked`; test verification is only
 `<cargo> test --offline --locked`, with denied network and offline true. Native
 verification may instead use exactly
 `<cargo> metadata --offline --locked --format-version 1 --all-features`.
+Native task verification compares argv with the closed format, lint, build
+and test allowlist. Its projected Cargo workspace uses read-only context
+grants below `/rust/project`; the working directory must have a bound
+manifest. It cannot mix the projection with a whole verification grant.
 Native mode uses approved persistent registry/Git data grants, a private
 writable scratch-owned Cargo home, and its exact verification or writable
 lockfile workspace. Only deliberately selected portable-export mode uses
@@ -305,7 +380,19 @@ network-denied or source-limited namespace, pins trusted addresses and
 reauthorizes redirects, and enforces process and resource limits under
 ADR 0004.
 
+Native Cargo verification validates the optional serial retry environment as
+an exact pair in the existing closed allowlist. The named `kvist-contract`
+integration target has a fixed offline test command. It admits no arbitrary Cargo
+arguments or environment and excludes acquisition, metadata and export mode.
+
 ## Verification strategy
+
+Use libtest's explicit `#[ignore = "..."]` for integration tests that need a
+new sandbox; do not return early on probe failure or marker presence. The
+shared host recipe invokes the ignored enforcement suites and the exact
+read-only-workspace quality trial, without selecting cache trials that require
+extra material. Use status-first probe decoding so namespace or installation
+errors cannot be mistaken for malformed JSON.
 
 `tests/toolchain_e2e.rs` exercises the executable protocol with real
 Bubblewrap, system PATH discovery and dependency-free execution. Its opt-in

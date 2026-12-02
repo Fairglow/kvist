@@ -150,6 +150,8 @@ pub struct CommandSpec {
     pub arguments: Vec<String>,
     /// Optional process working directory.
     pub working_directory: Option<PathBuf>,
+    /// Named inherited environment variables to remove from the child.
+    pub removed_environment: Vec<String>,
 }
 
 impl CommandSpec {
@@ -163,12 +165,20 @@ impl CommandSpec {
             program: program.into(),
             arguments: arguments.into_iter().map(Into::into).collect(),
             working_directory: None,
+            removed_environment: Vec::new(),
         }
     }
 
     /// Selects the working directory for the attempt.
     pub fn in_directory(mut self, directory: impl Into<PathBuf>) -> Self {
         self.working_directory = Some(directory.into());
+        self
+    }
+
+    /// Removes the named inherited variables in the supervised child only.
+    pub fn without_env(mut self, names: &[&str]) -> Self {
+        self.removed_environment
+            .extend(names.iter().map(|name| (*name).to_owned()));
         self
     }
 }
@@ -474,6 +484,9 @@ fn run_attempt(
     output: &mut OutputDestination,
 ) -> Result<AttemptEvent> {
     let mut command = Command::new(&specification.program);
+    for name in &specification.removed_environment {
+        command.env_remove(name);
+    }
     command
         .args(&specification.arguments)
         .stdin(Stdio::null())

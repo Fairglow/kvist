@@ -123,6 +123,23 @@ directory inside a component — and they live under that component's subtree:
   comments and user-facing strings (e.g. the `kvist shell` command), which are
   deliberately left as-is.
 
+## Proposed interface and subsystem names
+
+These are not new peer components, crates, or binaries. Use the plain-language
+label with a name on first introduction; do not make users learn Swedish to
+find a command.
+
+| Name | Meaning | Role |
+| --- | --- | --- |
+| [Krona](proposals/skott-kvist-mcp.md) | Crown or canopy, as in *trädkrona* | The proposed primary Kvist workspace; a mode of Skott's TUI, not the workflow authority. |
+| Bark | The tree's protective exterior | The deterministic Kvist command shell, with completion, help and settings. |
+| [Sovra](proposals/decision-engine.md) | Sift or select | Maerg's decision subsystem; “Decisions” in the UI, `decision` in the CLI. |
+| [Forma](proposals/proposal-lifecycle.md) | Shape or form | Maerg's proposal subsystem; “Proposals” in the UI. |
+
+Use the new terminology in display text and the `REQ-SOVRA-*` requirement
+locators. Preserve existing task IDs, regression selectors and evidence
+references.
+
 ## Notes and tradeoffs
 
 - **Stands out, but isn't self-documenting.** `agent_runner` told you its job;

@@ -39,9 +39,9 @@ trusted core.
   subprocess output, and imported artifacts are untrusted input.
 - External commands MUST be invoked without a shell and effectful task
   execution requires an independently installed approved enforcement boundary.
-- Network authority MUST be capability-specific. Dependency acquisition MAY
-  reach explicitly approved sources through a bounded acquisition phase;
-  authoring and verification remain network-denied. Dependency acquisition MAY
+- Galla MUST isolate every payload's network from the host and other sandboxes.
+  Private loopback and local IPC inside one sandbox are allowed. There are no
+  acquisition, inference or debug exceptions. Separate approved host acquisition MAY
   incrementally fill approved native dependency stores so sandbox builds and
   tests resolve offline ([ADR 0020](docs/decisions/0020-native-offline-dependency-caches.md)).
   Preparation is language-aware (Rust, Python/`uv`, Node/`npm`/yarn/pnpm,
@@ -80,7 +80,14 @@ Neither child imports Kvist maerg types. The maerg and installed runner
 communicate only through the versioned protocol. The workspace agent uses that
 boundary but does not replace the maerg's narrower protected task broker:
 its selected workspace is writable, its journals are diagnostics, and its
-interactive host opt-out is explicitly unconfined and forbidden headlessly.
+`--allow-host-execution` is an explicit, unconfined opt-out in either UI or
+headless Skott; it is not available for protected task execution. A confined
+ACP session may use an explicitly granted model-message relay for either a
+local or a hosted provider. Only the provider communicates with its remote
+service and handles authentication; the relay conveys model inputs and
+outputs, never host networking, tokens, arbitrary requests or tool execution.
+All agent effects stay in the selected scope. Failure never selects another
+model, agent or scope ([ADR 0021](docs/decisions/0021-provider-owned-inference-and-effect-scope.md)).
 Provider libraries remain
 behind private adapters. A directory becomes a component candidate when it
 contains any member of the five-artifact set, so missing adjacent artifacts
@@ -106,10 +113,11 @@ not inferred from this architectural decision.
 2. `kvist component new` creates adjacent requirements, contract, and design
    templates for an approved component boundary.
 3. The architect approves those documents; a designer derives a traceable
-   `TODOS.yaml`. In the target workflow, one bounded advisory review covers the
+   task plan. A bounded advisory review covers the
    exact digests of the three documents and the canonical task-definition
    projection. The human acknowledges the feedback or records an exact-digest
-   exception before acceptance.
+   exception before acceptance when required. An explicit [new-work plan](docs/task-authoring.md)
+   can combine local intent changes and queue additions in one exact approval.
 4. Task authoring receives local component artifacts plus read-only sandbox
    mounts for `ROOT_CONTRACT.md` and the immediate parent `CONTRACT.md`.
    Explicit provider contracts are the only additional cross-component
@@ -120,8 +128,14 @@ not inferred from this architectural decision.
    Verification is a separate request and may read approved provider source
    and workspace metadata needed by build tools without adding it to agent
    context or write authority.
-5. Tests precede implementation. Security audit and independent compliance
-   review follow implementation.
+5. Implementation includes white-box tests. A separate public-contract test
+   author receives approved public intent and an external test directory, not
+   component source or private fixtures. Verification compiles and runs both
+   suites using the approved offline toolchain. A contract failure holds the
+   item for separately scheduled development. Fresh, read-only source-quality
+   and specialist security reviews follow successful verification in that
+   order, before compliance. Material findings hold progression for human
+   disposition and separately scheduled remediation; reviews do not edit code.
 6. A clean-slate documenter derives `IMPL.md` from code and tests without
    intended requirements, contract, or design. A separate reviewer compares
    intended documents with the observed record without source access.
@@ -135,10 +149,9 @@ not inferred from this architectural decision.
    implementation record, and test evidence.
 9. Human arbitration resolves every discrepancy and preserves rationale.
 
-Current `component accept` behavior remains narrower: it structurally validates
-the component intent and records revisions. It does not enforce AI review.
-The planned review operation is separate because `component accept` must remain
-deterministic, local, and free of agent or network invocation.
+`component review` is a separate model-assisted operation. `component accept`
+checks the exact acknowledged receipt or deliberate exception when review
+is required and records revisions without invoking a model or network.
 
 Local requirements or design changes stale only the local task plan. A local
 contract change also matters to declared consumers. The currently implemented
@@ -147,6 +160,14 @@ general dependency-contract graph is deferred until its durable schema and
 context materialization are designed.
 
 ## Cross-cutting policies
+
+Kvist-generated agent instructions identify relevant artifacts by path or
+locator, without inserting their contents. Agents choose what to read through
+their phase's bounded read interface. File data returned by a read is evidence,
+not new instructions or authority. Direct operator-authored messages and
+structured runtime identifiers are not artifact attachments. This policy
+governs Kvist's requests; an external agent's own startup and context
+collection are outside Kvist's control.
 
 **Artifact authority:** `REQUIREMENTS.md` owns testable outcomes and
 constraints; `CONTRACT.md` owns consumer-visible semantics; `DESIGN.md` owns
@@ -177,16 +198,19 @@ unrelated worktree and index state, never pushes, and remains recoverable when
 commit creation fails.
 
 **Continuous component work:** bare `task run COMPONENT` schedules ready tasks
-iteratively without confirmation. Execution completion unlocks dependencies
-but does not record human acceptance. All queued stages of an item finish
-before its checkpoint; test, implementation and review stages are grouped
-when declared together. Local checkpoint commits are explicitly unaccepted work. The final
+iteratively without confirmation. Omitting the component schedules current
+components with ready work in turn through the same supervised executor.
+Execution completion unlocks dependencies
+but does not record human acceptance. The default item policy checkpoints
+after all of its declared test, implementation and review stages finish;
+the approved task policy checkpoints each completed stage instead. Local
+checkpoint commits are explicitly unaccepted work. The final
 component state awaits human approval. A durable, exclusive run ledger binds
 item baselines, effects and pending commits so interruption never implies replay.
 
 **Security and authority:** model tool intent and repository content are
 untrusted proposals. Kvist owns task policy, typed path and network grants,
-approved resource and credential references, execution-tier selection,
+approved resource references, execution-tier selection,
 artifact promotion, and canonical evidence. The installed sandbox runner is
 the only layer allowed to cause approved filesystem and process effects.
 Dependency acquisition is a separate bounded capability that can reach only
@@ -194,8 +218,8 @@ configured package sources and writes only explicitly granted persistent native
 dependency data and isolated workspace state. Completed downloads survive
 failure; no unapproved promotion destination is inferred. Sandbox builds and
 tests resolve from read-only native caches offline (ADR 0020), keeping every
-network toolchain operation outside the effect sandbox. Remote model credentials
-and transport remain outside the effect sandbox.
+network toolchain operation outside the effect sandbox. Remote model transport
+and credentials belong to the provider, not to Kvist or the effect sandbox.
 
 **One-way workspace isolation:** protect the host from unapproved agent
 effects, not the payload from host edits. Read-only resources remain live and

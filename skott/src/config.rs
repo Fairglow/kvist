@@ -52,7 +52,7 @@ pub struct Model {
     /// one entry per provider may be marked default.
     #[serde(default)]
     pub is_default: bool,
-    /// Explicit serving context when discovery is unavailable or overridden.
+    /// Fallback context hint when serving capacity cannot be discovered.
     #[serde(default)]
     pub context_limit: Option<usize>,
     /// Explicit generation reserve; absence chooses a window-aware default.
@@ -88,6 +88,22 @@ pub struct ModelBudgets {
     pub context_source: &'static str,
     pub response_source: &'static str,
     pub limits: crate::session::RunLimits,
+    context_hint: Option<(usize, &'static str)>,
+    probe_after_load: bool,
+}
+
+impl ModelBudgets {
+    /// Builds a context window with the same discovery policy for fresh contexts.
+    pub fn context(self) -> crate::context::ContextManager {
+        let mut context = crate::context::ContextManager::for_model(self.context_limit);
+        context.set_serving_policy(
+            self.context_hint,
+            self.context_source,
+            self.response_source == "automatic",
+            self.probe_after_load,
+        );
+        context
+    }
 }
 
 impl Model {
@@ -113,22 +129,44 @@ impl Model {
         mut limits: crate::session::RunLimits,
         cancellation: &sav::CancellationToken,
     ) -> Result<ModelBudgets> {
-        let (context_limit, context_source) = if let Some(limit) = context_override {
-            (limit, "CLI")
-        } else if let Some(limit) = self.context_limit {
-            (limit, "configuration")
+        let context_hint = context_override
+            .map(|limit| (limit, "CLI"))
+            .or_else(|| self.context_limit.map(|limit| (limit, "configuration")));
+        let transport = self.transport()?;
+        // Without a hint a provider that is loading has more time to respond.
+        let deadline = if context_hint.is_some() {
+            std::time::Duration::from_secs(2)
         } else {
-            let discovery = self.transport()?.context_limit(
-                &self.model, cancellation,
-            ).map_err(|error| Error::Config {
-                path: None,
-                reason: format!("could not discover serving capacity for `{}` ({error}); set models.context_limit or --context-limit to the server's actual capacity", self.id),
-            })?;
-            (discovery.ok_or_else(|| Error::Config {
-                path: None,
-                reason: format!("serving capacity for `{}` is unavailable; configure models.context_limit or --context-limit (no 8192-token default is assumed)", self.id),
-            })?, "provider")
+            sav::ModelTransport::deadline(&transport)
         };
+        let (capacity, probe_after_load) = match sav::ModelTransport::serving_context(
+            &transport,
+            &self.model,
+            cancellation,
+            deadline,
+        ) {
+            Ok(capacity) => (capacity, capacity.is_none()),
+            Err(sav::Error::ModelTransportCancelled) => return Err(Error::Cancelled),
+            Err(error) if error.is_optional_capacity_unavailable() => {
+                tracing::warn!(model = %self.id, %error, "serving capacity unavailable");
+                (None, true)
+            }
+            Err(error) => {
+                return Err(Error::Config {
+                    path: None,
+                    reason: format!(
+                        "could not discover serving capacity for `{}`: {error}",
+                        self.id
+                    ),
+                });
+            }
+        };
+        let (context_limit, context_source) = capacity.map(|limit| (limit, "provider"))
+            .or(context_hint)
+            .ok_or_else(|| Error::Config {
+                path: None,
+                reason: format!("serving capacity for `{}` is unavailable; set models.context_limit or --context-limit as a fallback hint", self.id),
+            })?;
         if !(2..=1_048_576).contains(&context_limit) {
             return Err(Error::Config {
                 path: None,
@@ -155,6 +193,8 @@ impl Model {
             context_source,
             response_source,
             limits,
+            context_hint,
+            probe_after_load,
         })
     }
 
@@ -363,6 +403,10 @@ impl Default for ToolPolicy {
 pub struct Config {
     /// Pinned shared backends, including external agents kept out of `models`.
     pub shared_profiles: BTreeMap<String, sav::registry::ResolvedProfile>,
+    /// Installed, pinned ACP launchers selectable alongside native models.
+    pub external_acp: BTreeMap<String, AcpProfile>,
+    /// Pinned effect runtimes for shared providers with an inference-only host adapter.
+    pub hosted_acp: BTreeMap<String, HostedAcp>,
     /// The configuration schema version.
     pub schema_version: u32,
     /// The working directory the agent operates in.
@@ -407,6 +451,10 @@ struct RawConfig {
     #[serde(default)]
     models: Vec<RawModel>,
     #[serde(default)]
+    external_acp: BTreeMap<String, AcpProfile>,
+    #[serde(default)]
+    hosted_acp: BTreeMap<String, HostedAcp>,
+    #[serde(default)]
     registry: Option<RegistryConfig>,
     #[serde(default)]
     sandbox: RawSandbox,
@@ -419,6 +467,60 @@ struct RawConfig {
     /// The UI theme name (`dark` by default, `light` for a light terminal).
     #[serde(default)]
     theme: Option<String>,
+}
+
+/// A provider's installed ACP effect runtime, not a second model definition.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostedAcp {
+    /// Absolute path of the system runtime visible in Galla.
+    pub executable: PathBuf,
+    /// Required SHA-256 identity of that executable.
+    pub sha256: String,
+}
+
+fn valid_runtime_pin(executable: &Path, digest: &str) -> bool {
+    executable.is_absolute()
+        && digest.strip_prefix("sha256:").is_some_and(|hex| {
+            hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+}
+
+/// Shell-free named ACP process configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcpProfile {
+    pub executable: PathBuf,
+    pub sha256: String,
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+    /// Native model ID for the optional Copilot inference relay.
+    pub inference_model: Option<String>,
+}
+
+fn shared_session_backend<'a>(
+    profile: &'a sav::registry::ResolvedProfile,
+    hosted: &BTreeMap<String, HostedAcp>,
+) -> Option<&'a sav::registry::ExternalAgent> {
+    use sav::registry::{Backend, ExternalProvider};
+    match &profile.profile.backend {
+        Backend::ExternalAgent(agent)
+            if profile.profile.enabled
+                && (hosted.contains_key(agent.provider.as_str())
+                    || matches!(
+                        agent.provider,
+                        ExternalProvider::Copilot | ExternalProvider::Gemini
+                    )) =>
+        {
+            Some(agent)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -474,26 +576,69 @@ impl Config {
 
     /// Loads config with a CLI-level explicit registry override.
     pub fn load_with_registry(path: &Path, registry_path: Option<&Path>) -> Result<Config> {
+        Self::load_with_defaults(path, registry_path, None)
+    }
+
+    /// Loads a workspace configuration using `workspace` as the default project
+    /// and working directory instead of the host process's current directory.
+    pub fn load_for_workspace(path: &Path, workspace: &Path) -> Result<Config> {
+        Self::load_with_defaults(path, None, Some(workspace))
+    }
+
+    fn load_with_defaults(
+        path: &Path,
+        registry_path: Option<&Path>,
+        workspace: Option<&Path>,
+    ) -> Result<Config> {
+        let project_directory =
+            || workspace.map_or_else(std::env::current_dir, |path| Ok(path.to_path_buf()));
         let contents = read_configuration(path)?;
         let mut raw: RawConfig = toml::from_str(&contents).map_err(|error: toml::de::Error| {
             configuration_parse_error(path, &contents, error.span())
         })?;
-        if raw.registry.is_some() || registry_path.is_some() || raw.models.is_empty() {
+        let import_all = raw.registry.is_some()
+            || registry_path.is_some()
+            || (raw.models.is_empty() && raw.external_acp.is_empty());
+        {
             let registry = raw.registry.take().unwrap_or_default();
             let base = path.parent().unwrap_or(Path::new("."));
-            let cwd = std::env::current_dir()
+            let cwd = project_directory()
                 .map_err(|source| io_error("resolve registry project directory", None, source))?;
             let mut paths = sav::registry::RegistryPaths::for_project(&cwd);
+            if !import_all {
+                paths.project = None;
+            }
             paths.explicit = registry_path.map(Path::to_path_buf).or_else(|| {
                 registry
                     .path
                     .map(|p| if p.is_absolute() { p } else { base.join(p) })
             });
             let resolved = paths.load()?;
+            if let Some((id, provider)) = resolved.profiles().find_map(|profile| {
+                let agent = shared_session_backend(profile, &raw.hosted_acp)?;
+                (raw.external_acp.contains_key(&profile.name)
+                    || raw.models.iter().any(|model| model.id == profile.name))
+                .then_some((&profile.name, agent.provider))
+            }) {
+                let label = if provider == sav::registry::ExternalProvider::Copilot {
+                    "Copilot"
+                } else {
+                    provider.as_str()
+                };
+                return Err(Error::Config {
+                    path: Some(path.display().to_string()),
+                    reason: format!(
+                        "local model or launcher ID `{id}` conflicts with a shared {label} profile; use a different local ID"
+                    ),
+                });
+            }
             let names = if registry.profiles.is_empty() {
                 resolved
                     .profiles()
-                    .filter(|p| p.profile.enabled)
+                    .filter(|p| {
+                        p.profile.enabled
+                            && (import_all || shared_session_backend(p, &raw.hosted_acp).is_some())
+                    })
                     .map(|p| p.name.clone())
                     .collect::<Vec<_>>()
             } else {
@@ -544,12 +689,12 @@ impl Config {
                 reason: error.to_string(),
             })?;
         }
-        Config::validate(raw, path)
+        Config::validate(raw, path, workspace)
     }
 
     /// Validates the parsed configuration against the working directory and the
     /// model/effort/tool-policy invariants.
-    fn validate(raw: RawConfig, path: &Path) -> Result<Config> {
+    fn validate(raw: RawConfig, path: &Path, workspace: Option<&Path>) -> Result<Config> {
         if raw.schema_version != SCHEMA_VERSION {
             return Err(Error::Config {
                 path: Some(path.to_string_lossy().into_owned()),
@@ -562,7 +707,8 @@ impl Config {
 
         let working_directory = match &raw.working_directory {
             Some(value) => PathBuf::from(value),
-            None => std::env::current_dir()
+            None => workspace
+                .map_or_else(std::env::current_dir, |path| Ok(path.to_path_buf()))
                 .map_err(|source| io_error("resolve current working directory", None, source))?,
         };
         if !working_directory.is_absolute() {
@@ -584,10 +730,10 @@ impl Config {
             });
         }
 
-        if raw.models.is_empty() && raw.shared_profiles.is_empty() {
+        if raw.models.is_empty() && raw.shared_profiles.is_empty() && raw.external_acp.is_empty() {
             return Err(Error::Config {
                 path: Some(path.to_string_lossy().into_owned()),
-                reason: "configure at least one native [[models]] entry or shared profile; run `skott --setup` to create shared profiles, then set default_provider to match".to_owned(),
+                reason: "configure at least one [[models]] entry, named [external_acp.ID] launcher, or shared profile".to_owned(),
             });
         }
 
@@ -614,6 +760,53 @@ impl Config {
                 retry_max_delay_secs: model.retry_max_delay_secs,
                 cadence_timeout_secs: model.cadence_timeout_secs,
             });
+        }
+
+        for (id, agent) in &raw.external_acp {
+            sav::registry::validate_profile_name(id)?;
+            if !seen_ids.insert(id.clone()) || raw.shared_profiles.contains_key(id) {
+                return Err(Error::Config {
+                    path: Some(path.display().to_string()),
+                    reason: format!("external_acp.{id} must have a unique model ID"),
+                });
+            }
+            if !valid_runtime_pin(&agent.executable, &agent.sha256)
+                || agent.arguments.iter().any(|arg| arg.contains('\0'))
+                || agent.environment.iter().any(|(name, value)| {
+                    let mut bytes = name.bytes();
+                    !bytes
+                        .next()
+                        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+                        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        || value.contains('\0')
+                })
+                || agent
+                    .inference_model
+                    .as_ref()
+                    .is_some_and(|id| !models.iter().any(|model| &model.id == id))
+            {
+                return Err(Error::Config {
+                    path: Some(path.to_string_lossy().into_owned()),
+                    reason: format!(
+                        "external_acp.{id} requires an absolute executable, lowercase sha256 digest, literal NUL-free arguments, portable environment names and NUL-free values, and an existing inference model if specified"
+                    ),
+                });
+            }
+        }
+
+        for (provider, runtime) in &raw.hosted_acp {
+            if !matches!(
+                provider.as_str(),
+                "copilot" | "gemini" | "claude" | "llama-cli" | "custom-script"
+            ) || !valid_runtime_pin(&runtime.executable, &runtime.sha256)
+            {
+                return Err(Error::Config {
+                    path: Some(path.display().to_string()),
+                    reason: format!(
+                        "hosted_acp.{provider} requires a known external provider, an absolute executable and a lowercase SHA-256 pin"
+                    ),
+                });
+            }
         }
 
         let default_thinking_effort = match &raw.default_thinking_effort {
@@ -696,6 +889,8 @@ impl Config {
 
         Ok(Config {
             shared_profiles: raw.shared_profiles,
+            external_acp: raw.external_acp,
+            hosted_acp: raw.hosted_acp,
             schema_version: SCHEMA_VERSION,
             working_directory,
             default_provider: raw.default_provider,
@@ -748,6 +943,8 @@ impl Config {
             .collect();
         Ok(Config {
             shared_profiles: BTreeMap::new(),
+            external_acp: BTreeMap::new(),
+            hosted_acp: BTreeMap::new(),
             schema_version: SCHEMA_VERSION,
             working_directory,
             default_provider,
@@ -768,6 +965,43 @@ impl Config {
     /// Pinned shared native/external identity for explicit frontend dispatch.
     pub fn shared_profile(&self, id: &str) -> Option<&sav::registry::ResolvedProfile> {
         self.shared_profiles.get(id)
+    }
+
+    /// IDs available to the native and external session picker.
+    pub fn selection_ids(&self) -> impl Iterator<Item = &str> {
+        self.models
+            .iter()
+            .map(|model| model.id.as_str())
+            .chain(self.external_session_ids())
+    }
+
+    fn external_session_ids(&self) -> impl Iterator<Item = &str> {
+        self.external_acp.keys().map(String::as_str).chain(
+            self.shared_profiles
+                .values()
+                .filter(|profile| shared_session_backend(profile, &self.hosted_acp).is_some())
+                .map(|profile| profile.name.as_str()),
+        )
+    }
+
+    /// Resolves an external session selection without inspecting executables
+    /// or granting launch authority. A sole selectable external profile is
+    /// the implicit default when there are no native models.
+    pub fn external_session_id(&self, explicit: Option<&str>) -> Option<&str> {
+        let mut ids = self.external_session_ids();
+        if let Some(id) = explicit {
+            ids.find(|available| *available == id)
+        } else if self.models.is_empty() {
+            let first = ids.next()?;
+            ids.next().is_none().then_some(first)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn shared_session_backend(&self, id: &str) -> Option<&sav::registry::ExternalAgent> {
+        self.shared_profile(id)
+            .and_then(|profile| shared_session_backend(profile, &self.hosted_acp))
     }
 
     /// The configured models for the default provider, in configuration order.

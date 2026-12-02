@@ -22,7 +22,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{KvistError, Result};
-use crate::sandbox::SandboxAllowedSource;
 use crate::vendoring::VendorManifest;
 
 #[cfg(test)]
@@ -313,15 +312,15 @@ fn vendor_rust_project(
                     reason: "locked native dependencies are missing; acquisition was not authorized; run explicit `kvist vendor`".into(),
                 });
             }
-            tracing::info!(project = %project_dir.display(), "acquiring missing locked Cargo dependencies; completed downloads will be retained");
             if let Some(sandbox) = &options.sandbox {
-                provision_rust_via_acquisition_sandbox(project_dir, sandbox, home).map_err(
+                provision_rust_via_acquisition_sandbox(sandbox).map_err(
                     |error| roetter::Error::VendoringUnavailable {
                         path: project_dir.to_string_lossy().into_owned(),
                         reason: format!("{error}; configured acquisition stopped; cached downloads retained; no host fallback"),
                     },
                 )
             } else {
+                tracing::info!(project = %project_dir.display(), "acquiring missing locked Cargo dependencies; completed downloads will be retained");
                 let cargo = crate::toolchain::resolve_pinned_toolchain(
                     project_dir,
                     "explicit native Cargo acquisition",
@@ -391,15 +390,15 @@ fn vendor_rust_project(
                     &home,
                     &cancellation,
                     false,
-                    |home| {
-                        provision_rust_via_acquisition_sandbox(project_dir, sandbox, home).map_err(
-                            |error| roetter::Error::VendoringUnavailable {
+                    |_| {
+                        provision_rust_via_acquisition_sandbox(sandbox).map_err(|error| {
+                            roetter::Error::VendoringUnavailable {
                                 path: project_dir.to_string_lossy().into_owned(),
                                 reason: format!(
                                     "{error}; configured acquisition stopped; no host fallback"
                                 ),
-                            },
-                        )
+                            }
+                        })
                     },
                     |home| native_metadata(project_dir, home, sandbox, &cancellation, None),
                 )?;
@@ -445,35 +444,13 @@ fn vendor_rust_project(
     .map_err(Into::into)
 }
 
-/// Re-provision a Rust vendored registry *inside the sandbox*: run a
-/// network-allow dependency-acquisition sandbox (`cargo fetch`) with allowlisted
-/// package sources into persistent native data without repacking or host fallback.
 fn provision_rust_via_acquisition_sandbox(
-    project_dir: &Path,
     sandbox_config: &crate::config::SandboxConfig,
-    cargo_home: &Path,
 ) -> Result<()> {
-    let result = run_native_cargo_preparation(
-        project_dir,
-        sandbox_config,
-        cargo_home,
-        NativePreparation::Fetch,
-        &sav::CancellationToken::new(),
-        None,
-    )?;
-    let limits = roetter::VendorLimits::load(project_dir)?;
-    check_acquisition_result(
-        project_dir,
-        &result,
-        &limits,
-        &sandbox_redactions(sandbox_config),
-    )
-}
-
-#[derive(Clone, Copy)]
-enum NativePreparation {
-    Fetch,
-    Metadata,
+    Err(KvistError::SandboxUnavailable {
+        runner: sandbox_config.runner.clone(),
+        reason: "Galla cannot fetch dependencies: sandbox egress is forbidden. Provision the approved dependency data separately on the host; no host fallback was attempted.".into(),
+    })
 }
 
 pub(crate) fn native_cargo_admission(
@@ -526,18 +503,11 @@ fn native_metadata(
     cancellation: &sav::CancellationToken,
     remaining: Option<std::time::Duration>,
 ) -> roetter::Result<Vec<u8>> {
-    let result = run_native_cargo_preparation(
-        project,
-        sandbox,
-        home,
-        NativePreparation::Metadata,
-        cancellation,
-        remaining,
-    )
-    .map_err(|error| roetter::Error::VendoringUnavailable {
-        path: project.to_string_lossy().into_owned(),
-        reason: format!("{error}; configured native admission stopped; no host fallback"),
-    })?;
+    let result = run_native_cargo_metadata(project, sandbox, home, cancellation, remaining)
+        .map_err(|error| roetter::Error::VendoringUnavailable {
+            path: project.to_string_lossy().into_owned(),
+            reason: format!("{error}; configured native admission stopped; no host fallback"),
+        })?;
     if result.cancelled || cancellation.is_cancelled() {
         return Err(roetter::Error::Cancelled);
     }
@@ -595,15 +565,14 @@ fn sandbox_redactions(config: &crate::config::SandboxConfig) -> Vec<String> {
         .collect()
 }
 
-fn run_native_cargo_preparation(
+fn run_native_cargo_metadata(
     project_dir: &Path,
     sandbox_config: &crate::config::SandboxConfig,
     cargo_home: &Path,
-    operation: NativePreparation,
     cancellation: &sav::CancellationToken,
     remaining: Option<std::time::Duration>,
 ) -> Result<crate::sandbox::ExecutionResult> {
-    use crate::config::{PackageSource, VcsSelection};
+    use crate::config::VcsSelection;
     use crate::sandbox::{SandboxProbe, backend_identity, ensure_available, runner_identity};
     let started = std::time::Instant::now();
     if cancellation.is_cancelled() {
@@ -620,14 +589,10 @@ fn run_native_cargo_preparation(
 
     // Resolve the pinned toolchain (immutable root + exact cargo beneath it).
     let toolchain =
-        crate::toolchain::resolve_pinned_toolchain(project_dir, "dependency-acquisition sandbox")?;
+        crate::toolchain::resolve_pinned_toolchain(project_dir, "offline metadata sandbox")?;
 
-    // Rehash the trusted runner and backend identities; a changed runner fails
-    // closed before any network contact.
     let expected_runner = runner_identity(sandbox_config, project_dir, vcs)?;
     let backend = backend_identity(sandbox_config, project_dir, vcs)?;
-    // Probe the live sandbox; it must be able to run before the fetch is
-    // attempted.
     let probe: SandboxProbe =
         ensure_available(sandbox_config, project_dir, vcs, &expected_runner, &backend)?;
 
@@ -647,71 +612,21 @@ fn run_native_cargo_preparation(
             path: lockfile_workspace.clone(),
             source,
         })?;
-        let lockfile_before_identity = match operation {
-            NativePreparation::Fetch => crate::sandbox::stage_acquisition_workspace(
-                sandbox_config,
-                project_dir,
-                &lockfile_workspace,
-            )?,
-            NativePreparation::Metadata => crate::sandbox::stage_native_admission_workspace(
-                sandbox_config,
-                project_dir,
-                &lockfile_workspace,
-            )?,
-        };
-
-        // The allowlisted package sources the sandbox may contact: canonical
-        // crates.io plus any project-approved additional sources.
-        let mut sources: Vec<SandboxAllowedSource> = vec![SandboxAllowedSource::CargoRegistry {
-            name: crate::acquisition::CANONICAL_CRATES_IO_NAME.to_owned(),
-            index_origin: crate::acquisition::CANONICAL_CRATES_IO_INDEX_ORIGIN.to_owned(),
-            download_origin: crate::acquisition::CANONICAL_CRATES_IO_DOWNLOAD_ORIGIN.to_owned(),
-            identity: crate::acquisition::crates_io_identity().as_str().to_owned(),
-        }];
-        for source in &sandbox_config.acquisition.additional_sources {
-            match source {
-                PackageSource::CargoRegistry {
-                    name,
-                    index_origin,
-                    download_origin,
-                } => sources.push(SandboxAllowedSource::CargoRegistry {
-                    name: name.clone(),
-                    index_origin: index_origin.clone(),
-                    download_origin: download_origin.clone(),
-                    identity: crate::acquisition::registry_identity(
-                        name,
-                        index_origin,
-                        download_origin,
-                    )
-                    .as_str()
-                    .to_owned(),
-                }),
-                PackageSource::CargoGit {
-                    repository,
-                    revision,
-                } => sources.push(SandboxAllowedSource::CargoGit {
-                    repository: repository.clone(),
-                    revision: revision.clone(),
-                    identity: crate::acquisition::git_identity(repository, revision)
-                        .as_str()
-                        .to_owned(),
-                }),
-            }
-        }
+        let lockfile_before_identity = crate::sandbox::stage_native_admission_workspace(
+            sandbox_config,
+            project_dir,
+            &lockfile_workspace,
+        )?;
 
         // A valid-format policy identity: this pass is a host-authorized,
         // non-interactive provisioning step, so the identity is derived from the
         // runner digest it ran under.
         let policy_identity = crate::vendoring::lockfile_digest(expected_runner.digest.as_bytes());
 
-        let timeout = std::time::Duration::from_secs(limits.timeout_secs);
-        let timeout = match operation {
-            NativePreparation::Fetch => timeout,
-            NativePreparation::Metadata => timeout
-                .min(std::time::Duration::from_secs(30))
-                .min(remaining.unwrap_or(std::time::Duration::from_secs(30)))
-                .saturating_sub(started.elapsed()),
-        };
+        let timeout = std::time::Duration::from_secs(limits.timeout_secs)
+            .min(std::time::Duration::from_secs(30))
+            .min(remaining.unwrap_or(std::time::Duration::from_secs(30)))
+            .saturating_sub(started.elapsed());
         if timeout.is_zero() {
             return Err(KvistError::VendoringUnavailable {
                 path: project_dir.to_string_lossy().into_owned(),
@@ -723,55 +638,30 @@ fn run_native_cargo_preparation(
             output_limit: Some(limits.max_output_bytes),
             live_stdout: None,
         };
-        let result = match operation {
-            NativePreparation::Fetch => crate::sandbox::execute_dependency_acquisition(
-                sandbox_config,
-                &crate::sandbox::DependencyAcquisition {
-                    project_root: project_dir,
-                    vcs_selection: vcs,
-                    toolchain_root: &toolchain.root,
-                    cargo_path: &toolchain.cargo,
-                    cargo_home,
-                    runtime_bin: runtime_bin.path(),
-                    scratch_host_dir: &scratch,
-                    lockfile_workspace: &lockfile_workspace,
-                    lockfile_before_identity: &lockfile_before_identity,
-                    sources: &sources,
-                    policy_identity: &policy_identity,
-                    backend: &probe.backend,
-                    config: sandbox_config,
-                    expected_runner: &expected_runner,
+        let (registry, git) = crate::sandbox::native_cargo_data(sandbox_config, cargo_home)?;
+        let result = crate::sandbox::execute_native_cargo_metadata(
+            sandbox_config,
+            &crate::sandbox::OfflineCargoVerification {
+                project_root: project_dir,
+                vcs_selection: vcs,
+                toolchain_root: &toolchain.root,
+                cargo_path: &toolchain.cargo,
+                sources: crate::sandbox::CargoSources::Native {
+                    registry: registry.as_deref(),
+                    git: git.as_deref(),
                 },
-                options,
-            )?,
-            NativePreparation::Metadata => {
-                let (registry, git) =
-                    crate::sandbox::native_cargo_data(sandbox_config, cargo_home)?;
-                crate::sandbox::execute_native_cargo_metadata(
-                    sandbox_config,
-                    &crate::sandbox::OfflineCargoVerification {
-                        project_root: project_dir,
-                        vcs_selection: vcs,
-                        toolchain_root: &toolchain.root,
-                        cargo_path: &toolchain.cargo,
-                        sources: crate::sandbox::CargoSources::Native {
-                            registry: registry.as_deref(),
-                            git: git.as_deref(),
-                        },
-                        runtime_bin: runtime_bin.path(),
-                        scratch_host_dir: &scratch,
-                        component_dir: &lockfile_workspace,
-                        lockfile_digest: lockfile_before_identity.clone(),
-                        policy_identity: &policy_identity,
-                        backend: &probe.backend,
-                        config: sandbox_config,
-                        expected_runner: &expected_runner,
-                    },
-                    options,
-                    cancellation,
-                )?
-            }
-        };
+                runtime_bin: runtime_bin.path(),
+                scratch_host_dir: &scratch,
+                component_dir: &lockfile_workspace,
+                lockfile_digest: lockfile_before_identity.clone(),
+                policy_identity: &policy_identity,
+                backend: &probe.backend,
+                config: sandbox_config,
+                expected_runner: &expected_runner,
+            },
+            options,
+            cancellation,
+        )?;
         if VendorManifest::current_digest(&lockfile_workspace)? != lockfile_before_identity
             || VendorManifest::current_digest(project_dir)? != lockfile_before_identity
         {
@@ -782,41 +672,6 @@ fn run_native_cargo_preparation(
         }
 
         Ok(result)
-    })
-}
-
-fn check_acquisition_result(
-    project: &Path,
-    result: &crate::sandbox::ExecutionResult,
-    limits: &roetter::VendorLimits,
-    redactions: &[String],
-) -> Result<()> {
-    let mut causes = Vec::new();
-    if result.cancelled {
-        causes.push("cancelled".into());
-    }
-    if result.timed_out {
-        causes.push(format!("timed out (limit {} seconds)", limits.timeout_secs));
-    }
-    if result.output_limit_exceeded {
-        causes.push(format!(
-            "capture exceeded its limit of {} bytes",
-            limits.max_output_bytes
-        ));
-    }
-    if causes.is_empty() {
-        if result.output.status.success() {
-            return Ok(());
-        }
-        causes.push(format!("unsuccessful {}", result.output.status));
-    }
-    let detail = vendor_diagnostic(&result.output.stderr, &result.output.stdout, redactions);
-    Err(KvistError::VendoringUnavailable {
-        path: project.to_string_lossy().into_owned(),
-        reason: format!(
-            "configured sandbox Cargo fetch failed: {}; inspect acquisition policy and locked inputs before a new explicit attempt; completed downloads retained; no host fallback\n{detail}",
-            causes.join("; ")
-        ),
     })
 }
 
@@ -1438,14 +1293,12 @@ mod tests {
             environment_allowlist: Vec::new(),
             acquisition: crate::config::AcquisitionConfig::default(),
         };
-        let error = provision_rust_via_acquisition_sandbox(project, &sandbox, &vendored)
+        let error = provision_rust_via_acquisition_sandbox(&sandbox)
             .expect_err("configured acquisition failure must stop, never return host fallback");
-        assert!(matches!(
-            error,
-            KvistError::VendoringUnavailable { .. }
-                | KvistError::ToolchainUnavailable { .. }
-                | KvistError::SandboxUnavailable { .. }
-        ));
+        assert!(
+            matches!(error, KvistError::SandboxUnavailable { reason, .. }
+            if reason.contains("sandbox egress is forbidden") && reason.contains("no host fallback"))
+        );
         assert_eq!(std::fs::read_dir(&vendored).unwrap().count(), 0);
         assert!(!project.join(".kvist/vendor.json").exists());
     }

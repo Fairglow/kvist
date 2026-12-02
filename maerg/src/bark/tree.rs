@@ -197,7 +197,10 @@ pub fn inject_shell_builtins(root: &mut CommandNode) {
             subcommands: Vec::new(),
             flags: Vec::new(),
             positionals: vec![
-                positional("COMPONENT_DIR", &component_help),
+                positional(
+                    "COMPONENT_DIR",
+                    "Omit to run ready work across the project.",
+                ),
                 positional(
                     "TASK_ID",
                     "Task ID; omit for continuous component execution.",
@@ -505,6 +508,7 @@ mod tests {
             "tree",
             "doctor",
             "repair",
+            "recover",
             "reverse-discover",
             "prompt",
             "status",
@@ -518,7 +522,7 @@ mod tests {
         ] {
             assert!(root.find_subcommand(name).is_some(), "missing {name}");
         }
-        assert_eq!(root.subcommands.len(), 17 + 12);
+        assert_eq!(root.subcommands.len(), 18 + 12);
     }
 
     #[test]
@@ -599,6 +603,8 @@ mod tests {
         let root = root();
         let task = node(&root, "task");
         for name in [
+            "plan",
+            "apply",
             "next",
             "transition",
             "run",
@@ -611,7 +617,7 @@ mod tests {
         ] {
             assert!(task.find_subcommand(name).is_some(), "missing task {name}");
         }
-        assert_eq!(task.subcommands.len(), 9);
+        assert_eq!(task.subcommands.len(), 11);
     }
 
     #[test]

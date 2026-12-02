@@ -85,41 +85,62 @@ invalid configuration and recording failures stop
 without retry. Tool effects, verification commands and entire tasks are never
 automatically replayed: an interrupted operation may already have changed files.
 
-Protected task startup does not require serving-capacity metadata. A configured
-native `context_limit` skips the probe. Otherwise one optional GET has at most
-one second or 10% of remaining task time, whichever is smaller. Missing capacity,
+Protected task startup does not require serving-capacity metadata. The optional
+probe has at most one second or 10% of remaining task time, whichever is smaller.
+A configured native `context_limit` is a fallback, not an override. Missing capacity,
 an unsupported metadata route or a transient failure produces a warning and a
 `capacity_unavailable` event, then inference proceeds. Invalid metadata,
 authorization failures and cancellation still stop explicitly. Inference retains
 its own retries; optional metadata consumes none of those generation attempts.
 
-Unknown capacity uses a **provisional local working budget**, not an inferred
-server limit: the larger of 32768 and estimated initial input plus output reserve
-plus 8192 tokens of history headroom, capped at 1048576. A native profile's output
-reserve is configured or 8192. Explicit command-endpoint profiles retain their
+Unknown capacity with no configured hint uses a **provisional local working
+budget**, not an inferred server limit: the larger of 65536 and estimated
+initial input plus output reserve plus 8192 tokens of history headroom, capped
+at 1048576. The provisional output reserve is configured or 8192. Explicit
+command-endpoint profiles retain their
 existing 8192-token local context and 1024-token output reserve without a probe.
 If estimated initial input, reserve and headroom exceed the provisional ceiling,
 startup fails explicitly rather than silently dropping headroom or input.
+When the first valid model response requests tools and capacity is still
+unconfirmed, Kvist probes the same model once more within the same time bound,
+even if startup used a configured hint.
+Confirmed capacity updates the current conversation and live display; an
+unavailable probe leaves the fallback in place. The run journal
+records the result as `capacity_refresh`. Kvist does not reuse capacity from
+another attempt. For native protected authoring, Kvist warns below 65,536
+tokens and identifies whether the value came from the provider or the selected
+registry. This is a recommendation, not an override or a hard minimum: fix an
+incorrect hint in the selected registry, or use a larger serving window or
+another model if the provider actually reports a smaller window.
 The provider can reject a request exceeding its actual window. Set the shared
 profile's `context_limit` to the actual per-request serving window for predictable
 compaction; context size does not measure throughput or predict prefill duration.
 Skott's separate workspace startup still requires configured or discovered capacity.
 
-The reported 2026-10-29 Maerg attempt-0002 reached inference: its journal records
-`context_limit: 262144`, then an inference request before the 300-second timeout.
-The server was still processing a roughly 130000-token prompt when Kvist
-cancelled it. That is not failed capacity discovery. Protected prompts previously
-included the entire local task queue (about 280 KB in this incident), including
-unrelated completed-task history. They now validate the complete queue but inline
-only the selected task's authored definition; all other selected artifacts remain
-exact. Diagnostics announce inference separately, with estimated input, output
-reserve and remaining approved time. Estimates are not exact provider token counts.
-Large intent documents or a slow/cold model can still exhaust five minutes.
-Choose a faster model or explicitly increase the architect role's
-`timeout_seconds` and, if needed, its shared profile's `deadline_secs` (maximum
-86400 per request), then review and reapprove policy. Existing explicit limits
-and approvals are not silently increased, and this repair does not rerun or
-complete the blocked task.
+Protected test and implementation tasks start with an 8 KiB escaped
+message-text budget; provider tool schemas and protocol framing are separate.
+Write `context` in `TODOS.yaml` as a short set of task-specific facts and add
+exact intent locators to `requirements`. The host validates the full queue
+but initial instructions name only the selected task and the read-only
+document map. The model can read `TASK_BRIEF.json` for the selected definition,
+prerequisite observations, and clause locators. It can look up clauses by line
+range or literal search. Artifact size does not enlarge the initial prompt.
+
+Independent reviews also start small: a source or test path map, or links to
+intent and observations for a source-blind comparison, with concise
+verification metadata. They can ask for literal matches or exact line ranges in up to two
+bounded follow-ups.
+Larger model windows do not increase the initial evidence budget. Name the
+first file or fixture in the task and cite exact requirement locators to make
+the evidence easier to find. Cancelling a review stops scheduling and leaves
+the reconciled task pending for an explicit rerun.
+
+For completed llama-server requests, the CLI and embedded detail show
+available prefill time/rate, cache reuse and generation time/rate. The
+diagnostic journal preserves the provider measurements beside the request's
+model and reasoning effort. Local history compaction reports host preparation
+time separately. Missing provider metrics remain unknown, and no server
+process is started, stopped, or polled for these measurements.
 
 ### Response-byte limits and slow local models
 
@@ -130,24 +151,36 @@ envelopes, tool fragments and possibly reasoning; short visible text does not
 mean a small wire response. Increasing `response_reserve` alone does not solve
 this failure and may increase response bytes further.
 
-New protected role defaults are **7200 seconds** per task and **16777216 bytes**
-(16 MiB) per model response. This is 24 times the old task time and 256 times
-the old response budget; the configurable output maximum rises from 1 to 16 MiB.
+Protected authoring has no whole-task time limit unless the role specifies
+`timeout_seconds`. The former 7200-second default measured total elapsed time,
+not tool inactivity or file changes. Explicit timeouts remain hard and cover
+authoring and repair. Tool-free reviews still default to 7200 seconds.
+Kvist guides stalled authoring toward a focused next step after 15 minutes
+without a confirmed change; if the pattern persists it can refresh model
+context without starting a new task. Working files and evidence remain in place.
+
+The default response-byte limit is **16777216 bytes** (16 MiB).
 The same byte setting bounds each sandbox effect's combined stdout/stderr and
 the retained redacted agent log, not the whole diagnostic journal. Independent
 HTTP-header, stream-record, tool-payload and journal-record bounds remain.
-Limits are still finite. Startup prints and records effective task, request
-and byte ceilings before inference.
+Sandboxed authoring effects have at most 30 minutes per dispatch. Directory
+listings have a short scan deadline and entry limit; narrow the path if they hit
+either bound. The standalone/embedded Skott workspace uses its own native tool
+and sandbox limits. Startup prints and records the applicable task, request,
+effect and byte ceilings before inference.
 
-The separate shared native profile deadline defaults to 7200 seconds and now
-accepts 1–86400 instead of 1–600. Requests use the smaller of profile deadline,
-remaining task time and the transport ceiling. The task budget covers all turns,
-reads, effects and retries; a two-hour task does not grant two hours per turn
-indefinitely. Explicit older values, including generated `timeout_seconds = 300`
-and `max_output_bytes = 65536`, are preserved: defaults do not rewrite policy.
+The separate shared native profile deadline defaults to 7200 seconds and
+accepts 1–86400. Requests use the smallest applicable limit: profile deadline,
+remaining approved task time, and transport ceiling. Explicit older values,
+including previously generated `timeout_seconds` values and
+`max_output_bytes = 65536`, are preserved. Remove an existing role timeout if
+you want authoring to use only the independent operation limits, then reapprove
+the execution policy. Old approvals that bound the implicit timeout also need
+reapproval.
 
-For an existing architect role, edit the configuration source reported by
-`kvist agent list`, retaining its selected profile:
+To opt into a hard two-hour task deadline for the architect role, edit the
+configuration source reported by `kvist agent list`, retaining its selected
+profile:
 
 ```toml
 [agent.roles.architect]

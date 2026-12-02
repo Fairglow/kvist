@@ -87,6 +87,15 @@ Ctrl+Q and the Quit menu item share idle exit and active-work cancellation
 confirmation/reaping. During commands, input answers
 stdin and is masked, never retained.
 
+Use **F2 → View** to select **Kvist only**, **Skott only**, or **Split: Kvist +
+Skott**, even while work runs. F3 cycles views; F4/F5 select either pane and F6
+switches input focus in split view. Skott uses its standalone multiline prompt
+(Ctrl+Enter or Enter twice to send). In a native `task run`, it shows live model
+output and accepts steering through the supervised runner; independent reviews
+reject guidance. Kvist shows the current turn on one line and saves the task
+totals. After the run, F7 switches between the last task and your independent
+Skott conversation, which uses the project's `skott.toml`.
+
 Canonical Markdown history is private local diagnostic state under each scope's
 `.kvist/transcript/`, with numbered block-aligned pages (1 MiB target, 16 MiB
 maximum individual block) and bounded command recall. Older pages are not
@@ -144,7 +153,7 @@ design lives in [`docs/command-set.md`](../docs/command-set.md).
 | `kvist component commit <ACCEPTANCE_ID>`                     | (Re)perform the isolated index commit for a pending acceptance.                                                                                                                                                         |
 | `kvist task next [COMPONENT_DIR]`                            | Select the first ready task without changing durable state.                                                                                                                                                             |
 | `kvist task transition [COMPONENT_DIR] TASK_ID STATUS`       | Persist one legal task-state transition with append-only attempt evidence.                                                                                                                                              |
-| `kvist task run COMPONENT_DIR [TASK_ID]`                     | Run one exact task, or omit TASK_ID for continuous dependency-ready work; stop for decisions, blockers or final review. |
+| `kvist task run [COMPONENT_DIR [TASK_ID|N]]`               | Run ready work across the project, scope it to a component, or select one exact task (N selects the Nth ready task). Decisions hold dependent work; execution errors stop the run. |
 | `kvist decision COMPONENT_DIR [show\|options\|discuss\|plan\|apply\|actions\|do]` | Inspect/discuss a pause, stage changes, then use tab-completable numbered responses for exact choice/approval without copying hashes. |
 | `kvist task log [COMPONENT_DIR] TASK_ID`                     | Print the most recent bounded, redacted agent log for a task.                                                                                                                                                           |
 | `kvist task approve-policy [PROJECT_DIR]`                    | Record approval of the complete effective execution policy.                                                                                                                                                             |
@@ -274,8 +283,9 @@ no shell is started. For normal models, `{prompt}` and
 complete escaped JSON string value, and an argument containing
 `{context_files}` is emitted once for each declared context path. Shell
 operators, redirections, and pipelines are not supported.
-`system_prompt`, when nonempty, is prefixed to the task prompt with a blank
-line; it is not passed as a provider-specific system-message option.
+Protected authoring makes a nonempty `system_prompt` available through
+`read_file` as `MODEL_GUIDANCE.txt`. Optional language-specific guidance is
+available as `AUTHORING_GUIDANCE.txt`. Neither is prefixed to the prompt.
 
 Selecting the model whose **entry name** is `none` takes a separate raw path:
 its command is only split into a program and whitespace-delimited arguments.
@@ -289,12 +299,13 @@ list, command, or prompt requires a fresh approval before `task run`.
 
 ### Custom prompts and model setup
 
-`kvist prompt` accepts prompt text as a positional argument, from a regular
-UTF-8 file with `--file PATH`, or from standard input:
+`kvist prompt` accepts operator-authored text as a positional argument, from
+standard input, or from the editor. Name existing files rather than passing
+them as prompt material:
 
 ```bash
 kvist prompt "Review this component contract"
-kvist prompt --file review-prompt.md
+kvist prompt "Read CONTRACT.md and explain the acceptance rules"
 printf '%s\n' "Review this component contract" | kvist prompt
 ```
 
@@ -321,8 +332,8 @@ provided by the independently usable `sav` workspace package:
 ```bash
 cargo run --locked -p kvist-sav --bin sav -- run \
   --allow-host-execution \
-  --command "local-agent --prompt '{prompt}' {context_files}" \
-  --file review-prompt.md
+  --command "local-agent --prompt '{prompt}'" \
+  'Read CONTRACT.md if relevant'
 ```
 
 Create a reusable provider profile interactively, then use it by name:
@@ -344,7 +355,7 @@ cargo run --locked -p kvist-sav --bin sav -- model \
   --endpoint http://127.0.0.1:11434 \
   --model qwen3-coder \
   --stream \
-  --file prompt.md
+  "Explain Rust's ownership model"
 
 cargo run --locked -p kvist-sav --bin sav -- model \
   --provider llama-server \
@@ -364,7 +375,7 @@ cargo run --locked -p kvist-sav --bin sav -- model \
   --endpoint http://127.0.0.1:11434 \
   --model qwen3-coder \
   --output-schema '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}' \
-  --file prompt.md
+  "Explain Rust's ownership model"
 ```
 
 Provider-native schema enforcement is a generation constraint; callers still
@@ -520,6 +531,38 @@ and proxy its sandboxed child result. Missing configuration, an unavailable
 runner, or a failed probe refuses `task run` before any task transition; Kvist
 never falls back to host execution. A version-1 sandbox cannot run a
 `test_policy` with `working_directory = "project"`.
+
+### Installing the sandbox runner
+
+The `[sandbox] runner` value is a machine-local absolute path, so a fresh host
+or a fresh checkout has no runner at that path until it is installed. The
+runner is the `galla` enforcement binary, built from the `kvist-galla` package
+and copied to the configured path. The tracked `kvist.toml.example` uses
+`/opt/target/release/galla-runner`; set `runner` in your local `kvist.toml` to
+your own absolute, user-owned destination outside the project root and the
+selected VCS worktree. The host needs working Bubblewrap and Linux Landlock
+ABI 9 or later.
+
+```bash
+# Build the runner from the `kvist-galla` package (release build).
+cargo build --release -p kvist-galla
+
+# If [sandbox] runner names ~/.kvist/bin/galla as an absolute path:
+install -d "$HOME/.kvist/bin"
+cp "${CARGO_TARGET_DIR:-target}/release/galla" "$HOME/.kvist/bin/galla"
+```
+
+The installed runner must be a regular, non-symlink file outside the project
+root and worktree, and it must answer `--kvist-sandbox-probe-v1` with the
+approved runner digest and the exact configured backend identity. Kvist never
+trusts a syntax-only digest claim: the runner identity is derived from the
+on-disk bytes, and on Linux each probe and request launches a private
+descriptor-bound copy of the freshly verified runner bytes, so replacement
+after validation cannot alter what executes. Installing the runner therefore
+does not weaken the approval-bound, descriptor-bound validation that follows
+it; it only provides the bytes that validation binds. An absent configured
+runner fails closed with a diagnostic that names this installation step and
+the configured `[sandbox] runner` path.
 
 Mediated Cargo dependency acquisition is configured, per project, under
 `[sandbox.acquisition]`. The canonical crates.io source is built in and is
@@ -1040,13 +1083,13 @@ component:
     stale_since: null
     causes: []
 tasks:
-  - id: write-tests
-    title: Write queue tests
-    description: Define executable coverage for the queue contract.
+  - id: implement-code
+    title: Implement queue validation and white-box tests
+    description: Implement validation and verify its local error paths.
     context: The queue will control future task execution.
     purpose: Prevent execution from relying on unvalidated workflow data.
     expected_outcome: Valid and invalid queue behavior is covered by tests.
-    kind: test
+    kind: implementation
     status: pending
     depends_on: []
     requirements:
@@ -1103,7 +1146,7 @@ non-canonical dependency/reference lists are rejected.
 | `context`                 | Trimmed, nonblank background up to 4,096 Unicode scalar values                      | Explains the triggering condition and lets an owner decide whether the task is still relevant after a change.                                                                                  |
 | `purpose`                 | Trimmed, nonblank value/risk statement up to 4,096 Unicode scalar values            | Explains why the task is useful. It prevents work with no architectural or user value from being treated as required.                                                                          |
 | `expected_outcome`        | Trimmed, nonblank observable completion condition up to 4,096 Unicode scalar values | Gives the executor and reviewers a concrete completion assertion and later compliance evidence.                                                                                                |
-| `kind`                    | `test`, `implementation`, `security-audit`, or `compliance-review`                  | Declares the lifecycle trust boundary. Non-test tasks must transitively depend on the preceding lifecycle kind, so implementation cannot precede tests and an implementer cannot self-certify. |
+| `kind`                    | `implementation`, `test`, `contract-test`, `security-audit`, or `compliance-review` | `test` is a component-local test task. `contract-test` follows implementation and is authored from public intent outside the component. Reviews remain independent. |
 | `status`                  | `pending`, `in-progress`, `blocked`, or `completed`                                 | Is the authoritative workflow state used by later ready-task selection and status views.                                                                                                       |
 | `depends_on`              | Lexically sorted, duplicate-free list of earlier task IDs                           | Defines the component-local DAG. A task becomes ready only after every listed task is completed. Declared task order is the deterministic tie-breaker.                                         |
 | `requirements`            | Lexically sorted, duplicate-free `SOURCE#LOCATOR` strings                           | Links the task to exact requirements, contract guarantees, root constraints, roadmap items, or runbook obligations. Review and execution retain these references as evidence.                  |
@@ -1125,8 +1168,9 @@ overwriting history.
 Dependencies are local to one queue, must refer to earlier declared tasks, and
 must form a directed acyclic graph. In the first queue format, a deliverable is its explicit
 transitive dependency chain; there is no implicit feature-grouping field. The
-required lifecycle is expressed in that chain as test, implementation, security
-audit, then compliance review. Requirement references and explicit dependency
+delivery lifecycle is implementation with white-box tests, independent public
+contract tests, security audit, then compliance review. Every task requires a
+passing approved test run. Requirement references and explicit dependency
 edges make the chain's scope reviewable while still allowing several small
 tasks within a component.
 
@@ -1149,9 +1193,10 @@ requiring the human to select each one; the final independent review determines
 whether the resulting component can be declared compliant. Human
 task-by-task supervision remains an option, not a lifecycle requirement.
 
-Today, `task run` is the one-task execution primitive that an unattended loop
-can compose. It requires a current project and component, complete VCS
-tracking, and a ready queue task. One user-owned, sandbox-inaccessible lock,
+`task run COMPONENT TASK_ID` runs one task; `task run COMPONENT` runs ready
+work continuously with configurable checkpoints. Both require a current
+project and component, complete VCS tracking, and a ready queue task. One
+user-owned, sandbox-inaccessible lock,
 keyed by canonical project and component identity, is retained from selection
 through agent execution, verification, durable evidence, and its terminal
 transition. Kvist revalidates its ownership before durable transitions. Kvist

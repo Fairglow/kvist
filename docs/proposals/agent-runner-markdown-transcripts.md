@@ -359,8 +359,9 @@ turning operational conversations into version-controlled canonical evidence.
 
 Every approved implementation bundle must first define requirements, consumer
 contract, private design and an atomic task queue. Its queue orders
-`write_tests`, `implement_code`, `security_audit`, `compliance_review`; the last
-two are independent work, not implementer checkboxes. Request the planned
+implementation with passing white-box tests, independent public-contract tests,
+security audit and compliance review. The latter three are independent work,
+not implementer checkboxes. Request the planned
 advisory intent-review opportunity when available, or record an explicit
 exception; never invent a receipt.
 

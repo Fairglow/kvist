@@ -1,10 +1,12 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sav::observation::RunJournal;
-use sav::{CancellationToken, ModelRequest, ModelStreamEvent, ModelTransport, ModelTurn};
+use sav::{
+    CancellationToken, ModelRequest, ModelStreamEvent, ModelTransport, ModelTurn, ToolIntent,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -16,6 +18,7 @@ use super::{StreamRedactor, redact, redact_bounded};
 pub(super) struct LiveRun {
     journal: Mutex<RunJournal>,
     redactions: Vec<String>,
+    feed: Mutex<Option<crate::workspace_feed::Writer>>,
 }
 
 impl LiveRun {
@@ -35,10 +38,40 @@ impl LiveRun {
             "live run journal: {}",
             path.display().to_string().escape_debug()
         );
+        let feed = match crate::workspace_feed::Writer::open() {
+            Ok(feed) => feed,
+            Err(error) => {
+                eprintln!("Skott presentation feed unavailable: {error}");
+                None
+            }
+        };
         Ok(Self {
             journal: Mutex::new(journal),
             redactions: redactions.to_owned(),
+            feed: Mutex::new(feed),
         })
+    }
+
+    pub(super) fn presenting(&self) -> bool {
+        self.feed.lock().is_ok_and(|feed| feed.is_some())
+    }
+
+    pub(super) fn present(&self, value: &serde_json::Value) {
+        if let Ok(mut feed) = self.feed.lock()
+            && let Some(writer) = feed.as_mut()
+            && let Err(error) = writer.send(value)
+        {
+            *feed = None;
+            eprintln!("Skott presentation feed stopped: {error}");
+        }
+    }
+
+    pub(super) fn propose_tools(&self, intents: &[ToolIntent], redactions: &[String]) {
+        if self.presenting() {
+            for intent in intents {
+                self.present(&tool_preview(intent, redactions));
+            }
+        }
     }
 
     pub(super) fn record(&self, event: &serde_json::Value, checkpoint: bool) -> sav::Result<()> {
@@ -51,15 +84,36 @@ impl LiveRun {
         if checkpoint {
             journal.checkpoint()?;
         }
+        if matches!(
+            event["type"].as_str(),
+            Some(
+                "model_request"
+                    | "model_result"
+                    | "model_failure"
+                    | "tool_result"
+                    | "context_compaction"
+                    | "context_rollover"
+                    | "task_refocus"
+                    | "capacity_below_recommended"
+                    | "control"
+            )
+        ) || (event["type"] == "tool_recovery" && event["data"]["notice"].is_string())
+        {
+            self.present(&event);
+        }
         Ok(())
     }
 
-    fn record_text(&self, text: &str) -> sav::Result<()> {
+    fn record_text(&self, text: &str, kind: &str) -> sav::Result<()> {
         let text = redact(text, &self.redactions);
         let mut remaining = text.as_str();
-        let mut journal = self.journal.lock().map_err(|_| sav::Error::Observation {
-            reason: "required live journal lock is poisoned".into(),
-        })?;
+        let mut journal = if kind == "text" {
+            Some(self.journal.lock().map_err(|_| sav::Error::Observation {
+                reason: "required live journal lock is poisoned".into(),
+            })?)
+        } else {
+            None
+        };
         while !remaining.is_empty() {
             // JSON can expand each byte to six bytes; keep envelope headroom.
             let mut end = remaining.len().min(8192);
@@ -67,7 +121,11 @@ impl LiveRun {
                 end -= 1;
             }
             let (chunk, rest) = remaining.split_at(end);
-            journal.record(&json!({"type":"text","data":chunk}))?;
+            let event = json!({"type":kind,"data":chunk});
+            if let Some(journal) = &mut journal {
+                journal.record(&event)?;
+            }
+            self.present(&event);
             remaining = rest;
         }
         Ok(())
@@ -82,8 +140,201 @@ impl LiveRun {
                 })
             })?
             .finish(disposition)?;
+        self.present(&json!({"type":"workspace_end","data":disposition}));
         Ok(())
     }
+
+    pub(super) fn control_path(&self, path: &Path) {
+        if std::env::var_os(crate::workspace_feed::ENV).is_some() {
+            self.present(&json!({"type":"workspace_control","data":path}));
+        } else {
+            eprintln!(
+                "private run control: {}",
+                path.display().to_string().escape_debug()
+            );
+        }
+    }
+}
+
+fn tool_preview(intent: &ToolIntent, redactions: &[String]) -> serde_json::Value {
+    let display = |value: &str| {
+        let safe = redact_bounded(value, redactions, 256);
+        redact_bounded(&safe.escape_debug().to_string(), &[], 256)
+    };
+    let text = |key| {
+        intent
+            .arguments
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+    };
+    let target = |key, default: &str| {
+        text(key)
+            .filter(|value| !value.trim().is_empty())
+            .map_or_else(|| default.to_owned(), display)
+    };
+    let name = display(&intent.name);
+    let details = match intent.name.as_str() {
+        "read_file" => {
+            let number = |key| {
+                intent
+                    .arguments
+                    .get(key)
+                    .and_then(serde_json::Value::as_u64)
+            };
+            let range = match (number("start_line"), number("end_line")) {
+                (Some(start), Some(end)) => format!(" (lines {start}–{end})"),
+                (Some(start), None) => format!(" (from line {start})"),
+                (None, Some(end)) => format!(" (through line {end})"),
+                (None, None) => String::new(),
+            };
+            let search = text("search")
+                .filter(|search| !search.is_empty())
+                .map_or_else(String::new, |search| {
+                    format!(" search: {}", display(search))
+                });
+            format!(
+                "{}{range}{search}",
+                target("path", "<missing or invalid path>")
+            )
+        }
+        "list_files" => {
+            if intent.arguments.as_object().is_some_and(|obj| {
+                !obj.contains_key("path") && !obj.contains_key("_malformed_arguments_error")
+            }) {
+                ".".into()
+            } else {
+                target("path", "<invalid path>")
+            }
+        }
+        "search_files" => {
+            let path = target("path", "<missing or invalid search path>");
+            let query = text("query")
+                .filter(|query| !query.trim().is_empty())
+                .map_or_else(String::new, |query| format!(" query: {}", display(query)));
+            format!("{path}{query}")
+        }
+        "edit_file" | "write_file" => target("destination", "<missing or invalid destination>"),
+        "request_dependency" => {
+            let dependency = target("name", "<missing dependency name>");
+            text("origin")
+                .filter(|origin| !origin.is_empty())
+                .map_or_else(
+                    || dependency.clone(),
+                    |origin| {
+                        if origin.len() <= 64
+                            && origin
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+                        {
+                            format!("{dependency} @ {}", display(origin))
+                        } else {
+                            format!("{dependency} (non-registry origin)")
+                        }
+                    },
+                )
+        }
+        "propose_decision" => {
+            let summary = target("summary", "<missing summary>");
+            match text("intent_reference") {
+                Some(reference) => format!("{summary} ({})", display(reference)),
+                None => summary,
+            }
+        }
+        "report_result" => {
+            let summary = target("summary", "<missing summary>");
+            let paths = intent
+                .arguments
+                .get("evidence")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(3)
+                .filter_map(|entry| entry.get("path").and_then(serde_json::Value::as_str))
+                .map(display)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if paths.is_empty() {
+                summary
+            } else {
+                format!("{summary} ({paths})")
+            }
+        }
+        _ => String::new(),
+    };
+    let description = if details.is_empty() {
+        name.clone()
+    } else {
+        format!("{name} {details}")
+    };
+    json!({"type":"workspace_tool_call","data":{"name":name,"description":description}})
+}
+
+#[cfg(test)]
+#[test]
+fn protected_tool_preview_shows_only_redacted_metadata() {
+    let describe = |name: &str, arguments| {
+        let intent = ToolIntent {
+            id: "call".into(),
+            provider_id: None,
+            name: name.into(),
+            arguments,
+        };
+        tool_preview(&intent, &["sensitive-value".into()])["data"]["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let read = describe(
+        "read_file",
+        json!({
+            "path": "src/sensitive-value.rs", "start_line": 2, "end_line": 5, "search": "fn run\n",
+        }),
+    );
+    assert!(read.contains("src/") && read.contains("(lines 2–5) search: fn run\\n"));
+    assert!(!read.contains("sensitive-value"));
+    assert_eq!(describe("list_files", json!({})), "list_files .");
+    assert!(describe("read_file", json!({})).contains("invalid path"));
+    let edit = describe(
+        "edit_file",
+        json!({
+            "destination":"tests/example.rs","replace":"private excerpt","content":"private payload"
+        }),
+    );
+    assert_eq!(edit, "edit_file tests/example.rs");
+    assert_eq!(
+        describe(
+            "request_dependency",
+            json!({"name":"example","origin":"https://user:password@example.org"})
+        ),
+        "request_dependency example (non-registry origin)",
+    );
+    assert_eq!(
+        describe(
+            "propose_decision",
+            json!({"summary":"Choose the parser","intent_reference":"CONTRACT.md#parser","patch":"private patch"})
+        ),
+        "propose_decision Choose the parser (CONTRACT.md#parser)",
+    );
+    let report = describe(
+        "report_result",
+        json!({"summary":"Ready to verify","evidence":[
+            {"path":"tests/example.rs","observation":"private observation"},
+            {"path":"src/sensitive-value.rs","observation":"private source"}
+        ]}),
+    );
+    assert!(report.contains("tests/example.rs") && report.contains("src/"));
+    assert!(!report.contains("private") && !report.contains("sensitive-value"));
+    let search = describe(
+        "search_files",
+        json!({"path":"src","query":"sensitive-value","file_pattern":".rs"}),
+    );
+    assert!(search.contains("src") && search.contains("query: "));
+    assert!(!search.contains("sensitive-value"));
+    assert_eq!(
+        describe("search_files", json!({"path":"src"})),
+        "search_files src"
+    );
+    assert!(describe("search_files", json!({})).contains("invalid search path"));
 }
 
 pub(super) fn redact_values(value: &mut serde_json::Value, redactions: &[String]) {
@@ -127,19 +378,30 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
         self.record(&json!({"type":"model_request","data":{
             "model":request.model,"message_count":request.messages.len(),"tool_count":request.tools.len(),
             "estimated_input_tokens":sav::runtime::context::estimate_request(request),
-            "response_reserve":request.max_output_tokens
+            "response_reserve":request.max_output_tokens,
+            "reasoning_effort":request.reasoning_effort
         }}))
     }
 
     fn result(&self, turn: &sav::Result<ModelTurn>) -> sav::Result<()> {
         match turn {
-            Ok(turn) => self.record(&json!({"type":"model_result","data":{
-                "model":turn.model,"text":redact_bounded(&turn.text,self.redactions,8192),
-                "text_truncated":turn.text.len()>8192,
-                "reasoning_bytes":turn.reasoning.as_ref().map_or(0, String::len),
-                "finish_reason":turn.finish_reason,
-                "tool_count":turn.tool_intents.len(),"usage":turn.usage
-            }})),
+            Ok(turn) => {
+                let performance = llama_performance(turn);
+                self.record(&json!({"type":"model_result","data":{
+                    "model":turn.model,"text":redact_bounded(&turn.text,self.redactions,8192),
+                    "text_truncated":turn.text.len()>8192,
+                    "reasoning_bytes":turn.reasoning.as_ref().map_or(0, String::len),
+                    "finish_reason":turn.finish_reason,
+                    "tool_count":turn.tool_intents.len(),"usage":turn.usage,"timings":turn.timings,
+                    "performance":performance
+                }}))?;
+                if self.live.is_some_and(|live| !live.presenting())
+                    && let Some(performance) = performance
+                {
+                    eprintln!("\n{}", redact_bounded(&performance, self.redactions, 1024));
+                }
+                Ok(())
+            }
             Err(error) => self.record(&json!({"type":"model_failure","data":{
                 "message":redact_bounded(&error.to_string(),self.redactions,1024)
             }})),
@@ -168,6 +430,41 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
     }
 }
 
+fn llama_performance(turn: &ModelTurn) -> Option<String> {
+    if turn.provider != sav::LocalModelProvider::LlamaServer {
+        return None;
+    }
+    let timings = turn.timings?;
+    let mut phases = Vec::new();
+    let mut phase = |label, seconds: Option<f64>, tokens: Option<u64>| {
+        if let Some(seconds) = seconds.filter(|s| s.is_finite() && *s > 0.0) {
+            let mut value = format!("{label} {seconds:.3}s");
+            if let Some(tokens) = tokens {
+                use std::fmt::Write as _;
+                let rate = tokens as f64 / seconds;
+                if rate.is_finite() {
+                    let _ = write!(value, " ({tokens} tok, {rate:.1} tok/s)");
+                }
+            }
+            phases.push(value);
+        }
+    };
+    phase(
+        "prefill",
+        timings.prompt_seconds,
+        timings.prompt_eval_tokens,
+    );
+    phase(
+        "generation",
+        timings.generation_seconds,
+        timings.generation_tokens,
+    );
+    if let Some(tokens) = timings.cached_input_tokens {
+        phases.push(format!("{tokens} cached input tok"));
+    }
+    (!phases.is_empty()).then(|| format!("llama-server: {}", phases.join(" | ")))
+}
+
 impl<T: ModelTransport> ModelTransport for ObservedTransport<'_, T> {
     fn complete(
         &self,
@@ -190,22 +487,50 @@ impl<T: ModelTransport> ModelTransport for ObservedTransport<'_, T> {
     ) -> sav::Result<ModelTurn> {
         self.request(request)?;
         let mut redactor = StreamRedactor::new(self.redactions);
+        let mut reasoning = StreamRedactor::new(self.redactions);
+        let presentation = self.live.filter(|live| live.presenting());
+        let mut decode_started = None;
+        let mut decode_seconds = 0.0;
+        let mut output_chars = 0usize;
+        let mut last_sample = 0.0;
         let mut record_error = None;
         let mut callback_stopped = false;
         let mut relay = |event: ModelStreamEvent| {
             if callback_stopped {
                 return Err(sav::Error::ModelTransportCancelled);
             }
+            if let Some(live) = presentation
+                && let ModelStreamEvent::TextDelta(text) | ModelStreamEvent::ReasoningDelta(text) =
+                    &event
+                && !text.is_empty()
+            {
+                let now = Instant::now();
+                decode_seconds = now
+                    .saturating_duration_since(*decode_started.get_or_insert(now))
+                    .as_secs_f64();
+                output_chars = output_chars.saturating_add(text.chars().count());
+                if last_sample == 0.0 || decode_seconds - last_sample >= 0.2 {
+                    live.present(&json!({"type":"workspace_decode","data":{
+                        "output":output_chars.div_ceil(4),"seconds":decode_seconds
+                    }}));
+                    last_sample = decode_seconds.max(f64::EPSILON);
+                }
+            }
             if let ModelStreamEvent::TextDelta(text) = &event {
                 let text = redactor.absorb(text);
                 if !text.is_empty()
                     && let Some(live) = self.live
-                    && let Err(error) = live.record_text(&text)
+                    && let Err(error) = live.record_text(&text, "text")
                 {
                     callback_stopped = true;
                     record_error = Some(error);
                     return Err(sav::Error::ModelTransportCancelled);
                 }
+            }
+            if let ModelStreamEvent::ReasoningDelta(text) = &event
+                && let Some(live) = self.live.filter(|live| live.presenting())
+            {
+                live.record_text(&reasoning.absorb(text), "reasoning")?;
             }
             match on_event(event) {
                 Ok(()) => Ok(()),
@@ -230,9 +555,21 @@ impl<T: ModelTransport> ModelTransport for ObservedTransport<'_, T> {
         let tail = redactor.finish();
         if !tail.is_empty()
             && let Some(live) = self.live
-            && let Err(error) = live.record_text(&tail)
+            && let Err(error) = live.record_text(&tail, "text")
         {
             return self.reject(result, error, true);
+        }
+        if let Some(live) = self.live.filter(|live| live.presenting())
+            && let Err(error) = live.record_text(&reasoning.finish(), "reasoning")
+        {
+            return self.reject(result, error, true);
+        }
+        if let Some(live) = presentation
+            && decode_seconds > last_sample
+        {
+            live.present(&json!({"type":"workspace_decode","data":{
+                "output":output_chars.div_ceil(4),"seconds":decode_seconds
+            }}));
         }
         if let Err(error) = self.result(&result) {
             return self.reject(result, error, true);
@@ -275,6 +612,7 @@ mod tests {
                     provider: sav::LocalModelProvider::Ollama,
                     response_id: None,
                     provider_request_id: None,
+                    timings: None,
                 })
             }
             fn deadline(&self) -> Duration {
@@ -461,7 +799,7 @@ mod tests {
         let path = fixture.path().join("run.events.jsonl");
         let live = LiveRun::create(&path, "chunks", "task", "model", &["secret".into()]).unwrap();
         let text = format!("{}secret{}", "a".repeat(8190), "\0\u{03bb}".repeat(40_000));
-        live.record_text(&text).unwrap();
+        live.record_text(&text, "text").unwrap();
         live.finish("success").unwrap();
         let serialized = std::fs::read_to_string(&path).unwrap();
         assert!(serialized.lines().all(|line| line.len() < 65_536));

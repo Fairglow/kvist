@@ -43,6 +43,12 @@ const STARTER: &str = r#"
 #
 # To reference an existing shared profile instead, initialize a new file with:
 # skott --init-config --model NAME --registry /absolute/path/providers.toml
+#
+# Galla uses the built-in relay and the host provider's private inference
+# socket. No Copilot subscription connector is included. Pin the effect runtime:
+# [hosted_acp.copilot]
+# executable = "/usr/path/to/the/copilot-elf"
+# sha256 = "sha256:<64 lowercase hex digits>"
 "#;
 
 /// Validates conversion metadata if present, ensuring it is well-formed JSON

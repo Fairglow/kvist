@@ -10,6 +10,7 @@ use sha2::Digest;
 
 use crate::config::VcsSelection;
 use crate::error::{KvistError, Result};
+use crate::task_commands::{TaskContext, publish_accepted_index};
 
 /// Holds the exact accepted set of changes for a VCS commit.
 #[derive(Debug, Clone)]
@@ -63,9 +64,14 @@ fn run_git_isolated(
 }
 
 /// Hashing a local file to the Git object database, returning the blob OID.
-fn git_hash_object(project_dir: &Path, file_path: &Path) -> Result<String> {
-    let output = Command::new("git")
-        .args(["hash-object", "-w"])
+fn git_hash_object(project_dir: &Path, file_path: &Path, write: bool) -> Result<String> {
+    let mut command = Command::new("git");
+    command.args(["hash-object", "--no-filters"]);
+    if write {
+        command.arg("-w");
+    }
+    let output = command
+        .arg("--")
         .arg(file_path)
         .current_dir(project_dir)
         .output()
@@ -379,9 +385,15 @@ pub fn commit_acceptance_record(project_dir: &Path, record: &AcceptanceRecord) -
     }
 
     // 6. Read HEAD tree into the isolated index
-    run_git_isolated(project_dir, &temp_index_path, &["read-tree", "HEAD"], true)?;
+    run_git_isolated(
+        project_dir,
+        &temp_index_path,
+        &["read-tree", &head_sha],
+        true,
+    )?;
 
     // 7. Update isolated index with the accepted changes
+    let mut accepted_blobs = Vec::new();
     for change in &record.accepted_changes {
         match change.operation.as_str() {
             "delete" => {
@@ -395,6 +407,7 @@ pub fn commit_acceptance_record(project_dir: &Path, record: &AcceptanceRecord) -
                     ],
                     true,
                 )?;
+                accepted_blobs.push((&change.path, None));
             }
             _ => {
                 // To avoid relying on dirty host worktree files, we hash the current file state to the Git db
@@ -408,7 +421,7 @@ pub fn commit_acceptance_record(project_dir: &Path, record: &AcceptanceRecord) -
                         ),
                     });
                 }
-                let blob_oid = git_hash_object(project_dir, &absolute_path)?;
+                let blob_oid = git_hash_object(project_dir, &absolute_path, true)?;
                 run_git_isolated(
                     project_dir,
                     &temp_index_path,
@@ -422,6 +435,7 @@ pub fn commit_acceptance_record(project_dir: &Path, record: &AcceptanceRecord) -
                     ],
                     true,
                 )?;
+                accepted_blobs.push((&change.path, Some(blob_oid)));
             }
         }
     }
@@ -446,7 +460,7 @@ pub fn commit_acceptance_record(project_dir: &Path, record: &AcceptanceRecord) -
 
     commit_args.push(&tree_oid);
     commit_args.push("-p");
-    commit_args.push("HEAD");
+    commit_args.push(&head_sha);
     commit_args.push("-m");
     commit_args.push(&record.commit_message);
 
@@ -458,20 +472,64 @@ pub fn commit_acceptance_record(project_dir: &Path, record: &AcceptanceRecord) -
         }
     };
 
-    // 10. Atomically update branch ref (compare-and-swap update-ref)
-    match run_git_isolated(
-        project_dir,
-        &temp_index_path,
-        &["update-ref", &branch_ref, &commit_oid, &head_sha],
-        true,
-    ) {
-        Ok(_) => {
-            let _ = fs::remove_file(&temp_index_path);
-            Ok(commit_oid)
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temp_index_path);
-            Err(error)
-        }
-    }
+    // 10. Publish the exact ref and synchronize only its accepted index entries.
+    let _ = fs::remove_file(&temp_index_path);
+    let project_root = project_dir
+        .canonicalize()
+        .map_err(|source| KvistError::Io {
+            operation: "resolve acceptance project root",
+            path: project_dir.to_owned(),
+            source,
+        })?;
+    let context = TaskContext {
+        component_dir: project_root.join(&record.component_path),
+        component_path: record.component_path.clone(),
+        project_dir: project_root,
+    };
+    let paths = accepted_blobs
+        .iter()
+        .map(|(path, oid)| {
+            path.to_str()
+                .map(|path| (path, oid.as_deref()))
+                .ok_or_else(|| KvistError::VcsCommitFailed {
+                    reason: format!("accepted path is not UTF-8: {}", path.display()),
+                })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    publish_accepted_index(
+        &context,
+        &commit_oid,
+        &head_sha,
+        &branch_ref,
+        &paths,
+        || {
+            for (path, blob) in &accepted_blobs {
+                let full_path = context.project_dir.join(path);
+                let unchanged = match blob {
+                    Some(oid) => git_hash_object(&context.project_dir, &full_path, false)? == *oid,
+                    None => match fs::symlink_metadata(&full_path) {
+                        Ok(_) => false,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                        Err(source) => {
+                            return Err(KvistError::Io {
+                                operation: "recheck accepted deletion",
+                                path: full_path,
+                                source,
+                            });
+                        }
+                    },
+                };
+                if !unchanged {
+                    return Err(KvistError::VcsCommitFailed {
+                        reason: format!(
+                            "accepted path changed before publication: {}",
+                            path.display()
+                        ),
+                    });
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok(commit_oid)
 }

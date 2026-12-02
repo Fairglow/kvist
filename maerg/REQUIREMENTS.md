@@ -249,19 +249,41 @@ the root component.
 ### REQ-SHARED-RUNTIME
 
 Protected task startup MUST NOT require serving-capacity discovery to succeed.
-An explicit native context limit MUST bypass discovery. Otherwise a single
-optional metadata probe MUST take at most one second and one tenth of the
+An explicit native context limit MUST be a fallback hint. Each optional startup
+or post-load metadata probe MUST take at most one second and one tenth of the
 remaining task budget. Missing/unsupported metadata and transient availability
-failures MUST produce a visible, recorded warning and permit inference using a
-bounded provisional working budget, not an asserted model capacity. Cancellation,
-malformed metadata, invalid configuration and recording failures MUST still fail.
+failures MUST produce visible, recorded diagnostics and permit inference using
+the configured hint or a bounded provisional working budget, not an asserted
+model capacity. A continuing protected task without confirmed capacity MUST
+take one opportunity to discover the now-loaded model's capacity after successful
+inference, even when a hint is configured. The runtime MUST visibly distinguish
+below-recommendation capacity from an unknown window; it MUST NOT inflate a
+configured or confirmed capacity to the recommendation. Cancellation, malformed
+metadata, invalid configuration and recording failures MUST still fail.
 The provisional budget MUST fit the complete initial request plus its output
 reserve and history headroom, without dropping approved intent or increasing
-approved wall/token/effect authority. Provider context rejection remains explicit.
+approved wall/token/effect authority. Confirmed provider context rejection MUST
+start a fresh conversation within the same protected attempt and budgets;
+rejection without subsequent progress MUST remain an explicit blocker.
 Task context MUST include only the selected task's authored queue definition,
 not unrelated tasks or queue lifecycle evidence; the complete queue MUST still
 be validated and bounded before projection. Startup diagnostics MUST distinguish
 capacity discovery from inference and report estimated request size.
+Protected test and implementation tasks MUST start with references to the
+selected task brief and approved artifact snapshots, not their contents.
+The exact authored brief and clause locators MUST be available on demand.
+Resolved locators MUST identify the exact path accepted by the read tool.
+Initial message text, including JSON escaping,
+MUST fit an 8 KiB budget or fail with actionable guidance before inference; tool
+schemas are accounted for separately. Exact clauses MUST remain available
+through bounded read-only tools without expanding scope. Review evidence bundles
+MUST retain their separate independence boundaries.
+Protected-run diagnostics MUST distinguish provider prompt evaluation, output
+evaluation, cache reuse, and local history compaction where measured. Unknown
+measurements MUST NOT be presented as zero or guessed from total elapsed time.
+Instrumentation MUST NOT manage the provider lifecycle or change execution limits.
+For embedded Skott, the TUI MUST share the standalone model metrics, and
+separately report task identity, task elapsed time, turns and harness phase.
 This human-requested repair has an explicit advisory exception while receipts
 are unavailable; independent observation and comparison remain separate.
 
@@ -368,6 +390,16 @@ tables, revision digests or full task reasons in this overview. Non-current
 global project diagnostics and actionable failures MUST remain visible.
 Execution suggestions MUST require both a current project and a current
 component, in compact and detailed Markdown alike.
+
+Status MUST distinguish dependency-ready work from a continuous run that
+cannot start because of a dirty initial checkpoint scope or an authenticated
+retained ledger whose task definitions cannot be adopted. The compact view
+MUST identify the blocker and point to component details. Details MUST name
+the affected paths or retained ledger and give safe, specific next steps.
+An unavailable checkpoint inspection MUST NOT be presented as a clean
+baseline. `--unfinished` MUST retain current components with incomplete
+tasks as well as non-current components. These observations MUST NOT write
+workflow or Git state, change admission rules, or imply permission to run.
 
 An optional component argument MUST restrict every report format to that exact
 discovered component, not its siblings or descendants, and human output MUST
@@ -485,8 +517,14 @@ MUST NOT propagate merely because they are internal to the parent.
 `TODOS.yaml` MUST be a strict, versioned, deterministically serialized local
 DAG. Tasks MUST have stable IDs, bounded purpose and outcome fields, durable
 requirement references, legal lifecycle states, timestamps, and dependencies.
-Lifecycle chains MUST order test, implementation, security audit, then
-compliance review.
+New delivery chains MUST order implementation with white-box tests,
+independent public-contract tests, fresh read-only source-quality review,
+specialist security audit, then compliance review. The CLI and TUI MUST select
+and display the delivery task by its stable public ID, never by a phase ID.
+Each phase keeps its own brief, evidence and durable execution state.
+Selecting one task MUST run only its serial phases and stop when it finishes
+or cannot advance. Material review findings MUST stop later phases pending
+human disposition; remediation is separately planned and reviewed.
 
 ### REQ-TASK-LIFECYCLE
 
@@ -506,15 +544,34 @@ on stderr and in the journal. Cancellation, invalid input and required-recording
 failures MUST NOT be retried. Effects and verification commands MUST
 NOT be replayed automatically when their effects may be unknown.
 
+Protected task requests MUST allow 4096 concurrent processes and threads.
+Verification MUST distinguish a sandbox process-limit interruption from a
+source failure. For native Rust, a known process-limit interruption MUST get
+a bounded same-stage retry with reduced parallelism, retaining the command
+and evidence. A persistent interruption MUST give the model a focused
+opportunity to address task-owned concurrency before it can block the task.
+Verification coverage, permissions and existing hard bounds MUST NOT be weakened.
+
+Protected Rust authoring MUST explain that verification already runs inside
+Galla and that a native test requiring a new Galla instance belongs in an
+explicit host lane. A failed Rust test stage reporting Galla's nesting refusal
+MUST get one focused correction opportunity before a repeated refusal can
+block with host-lane guidance. That signal MUST NOT establish a result for
+an intentional-red regression or grant host execution. Bounded failure
+diagnostics MUST retain both the opening context and final assertions when
+available. The same scoped advisory exception applies to this increment.
+
 Ordinary execution and verification failures MUST return failure, persist a
 blocked task with the underlying cause, and identify the attempt and inspection
 and retry commands. Evidence-persistence failures MUST preserve the unresolved
 attempt and explicitly report that state instead of hiding the original error.
 Attempts started within the same clock second MUST retain distinct logs and
 diagnostic journals without overwriting prior evidence.
-Selection MUST NOT silently skip an unresolved attempt; batch execution MUST
-stop at failures, decisions and pending human finalization without claiming
-completion. Existing ambiguous attempts MUST NOT be retrospectively certified.
+Selection MUST NOT run new work in a component with an unresolved attempt.
+Failures, decisions and pending human finalization leave the affected
+task incomplete without claiming completion; continuous scheduling is governed
+by REQ-CONTINUOUS-EXECUTION. Existing ambiguous attempts MUST NOT be
+retrospectively certified.
 This human-requested repair has an explicit advisory exception while receipts
 are unavailable; independent review remains separate from acceptance.
 
@@ -647,6 +704,18 @@ can be reverted. `edit_file` remains available for targeted, identity-bound
 replacements. The broker's writable scope is the component directory minus the
 exclusions above; everything outside it is refused.
 
+Within a model turn, bounded `edit_file` calls for the same normalized
+destination MUST compose in proposal order against one starting revision and
+commit as one file replacement. Kvist MUST validate the starting revision and
+approved final bytes without hashing or writing intermediate revisions. A
+non-unique replacement, a same-file mix of edits and a full overwrite, or a
+confirmed starting revision rejection MUST produce no write for that file and
+steer the model in the same attempt. An uncertain dispatch MUST NOT be retried
+automatically.
+
+The file broker MUST NOT reject Rust source based on a heuristic brace count.
+The approved verification command supplies authoritative syntax diagnostics.
+
 ### REQ-DEPENDENCY-ACQUISITION
 
 Dependency acquisition MUST be a distinct approved phase. Cargo MUST be able to
@@ -677,12 +746,10 @@ separate and unsupported; explicit operator cache preparation is not fulfillment
 
 An agent MAY request a new or changed dependency mid-task, because the required
 dependency is often only known while implementing. A request carries the crate
-identity and an exact, approved source. When the request matches the configured
-supported package sources and all bounds, the maerg MUST fetch it in the distinct
-dependency-acquisition phase, bind the lockfile before/after identities, promote
-an immutable generation, and allow the agent to continue using it, all without
-human intervention. The request and its outcome MUST be recorded durably as
-evidence.
+identity and an exact source. A protected request MUST NOT launch network
+acquisition from Galla or fall back to a host fetch. Missing dependency data
+requires explicit operator provisioning outside Galla. The request and its
+outcome MUST be recorded durably as evidence.
 
 When a request needs a source, registry, or git revision outside the approved
 policy, it MUST NOT be applied automatically. It is instead surfaced to the human
@@ -801,33 +868,158 @@ Non-ignored tests MUST build a real multi-crate workspace with inherited
 package/dependency fields, verify immutable provider source/metadata and
 unchanged host locks, and cover invalid dependency paths.
 
+### REQ-READ-ARGUMENT-RECOVERY
+
+Protected authoring MUST provide read-only literal search of component files.
+Traversal, bytes, results and elapsed work MUST be bounded without pre-counting
+the tree. Incomplete searches MUST identify the limit and suggest narrowing.
+
+Malformed arguments to known protected read tools MUST receive a precise failed
+tool result and a bounded correction opportunity within the same attempt and
+approved limits. Do not execute effects or surface decisions from that batch,
+guess a target, broaden read scope, or replay earlier work. Actual denials
+remain fail-closed. If corrections are exhausted with effects accounted for,
+durably block only the affected task and continue independent work under
+REQ-CONTINUOUS-EXECUTION. This human-directed increment uses the same scoped
+advisory exception; independent review and acceptance remain separate.
+
+### REQ-AUTHORING-OUTCOMES
+
+Protected authoring MUST reject tool batches that cannot fit in a follow-up
+request without dispatching them. Feedback MUST distinguish narrowing a
+proposal from reissuing it after a bounded fresh-context handoff. Fit paged
+observations within the model's available budget without truncating durable
+evidence or expanding approved limits. A shortened numbered file page MUST
+identify the actual delivered range and its continuation, not the range in the
+durable record. A reconciled task that still cannot
+fit MUST be deferred, not completed or treated as a human decision.
+
+The agent MUST be offered a structured `report_result` with a summary and
+specific file evidence changed by a confirmed authoring effect in the
+current run. Initial test and implementation attempts that declare named
+regressions MUST NOT reach verification on prose alone without a confirmed
+net file change; give focused feedback before blocking. Reading a file, writing identical bytes, or reverting
+every edit is not evidence of work. Refocus in a fresh conversation MUST retain
+bounded file locators without copying prior tool results or replaying effects.
+Repeated no-progress refocus MUST terminate with a task-local blocker instead
+of restarting indefinitely. The blocker MUST report observed progress, not
+infer a missing prerequisite. Protected authoring MUST offer a structured
+`request_information` escape hatch for a specific missing prerequisite.
+It MUST preserve prior effects, execute no sibling calls, retain a redacted
+request, and block only the affected task when effects are reconciled. It
+MUST NOT authorize new reads, dependency acquisition, or a decision. A task's
+declared required read paths MUST be checked through the broker before model
+inference; unavailable inputs MUST produce actionable task-local blockers.
+An unrecognized absolute read path MUST get bounded path correction without
+consuming the allowance for unauthorized tool proposals. Independent
+audits and reviews MUST leave a timestamped, attempt-bound
+report persisted by the host, without acquiring authoring authority. Invalid
+submissions receive correction feedback. A report asks the host to verify;
+it never authorizes effects, claims acceptance, or overrides verification.
+Decision proposals retain the concrete choice, intent reference, alternatives
+and consequences required by the decision contract. This increment uses the
+scoped advisory exception; independent review and acceptance remain separate.
+
 ### REQ-CONTINUOUS-EXECUTION
 
 Bare `task run COMPONENT` MUST execute dependency-ready tasks iteratively,
-without confirmation or a task-count ceiling, until all execution is complete,
-a decision/blocker occurs, or cancellation is requested. An explicit task ID
+without confirmation or a task-count ceiling, until ready work is exhausted
+or execution cannot safely proceed. An explicit task ID
 MUST execute only that task and retain prerequisite checks. `all`, item-prefix
 execution and `run-all` MUST NOT be alternate batch interfaces.
-The component argument MUST remain required, including after an editable
-shell prefill has been deleted; neither focus nor cwd may supply it implicitly.
+With no component argument, `task run` MUST select components with current
+intent and dependency-ready tasks across the project in stable path order.
+Task-level blockers MUST NOT disqualify an otherwise eligible component.
+Each selected component MUST use the same supervised continuous execution and checkpoint
+rules. A task awaiting a decision MUST NOT run or satisfy a dependency, but
+MUST NOT stop independent ready tasks in the same or later components.
+An active item waiting on a decision MUST NOT strand independent ready tasks
+just because that item also contains a separate, previously paused task.
+Continuous execution MUST report how many tasks are awaiting decisions in
+its selected scope, including decisions already queued before the run.
+Count tasks awaiting decisions, not their dependents or other blockers.
+Project-wide results MUST identify the components with queued decisions so
+operators can review them together later.
+Continue by default after a durably reconciled task outcome. Stop only when
+cancellation or an explicit safety fence prevents continuation, including
+uncertain effects, missing evidence, or invalid shared execution/checkpoint
+state. Do not retry a deferred task in the same scheduling pass. Exhausted
+temporary model availability failures MUST defer a reconciled task rather
+than block it. Recoverable invalid output and proposals MUST get focused
+feedback before repeated failure can block that task alone.
+A task whose ordinary verification failure is fully observed or whose
+tool-free review generation stalls MUST NOT stop independent ready work once
+the failed attempt is durably blocked and reconciled. Do not replay the task
+or publish its unfinished item while continuing. This also applies when
+ordinary verification still fails after the bounded repair rounds or recurs
+without source/test progress. Neither case constitutes a human decision.
+A clean authoring run that explicitly reports a current task blocker MUST
+receive the same isolated disposition once its evidence is durable. Ordinary
+report prose MUST NOT be interpreted as a blocker.
+An authoring generation that ends at the provider's output-token limit MUST
+exclude the incomplete turn from the conversation and tool dispatch and try
+a focused correction within the existing approved allowances. If correction
+for truncation or repetitive generation is exhausted and all effects and
+evidence are accounted for, only that task and its dependents MUST remain
+blocked.
+The recognized llama-server grammar-stack failure MUST receive at most one
+focused fresh-context correction per authoring and repair sequence, within the
+remaining approved allowances. No partial tool intent may execute. If it cannot
+recover, independent work MUST continue after durable clean reconciliation.
+Failure briefs MUST separate operational recovery from human decision actions.
+Failure summaries MUST prioritize the latest stopping cause and retain the
+relevant end of verification output, including assertions after passing tests.
+A stalled review generation
+MUST receive one fresh, targeted correction per review within the original
+attempt, model-attempt, wall, and token limits. The correction MUST retain
+the same phase and evidence. A discarded generation MUST NOT create a
+decision or count as a successful review. Cancellation and shared execution
+or checkpoint failures still stop execution.
+A project-wide run MUST report a retained ledger's definition mismatch and
+skip that component, without bypassing the ledger or starving its peers.
+It MUST also report and skip component-local admission failures, such as a
+held operation lock, an unresolved attempt, or dirty paths in a new checkpoint
+scope, without clearing the fence or stopping independent components. An
+explicitly targeted component MUST retain its nonzero error for admission
+failures.
+If no component has ready work, report that outcome without starting a task.
+Deleting an editable component prefill MUST restore project scope, not
+implicitly target the focus or cwd.
 Successful execution MUST be distinct from human acceptance; default runs MUST
 not invoke human acceptance automatically. Completed component execution MUST
 durably await final human approval.
 Explicitly scheduling new work after that terminal execution state MUST permit
 a fresh approved run/baseline without replaying or accepting previous work.
 
-The existing lifecycle ID convention defines items: the common prefix before
-`write-tests`, `implement-code`, `security-audit`, or `compliance-review`.
-Nested implementation prefixes belong to the enclosing test lifecycle.
+An explicit `item` identity groups serial phase records as one selectable task.
+Implementation includes passing white-box tests. A separate contract-test task
+MUST depend on implementation and MUST use the component's public boundary.
+Contract-test authoring MUST be limited to a per-component directory outside
+the component, approved intent and public interface information; it MUST NOT
+read or change implementation files, change component-local tests, or
+observe or edit another component's suite, including a descendant's. The
+approved verifier MUST run the component's tests and attributed external
+contract cases. Every task must have passing approved verification before
+completion. A failed contract assertion MUST block the item and require a
+separate development follow-up; the contract-test author MUST NOT repair the
+component or weaken its assertions to pass.
 Completed historical tasks MUST NOT block new work merely because their names
-predate that convention. Items MAY be test/implementation, review-only or a full
+predate that convention. Items MAY be implementation-only, review-only or a full
 lifecycle; component-wide lifecycle ordering and implementation verification
 still apply, and final review remains separate from checkpoint commits.
 All active tasks sharing that prefix belong to the item; unrecognized IDs MUST fail
 explicitly before automatic item commits rather than guess ownership. Item
 checkpoints MUST wait for all defined item tasks, including every test,
-implementation and review task belonging to that item. Configurable local commit frequency MUST default to per-item, permit
-per-component or manual commits, and be approval-bound. Checkpoint commits
+implementation and review task belonging to that item. Valid dependency order
+MUST take precedence over contiguous item layout. Configurable local commit
+frequency MUST default to per-item, permit
+per-task, per-component or manual commits, and be approval-bound. Per-task
+mode MUST checkpoint each successfully completed task before selecting the
+next. When continuing past an unfinished checkpoint group
+would mix its changes with later work, the executor MUST defer those automatic
+checkpoints until the component completes, without publishing unfinished work.
+The TUI MUST expose the current setting and allow an idle operator to
+change it without granting execution approval. Checkpoint commits
 MUST NOT imply acceptance, include unrelated changes, push, amend, or bypass
 signing policy. Dirty overlapping paths, concurrent changes and failed commits
 MUST stop clearly; retained pending commits MUST be resumable without rerunning
@@ -839,17 +1031,53 @@ stalled helper. A stopped checkpoint MUST retain recoverable known state.
 Security task observations MUST use a fresh source-only context. Compliance task work
 MUST derive source-only observations in one fresh request and compare them
 against intent in a separate source-blind request, without authoring tools.
-Host-written observations/reports MUST be durable; decisions MUST pause work,
+Host-written observations/reports MUST be durable; decisions MUST pause dependent work,
 and report existence MUST NOT itself be treated as acceptance.
-Large review evidence MUST be processed in bounded fresh-context fragments,
-with complete fragment coverage, phase-preserving synthesis and shared task
-wall/token accounting, rather than overflowing a single model context.
-Fragment sizing MUST use configured model capacity when available, retaining
-a conservative provisional capacity otherwise.
+Each independent review MUST start with a bounded, selected-task evidence
+map, not whole files, bulk source or raw verification logs. The source-only
+observer MUST NOT receive the task definition or intent; its evidence map
+may be selected for the task by the host. A source-blind comparison starts
+with excerpts of the selected task's uniquely resolved intent locators.
+Reviewers MAY request bounded excerpts from the same phase's approved inputs;
+limits MUST be independent of serving context size and share the task wall
+and token budgets. Missing or omitted evidence MUST be reported as a limit,
+not inferred to be a pass, defect or human decision.
+Cancelling a tool-free review before its final report MUST stop scheduling
+and return the task to pending after durable reconciliation, retaining any
+already recorded observation. This MUST NOT relax recovery for interrupted
+authoring or failed evidence writes.
+Final review reports MUST NOT fail solely for exceeding a writing target.
+Keep an independent UTF-8 byte limit for retained evidence. Report true
+output violations with their phase, cause and applicable bound, and isolate
+a rejected report after durable reconciliation rather than stopping unrelated
+ready work. Do not truncate a report into acceptable evidence.
+When independent work remains ready, Markdown status MUST distinguish ordinary
+blocked tasks from a component-wide execution fence and point to continuous
+scheduling.
 
 The requested workflow change has an explicit advisory exception while review
 receipts are unavailable. Independent post-code observation/comparison remain
 required.
+
+### REQ-TASK-RUN-FEEDBACK-AND-QUALITY
+
+The TUI MUST distinguish command focus from the component actually executing
+and keep the active task ID, its one-based declared queue position, and
+component completion count and percentage visible outside the scrolling
+transcript. Completed tasks, not just ready tasks, determine progress.
+Interactive task runs MUST enforce the same supervised completion and
+checkpoint rules as non-interactive runs.
+
+Rust test and implementation tasks MUST pass a formatter check, strict
+linter, build, and test in that order before recording completion or offering
+implementation finalization. Missing tooling or any failed stage MUST prevent
+completion, checkpointing, and dependent work. Checks are component-scoped
+where Cargo permits, with declared dependencies available read-only and no
+host or network fallback. Source-blind and source-only review tasks do not
+author source and are not separate build stages.
+
+This requested increment uses an explicit advisory exception while review
+receipts are unavailable. It does not record acceptance or compliance.
 
 ### REQ-SUPERVISED-EXECUTION
 
@@ -874,39 +1102,56 @@ implementation until resolved, as defined by `REQ-DECISION-SURFACING`.
 #### REQ-AGENT-RESILIENCE
 
 Protected authoring MUST use Sav's bounded shared streamed-repetition and
-progress mechanisms without importing workspace tool authority. Loop
-termination MUST NOT synthesize completion or report authoring success.
+progress mechanisms without importing workspace tool authority. Repeated tool
+activity alone MUST NOT end or pause an attempt. The host MUST steer the model
+toward a concrete alternative in the same attempt, preserve completed results,
+and keep suppressing duplicate effects without renewing approved limits. A
+genuine human decision MUST explain what choice is needed and why. Loop
+handling MUST NOT synthesize completion or report authoring success.
 Legitimate novel read-only investigation MUST NOT have a fixed turn ceiling.
 Read coverage MUST bind the observed content revision; changed content must
 reach the model rather than be suppressed as unchanged. Error observations
 MUST retain failure semantics and MUST NOT count as useful reads.
-Clear explicit incomplete/blocker final reports MUST NOT count as authoring
+Explicitly signalled incomplete/blocker final reports MUST NOT count as authoring
 completion. Genuine alternatives in any proposal field MUST preserve the
 decision pause before same-turn effects. Quoted prior errors are not themselves
 declarations that current work is blocked.
 
 Verification repair MUST preserve original and repair causes, effect
 uncertainty, cancellation and surfaced decisions. All authoring and repair
-rounds MUST consume one aggregate approved model wall/token budget and retain
-recurring-failure/progress history. Digest/evidence failures MUST be explicit.
+rounds MUST share any explicitly approved aggregate model wall/token budget
+and retain recurring-failure/progress history. Digest/evidence failures MUST
+be explicit.
 Repair rounds remain finite and cannot advance work without observed progress
 or an explicit complete response and clean verification.
 Tests MUST exercise false completion, changed reads, novel investigations,
-streamed loops, repair failures/decisions, finite recovery and aggregate bounds.
+steering past repeated tool batches to a result, a genuine decision or an
+approved resource limit, streamed loops, repair failures/decisions, and aggregate
+bounds. This user-directed tool recovery repair uses the scoped advisory
+exception while review receipts remain unavailable.
 Advisory intent review and scoped independent evidence do not mint receipts
 or record human implementation acceptance.
 
 A supervised task run MAY execute the agent across multiple model turns on the
-host until the agent reports completion, a decision requires human input, a fatal
-failure occurs, or the shared wall-clock budget is exhausted. The user's intent
-is at the task level or higher: scheduling MUST NOT depend on the number of
+host until the agent reports completion, a decision requires human input, a
+fatal failure occurs, or an explicitly configured resource budget is exhausted.
+The user's intent is at the task level or higher: scheduling MUST NOT depend on the number of
 intermediate turns, and normal work MUST proceed without per-turn human
 intervention.
 
-The shared wall-clock budget MUST equal the configured profile timeout and MUST
-cover the liveness probe, every turn attempt, every retry backoff, every read,
-and every brokered effect. Each per-attempt transport deadline MUST be bounded
-by the remaining budget and the independent transport/profile ceiling.
+Omitting a role's task timeout MUST NOT impose a terminal wall-clock budget.
+Prolonged lack of material progress MUST prompt an actionable next step in the
+same attempt. Persistent recurrence despite guidance MUST change the model's
+working context while retaining the task, observed state, operator guidance and
+accounting. Read-only work MUST NOT be pressured into fabricating edits.
+In-memory run evidence MUST remain bounded independently of turn count.
+Explicit role timeouts remain hard; where configured, they cover the whole
+authoring and repair sequence. Each transport attempt and brokered effect MUST
+have an independent deadline, clipped by any remaining approved task time.
+Directory traversal MUST bound work before sorting; an over-broad scan MUST
+return an actionable failure so the model can narrow it without restarting.
+Interrupted mutations with uncertain completion MUST stop for explicit
+reconciliation and MUST NOT be replayed automatically.
 Only transient gateway availability failures are retried a
 bounded number of times; response-level failures and surfaced decisions end the
 loop deterministically.
@@ -929,9 +1174,10 @@ MUST offer an explicit option to create a local commit containing exactly that
 set. Commit automation MUST NOT implicitly stage all files, push, stash, reset,
 clean, amend, or include unrelated user changes.
 
-The Git backend MUST preserve the user's real index, permit unrelated dirty
-state only when it does not overlap the acceptance set, reject concurrent head
-or accepted-path changes, construct the commit through an isolated index,
+The Git backend MUST preserve unrelated entries in the user's real index and
+synchronize only accepted paths with the published commit. It MUST permit
+unrelated dirty state, refuse staged overlap with the acceptance set, reject
+concurrent head or accepted-path changes, construct the commit through an isolated index,
 verify the exact resulting tree, and compare-and-swap the intended branch.
 Repository hooks MUST be disabled by default and may run only through a later
 explicit approved execution policy. Required signing MUST fail rather than
@@ -955,6 +1201,12 @@ support. Plain output MUST contain provider content without a synthetic
 completion message; JSON output MUST be one valid object with a `content`
 field. Captured bytes that are not valid UTF-8 MUST be represented with U+FFFD
 replacement characters.
+
+Role-based prompts, protected tasks, and independent reviews MUST use the
+selected role's persisted reasoning effort. Without an override, they MUST
+inherit the selected profile's configured effort, otherwise default to `xhigh`
+unless the profile declares thinking unsupported. The workspace model picker
+MUST let the operator select the role's model and effort before persisting either.
 
 Interactive agent setup MUST automatically qualify a newly generated provider
 command with the fixed minimal prompt `Reply with exactly: OK`. Invoking setup
@@ -1088,6 +1340,23 @@ state and MUST NOT be treated as compliance evidence.
 
 ### REQ-SETTINGS-MENU
 
+The workspace MUST offer Kvist-only and Skott-only views in its menu at all
+times. Retain the split view until the Sovra cutover defined by
+`REQ-SOVRA-WORKSPACE`. Switching MUST NOT cancel work, discard either input
+draft, or change execution authority. The independent Skott pane MUST use
+the standalone prompt editor, transcript rendering and model statistics,
+and MUST accept sandboxed work when Kvist is not running a task, including
+steering an active free-form turn. A supervised native task MUST display
+live model/tool output, model metrics and the requested effort in Skott.
+Protected tool proposals MUST show the tool and useful bounded, redacted
+details (such as the path, destination, or read range), including refused
+proposals. Do not display write payloads or raw argument objects.
+If the effort has not been observed, the display MUST say it is unknown.
+Steering MUST go through
+the supervised guidance control, never command stdin or a parallel agent.
+Independent reviews MUST continue to reject guidance. Kvist MUST show an
+in-place turn status and append one final statistics line per native task.
+
 The interactive shell MUST provide a settings menu (the `skott` overlay
 pattern) that exposes the major choices: model, reasoning effort, session
 history, component selection, theme, and other settings. Selecting a component
@@ -1095,10 +1364,11 @@ from the menu MUST be the same focus change as the `cd` builtin and MUST
 pre-fill the component for subsequent commands. Theme, model, and effort
 selections MUST persist the preference and apply immediately to the session.
 
-The workspace MUST use one hierarchical Esc/F2 menu with Components, Role
-assignments, Models, Appearance, History, Help and Quit, and Cancel command
-while work is active. Esc MUST first dismiss completion, otherwise return one
-menu level, and open the menu from the unobstructed workspace. Back-navigation
+The workspace MUST use one hierarchical menu, available with F2 in either
+pane, with Components, Role assignments, Models, Appearance, View, History,
+Help and Quit, and Cancel command while work is active. In Kvist, Esc MUST
+first dismiss completion, otherwise return one menu level, and open the menu
+from the unobstructed workspace. Back-navigation
 MUST restore the parent's cursor/filter without changing settings or the command
 draft. Quit and Ctrl+Q MUST share cancellation/reaping and warn before terminating
 active work. Ctrl+C remains cancel/clear, not quit; CLI editing/completion,
@@ -1113,6 +1383,120 @@ policy. Effort inheritance MUST be distinct from explicit `none`; unknown or
 unsupported capabilities MUST NOT be presented as verified support. Active
 execution configuration MUST remain pinned and settings mutations MUST wait
 until the owned command finishes.
+
+### REQ-RUN-RECOVERY
+
+Operators MUST be able to diagnose and reconcile retained continuous-run state
+without editing or deleting its ledger. Recovery MUST distinguish a held lock,
+an exact prepared checkpoint, a clean scope with obsolete run state, and
+uncertain effects. It MUST present an actionable next step for each refusal.
+An exact, explicitly approved recovery MUST preserve task state and attempt
+evidence, start no tasks, and never infer completion or replay effects.
+Status MUST direct operators to run recovery when retained state prevents
+ordinary continuous execution.
+Project-wide status MUST distinguish dependency readiness from known local
+execution fences and name the affected component and next action.
+Operators MUST be able to archive exact unmatched journals of removed tasks
+with explicit approval, preserving their bytes without inferring an outcome,
+changing task state, or assuming that outstanding effects did not occur.
+Operators MUST be able to approve preserving a stale run's current files, close
+its authenticated ledger when no checkpoint is prepared, and continue without
+automatic checkpoints in the replacement run. Retained files MUST NOT be
+accepted or staged by this operation.
+Keep-work MUST NOT impose a separate changed-path count limit. Its preview
+MUST page the complete, approval-bound inventory and allow an invocation
+to select a larger page without changing what is approved.
+Before resuming inference, the executor MUST validate the retained checkpoint
+baseline. It MAY reconcile an advanced Git tip without replay only if the
+old snapshot matches its anchor, overlapping staging is absent, recorded
+effects still match, and each committed in-scope change agrees with the
+current file. A known pre-publication conflict MUST be durable and visible
+even when all tasks completed. It MUST stop only the affected component;
+uncertain effects and publication failures MUST remain fenced.
+Operators MUST be able to reset a selected failed or unresolved task by task
+ID without finding an attempt ID themselves. The exact preview MUST preserve
+committed work, local file contents, and journal evidence while returning only
+the selected task to pending. It MUST NOT assert that unknown effects never
+ran or override live locks, pending transactions, or an explicit recovery fence.
+Bulk retry MUST offer one exact approval for all unfinished tasks in a
+component, listing both affected tasks (including tasks awaiting decisions)
+and unchanged pending tasks. Completed tasks MUST remain unchanged. Any
+unsafe selected task MUST prevent initial application for the entire batch.
+Interrupted applications MUST fence other component writers until the same
+approved plan can safely finish, without replaying tasks or duplicating evidence.
+Preview, applied recovery and no retained run MUST be distinguishable.
+The workspace MUST offer confirmation of the displayed recovery without
+requiring the operator to copy an approval token or leave the workspace.
+
+### REQ-BASELINE-RECOVERY
+
+Continuous-run admission MUST name dirty checkpoint paths. A separate
+baseline recovery MUST preview and, with exact approval, synchronize a
+verified stale queue index entry with its already-published acceptance.
+It MUST refuse ambiguous staging, dirty checkpoint worktrees, and retained
+runs. It MUST NOT modify other index entries, the worktree, or Git history.
+
+### REQ-SOVRA-WORKSPACE
+
+The workspace MUST make a focused decision inbox available from its View
+menu and a keyboard shortcut while idle and while work runs. Sovra MUST
+replace Split only once browsing, choices, background, advisory discussion,
+schedule-only resolution, dismissal, and live-run handling are ready. Until
+then, the existing views and decision presentation MUST remain unchanged.
+After cutover the ordinary Kvist view MUST announce waiting decisions and
+where to open Sovra without displaying their choices or rationale. Explicit
+headless decision inspection and existing durable evidence MUST remain
+available. Switching MUST NOT pause or cancel work or change component focus
+or drafts.
+
+### REQ-SOVRA-INBOX
+
+The operator MUST be able to find every task awaiting decision across the
+project, distinguish an empty list from incomplete inspection, and select a
+task without affecting it. Ordinary blockers MUST NOT count as decisions.
+The inbox MUST remain responsive during a run, display newly published
+decisions, and retain selection by task identity as rows change. Inspection
+MUST NOT invoke inference or modify workflow state.
+
+### REQ-SOVRA-READER
+
+The operator MUST be able to compare actions and consequences, distinguish
+advisory recommendations from confirmed facts, and open the retained decision
+background in a full-area read-only Blad view. Long content MUST remain
+readable and missing or historical evidence clearly labeled. Returning from
+background or discussion MUST preserve the decision under consideration.
+Terminal input and rendered evidence MUST NOT authorize an action.
+
+### REQ-SOVRA-ACTIONS
+
+An operator MUST be able to approve a reviewed, exact choice in Sovra without
+copying tokens or starting work. Approval MUST use normal Kvist scheduling and
+must not bypass intent review or execution policy. The operator MUST also be
+able to explicitly dismiss an unnecessary decision and return only its task
+to pending without changing dependencies, completing or withdrawing work, or
+losing the reason and prior evidence. Leaving a screen MUST NOT act on a
+decision. A successful action MUST return to the inbox without automatically
+opening another decision or leaving Sovra.
+
+### REQ-SOVRA-CONCURRENT
+
+Unrelated running work MUST NOT prevent reading, discussing, approving or
+dismissing a decision. A lock on the target MUST NOT prevent recording an
+exact human approval for later application. Maerg MUST distinguish a queued
+approval from a resolution, retain it across restart, and attempt it when
+ordinary admission permits without stopping the run or starting another one.
+Locks, exact input checks, attempt and checkpoint fences, and recovery MUST
+still apply. Changed input MUST require fresh human review; interruption
+MUST NOT imply completion or allow replay of uncertain effects. The UI
+MUST keep the background run and advisory request controls separate.
+
+### REQ-SOVRA-DISCUSSION
+
+The operator MUST be able to ask a decision-scoped agent for clarification
+in a Skott view without pausing work or leaving Sovra. Requests MUST be
+explicit, bounded, and tool-free, and replies MUST be advisory and bound to
+the decision they were requested for. Model or provider failure MUST NOT
+disable local browsing or approval of an otherwise valid prepared plan.
 
 ### REQ-MODEL-MANAGEMENT
 
@@ -1139,11 +1523,9 @@ while intent-review receipts are unavailable.
 
 Bare `task run COMPONENT` MUST run the whole selected component: it
 MUST iterate over the component's tasks in dependency order, running each ready
-task, and MUST stop when the component is complete, when a task becomes
-blocked, or when a task reaches an awaiting-decision point. It MUST NOT
-auto-resolve a decision or unblock a blocked task; it MUST pause and report the
-exact state and the command that resolves it, so the operator can decide and
-resume. The command MUST respect the same locking, policy-approval, and
+task, and MUST stop when there is no more ready work or execution cannot
+safely proceed. It MUST NOT auto-resolve a decision or unblock a blocked task.
+The command MUST respect the same locking, policy-approval, and
 evidence guarantees as `task run`, and MUST leave durable task state for
 explicit finalize or recovery when it stops at a blocker or decision.
 
@@ -1184,6 +1566,15 @@ existing shell-free, bounded, explicitly approved or acknowledged agent
 execution path. Review context MUST be limited to the local intent set and
 canonical task projection, `ROOT_CONTRACT.md`, and the immediate parent
 `CONTRACT.md`; peer and parent internals MUST be excluded.
+
+Advisory intent review, decision support, and task planning MUST start with
+scope, the human question or review objective, and references to relevant
+artifacts, not inline artifact bodies or full task projections. Models MUST
+be able to request bounded, read-only excerpts of the exact scoped snapshot.
+Evidence and context limits MUST be visible; an advisory report MUST NOT
+imply that every artifact or clause was examined.
+Optional AI repair MUST also start with artifact references and use bounded
+reads of the frozen repair inputs; it MUST NOT embed artifact bodies up front.
 
 Kvist MUST mint receipts from bounded execution evidence rather than accepting
 model-generated receipts. Versioned receipts and redacted reports MUST be
@@ -1229,6 +1620,23 @@ clarification, rejecting with replacement instructions, and resuming safely.
 Recommendations MUST remain advisory; suspected findings MUST NOT be presented
 as established facts or approvals.
 
+An independent review MUST NOT create a decision from a Boolean or prose alone.
+Require a structured question, reason human authority is needed, two to four
+distinct actions with their distinct consequences, and a recommendation with
+rationale. Validate the structure and bounds after redaction. Source-only
+compliance observations and intermediate evidence requests MUST remain
+advisory. For delivery tasks, a final scoped source review, security audit,
+or comparison MUST pause on a concrete material defect or unresolved choice
+anchored to a requirement referenced by that phase. A reported blocker with
+an invalid decision is an unusable delivery review, not a pass. Missing
+evidence alone, style preferences and out-of-scope findings are advisory.
+Previously ungrouped reviews retain their advisory handling of invalid
+requests and findings other than genuine unresolved choices.
+The host MUST give a final review a bounded selected-task brief
+without exposing intent to the source-only compliance observer or source to
+the comparison. Final reviews MUST consolidate repeated findings while retaining
+their evidence limits. Keep these review phases tool-free.
+
 When inference or verification fails, the host MUST retain a clearly labelled
 diagnostic brief from observed errors instead of requiring another model call
 or inventing design alternatives. Continuous-run scheduling/checkpoint blockers
@@ -1253,6 +1661,17 @@ Issues that are not worthy of intervention — approach, style, minor refactors,
 decisions already covered by the existing intent — MUST NOT block the run. They
 are recorded and left for the post-hoc advisory comparison of the independently
 generated `IMPL.md` with the existing intent.
+
+Before a model's `propose_decision` may pause work, it MUST identify the choice,
+cite local intent, explain the uncovered impact and why work cannot safely
+continue, and give distinct alternatives with consequences and an advisory
+recommendation. The host MUST return a correctable tool result for incomplete
+proposals, withhold that turn's mutations and acquisitions, and continue the
+same attempt. A decision tool call MUST NOT serve as a completion report.
+Tests MUST exercise a status report followed by ordinary completion and a
+corrected genuine decision that pauses before effects. Existing host policy
+escalations remain separate. This increment uses a scoped advisory exception
+while review receipts are unavailable; it does not accept intent.
 
 The agent MUST understand the purpose and policy of the Kvist-controlled intent
 documents so it can judge coverage correctly. A proposal for a worthy decision
@@ -1341,6 +1760,28 @@ to the existing five-state execution queue.
 The human-requested change has an explicit advisory exception while general
 intent-review receipts are unavailable. Per-plan review feedback or a deliberate
 exception is required; independent observation/comparison remains separate.
+
+### REQ-TASK-PLANNING
+
+Operators MUST be able to turn an idea for one explicitly selected component
+into bounded, reviewable work without a paused task, or import an equivalent
+manual draft. A draft MUST establish covered clauses, bounded work and
+observable, phase-specific evidence. New references MUST resolve within
+allowed intent; historical entries MUST NOT require wholesale migration.
+The host MUST construct ordered test, implementation, audit and compliance
+tasks, retain the exact proposed changes and advisory review or deliberate
+exception, and require explicit, exact approval before scheduling. Applying
+MUST preserve existing task state and use the ordinary durable mutation and
+recovery boundary. Planning and application MUST NOT execute tasks or accept
+implementation. The preview MUST make the next operator action apparent.
+
+Verification evidence and human acceptance MUST remain distinct from model
+claims and queue status. Protected authoring SHOULD receive a focused task
+brief without exposing peer or independent-review internals.
+
+This development bundle does not claim a Kvist review receipt or component
+acceptance. Runtime plans require their own advisory review or exception;
+independent observation and compliance remain separate.
 
 ### REQ-HELP-GUIDANCE
 

@@ -122,6 +122,84 @@ relative to its held directory. Replaced pathnames cannot redirect host writes.
 Each prompt reopens the presentation lifecycle as streaming; a completed answer
 is appended once before the prompt's live terminal record.
 
+## Sandboxed external-agent session (proposal `sandboxed-external-agents`)
+
+The existing opaque host runner (`external.rs`) supervises one unconfined host
+process with mandatory logs and terminal acknowledgement. The sandboxed
+external-agent session is a separate, first-class path: Skott places the
+Copilot CLI itself, its built-in file tools and every local subprocess, inside
+a Galla sandbox and drives it through Sav's ACP session backend. Skott owns
+the workspace grant, the inference channel, presentation, and operator
+controls; Sav owns protocol, mapping and lifecycle; Galla owns the namespace
+and reaps its descendants.
+
+Provisioning is explicit and versioned. Skott resolves the actual Linux
+executable/bundle (including interpreters and libraries), records the observed
+version and runtime identity, and never installs, auto-updates, or acquires
+dependencies on run startup. The profile pins the backend, transport, selected
+model, workspace, and network policy for the run. The launch target is an
+absolute, shell-free argv with sandbox-relative paths and a purpose-built
+environment: private `HOME`/`COPILOT_HOME`, a Skott-supplied secret-free
+provider configuration, and no inherited host tokens, credential sockets,
+SSH agents, Docker sockets, or operator controls.
+
+The workspace grant is minimized. A writable mount permits direct writes
+throughout that mount; `.gitignore` and Copilot tool settings are not
+exclusions. Secrets, canonical Kvist artifacts, logs, and control files stay
+out of the granted tree; Git administrative state is excluded initially unless
+deliberately included in a disposable scope. No host sockets or special files
+are exposed through workspace grants. Project hooks, plugins, extension
+servers, and user settings are not auto-trusted; the run starts with
+file/search/shell tools, no remote MCP or native Copilot delegation.
+
+Launch control is separated from payload input. Skott builds a versioned Galla
+session request with bounded launch metadata passed on a dedicated descriptor
+and stdio reserved for ACP. The prompt is not passed through argv. The Skott
+owner holds the session and cancellation capability; Galla owns and reaps the
+namespace. One-shot v1 behavior for existing tools is preserved.
+
+The inference boundary uses a run-private relay on sandbox loopback crossing
+the boundary only via an explicitly granted IPC capability. The broker binds
+one approved local endpoint or provider-owned private socket and model,
+constructs its own request, and adds no credentials. The sandbox listener is
+part of Galla; Skott starts its broker as a scoped Rust thread, not an
+installed service. Neither is needed for listing or direct host execution.
+Before launching confined effects, check the selected provider socket's
+metadata without opening a connection. Recheck it and verify the peer UID on
+each connection. The provider handles existing account credentials and refresh
+outside both binaries. The broker allows only
+`POST /v1/chat/completions`; it rejects arbitrary authorities, redirects,
+payload-supplied authorization headers, and unrelated endpoints. Request and
+response size, concurrency, idle and total time, and observable model
+usage/cost are bounded. Broker lifetime and cancellation are tied to the run.
+The channel is usable by any process in the sandbox, so it carries only
+inference, not arbitrary HTTP, command spawning, or credentials. Shared
+hosted profiles derive the socket name from the selected provider and require
+an exact model on responses; the local-model route is a distinct selection.
+
+Presentation: Skott exposes the same backend in TUI and headless mode with a
+scope badge and a readable, bounded, redacted host-owned transcript. It does
+not copy the opaque runner's raw-byte logging into the new path. Frame sizes,
+queue lengths, and total throughput are capped; protocol and stderr stay
+separate. Interactive permission dialogs or a preapproved headless policy can
+only narrow the sandbox grant. Lifecycle: cancellation acknowledges, asks ACP
+
+The initial explicit Copilot command uses a private disposable workspace,
+an installed system runtime pinned by digest, a native loopback HTTP model,
+and one prompt. It needs no provider credential and never selects the opaque
+host runner. The launcher passes launch metadata, shutdown and inference on
+distinct descriptors, leaving stdout and stdin for ACP and keeping stderr
+separate. The inference broker reconstructs one fixed upstream request from
+each bounded message. Keep payload-supplied diagnostic strings out of the
+durable journal until a suitable redaction policy is available. Lifecycle: cancellation acknowledges, asks ACP
+to stop, and enforces a deadline before tearing down the sandbox and broker.
+Dropping an observer does not cancel the owner; a mandatory recording failure
+does. The run reports whether the agent finished, was denied, failed, was
+cancelled, or left uncertain edits. Process exit is never presented as human
+acceptance or rollback. Follow-up prompts are supported at turn boundaries;
+there is no persisted Copilot resume. Live steering, resume, token or tool
+limits are exposed only when the selected transport implements them.
+
 ## Responsive lifecycle
 
 Enter the terminal with only local configuration/override validation complete.
@@ -402,6 +480,65 @@ owned by an RAII guard. Snapshot output marks incompletion; follow output waits
 cooperatively for records or operator detachment. Explicit one-shot control
 requests go through Sav before viewing and report only the returned status.
 
+`confined_external` owns the named ACP launcher session: explicit
+runtime provisioning, versioned Galla session-request construction, the
+run-scoped inference relay and broker, ACP turn driving through Sav's session
+backend, journaling, and operator controls. It is a parallel path beside the
+opaque host runner (`external.rs`) and the native loop; it never replaces
+`ModelTransport` and never mediates effects. The embedding host (Skott) owns
+the workspace grant and the inference channel; Sav owns protocol, mapping and
+lifecycle; Galla owns the namespace and reaps its descendants.
+Immediately before each confined launch check each workspace entry relative
+to the opened root with `openat2` (no links or mount crossings, including
+same-filesystem bind mounts). This is a preflight, not a filesystem snapshot;
+concurrent host changes to the disposable workspace are unsupported.
+Shared registry Copilot/Gemini entries project into the same selector as named
+launchers. Their provider-specific session argv is built from typed executable
+and model fields (and supported effort), not by repurposing the one-shot
+prompt template. Configuration rejects collisions between enabled Copilot
+registry IDs and inline native or named ACP definitions before applying the
+profile filter. Hosted entries never receive named-launcher inference settings.
+For a confined run resolve the provider's pinned effect runtime rather than
+the registry's host executable. On failure of hosted inference or a local
+connection, the run-scoped broker signals
+the ACP reader to stop polling rather than wait for retries against a closed
+relay. Joining the broker recovers the endpoint and I/O error after session cleanup.
+Cancellation and cleanup errors take precedence. There is no host fallback.
+The observation adapter correlates tool titles and terminal statuses by ACP
+ID and emits native-shaped display events without granting any native tool
+authority. It tracks context and token observations separately, emits a
+terminal elapsed-time snapshot, and journals only bounded redacted metadata.
+Copilot 1.0.118 can send a standalone `Info: Operation cancelled by user`
+text chunk after a rejected permission and then return `end_turn`. For
+typed shared Copilot profiles only, the observer recognizes that exact
+chunk after `session/request_permission` was denied and keeps it out of the
+answer. On `end_turn`, it classifies the run as permission-blocked if no
+later substantive answer chunk arrived. A denial alone is not a failure:
+the provider can recover. This interpretation does not change ACP wire
+status or Skott's handling of local cancellation, timeout or transport errors.
+The UI discovers native providers and toolchains separately. ACP can start
+without either discovery result, and explicit ACP selection skips them. A
+shared invocation budget is
+decremented on a nonblank `Finished` event, after mandatory recording. It is
+checked before dispatching another prompt, and the UI presents the final
+answer outside the alternate screen once the allowance is exhausted.
+
+`external::Session` chooses ACP or host prompt mode before the first
+dispatch. Both frontends use the same session owner and result mapping.
+`external::prompt` constructs typed provider arguments rather than
+forwarding registry templates (setup templates can contain broad approvals).
+Its Copilot write pattern uses a canonical, literal workspace path and
+refuses root and paths that would alter the provider's permission grammar.
+Pass prompt text as a single `--prompt=...` argument, with no stdin and no
+shell. Reuse Sav's bounded observed supervisor and per-child environment
+removals. The provider owns its sign-in and the agent loop. Copilot JSONL
+is reassembled across read boundaries, with only selected structured
+observations and a terminal result used for presentation. Startup notices
+and raw tool payloads are not answers nor persisted. An explicit denial,
+malformed output, missing final answer/result, cancellation or nonzero
+exit prevents a success record. No failure changes transport or starts
+another invocation. The existing opaque host runner is unchanged.
+
 `config`/`toolchain`/`tools`/`sandbox` build trusted structures from untrusted
 inputs; `session` owns the model-agnostic conversation and loop policy; `run`
 owns process and thread plumbing; and `tui` owns only presentation. Nothing in
@@ -551,8 +688,9 @@ results, never splitting a pending call/result group. Autonomous iterations
 under a single user goal can compact independently. It preserves all system
 messages, the latest user goal and the newest complete group, retaining more
 recent groups when they fit. The rolling summary is bounded and explicitly
-lossy/non-authoritative. If the immutable/current material cannot fit, request
-and summary remain unchanged and sending fails.
+lossy/non-authoritative. It retains user goals and tool references, not file
+contents from read results or assistant prose. If the immutable/current
+material cannot fit, request and summary remain unchanged and sending fails.
 
 Compaction affects only model context. The optional private transcript records
 bounded diagnostic text, including provider reasoning, and may contain secrets.
@@ -563,6 +701,10 @@ When a compaction happens the loop emits `Event::Note`. The UI surfaces
 context utilization and a compaction progress bar via `Event::Progress`.
 
 ### Model selection and activation
+
+Represent host-observed effort separately from free-form selection. The header
+renders the observed value (or unknown), while the effort controls operate
+only in free-form mode.
 
 The session model is resolved by active-model-first precedence before any
 model load. An explicit `--model` (or the Tab selection) wins and is never
@@ -985,7 +1127,8 @@ the explicit host-execution flag, even when no prompt is supplied.
   capped exponential `backoff_delay` and replays the turn with a fresh request and
   a larger per-turn deadline, reported to the user via `Event::Note`; a retry that
   exhausts `max_attempts` is surfaced as `Event::Failed`. Cancellation is never
-  retried.
+  retried. The worker treats Sav's `ModelFailed` stop as a provider blocker,
+  not as unfinished tool work, so continuation cannot reset the retry budget.
 - A shared `CancellationToken` (from `sav`) is checked between turns and
   threaded through the sandbox executor, which terminates the process group on
   interrupt; `sav::install_handler` routes Ctrl+C/SIGTERM to a
@@ -1023,7 +1166,29 @@ authority; unrelated workspace links are not general preparation blockers.
 Network is `Deny` and no Cargo cache is declared, which is what the `Authoring`
 phase requires. Resources are bounded well below the runner's maxima.
 
+The sandboxed external-agent session (proposal `sandboxed-external-agents`)
+extends these bounds. The writable mount permits direct writes throughout that
+mount; `.gitignore` and Copilot tool settings are not exclusions. Secrets,
+canonical Kvist artifacts, logs, and control files stay out of the granted
+tree; Git administrative state is excluded initially unless deliberately
+included in a disposable scope. No host sockets or special files are exposed
+through workspace grants. Project hooks, plugins, extension servers, and user
+settings are not auto-trusted; the run starts with file/search/shell tools, no
+remote MCP or native Copilot delegation. The inference relay binds one approved
+upstream and model server-side and allows only `POST /v1/chat/completions`;
+it rejects arbitrary authorities, redirects, payload-supplied authorization
+headers, and unrelated endpoints. The channel carries only inference, not
+arbitrary HTTP, command spawning, or credentials. Provider authentication
+and communications are external to Kvist. Interactive permission dialogs or a preapproved headless policy can
+only narrow the sandbox grant.
+
 ## Terminal UI
+
+Reuse Sav's same-run rollover in the worker and batch paths. Rotate only the
+record owned by this run, never select a predecessor by directory age. Keep
+forward progress possible without logs by supplying the original task and
+operator guidance, without copying prior tool results. The standalone App owns the Skott stats
+format used by both terminal hosts.
 
 Startup resolves the selected default or override directory through one
 canonical existing-directory validator shared with headless execution, before

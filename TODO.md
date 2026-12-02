@@ -20,6 +20,63 @@ review, onboarding, promotion, and compliance work is tracked below
 
 # Remaining Prioritized Backlog
 
+## Operator workflow and readable output
+
+These are Maerg work items to schedule through
+[`kvist task plan`](docs/task-authoring.md) after the retained Maerg run is
+reconciled. Each needs its own test, implementation, audit, and independent
+compliance review phases. Do not edit the live queue to bypass a run fence.
+
+### TODO UX-01 — Review queue changes without reading YAML
+
+**Context:** `status COMPONENT` identifies checkpoint overlap by path, but
+Git presents `TODOS.yaml` as storage rather than as work. A revision update or
+formatting change can obscure the one task that was reopened.
+
+**Acceptance criteria:** Provide a deterministic, read-only Markdown view
+comparing HEAD, index, and worktree for the selected component. Group changes
+by added/removed tasks, task definition or dependency changes, lifecycle
+changes, and intent/revalidation metadata. Show stable task IDs and affected
+fields; report formatting-only differences explicitly because they can still
+block a byte-exact checkpoint. Handle missing or invalid baselines without
+claiming there are no changes. Keep raw Git inspection available. Leave
+commit, stash, and recovery explicit; deciding whether to publish a change
+is outside this view. Verify a staged definition change and an unstaged task
+transition on the same task, plus a formatting-only case.
+
+### TODO UX-02 — Visualize component hierarchy and task dependencies
+
+**Context:** `tree` lists discovery paths; it is not a dependency graph.
+See [component discovery and status](maerg/REQUIREMENTS.md#req-discovery-status)
+and the Markdown-first [project vision](VISION.md#principles-and-priorities).
+
+**Acceptance criteria:** Prototype an opt-in Mermaid hierarchy for `tree`,
+with only real ancestor edges through transparent directories, diagnostic
+labels, deterministic node IDs, and a readable text fallback for wide or
+large trees. Keep the existing JSON and default text usable. Separately
+evaluate a selected-task dependency diagram only when it explains why work
+is waiting; never use color or a rendered graph as the sole source of
+blocker details. Verify exact scope, transparent namespaces, hostile labels,
+and bounded output through the actual Markdown terminal renderer.
+
+### TODO UX-03 — Audit next steps across workflow commands
+
+**Context:** `status`, `task run`, `tasks`, `decision`, `repair`, `doctor`,
+and `component accept` currently present different slices of workflow state.
+See [command set](docs/command-set.md) and
+[scoped status](maerg/REQUIREMENTS.md#req-scoped-status).
+
+**Acceptance criteria:** Start with `task run` and `tasks`: use the same
+checkpoint diagnoses as `status` and distinguish dependency readiness,
+admission blockers, decisions, partial progress, and completion. Then review
+`decision`, `repair`, `doctor`, and `component accept` in separate scoped
+changes. Each report should lead with outcome, give the reason and any
+retained effects or evidence, and end with the safest available next action.
+Keep summaries compact, drill-down explicit, failure output actionable,
+and native JSON stable. Test one normal, blocked, and partial-result case
+for each revised command. Do not claim a recovery command exists until it
+can inspect and reconcile authenticated evidence without discarding it.
+
 ## Dogfooding Execution Prerequisite
 
 ### COMPLETED DOG-01 — Recoverable Supervised Bubblewrap Execution
@@ -68,6 +125,42 @@ prepared attempts have no reconciliation command.
 - Keep unattended execution disabled until private workspaces,
   conflict-checked promotion, and crash-recoverable multi-file journaling are
   separately implemented and reviewed.
+
+### TODO DOG-02 — Deny all network traffic across the sandbox boundary
+
+**Context:** Sandbox-local traffic, including loopback in a private network
+namespace, is allowed. No sandboxed payload should send or receive network
+traffic across that namespace boundary. Galla's current
+[acquisition](galla/REQUIREMENTS.md#sr-req-acquisition-policy) and
+[session](galla/REQUIREMENTS.md#sr-req-session-mode) contracts still describe
+separate mediated paths. The verification-lane decision schedules evidence
+work, not removal of those paths. The acquisition audit found that the proxy
+does not establish exclusive mediation; the plain-HTTP path policy is also
+not enforced for the lifetime of a connection. Neither finding proves an
+escape from protected `deny` mode. Fixing proxy filtering alone would not
+meet the perimeter requirement.
+
+**Acceptance criteria:**
+
+- Review the migration in `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, and the
+  affected component contracts before changing runtime or protocol behavior.
+  Schedule implementation with passing white-box tests, independent public-
+  contract tests, security audit, and compliance review in the owning queues.
+- Maerg and other callers keep networked dependency and model operations
+  outside the effect sandbox, with explicit host authorization and no
+  agent-accessible host command or automatic fallback. Preserve locked
+  offline consumption and approved read-only dependency mounts. Determine
+  which session features must be disabled or reworked rather than preserving
+  a general HTTP relay across the boundary.
+- Galla fails closed on inputs that would open a network path across the
+  boundary. Native outer-Linux tests use controlled fixtures to verify no
+  ingress or egress in supported modes, including host loopback, while
+  distinguishing traffic confined to the sandbox. Protocol and caller tests
+  verify that retired network grants cannot be selected as a fallback.
+- Bind portable and outer-host results to current source and test revisions
+  and record independent review evidence. Do not infer completion from an
+  ignored native assertion or claim this backlog item is implemented by the
+  Galla test-lane change.
 
 ## Target Workflow: Review, Intent Proposals, and Contract Verification
 

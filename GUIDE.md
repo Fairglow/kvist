@@ -120,7 +120,11 @@ for explicit project selection. Redirected bare invocation stays finite.
   complete, when a task becomes blocked, or when a task reaches an
   awaiting-decision point. It never auto-resolves a decision or unblocks a
   blocked task; it pauses and reports the exact state and the command that
-  resolves it.
+  resolves it. The TUI header shows the running component, task ID and queue
+  position, and component completion percentage even when browsing the transcript.
+- **Auto-commit:** Press Esc and choose **Auto-commit** to see or change the
+  checkpoint frequency. The header shows the selected mode. A change requires
+  explicit policy reapproval before task execution.
 - **Contextual Auto-Completion:** Press `<TAB>` to autocomplete commands,
   flags, subcommands, component directory paths, active task IDs, attempt IDs,
   and configured model names. Dynamic values carry rich descriptions (task
@@ -215,13 +219,33 @@ This wizard qualifies local models (`llama-server`, `Ollama`) or installed CLI t
 # View current role assignments and available models
 kvist agent role
 
-# Assign a model profile to a specific role
-kvist agent role set developer qwen
-kvist agent role set architect sonnet
+# Assign a model profile and optionally choose how hard it reasons
+kvist agent role set developer qwen --thinking-effort xhigh
+kvist agent role set architect sonnet --thinking-effort high
+
+# Reset only the role's override, retaining the model assignment
+kvist agent role set architect sonnet --inherit-effort
 
 # Clear an assignment
 kvist agent role clear developer
 ```
+
+In the full-screen workspace, open **F2 → Role assignments → role → Model**,
+then select a model and its reasoning effort. Nothing is saved until you choose
+the effort. To change only the effort, select **Reasoning effort** on the role
+page. `kvist agent role list` shows the configured override and effective value.
+
+The order is explicit `kvist prompt --reasoning-effort`, role override, model
+profile default, then `xhigh`. A model declared not to support thinking defaults
+to `none`. Use a value your provider/model accepts; Kvist does not silently
+downgrade it. Standalone Skott sessions that do not select a Kvist role keep their
+own configuration. If an upgrade or setting change makes a protected task's
+execution approval stale, review the effective settings and run
+`kvist task approve-policy` before resuming.
+
+When Skott shows a protected Kvist task, its header reports the effort sent
+with that model request, not the free-form Skott setting. It shows `unknown`
+until the request is observed.
 
 3. **Customize provider discovery (optional)**:
    In `kvist.toml` (or `~/.config/kvist/config.toml`), you can configure provider discovery endpoints:
@@ -245,13 +269,23 @@ kvist component validate src/storage
 
 Edit the generated `REQUIREMENTS.md`, `CONTRACT.md`, and `DESIGN.md` in `src/storage/` to define the component's boundaries.
 
-#### Step 5: Accept Intent
+#### Step 5: Plan and Accept Intent
 
-Once intent documents are authored and reviewed, record their cryptographic revisions into `TODOS.yaml`:
+New components have an empty queue. Describe a desired result to the planner
+or [import a typed draft](docs/task-authoring.md#local-manual-draft):
 
 ```bash
-kvist component accept src/storage
+kvist task plan src/storage --idea 'Distinguish empty and blocked work queues.'
 ```
+
+Read the preview and invoke its numbered approval command. This schedules the
+work and records its intent baseline without running it. See
+[Writing and scheduling tasks](docs/task-authoring.md).
+
+For independently edited intent with `[review] required = true`, run
+`kvist component review src/storage` and use the exact `component accept
+--review-ack` command it prints. An explicit `--review-exception REASON`
+records a deliberate exception for the current bundle.
 
 #### Step 6: Execute and Advance Tasks
 
@@ -262,10 +296,10 @@ Advance tasks through the queue:
 kvist task next src/storage
 
 # Approve test policy before execution
-kvist task approve-policy .
+kvist task approve-policy
 
 # Run the task via the sandboxed agent
-kvist task run src/storage implement-code --stream
+kvist task run src/storage --stream
 ```
 
 ---
@@ -339,7 +373,7 @@ kvist reverse-discover /path/to/existing-codebase
    - **`REQUIREMENTS.md`:** Reverse-engineers functional requirements and acceptance criteria from existing test suites and documentation.
    - **`CONTRACT.md`:** Documents public API exports, public types, and invariants discovered in the code.
    - **`DESIGN.md`:** Outlines architectural modules, dependencies, and internal mechanics.
-   - **`TODOS.yaml`:** Synthesizes a structured lifecycle task queue (`test` -> `implementation` -> `security-audit` -> `compliance-review`).
+   - **`TODOS.yaml`:** Synthesizes a structured lifecycle task queue (implementation with white-box tests → public-contract tests → source review → security audit → compliance review).
    - **`IMPL.md`:** Generates an initial observed implementation record.
 
 #### Step 2: Human Audit & Specification Refinement
@@ -366,7 +400,7 @@ Every Kvist component is governed by five standard files:
 | **`REQUIREMENTS.md`** | Architect / Stakeholder     | Owns outcomes, user stories, resource constraints, and testable acceptance criteria.                                                                 |
 | **`CONTRACT.md`**     | Architect / Component Owner | Owns external observable interfaces, public APIs, wire protocols, and invariants.                                                                    |
 | **`DESIGN.md`**       | Tech Lead / Designer        | Owns internal state machines, algorithms, internal file structure, and technical mechanics.                                                          |
-| **`TODOS.yaml`**      | Designer / Lead             | The durable task queue. Declares tasks, dependencies, kinds (`test`, `implementation`, `security-audit`, `compliance-review`), and revision digests. |
+| **`TODOS.yaml`**      | Designer / Lead             | The durable task queue. Declares tasks, dependencies, lifecycle kinds, and revision digests. |
 | **`IMPL.md`**         | Clean-Slate Documenter      | Observed implementation evidence. Documented purely from source code without reading intent documents.                                               |
 
 ---
@@ -427,17 +461,35 @@ This cryptographically signs an approval record locking the test command, runner
 ### 5.2 Running a Task
 
 ```bash
-# Run all dependency-ready work, checkpointing complete items
+# Run dependency-ready work across the project
+kvist task run
+
+# Run work in just the root component
 kvist task run .
 
 # Run a specific task with real-time output streaming
-kvist task run . implement-code --stream
+kvist task run sav acp-session --stream
 
 ```
 
-An exact `TASK` runs only that task if its prerequisites are fulfilled.
-Omit it for continuous execution without confirmation. There are no batch
-selectors or separate whole-component command.
+An exact public `TASK` runs that task's remaining phases serially until it
+finishes or cannot advance. Phase IDs are internal and cannot be scheduled.
+A bare positive integer `N` runs the Nth ready task (1-based, the same
+ordering the `tasks` listing numbers), so `kvist task run . 1` runs the next
+ready task without typing its ID. Omit the target for continuous execution
+without confirmation. Omit the component as well to visit components with
+current intent and ready tasks in path order. Decisions, confirmed task-local
+verification failures, and stalled independent reviews leave only the affected
+task and its dependents waiting. Independent work continues in the same or
+another component. A stalled review gets one fresh generation with focused
+guidance when the existing limits allow it. If that still stalls, the task
+is blocked as a failed review, not queued as a decision.
+
+In a locked Rust project, each task must pass Rustfmt,
+strict Clippy, build, and tests in that order. Install Rustfmt and Clippy for
+the pinned toolchain and update the installed Galla runner before reapproving
+policy. A failed stage blocks completion. A failed public-contract assertion requires
+a separate development follow-up, not a repair turn for the test author.
 
 ### 5.3 Automated Unattended Task Loop
 
@@ -450,52 +502,77 @@ kvist status .
 
 ```toml
 [task_run]
-commit = "item" # default; alternatives: "component" or "manual"
+commit = "item" # default; alternatives: "task", "component", or "manual"
 ```
 
 Each default checkpoint waits for every queued stage of its item, including
 its tests, implementation and any reviews. Items use a shared task-ID prefix
-before the lifecycle suffix and must be contiguous in the queue. Automatic
-commits require an existing attached Git HEAD and clean overlapping paths;
+before the lifecycle suffix. Dependencies can span items, and stages of
+different items can be interleaved. Automatic commits require an existing
+attached Git HEAD and clean overlapping paths;
 unrelated staged work is preserved and nothing is pushed. Commits are
 **unaccepted checkpoints**, not human approval.
+Use `task` to checkpoint every completed task, `component` to checkpoint
+once at the end, or `manual` to disable automatic commits.
+If work passes an unfinished item or task, its
+automatic checkpoints are deferred until the component is complete.
 If Git signing is enabled, prepare the signing helper for unattended use.
 Git/signing commands honor cancellation and stop after five minutes instead of
 hanging indefinitely; signing policy is never bypassed.
 These raw-byte checkpoints disable Git hooks and clean filters; approved task
 verification runs separately.
 
-Work stops at a decision, blocker, cancellation, failed checkpoint, or final
-component approval. Fix a reported signing/Git failure and repeat the same bare
-run to retry the checkpoint without rerunning completed tasks. Failed or
-interrupted effects retain existing explicit recovery/disposition requirements.
+Decisions queue while independent work continues. The run reports how many
+tasks await decisions, including decisions from earlier runs; dependents
+do not inflate the count. An independent review can queue a decision only
+with a specific question, distinct proposed actions and their consequences,
+and a reason and recommendation. A bare decision flag leaves the finding
+in the advisory report without holding the task.
+Use `kvist decision COMPONENT_DIR` to review a component's queued decisions
+and `kvist status --unfinished` to inspect
+remaining work. Omit the component from `task run` to include work and count
+decisions across components with current intent. In the shell, remove the editable
+component prefill to run project-wide.
+
+A project-wide run reports and skips a component that cannot start because of
+a local fence, such as a held operation lock, an unreconciled attempt, dirty
+paths in a new checkpoint scope, or retained task definitions that cannot be
+updated. It does not clear the fence.
+Naming that component still returns an error. Cancellation, shared policy
+failures, unauthenticated ledgers, and failed checkpoints still stop execution.
+Use `kvist status --unfinished` to see current components with incomplete
+tasks as well as components with stale or invalid intent. When a checkpoint
+blocks a ready component, `kvist status COMPONENT_DIR` distinguishes local
+Git changes from a retained-run definition mismatch. It lists staged and
+working-tree paths separately and shows how to inspect them. Review and
+commit intended baseline changes in Git; do not delete a mismatched ledger.
+For future intent changes, `kvist component accept COMPONENT_DIR --commit`
+can record and commit the reviewed intent and its queue bindings together.
+Fix a reported signing/Git failure, then run `kvist task run COMPONENT_DIR` to retry the
+checkpoint without rerunning completed tasks.
 Changing commit policy requires `kvist task approve-policy`.
 The final pending-approval record and independent review reports are included
 in the last checkpoint. `component accept` still accepts intent only.
 There is not yet a dedicated component implementation-approval command.
-The component argument is required; shell focus inserts it visibly instead of
-silently supplying it when omitted. Independent reviews retain task logs and
-live diagnostics; their opt-in controls permit cancellation but reject guidance
+Independent reviews retain task logs and live diagnostics; their opt-in
+controls permit cancellation but reject guidance
 to preserve clean-slate review boundaries.
 After manual edits during a pause, inspect verification and review freshness:
 completed reviews are not automatically invalidated or rerun.
 
 ### 5.4 Task lifecycle and ready work
 
-Every requirement carries its own four-stage lifecycle, in this order:
+Each delivery task follows this lifecycle:
 
 ```
-*-write-tests  ->  *-implement-code  ->  *-security-audit  ->  *-compliance-review
+implementation → public-contract tests → source review → security audit → compliance review
 ```
 
-The compliance review is the last stage of **that requirement's** chain, not a
-single gate at the end of the whole queue. A requirement's review runs as soon
-as its own tests, implementation, and security audit are complete — even while
-other requirements still have pending work. This is why the _next_ task can be a
-`compliance-review` while many other tasks remain: the reviewed requirement is
-otherwise finished, and the review is simply the first ready task in queue
-order. New work introduced by a design change or a decision is inserted **before**
-the affected requirement's compliance review, so the review always sees the
+Compliance is the final phase of **that task**, not a single gate at the end
+of the queue. The task keeps the same ID while its phase changes; for example,
+`acp-session — blocked in security audit`. Approved remediation is a separate
+delivery task, not a new way to schedule a phase. A review of the affected
+task waits for the relevant prerequisite work so it sees the
 final implementation.
 
 **Ready work and the numbered shortcut.** `tasks` lists only the _ready_ tasks —
@@ -519,14 +596,25 @@ task ID always wins, so a real ID that happens to be all digits is never
 mistaken for a position.
 
 **Already-implemented work.** When a task's work already exists — because it was
-done outside Kvist, or a previous run finished it — the supervised agent verifies
-the existing code and tests satisfy the task and closes it with a plain summary
-and no further edits; it does not redo the work. A routine `propose_decision`
-that carries no real alternatives is auto-resolved rather than surfaced, so an
-"already done" task does not produce an empty decision. A decision pauses the run
-only when it presents a genuine contradiction with alternatives for arbitration.
+done outside Kvist, or a previous run finished it — the supervised agent checks
+the evidence and avoids redundant edits. Submit `report_result` alone with the
+requested evidence; a status report or incomplete `propose_decision` does not
+advance to verification. Tasks requiring a net edit cannot be completed by a
+no-op. Kvist runs passing verification separately before completion.
+A genuine decision pauses the task and its dependent work. Its brief names the
+choice, cites local intent, explains why authorized work cannot continue, and
+compares alternatives and their consequences.
 
 ### Decisions and blockers
+
+For a missing fact or artifact, `request_information` pauses only that task.
+The attention brief records what the agent needs, what it checked, and what the
+answer would unblock. Supply the answer in approved authoring guidance
+(`.kvist/templates/developer_<language>.txt` under the component) or put the
+file at a broker-readable path, then transition the task to `pending` and
+rerun it. Use `propose_decision` for a choice requiring human authority and
+`request_dependency` for a specific pinned package. Neither information nor
+dependency requests can install packages or widen the sandbox.
 
 When work needs your attention, Kvist prints a specific `.md` brief under the
 component's `.kvist/attention/`. Open it manually until transcript rendering is
@@ -712,7 +800,7 @@ current directory.
 | :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kvist task next [DIR]`                                    | Print the next ready task ID.                                                                                                                                                                                        |
 | `kvist task approve-policy [DIR]`                          | Cryptographically approve the sandbox test-execution policy.                                                                                                                                                         |
-| `kvist task run DIR [TASK\|N]`                             | Run an exact task, the Nth ready task by number (1-based, matching `tasks`), or omit the target for continuous dependency-ready work and complete-item checkpoint commits; stop for approval, decisions or blockers. |
+| `kvist task run [DIR [TASK\|N]]`                           | Run an exact task, the Nth ready task by number (1-based, matching `tasks`), or omit the target for continuous dependency-ready work. Decisions hold only dependent work; omit `DIR` for project-wide execution. |
 | `kvist task log <DIR> <TASK>`                              | Display the execution log of a completed or failed task.                                                                                                                                                             |
 | `kvist task replay <SESSION>`                              | Step through a structured execution trajectory journal.                                                                                                                                                              |
 | `kvist task unlock [DIR]`                                  | Release stale or orphaned component execution locks.                                                                                                                                                                 |

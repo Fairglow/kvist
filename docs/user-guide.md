@@ -84,11 +84,43 @@ binding and mediated vendor repacking exist; it never falls back to host
 package managers. Explicit human `kvist vendor` remains separate. Protected
 model text deltas require `--stream`; other progress is journaled without it.
 
-An explicitly selected external profile can run through terminal Skott using
-`--model NAME --allow-host-execution "PROMPT"` after acknowledging
-**HOST UNCONFINED** authority. Its CLI owns its loop and Sav supervises it once.
-It supports inspection and owner cancellation, not invented native tools,
-headless/protected execution or external live steering.
+Protected agents can submit `report_result` with a summary and references to
+files they changed. Reads and no-op writes do not count. Kvist still owns
+verification and completion; for independent audits and reviews it writes a
+timestamped report without granting the reviewer write tools.
+Use `propose_decision` for a concrete choice that needs human authority.
+Oversized tool proposals are rejected before dispatch, with guidance to
+shrink the proposal or reissue it in fresh context. If recovery is exhausted,
+continuous execution leaves that task pending for a later run, reports the
+deferral, and continues independent work when the attempt is reconciled.
+Exhausted transient model failures also defer the affected task; isolated
+proposal errors receive focused correction before a task is blocked.
+
+After setup, pick the saved Copilot or Gemini profile in Skott's model menu
+or start Skott with `--model NAME`. You can open the editor without supplying
+a prompt. Skott shows reasoning, tool activity and usage as the agent reports
+them. GitHub-hosted `gpt-6.2-sol` always refers to the Copilot account model.
+It requires provider sign-in, not a local inference server or credentials in
+Skott. For Galla, the [built-in Rust relay](../skott/CONTRACT.md#hosted-provider-relay)
+starts on demand. Only model messages cross it; all agent tools run in Galla
+with no outside networking. Hosted runs also need a pinned effect runtime
+and a provider-owned inference service. **A Copilot subscription connector
+is not yet included**; signing in, running setup, or pinning the CLI alone
+does not enable hosted inference in Galla. No editor or relay install is needed.
+`skott --model gpt-6.2-sol --allow-host-execution` instead runs the same
+selection in Copilot's non-interactive prompt mode with **HOST UNCONFINED**
+privileges. Skott supplies workspace edit and specific Rust command approvals,
+not blanket auto-approval. Add `--acp` to opt into host ACP, where Skott denies
+additional permissions. For interactive host work that needs approval
+prompts, run `copilot --model gpt-6.2-sol --mode interactive` in the workspace.
+Copilot then owns the session and permissions; Skott does not journal it.
+Neither scope falls back.
+
+To run the Copilot CLI inside Galla with a local model, configure a
+[separate launcher ID](../skott/CONTRACT.md#named-acp-launcher-profiles)
+such as `[external_acp.copilot-local]` in the active `skott.toml`. Use a
+running local Chat Completions server and an owner-private disposable
+workspace (`--cwd DIR`), not the live Git checkout.
 
 ---
 
@@ -207,11 +239,14 @@ External registry profiles instead use literal `arguments`: `{prompt}`,
 `"{context_files}"` argument expands into separate path arguments. Inserted
 values are never interpreted as more placeholders or shell syntax.
 
+`sav run --context PATH` names an artifact in the prompt without attaching
+it. Omit `{context_files}` from command templates and external profile
+arguments when using `--context`; let a tool-capable agent read the path.
+
 | Placeholder | Description |
 | :--- | :--- |
-| `{prompt}` | The raw, unescaped prompt text supplied by the user or file. |
+| `{prompt}` | The raw, unescaped operator-authored prompt text. |
 | `{prompt_json}` | The prompt safely encoded as a JSON string literal (including quotes and escapes), suitable for embedding into JSON payloads. |
-| `{context}` | One or more context file paths supplied via repeated `--context <PATH>` arguments. |
 | `{target_directory}` | The target working directory where the agent should operate (defaults to `.`). |
 | `{reasoning_effort}` | Reasoning effort level (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). |
 

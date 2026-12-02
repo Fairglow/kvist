@@ -78,24 +78,6 @@ fn diagnostic_metadata_identifies_type_size_links_and_encoding() {
 }
 
 #[test]
-fn diagnostic_lock_parse_preserves_native_cause_and_path() {
-    let project = diagnostic_project();
-    let path = project.path().join("Cargo.lock");
-    let invalid = "version = [";
-    fs::write(&path, invalid).unwrap();
-    let cause = toml::from_str::<toml::Value>(invalid)
-        .unwrap_err()
-        .to_string();
-    let destination = tempfile::tempdir().unwrap();
-    let error = stage_acquisition_workspace(&config(), project.path(), destination.path())
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(error.contains(path.to_str().unwrap()), "{error}");
-    assert!(error.contains(&cause), "{error}");
-}
-
-#[test]
 fn diagnostic_metadata_missing_and_changed_identify_path() {
     let project = diagnostic_project();
     let path = project.path().join("Cargo.toml");

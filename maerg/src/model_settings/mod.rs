@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{KvistError, Result, config, config::Role, file_io::read_text_bounded};
 
+pub(crate) use storage::set_task_run_commit;
 pub use storage::{MutationReport, RegistryChange, mutate_registry, remove_local_profile};
 
 /// Actual definition/configuration scope, independent of the selected component.
@@ -90,7 +91,7 @@ pub struct RoleInspection {
     pub model: Option<String>,
     /// None means inherit, Some(ReasoningEffort::None) means explicit none.
     pub role_override: Option<sav::ReasoningEffort>,
-    /// None means no known configured baseline.
+    /// None means the selected profile is unavailable for inspection.
     pub effective_effort: Option<sav::ReasoningEffort>,
     pub configuration: Source,
     pub profile_source: Option<Source>,
@@ -426,9 +427,13 @@ fn inspect_inner(
                 provider: profile.map(|p| p.provider.clone()),
                 model: profile.and_then(|p| p.model.clone()),
                 role_override: binding.thinking_effort,
-                effective_effort: binding
-                    .thinking_effort
-                    .or_else(|| profile.and_then(|p| p.default_effort)),
+                effective_effort: profile.filter(|p| p.enabled).map(|p| {
+                    config::resolve_role_effort(
+                        binding.thinking_effort,
+                        p.default_effort,
+                        p.supports_thinking,
+                    )
+                }),
                 configuration: declared
                     .map(|d| d.source.clone())
                     .unwrap_or_else(|| configuration.clone()),

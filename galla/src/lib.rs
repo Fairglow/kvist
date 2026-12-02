@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 //! Independent Linux sandbox enforcement boundary for Kvist.
 //!
 //! This runner strictly parses and validates the redefined version-one
@@ -33,9 +33,14 @@ compile_error!("galla currently supports Linux only");
 pub mod cache;
 pub mod context;
 pub mod enforcement;
+pub mod exec;
 pub mod origin;
+#[doc(hidden)]
+pub mod private_network;
 pub mod probe;
 pub mod protocol;
+pub mod session;
+pub mod session_relay;
 pub mod validation;
 
 /// Honest status describing the current protocol-and-acquisition-capable, OS-enforcement-available runner.

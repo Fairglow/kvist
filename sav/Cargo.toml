@@ -11,6 +11,10 @@ repository = "https://github.com/Fairglow/kvist"
 [features]
 default = []
 
+[[test]]
+name = "kvist-contract"
+path = "../tests/sav/contract.rs"
+
 [lib]
 name = "sav"
 
@@ -19,9 +23,10 @@ name = "sav"
 path = "src/main.rs"
 
 [dependencies]
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_end_turn_token_usage"] }
 clap = { version = "4.6", features = ["derive"] }
 hex = { version = "0.4" }
-nix = { version = "0.31.3", default-features = false, features = ["fs", "poll", "process", "signal", "socket"] }
+nix = { version = "0.32.0", default-features = false, features = ["fs", "poll", "process", "signal", "socket"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"

@@ -1,4 +1,6 @@
 //! Explicit opaque-agent execution; never a native model or protected broker.
+mod prompt;
+
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,11 +8,82 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sav::observation::RunJournal;
-use sav::registry::{Backend, ResolvedProfile};
+use sav::registry::{Backend, ExternalProvider, ResolvedProfile};
 use sav::{CancellationToken, CapturedExecutionReport, SupervisionPolicy};
 use serde_json::json;
 
 use crate::{Error, Result};
+
+pub(crate) const COPILOT_ROUTING_ENV: &[&str] = &[
+    "COPILOT_OFFLINE",
+    "COPILOT_MODEL",
+    "COPILOT_PROVIDERS_CONFIG",
+    "COPILOT_PROVIDER_BASE_URL",
+    "COPILOT_PROVIDER_TYPE",
+    "COPILOT_PROVIDER_API_KEY",
+    "COPILOT_PROVIDER_API_KEY_COMMAND",
+    "COPILOT_PROVIDER_BEARER_TOKEN",
+    "COPILOT_PROVIDER_HEADERS",
+    "COPILOT_PROVIDER_WIRE_MODEL",
+    "COPILOT_PROVIDER_MODEL_ID",
+    "COPILOT_PROVIDER_WIRE_API",
+    "COPILOT_PROVIDER_TRANSPORT",
+    "COPILOT_PROVIDER_AZURE_API_VERSION",
+    "COPILOT_PROVIDER_MAX_PROMPT_TOKENS",
+    "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS",
+    "COPILOT_PROVIDER_VISION",
+];
+
+pub(crate) struct Session(SessionBackend);
+
+enum SessionBackend {
+    Acp(Box<crate::confined_external::Agent>),
+    Prompt(Box<prompt::Agent>),
+}
+
+impl Session {
+    pub(crate) fn new(
+        id: &str,
+        config: &crate::config::Config,
+        overrides: &crate::tui::Overrides,
+        effort: sav::ReasoningEffort,
+    ) -> Result<Self> {
+        if overrides.allow_host_execution
+            && !overrides.acp
+            && let Some(agent) = config.shared_session_backend(id)
+            && matches!(
+                agent.provider,
+                ExternalProvider::Copilot | ExternalProvider::Gemini
+            )
+        {
+            return Ok(Self(SessionBackend::Prompt(Box::new(prompt::Agent::new(
+                id, agent, config, overrides, effort,
+            )?))));
+        }
+        Ok(Self(SessionBackend::Acp(Box::new(
+            crate::confined_external::Agent::new(id, config, overrides, effort)?,
+        ))))
+    }
+
+    pub(crate) fn transport(&self) -> &'static str {
+        match self.0 {
+            SessionBackend::Acp(_) => "acp",
+            SessionBackend::Prompt(_) => "prompt",
+        }
+    }
+
+    pub(crate) fn run(
+        &self,
+        text: &str,
+        cancel: &CancellationToken,
+        sink: &impl crate::session::EventSink,
+    ) -> Result<crate::session::RunSummary> {
+        match &self.0 {
+            SessionBackend::Acp(agent) => agent.run(text, cancel, sink),
+            SessionBackend::Prompt(agent) => agent.run(text, cancel, sink),
+        }
+    }
+}
 
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 const CAPABILITY_NOTICE: &str = "HOST UNCONFINED opaque external agent: native generation loop detection and steering are unsupported (including --disable-generation-loop-detection); completed or uncertain effects are not rolled back and are not replayed. Inspect state and reconcile before another invocation.";
@@ -181,7 +254,6 @@ pub fn run_profile(
         return Err(Error::NotInteractive{reason:"external-agent host execution requires an interactive terminal; headless/protected execution is not supported".into()});
     }
     if overrides.no_logs
-        || overrides.host_turns.is_some()
         || overrides.max_turns.is_some()
         || overrides.context_limit.is_some()
         || overrides.response_reserve.is_some()
@@ -192,7 +264,7 @@ pub fn run_profile(
     }
     let prompt = overrides.prompt.as_deref().ok_or_else(|| Error::Config {
         path: None,
-        reason: "external-agent execution requires an initial prompt argument".into(),
+        reason: "this external provider does not support interactive sessions; pass a prompt for an opaque host run".into(),
     })?;
     let cwd = overrides.cwd.as_deref().unwrap_or(working_directory);
     let logs = overrides

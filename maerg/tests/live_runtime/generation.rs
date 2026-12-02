@@ -1,6 +1,8 @@
 use super::*;
-use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+// Allow the complete tool-bearing prompt once, but not a second reservation.
+const ONE_ATTEMPT_TOKEN_LIMIT: usize = 3000;
 
 fn prose(period: usize) -> String {
     let passage = (0..period)
@@ -121,10 +123,11 @@ fn run_controlled(
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let stopped = AtomicBool::new(false);
     thread::scope(|scope| {
-        let provider = scope.spawn(|| {
+        let stopped_ref = &stopped;
+        let provider = scope.spawn(move || {
             let mut calls = 0;
             let deadline = Instant::now() + Duration::from_secs(SCRIPTED_TIMEOUT_SECONDS);
-            while !stopped.load(Ordering::SeqCst) {
+            while !stopped_ref.load(Ordering::SeqCst) {
                 assert!(Instant::now() < deadline, "missing inference");
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -143,7 +146,7 @@ fn run_controlled(
             calls
         });
         let mut selected = shared_profile(&endpoint, 32768);
-        selected.timeout_seconds = SCRIPTED_TIMEOUT_SECONDS;
+        selected.timeout_seconds = Some(SCRIPTED_TIMEOUT_SECONDS);
         selected.max_output_bytes = 1024 * 1024;
         selected.token_limit = limit;
         let result = maerg::agent::execute_agent_controlled(
@@ -310,21 +313,96 @@ fn generation_unary_length_is_checked_before_reserve_growth() {
 }
 
 #[test]
-fn generation_recovery_is_bounded_and_stalled_is_not_success() {
+fn generation_second_correction_leaves_the_stalled_conversation_behind() {
     let dir = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/file.rs"), "// retained observation\n").unwrap();
     let (result, calls) = run(
         dir.path(),
         false,
         None,
         &sav::CancellationToken::new(),
-        |_, _, stream| {
-            loop_response(stream, 100, false, false, false, serde_json::json!([]));
+        |call, request, stream| match call {
+            1 => respond_with_tools_and_text(
+                stream,
+                10,
+                4,
+                serde_json::json!([
+                    {"function":{"name":"read_file","arguments":{"path":"src/file.rs"}}}
+                ]),
+                "Old assistant approach",
+            ),
+            2 | 3 => {
+                assert!(request.to_string().contains("Old assistant approach"));
+                assert!(request.to_string().contains("retained observation"));
+                loop_response(stream, 100, false, false, false, serde_json::json!([]));
+            }
+            4 => {
+                correction(request, 2);
+                assert_fresh_context(request);
+                let text = request.to_string();
+                assert!(!text.contains("Old assistant approach"), "{text}");
+                assert!(!text.contains("retained observation"), "{text}");
+                respond(stream, 10, 4);
+            }
+            _ => panic!("unexpected extra generation"),
+        },
+    );
+    let result = result.unwrap();
+    assert!(result.success, "{}", result.stderr);
+    assert_eq!(calls, 4);
+    assert_eq!(result.tokens_input, Some(40));
+    let events = events(dir.path());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_dispatch")
+            .count(),
+        1
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "generation_recovery"
+                && event["data"]["attempt"] == 2
+                && event["data"]["fresh_context"] == true)
+    );
+}
+
+#[test]
+fn generation_recovery_is_bounded_and_stalled_is_not_success() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/file.rs"), "// unchanged\n").unwrap();
+    let (result, calls) = run(
+        dir.path(),
+        false,
+        None,
+        &sav::CancellationToken::new(),
+        |call, _, stream| {
+            if call == 1 {
+                respond_with_tools(
+                    stream,
+                    10,
+                    4,
+                    serde_json::json!([
+                        {"function":{"name":"edit_file","arguments":{
+                            "destination":"src/file.rs","replace":"missing","content":"replacement"
+                        }}}
+                    ]),
+                );
+            } else {
+                loop_response(stream, 100, false, false, false, serde_json::json!([]));
+            }
         },
     );
     let result = result.unwrap();
     assert!(!result.success, "loop became completion: {}", result.stdout);
     assert!(!result.surfaced_decision);
-    assert_eq!(calls, 3, "must permit exactly two corrections");
+    assert_eq!(
+        calls, 4,
+        "must permit exactly two corrections after the initial edit turn"
+    );
     assert!(result.stderr.contains("stalled"), "{}", result.stderr);
     assert!(
         result.stderr.contains("100"),
@@ -332,6 +410,18 @@ fn generation_recovery_is_bounded_and_stalled_is_not_success() {
         result.stderr
     );
     assert!(result.stderr.contains("answer"), "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("Last file proposal rejected before writing:"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("`src/file.rs`") && result.stderr.contains("found no match"),
+        "{}",
+        result.stderr
+    );
     assert_eq!(
         events(dir.path())
             .iter()
@@ -360,7 +450,7 @@ fn generation_discarded_unary_tools_never_reach_the_broker() {
                     false,
                     serde_json::json!([
                         {"function":{"name":"write_file","arguments":{"destination":"src/rejected.rs","content":"forbidden"}}},
-                        {"function":{"name":"propose_decision","arguments":{"summary":"Option A: change scope; Option B: change contract","why":"choose"}}}
+                        {"function":{"name":"propose_decision","arguments":super::api_decision("Choose the scope of returned results")}}
                     ]),
                 );
             } else {
@@ -448,16 +538,22 @@ fn generation_known_rejected_usage_exhausts_the_same_token_allowance() {
 fn generation_interrupted_unknown_usage_remains_charged_before_correction() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let token = sav::CancellationToken::new();
-    let (result, calls) = run(dir.path(), true, Some(2000), &token, |_, _, stream| {
-        assert!(loop_response(
-            stream,
-            150,
-            true,
-            true,
-            false,
-            serde_json::json!([]),
-        ));
-    });
+    let (result, calls) = run(
+        dir.path(),
+        true,
+        Some(ONE_ATTEMPT_TOKEN_LIMIT),
+        &token,
+        |_, _, stream| {
+            assert!(loop_response(
+                stream,
+                150,
+                true,
+                true,
+                false,
+                serde_json::json!([]),
+            ));
+        },
+    );
     let result = result.unwrap();
     assert_eq!(calls, 1, "interrupted reservation became a free attempt");
     assert!(!result.success);
@@ -473,7 +569,7 @@ fn generation_interrupted_unknown_usage_remains_charged_before_correction() {
 }
 
 #[test]
-fn generation_accepted_inspections_do_not_replenish_corrections_or_lose_context() {
+fn generation_accepted_inspections_do_not_replenish_corrections() {
     let dir = tempfile::tempdir_in(".").unwrap();
     fs::write(dir.path().join("first.rs"), "first completed observation").unwrap();
     fs::write(dir.path().join("second.rs"), "second completed observation").unwrap();
@@ -483,12 +579,17 @@ fn generation_accepted_inspections_do_not_replenish_corrections_or_lose_context(
         None,
         &sav::CancellationToken::new(),
         |call, request, stream| {
-            if call >= 3 {
+            if call == 3 {
                 assert!(request.to_string().contains("first completed observation"));
+            }
+            if call == 4 {
+                assert_fresh_context(request);
+                assert!(!request.to_string().contains("first completed observation"));
             }
 
             if call == 5 {
                 assert!(request.to_string().contains("second completed observation"));
+                assert!(!request.to_string().contains("first completed observation"));
             }
             if call % 2 == 1 {
                 loop_response(stream, 100, false, false, false, serde_json::json!([]));
@@ -555,9 +656,11 @@ fn generation_feedback_survives_guidance_and_records_two_distinct_opportunities(
                 assert_eq!(stream.read(&mut [0]).unwrap(), 0);
             }
             4 => {
-                correction(request, 1);
                 correction(request, 2);
-                assert!(request.to_string().contains("new human guidance"));
+                let text = request.to_string();
+                assert!(text.contains("Most recent operator guidance:"), "{text}");
+                assert!(text.contains("new human guidance"), "{text}");
+                assert!(!text.contains("Recovery 1/2"), "{text}");
                 respond(stream, 10, 4);
             }
             _ => panic!("unexpected recovery request {call}"),
@@ -635,7 +738,7 @@ fn generation_known_length_attempts_contribute_to_cumulative_progress() {
 
 #[test]
 fn generation_unknown_retry_permanently_marks_progress_unavailable_without_refund() {
-    for limit in [None, Some(2000)] {
+    for limit in [None, Some(ONE_ATTEMPT_TOKEN_LIMIT)] {
         let dir = tempfile::tempdir_in(".").unwrap();
         let (result, calls) = run(
             dir.path(),

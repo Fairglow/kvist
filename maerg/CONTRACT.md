@@ -205,34 +205,49 @@ delegating task approval or effect authority to their clients.
 
 ### Live task diagnostics and controls
 
-Native context configuration bypasses discovery. Without it, startup makes one
-optional metadata request bounded to one second and one tenth of remaining task
-time. Missing capacity, HTTP 404/405/501 and transient availability failures
-continue with a stderr/journal warning. Malformed metadata, other persistent
-errors, cancellation and recording failures remain errors. Discovery is not
-retried and cannot consume the whole approved task budget.
+Native startup makes one optional serving-capacity probe bounded to one second
+and one tenth of remaining task time. Provider capacity takes precedence over
+configuration. Missing capacity, HTTP 404/405/501 and transient availability
+failures continue with a stderr/journal warning. Malformed metadata, other
+persistent errors, cancellation and recording failures remain errors.
 
-When capacity is unknown, the local working budget is
-`max(32768, estimated_initial_request + response_reserve + 8192)`, capped at
+When capacity is unknown, a configured limit is only a local hint. Without a
+hint, the local working budget is
+`max(65536, estimated_initial_request + response_reserve + 8192)`, capped at
 1,048,576 tokens. The reserve is explicitly configured or 8192. This is a
 provisional compaction budget, not a claim about the server's context window;
-the server may reject it explicitly. If estimated initial input, reserve and
+the server may reject it explicitly. Confirmed rejection starts a fresh
+model conversation within the same protected attempt; the predecessor's
+generation boundary is recorded in the private run journal. If estimated initial input, reserve and
 8192-token history headroom exceed that ceiling, startup fails explicitly
 instead of silently reducing headroom or truncating input.
-Known capacity retains the configured
-reserve or `min(8192, max(1, context/4))`. Diagnostics identify configured,
+After the first valid tool turn, any unconfirmed budget (including a configured
+hint) gets one post-load probe of the same selected model under the same time
+bounds, before dispatch.
+A provider result updates the live context and automatic output reserve for the
+continuing attempt without clearing history. If metadata is still unavailable,
+the task retains its configured or provisional budget. When a provider-confirmed
+or configured budget below 65,536 tokens takes effect at startup or post-load,
+Kvist warns and records the source and recommendation, without changing the
+value or blocking inference solely because of its size. Known capacity retains
+the configured reserve or `min(8192, max(1, context/4))`. Diagnostics identify configured,
 provider or provisional budget provenance, estimated initial input, reserve and
 remaining wall time. Neither discovery nor fallback changes approved limits.
+For an embedded task, the Kvist harness line identifies the selected task and
+its live phase; the Skott line uses the standalone metrics and does not treat
+a context rollover as a task result. Task token totals include automatic
+follow-up prompts; context occupancy still describes only the current conversation.
 Explicit command-endpoint profiles retain their existing 8192-token local context
 and 1024-token output reserve without a metadata probe (`source: default`).
 
-Protected native authoring has no implicit 64-generation ceiling. Role
-`timeout_seconds` is a positive whole-task budget, defaults to 7200 and accepts
-up to 2,592,000 seconds (30 days). Explicit `token_limit` remains cumulative.
-Each sandbox effect is clipped to remaining task time and at most 86,400
-seconds; this does not increase runner grants. Changing role budgets changes
-approval input and requires normal policy reapproval. Guidance does not reset
-these approved budgets.
+Protected native authoring has no implicit generation or whole-task wall limit.
+When set, role `timeout_seconds` is a hard whole-task budget of 1–2,592,000
+seconds (30 days). Explicit `token_limit` remains cumulative. Tool-free reviews
+retain a 7200-second default. Each sandboxed authoring effect has at most 1800
+seconds, or the remaining approved task time if shorter. Timeout terminates
+that dispatch; an uncertain effect is retained for reconciliation, not replayed.
+Changing role budgets changes approval input and requires normal policy
+reapproval. Guidance does not reset these approved budgets.
 Delivered guidance renews model-generation attempts. Individual model requests
 retain the transport's independent 24-hour ceiling, including explicit endpoint
 profiles; shared profiles may impose shorter per-attempt deadlines.
@@ -249,6 +264,38 @@ role configuration, requires policy reapproval after changes, and never retries
 the oversized response or replays the task.
 Large streamed text deltas are split into ordered, lossless redacted text
 records without increasing the journal's 64 KiB record bound.
+
+After 15 minutes without a confirmed file change, at the next safe model-turn
+boundary Kvist directs the model to the next unmet requirement or focused
+read-only question, not to make a gratuitous edit. After a second interval
+without confirmed changes or after eight repeated-tool interventions, Kvist
+opens a fresh model context in the same attempt. A confirmed change or
+delivered operator guidance resets the interval and the intervention count.
+The time-based heuristic applies to read-only work too; it is not a judgment
+that the investigation failed. The original task and latest operator guidance
+carry forward, not prior tool results; completed effects, retained history,
+budgets and tool-loop tracking remain intact. No call is replayed. A redacted
+notice is presented live and recorded. An explicitly approved budget still
+stops on exhaustion.
+
+`list_files` collects at most 4096 directory entries to examine per call, checks a
+cooperative five-second deadline during traversal, and returns at most 512
+entries through depth eight. Hitting a result or depth limit is marked in the
+listing. Hitting the scan bound returns a failed tool result with guidance to
+use a narrower path, not a purported complete listing.
+The host cannot preempt a single blocking filesystem syscall. Protected tools
+do not accept shell commands or arbitrary host search roots.
+
+`search_files` takes an explicit component-relative `path` (file or directory),
+a nonempty single-line literal `query`, and an optional literal `file_pattern`
+path filter. It reports matching paths and 1-based line numbers. Across search
+calls in one tool turn, the broker stops at 10,000 directory entries, 8 MiB of
+file data, or two seconds of cooperative scan time. Each result shows at most
+32 matching lines. Search skips excluded paths, symlinks, nonregular files,
+non-UTF-8 files and files above the broker's ordinary read bound. Limited or
+skipped coverage is reported; narrow the scope or use `read_file` on a known
+file. Search inspects on-disk files, not virtual intent snapshots; use
+`read_file` with the exact approved path for frozen intent. No shell is involved.
 
 Explicit cancellation is carried into an executing sandbox effect and
 terminates/reaps its owned process group; steering alone never cancels that
@@ -285,18 +332,39 @@ logs, streaming and opt-in cancellation. They explicitly reject `guide` without
 injecting or recording its text, because guidance would violate their
 clean-slate context boundaries. Ctrl-C cooperatively cancels quiet inference.
 
-The native request materializes only selected local artifacts and exact
-root/parent contract mounts. `TODOS.yaml` is strictly validated in full, then
-represented by its schema version and the selected task's exact `id`, `title`,
-`description`, `context`, `purpose`, `expected_outcome`, `kind`, `depends_on`
-and `requirements`. Other tasks, component revision metadata and lifecycle
-evidence are not inline model context. Other selected artifacts remain exact.
-Reads reject links, non-regular files, traversal,
-invalid text and size overflow; invalid selected context fails instead of
-disappearing. Profile token limits cover the cumulative run, including
+The native authoring request starts with a task identifier and artifact paths.
+`TODOS.yaml` is strictly validated in full. Its authored task fields,
+including regression selectors, are kept exact; `context` records the curated
+task-specific starting facts and `requirements` the explicit clause links.
+The task definition and direct prerequisite observations are accessible at
+`TASK_BRIEF.json`. Initial instructions name it and the available paths;
+neither authored prose nor linked clause text is inserted. The brief excludes
+unrelated tasks and queue lifecycle history. A prerequisite observation is not
+current verification.
+Startup reports the initial message-text budget (8 KiB including JSON escaping;
+tool schemas and request framing separate). Overlong instructions fail with
+guidance instead of being truncated. Repair instructions identify the failure
+and expose bounded, redacted output via `read_file` at
+`VERIFICATION_DIAGNOSTICS.txt`; output is not copied into the repair prompt.
+
+Use `read_file` with a line range or literal search for the full selected local
+documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `IMPL.md`) or the exact
+selected virtual path `/workspace/context/ROOT_CONTRACT.md` and, when present,
+`/workspace/context/PARENT_CONTRACT.md`. These reads use the same validated
+snapshot as the brief, without write, list, or arbitrary absolute-path access.
+Selected inputs, including the separate `TODOS.yaml` used for projection, are
+bounded to 1 MiB per file and 4 MiB total. Reads reject links, non-regular files,
+traversal, invalid text and size overflow.
+Profile token limits cover the cumulative run, including
 conservative reservations for unknown/interrupted attempts. Known provider
 usage remains distinct from those estimates. Errors and cancellation retain
 known usage and observed or uncertain effects; they do not authorize replay.
+
+Completed llama-server responses expose the available measured prefill and
+generation durations and rates, with cached input separate, in the protected
+run's diagnostic journal and CLI/embedded detail. Local history compaction
+reports elapsed preparation time separately; it is not model work. Providers
+without timings do not acquire estimated provider timings or new API calls.
 
 Protected model-requested dependency fulfillment currently fails explicitly:
 there is no exact request-to-lock binding and no mediated vendor-repack
@@ -338,12 +406,20 @@ The `kvist` executable provides (the authoritative design is
 - `component commit ACCEPTANCE_ID`
 - `task next [COMPONENT_DIR]`
 - `task transition [COMPONENT_DIR] TASK_ID STATUS [--reason TEXT]`
-- `task run COMPONENT_DIR [TASK_ID|N] [--stream] [--allow-control]`: an exact
-  TASK_ID runs only that task. A bare positive integer N runs the Nth ready
+- A delivery task has one public ID (`item` on its durable phase records).
+  Its current phase is the first incomplete phase in queue order; after all
+  phases complete, the task is complete. `task next`, task listings and
+  completion use public IDs. Logs, decisions and recovery resolve the
+  applicable phase or attempt under that same ID. Manual `task transition`
+  can block or reopen a delivery task's current phase, but cannot start or
+  complete it; those states belong to the supervisor and verification gate.
+- `task run [COMPONENT_DIR [TASK_ID|N]] [--stream] [--allow-control]`: an exact
+  TASK_ID runs only that task, advancing serially until completion or a pause.
+  Internal phase IDs are not selectors. A bare positive integer N runs the Nth ready
   task (1-based, the same ordering the `tasks` listing numbers). Without a
   target, execute ready tasks continuously in queue order, without
-  confirmation. There is no `all`, prefix selector, or separate
-  whole-component command.
+  confirmation. Omit the component too for project-wide selection. There is
+  no `all`, partial-ID matching, or separate whole-component command.
 - `task log [COMPONENT_DIR] TASK_ID`
 - `task replay SESSION_JSONL [--max-turns N]`
 - `task approve-policy [PROJECT_DIR]`
@@ -381,6 +457,13 @@ available profiles in the selected project/user scope; user edits never assign
 a project-only definition. Outside an initialized project, role pages start in
 user scope, matching the CLI's agent-command fallback. Known unsupported non-`none` reasoning overrides
 refuse without writing; unknown capability support remains explicitly unknown.
+Role-based requests use an explicit prompt `--reasoning-effort` first, then the
+role's `thinking_effort`, then the selected profile's configured baseline, then
+`xhigh` (`none` when the profile declares thinking unsupported).
+`--inherit-effort` removes only the role override; omitting both role-set flags
+preserves it. The workspace can assign a model and effort in one write.
+Providers and external command templates determine whether they honor effort.
+Protected runs bind the effective effort in execution approval.
 
 - `completions SHELL`
 - `help [TOPIC]` with TOPIC one of `concepts`, `lifecycle`, `task-states`
@@ -395,17 +478,61 @@ commands take an optional `COMPONENT_DIR`: when omitted, the nearest
 discovered component containing the current working directory is selected; when
 given, it is interpreted relative to the project's component root, and absolute
 paths outside the project are rejected. `component new` keeps its required
-directory, as does `task run`; its editable shell prefill never replaces that
-required argument with an implicit focus/cwd fallback. Failing outside a project names the missing marker and suggests
+directory. `task run` is an exception to the component fallback: its editable
+shell prefill is an explicit argument, and removing it selects project scope.
+Literal `.` still selects the root component, not the entire project.
+Failing outside a project names the missing marker and suggests
 `kvist init` or an explicit directory.
 
 `task run` without TASK_ID repeatedly reloads the queue and executes the first
 dependency-ready task. It works without terminal input. Successful continuous
 implementation execution plus verification completes execution, not acceptance,
-and does not require `task finalize` between tasks. Decisions, blocked work,
-unresolved effects and failed checkpoints stop the run; nothing is automatically
-unblocked or accepted. An all-completed queue durably awaits component approval.
+and does not require `task finalize` between tasks. A decision pauses only
+the task awaiting it and its dependents. Unresolved effects and failed
+checkpoints stop the run; nothing is automatically unblocked or accepted.
+An all-completed queue durably awaits component approval.
 Explicit single-task implementation runs retain their finalization surface.
+Project-wide execution visits components with current intent and ready work
+in path order, including those with task-level blockers. It proceeds to the
+next component when the current one completes or has no ready work because
+of decisions or blocked tasks. It checks for newly ready work before reporting
+project-wide exhaustion. A durably blocked task after an ordinary, fully observed
+verification failure or a repetitive, tool-free review failure does not stop
+independent work; the run reports the blocker without marking the task
+complete, asking for a decision, or replaying the task. The same rule applies
+to an explicit authoring blocker when evidence is durable and all effects and
+interrupts are accounted for, and when ordinary verification repairs exhaust
+their allowance or repeat an unchanged failure. Before blocking a
+task on output-token truncation, Kvist discards the incomplete turn and
+tries a focused fresh-context correction if the shared allowance permits.
+Exhaustion of the shared correction allowance for truncation or repetitive
+authoring is task-local under the same evidence and interruption conditions,
+including during repair of an ordinary verification failure. A recognized
+llama-server grammar-stack error also uses this disposition after at most one
+fresh-context correction in the same authoring and repair sequence, charged to
+the shared correction allowance. Other provider and protocol failures do not
+qualify for this correction. Failure briefs give recovery actions, not
+approval actions for the failed task. This does not change response-byte caps
+or allow unverified completion. Before blocking a
+repetitive review, Kvist can regenerate the current request once within the
+same review with the same evidence and a corrective instruction, if approved
+limits allow it. Shared execution
+failures, cancellation and uncertain effects still stop execution. Project
+scope skips and explicitly reports a component fenced by a retained ledger
+definition mismatch or a local admission failure such as a held lock,
+unresolved attempt or dirty new checkpoint scope; naming that component still
+returns the error. A ledger
+that fails authentication is an error in either scope. A continuous run that
+exhausts runnable work after reporting these task-local blocks or skips exits
+zero, not as evidence of completion. JSON includes these reports in `message`.
+Results count tasks awaiting decisions in the selected scope, not dependent
+tasks or other blockers. Project-wide results include decisions in eligible
+components skipped because they had no ready or runnable work and name the
+corresponding `kvist decision COMPONENT_DIR` commands. Decision resolutions are explicit
+and still require the component operation lock. With `--json`,
+`component_dir` and `task_id` are `null`
+for a project-wide run. A retained run with all tasks completed is eligible
+for finalization even with no ready tasks; it can also be retried explicitly.
 Newly authored unfinished work after an awaiting-approval run starts a fresh
 run from the current clean checkpoint baseline under current approved policy;
 previous work is neither replayed nor implicitly accepted. A retained
@@ -414,39 +541,172 @@ Streamed task commands do not run a competing terminal spinner.
 Long result lines wrap without discarding error details or command arguments.
 
 `[task_run] commit = "item"` in `kvist.toml` is the approval-bound default;
+`"task"` checkpoints after each task completes in a continuous run,
 `"component"` checkpoints once after all work, and `"manual"` never commits.
+The TUI Workspace menu exposes **Auto-commit**, with all four settings and
+the current selection. Selecting a different setting writes `kvist.toml`;
+it does not approve policy. Run `kvist task approve-policy` after reviewing
+the change. Explicit single-task implementation finalization is unchanged.
 Checkpoint Git/signing subprocesses have a five-minute per-command deadline
 and honor cancellation; stalled signing stops clearly without replaying tasks
 or bypassing signing policy.
-An item is the common task-ID prefix before a lifecycle suffix (`write-tests`,
-`implement-code`, `security-audit`, `compliance-review`); the bare four suffixes
-form one item. Nested implementation prefixes belong to their enclosing test
-item. An implementation task whose ID equals the item prefix also belongs.
-Completed historical work is not regrouped or recommitted. Items may contain
-a full lifecycle, test/implementation tasks, or follow-up reviews; component-wide
-lifecycle ordering still applies. Automatic item commits wait for every task
-of that item, and implementation verification must pass before execution completion.
-Ambiguous/non-lifecycle IDs require correction or a non-item commit policy.
+`item` is the explicit shared public ID for a delivery task's phase records;
+the scheduler does not infer a delivery task from a phase-ID prefix.
+Completed historical work is not rewritten or recommitted. A delivery task may
+have multiple implementation or public-contract test phases with different
+briefs. Automatic item checkpoints wait for every phase of that delivery task,
+and approved component verification must pass before any phase completes.
 Checkpoints are local, unaccepted work, never pushes or intent acceptance.
+When continuing independent work or adopting changed definitions would make
+changes from an unfinished checkpoint group unattributable, item/task
+checkpoints are deferred into one local checkpoint once that component
+completes.
+While unfinished, the ledger stays paused with its baseline and deferral
+retained; independent completed tasks are not replayed or checkpointed
+separately on resumption.
 The host retains a bounded run ledger under component `.kvist/continuous.json`
 with baseline files, pending checkpoint and final awaiting-approval state.
 Only changed approved source/test paths and host-owned workflow evidence enter
 a checkpoint. Overlapping dirty/staged files are refused before execution;
-unrelated work and staged changes are preserved. Commit failure retains the
-pending checkpoint; repeating bare run retries it without rerunning tasks.
+unrelated work and staged changes are preserved. Commit failure retains the pending checkpoint; repeating `task run COMPONENT_DIR`
+retries it without rerunning tasks.
+Before resuming a retained run, Kvist checks its recorded Git baseline.
+It can re-anchor a verified baseline to an advanced tip and preserve only
+the remaining exact delta. Overlapping staging, conflicting files and an
+invalid recorded baseline are not absorbed into new commits. A known
+pre-publication conflict is a component checkpoint blocker, not a task
+failure or decision. Status, including `--unfinished`, shows it even with
+no ready tasks. Project-wide execution reports the local blocker and
+continues eligible peers.
+If all attempts are reconciled but finalization finds a different file effect
+digest and no prepared commit, it fences that component for explicit review
+without recording the newer files as execution effects.
+
+`recover COMPONENT_DIR run` inspects retained continuous state without
+starting a task. It names the held operation lock, exact prepared checkpoint,
+or clean baseline when available. `--approve SHA256` applies the matching
+preview: either finish the exact prepared checkpoint (publish its existing
+commit, never create a new one) or close the run and archive its exact ledger.
+`--archive` requests preservation and closure instead of publishing a checkpoint,
+including for an unreadable or unauthenticated regular ledger within the
+recovery byte bound. This requires a clean checkpoint scope and no unresolved
+attempt or decision transaction. It does not assert that historical effects
+are absent. A live or stale operation lock is never removed by this command.
+An unsafe path or unsatisfied precondition produces a diagnostic and recovery
+guidance, not an approval token. Archive-only closure leaves Git unchanged.
+Neither action changes task statuses, accepts work, or starts a run; the
+next run uses normal admission.
+`recover COMPONENT_DIR run --keep-work` archives the exact authenticated
+ledger and replaces it with a fresh paused run against the reviewed current
+files and queue, even when the checkpoint scope is dirty. It refuses a prepared
+checkpoint or unresolved attempt. Automatic checkpoints are disabled for the
+replacement run; the configured policy is not changed. No files are staged,
+no task result is certified, and independent pending work can resume.
+Keep-work has no separate changed-path cap; normal inventory resource
+bounds still apply. The read-only preview lists 50 paths per page by
+default. `--page N` selects a page, and `--paths-per-page N` sets a one-off
+page size from 1 through 1,000. All pages authorize the same complete
+snapshot; neither option changes recovery scope.
+`recover COMPONENT_DIR task TASK_ID` previews resetting one non-completed task
+to pending, selecting its current unresolved attempt when required and safe.
+Approval records the retry disposition without rolling back files, deleting
+evidence, accepting execution, or starting work. A separate retained-run
+blocker remains a separate recovery decision.
+`recover COMPONENT_DIR task --all` is mutually exclusive with `TASK_ID`.
+It previews all non-completed tasks, including those awaiting decisions, and
+identifies pending no-ops. It never accepts a result or deletes decision or
+attempt evidence. A selected explicit fence, ambiguous evidence, held lock,
+or pending decision transaction prevents application. If interrupted after
+the plan is saved, repeat the same approved command; if the interrupted
+process left a stale operation lock, clear that lock first with `task unlock`.
+Other task writers are fenced until the interrupted plan is reconciled.
+The headless command reports a read-only preview until given exact approval.
+Only a preview carries an approval and an `apply_command`. A task already
+pending with no unresolved attempt reports JSON `result.state` as
+`already_pending` and changes nothing.
+Without `--approve` or `--json`, the interactive workspace offers confirmation
+of the same plan in place. Declining makes no recovery changes.
+
+`recover COMPONENT_DIR baseline` checks a new run's Git baseline. It offers
+an index-only repair when the current tip is a recognizable queue-only
+component acceptance, the checkpoint worktree equals `HEAD`, and the only
+overlapping index entry is the queue's exact parent-commit version.
+An exact `--approve SHA256` installs the queue entry from `HEAD`, leaving
+other staging, files, history and task state unchanged. A clean baseline
+reports `clean_baseline`; ambiguous changes or a retained run are refused
+with guidance. Text, JSON and workspace confirmations use the same plan.
+
+The TUI task header displays the executing component (not transcript focus),
+the task ID and one-based position in `TODOS.yaml`, and completed/total and
+integer percent complete. It also shows the number of tasks awaiting
+decisions across the selected run scope. The header retains component progress during
+checkpointing; it clears when the command exits. Embedded free-form `agent`
+sessions remain separate from supervised `task run`.
+
+For a locked Rust project, protected test and implementation execution records
+the results of `cargo fmt --check`, `cargo clippy --offline --locked
+--all-targets -- -D warnings`, `cargo build --offline --locked`, and
+`cargo test --offline --locked`, in order, stopping at the first failure.
+Missing Rustfmt or Clippy is a verification failure, not a skipped check.
+Non-Rust verification keeps the existing approved language or test commands.
+
+Protected task requests use Galla's 4096 process/thread allowance. When a
+native Rust verification stage reports a process-limit interruption, Kvist
+records it and retries that stage once in the same attempt, with one Cargo
+job and one libtest thread, without calling the model. This setting stays in
+effect for the rest of the attempt; the exact arguments, verification deadline
+and grants are unchanged. It does not constrain worker pools or subprocesses
+created by task code.
+If verification still reports this limit, Kvist gives the model one separate
+resource-recovery round with the command, limit and task-owned alternatives.
+After model changes or a completed recovery report, the full pipeline runs
+again. Later source repairs also receive the throttling context. A resource
+interruption cannot count as a test result. If it persists after that recovery,
+Kvist blocks the task and leads with the command, resource cause and corrective
+action.
 
 Security review tasks use fresh source-only context. Compliance tasks use
 separate source-only observation and source-blind comparison requests, without
 authoring tools. Host-written `IMPL.md` and item reports are observations, not
-certification. Reported decisions pause for human arbitration.
-Review frames use configured context capacity, or a conservative provisional
-32768-token working budget. Oversized source evidence is reviewed in complete
-UTF-8-safe fragments and synthesized without mixing phases or dropping decision
-flags. Comparison fragments retain the shared observed/test evidence.
+certification. An independent review may request human arbitration with
+`decision_required: true` and a `decision` object containing `summary`, `why`,
+`requirement` (an exact requirement locator from the selected review task),
+`alternatives` (two to four distinct `{action, consequence}` pairs), and
+`recommendation`. The recommendation explains which action to take and why.
+Only one bounded, valid, redacted proposal from the final audit or final
+comparison can pause the task. A missing or invalid proposal leaves the
+review report advisory and records the rejection. Provisional proposals from
+source-only compliance observations or evidence lookup responses
+never pause the task or automatically carry forward to the final result.
+Audits and comparisons receive a focused task brief. Initial review evidence
+is capped at 8 KiB, independent of model capacity: source phases get a
+task-prioritized path map and bounded prerequisite verification metadata;
+comparisons get links to clauses and a bounded observed/test
+summary. No initial request includes whole files or raw test output.
+The host can fulfill up to two rounds of exact-path literal or line-range requests from
+the current review snapshot, without giving the model tools or write
+authority. The source-only compliance observer gets no task definition or
+intent; the comparison never gets source or tests as files. The report
+states gaps rather than certifying uninspected evidence.
+An interrupted tool-free review with durably recorded cancellation returns
+to pending and stops the run, retaining any completed source-only observation.
+An explicit subsequent run can retry it; no review result is accepted.
+Aim for 8,192 characters in a final independent review report; this is
+guidance, not a completion condition. The hard limit is 65,536 UTF-8 bytes
+per report, including after redaction. Advisory decision-support bounds
+are unchanged. Blank or over-bound reports are
+rejected, not clipped. A report rejected at this boundary is task-local
+after durable reconciliation, provided evidence writes succeed and the
+attempt was not interrupted.
 All requests consume the same role task budget; configured limits are not raised.
 Clean-slate review uses host review instructions, not configurable authoring
 prompts or prior conversation. The selected model, reasoning policy and
 approved resource/redaction limits still apply.
+
+An ordinary blocked task does not prevent verification of an independent task
+selected by continuous execution. Markdown status offers the continuous
+command when it finds independent ready work in a component with task-only
+blockers; real project, component and checkpoint fences still take precedence.
 
 **Human attention briefs.** Review JSON has a same-stem `.md` companion containing
 the agent-written report. Task decisions and blockers additionally name a
@@ -508,10 +768,14 @@ Subcommands follow the component:
   accepted intent revisions and decision disposition, then optionally resume
   normal component execution.
 
-Inspection/manual plans require no model. Agent operations use local intent,
-selected task and bounded queue graph, retained decision evidence/discussion,
-root constraints and immediate parent contract; never peer implementations or
-independent review conversation. Inputs/options/plans/reports live under
+Inspection and manual plan preparation require no model; advisory review of a
+manual draft still runs unless explicitly excepted. Agent operations start
+with the current question or objective and a map of relevant snapshot paths,
+not artifact bodies. The model may request up to two batches of three literal
+or line-range excerpts from scoped local intent, the selected task and queue,
+retained evidence and discussion, and the root and immediate parent contracts.
+Peer implementations and independent review conversations stay out of scope.
+Inputs/options/plans/reports live under
 `.kvist/decisions/` as versioned JSON plus Markdown. No choice is scraped from
 Markdown. Choosing prepares work; only exact plan approval authorizes changes.
 Fresh planner output contains complete changed local intent documents and typed
@@ -519,13 +783,16 @@ task additions/updates/retirements, never queue lifecycle/acceptance metadata.
 Manual input uses the same schema and validator, not a whole replacement queue.
 No source or arbitrary filesystem writes are allowed by decision application.
 
-Plans have per-file 1 MiB and aggregate 8 MiB bounds. Discussion and model frames
-are additionally bounded by configured context/output budgets, with no silent
-history truncation. A discussion has at most 32 exchanges and 256 KiB; a model
+Plans have per-input-file 1 MiB and aggregate 8 MiB bounds, with up to 4 MiB
+for retained transaction JSON containing both before and after snapshots.
+Model frames have a 32 KiB initial metadata limit and are additionally bounded
+by configured context/output budgets. Each excerpt is limited to 40 lines and
+2 KiB of escaped text, with limits or unavailable evidence surfaced explicitly.
+Discussion history is retained, not pushed into the model frame or silently
+truncated. A discussion has at most 32 exchanges and 256 KiB; a model
 support report has at most 65,536 bytes, including after redaction. Input, source, approval or evidence drift refuses application.
-Configured serving context limits are enforced. Without one, complete decision
-input is bounded locally to 8 MiB with an explicit unknown-capacity notice, not
-rejected using an invented 32K server limit; the provider can still refuse it.
+Configured serving context limits are enforced. Without one, local frame and
+excerpt limits still apply and the provider can refuse the request.
 Pending checkpoints and unresolved attempts remain protected. A persisted
 decision transaction fences all ordinary task/acceptance/repair writers until
 the identical approved apply finishes. Partial writes retain before/after bytes
@@ -570,8 +837,10 @@ of model output; the host materializes, validates and previews complete files.
 `add`/`update` have a complete `task` object with `id`, `title`, `description`,
 `context`, `purpose`, `expected_outcome`, native `kind`, `depends_on`, and
 `requirements`; `retire` has `id` and `reason`. Unknown fields, whole queues,
-timestamps, statuses and acceptance IDs are rejected. `disposition` is
-`resolve` or `withdraw`. Host-authored lifecycle/revision metadata and retained
+timestamps, statuses and acceptance IDs are rejected.
+`regression_tests` is optional on authoring definitions; omission preserves
+prior selectors on update. An explicit empty list removes them.
+The disposition is `resolve` or `withdraw`. Host-authored lifecycle/revision metadata and retained
 retirement records are visible in the frozen plan preview before approval.
 `--continue` is a separate opt-in to ordinary execution after application,
 requiring its independent existing execution approval; it never broadens the
@@ -579,25 +848,118 @@ intent plan's filesystem authority.
 Nonstreamed execution progress is diagnostic stderr; final results remain stdout,
 so `--json decision ... apply ... --continue` retains one valid JSON result.
 
+## Planning new work
+
+`kvist task plan COMPONENT --idea TEXT` drafts work with the architect model.
+`kvist task plan COMPONENT --import FILE [--review-exception REASON]` takes
+the same strict native version-1 JSON without a drafting model. An advisory
+model reviews the materialized candidate unless an explicit reason is supplied.
+The plan is provisional until the operator uses the displayed numbered
+response (`kvist decision COMPONENT do NUMBER`) or
+`kvist task apply COMPONENT PLAN_ID --approve SHA256`. Approval schedules work
+but does not run it, change existing task dispositions, certify it, or commit it.
+
+`QueueDraft` and `WorkItem` in `src/task_commands/decisions/planning.rs` define
+the native Rust/Serde JSON format. A work item supplies a unique kebab-case
+stem, title, context, purpose, requirement references, optional prerequisite
+task IDs, and a description and expected evidence for each lifecycle phase.
+Rust work items supply `regression_tests`, up to 16 exact, unique libtest
+case names, for the `contract_tests` phase. The approved Cargo pipeline must
+observe each named case passing; unrelated failures also block completion.
+The host adds `implement-code`, `contract-tests`, `source-review`, `security-audit`, and
+`compliance-review` in that order, ties each phase to its predecessor, and owns
+all lifecycle metadata. Implementation includes white-box tests. Contract
+tests are authored independently under `tests/<project-relative component path>/`.
+Each component owns only the immediate files at that path. Subdirectories
+mirror descendant component paths. The external lane requires a container
+project root, not a component or Cargo package with its own local `tests/`.
+Optional `document_edits` use the existing
+exact excerpt format for local intent. New locators resolve only in local
+requirements/contract/design, the root contract, or the immediate parent
+contract; at least one local requirement reference is required. Planning is
+for additions; changes to paused work continue through `decision plan`.
+
 ## Protected resilience
 
+Tool-batch budget feedback reports the estimated input, output reserve and
+context bound before dispatch. The model can narrow the batch or reissue one
+that fits after a bounded fresh-context handoff; old calls are never replayed.
+A numbered `read_file` page shortened for a model request reports the complete
+lines actually delivered and the next line, independently of the full retained
+observation. `TASK_BRIEF.json` resolved requirement locators identify both the
+authored reference and the exact `read_file` path and one-based line.
+A context deferral leaves the task pending and skips it for the current pass.
+Use `report_result` alone with a nonempty summary and evidence entries
+(`path`, `observation`). Each entry must name a file changed by a confirmed
+authoring effect in the current run. Reads and unchanged writes do not
+qualify. Independent audits and reviews stay tool-free; Kvist persists their
+timestamped reports before recording an outcome. The report enters the existing host verification
+path, not an automatic completion or acceptance path. When an initial
+authoring task declares named regressions, a tool-free summary can reach
+verification only after a confirmed net file change. Tasks without named
+regressions retain their existing tool-free verification path.
+Call `request_information` alone with three nonblank single-line UTF-8
+strings: `need` (a specific fact, artifact or broker-readable location;
+512 bytes), `checked` (what was already checked; 1024 bytes), and `unblocks`
+(the next action it enables; 512 bytes). No other fields are accepted.
+Kvist records the redacted request and reconciles the task to `blocked`
+without running verification, changing intent, or rolling back earlier work.
+No sibling calls execute, including on invalid submissions. In continuous
+execution independent work remains eligible. Supply the answer in approved
+guidance or make the artifact available within the existing broker scope,
+then transition the task to `pending` and retry. A choice requiring new
+authority uses `propose_decision`; a specific package uses `request_dependency`.
+
+Authoring task definitions can declare up to eight
+sorted, unique `required_read_paths` (component-relative `read_file` paths,
+each at most 256 bytes; use `tests/<file>` for a flat contract suite). The
+task brief lists these inputs. Kvist checks them through the same broker
+before inference. This is a readability check, not a content attestation or
+authority grant. A missing input blocks that task rather than starting a model.
+
+After two refocus-driven fresh contexts without a confirmed edit or new
+operator guidance, the next refocus trigger blocks only that task. Refocus
+handoffs name recent file reads without restoring old tool calls or results
+and prompt for a concrete step, focused inspection or information request.
+The stop records observed inspections and changes; it does not guess the cause.
+An exhausted transient model outage defers only the affected task when its
+effect state is reconciled. A rejected proposal or unsubstantiated blocker
+first receives bounded same-attempt correction, not an immediate run stop.
+A verified process-limit termination or observed nested-test failure may
+isolate a failed repair; an ambiguous runner exit cannot.
+
 Protected resilience retains the selected model, approved grant and original
-task throughout at most two autonomous corrections for the entire authoring
-and repair sequence. Progress clears streaks but cannot replenish corrections;
-guidance and compaction retain spent allowance. Detection uses bounded
-deterministic heuristics, not semantic certification.
+task. Detection uses bounded deterministic heuristics, not semantic
+certification.
 Protected streaming uses Sav's `StreamLoopDetector` and transport
-`RepetitiveGeneration` report. A `RecoveryBudget` belongs to the authoring
-sequence, outside compactable messages; recovery discards incomplete proposals
-and cancels only the model operation. Reports contain bounded metadata, not
-copied untrusted model text.
-Repeated generation/proposals/observations may terminate authoring as stalled,
-never as synthesized completion. Novel read-only inspection has no turn cap.
+`RepetitiveGeneration` report. Repetitive generation has two autonomous
+corrections across authoring and repair, with no reset on guidance, progress or
+compaction. The first correction steers in context; the second starts a fresh
+conversation for the same attempt and carries forward the original task and
+latest operator guidance, not prior tool results. Generation
+recovery discards incomplete proposals and cancels only the model operation.
+Repetition after the fresh-context correction may terminate as stalled, never
+as completion or a human decision.
+Repeated tool proposals, observations, failures and cycles instead receive
+in-run steering without a correction-count cutoff. The host records why it
+intervened and what the model should do next, shows periodic progress notices,
+and uses the existing approved bounds. It preserves completed effects and
+pairs any withheld calls with not-executed results. Recurrence alone does not
+become a request for human input. Novel read-only inspection has no turn cap.
 Read suppression requires the same observed content revision; a covered range
 alone cannot hide changed bytes. Failed inspections/edits are failed results,
 not successful process observations.
-Explicit incomplete/blocker final reports fail authoring rather than becoming
-successful answers. Alternatives in summary, rationale or patch retain human
+In a validated model turn, malformed `read_file` or `list_files` arguments
+are failed tool results, not permission denials. Kvist allows two corrections
+in the same attempt, shared across authoring and repair with no budget reset.
+It withholds same-batch writes, dependency acquisition and decisions. A third malformed batch blocks
+the task without replay; independent ready work continues after durable
+reconciliation. Scope violations and unknown tools remain fail-closed.
+To report a blocker for the current task, a tool-free final answer starts with
+`KVIST_TASK_BLOCKED:` followed by the reason. This blocks authoring rather than
+entering verification and is not a request for a human decision. Elsewhere,
+report prose is advisory and does not determine the lifecycle. Alternatives in
+summary, rationale or patch retain human
 arbitration; an internal-note phrase cannot override that classification.
 These conservative report checks do not certify semantic task completion.
 
@@ -608,20 +970,35 @@ are fatal evidence failures. Initial authoring and all repairs share the
 approved role's model wall/token accounting rather than fresh per-repair
 allowances. Verification retains its separately approved enforcement limits
 and does not debit the model token allowance; elapsed sequence time still
-consumes the aggregate deadline. There are at most four repair rounds.
+consumes the aggregate deadline. There are at most four ordinary source repair
+rounds, separate from process-limit recovery.
 Only a known completed verification failure is automatically repairable;
 unknown effects, cancellation, timeout and output overflow fence recovery.
 
-The two corrections are stall-correction opportunities; verification repair
-has its separately bounded four outer rounds. Neither a repair invocation nor
-guidance resets sequence stall protection. All model attempts share monotonic
-known usage and conservative unknown reservations. Known usage above a
+If a failed protected Rust test stage reports Galla's no-nesting diagnostic,
+Kvist gives the model one focused environment recovery round, separate from
+ordinary source repair. It re-runs the approved verifier after that round; a
+repeated refusal surfaces the current command, host-lane prerequisite and
+retained evidence before older history. Output is only a diagnostic hint,
+never proof that host-native assertions ran or an acceptable red result.
+Recovery may fix portable assertions or place native assertions in an
+established, mandatory host lane when the approved scope allows it. Dropping
+native coverage, adding an uncontrolled skip, or changing an approved
+named regression's expected result is not a correction. A protected green
+establishes only the result of its approved checks, not host-lane coverage.
+Protected authoring has no host-test or shell tool, and a host-lane result
+does not substitute for protected verification or human disposition.
+
+Neither a repair invocation nor guidance resets sequence stall protection.
+All model attempts share monotonic known usage and conservative unknown
+reservations. Known usage above a
 reservation increases debit; unknown attempts never refund or restore
 availability. Sequence diagnostics identify elapsed time, model charges and
 remaining approved allowance without treating verification as model tokens.
 Repeated identical verification diagnostics without a changed source/test
 revision stop repair with a focused blocker and reconciliation guidance.
-Changed revisions permit useful reverification but do not replenish corrections.
+Changed revisions permit useful reverification but do not replenish generation
+corrections.
 Required final change-detail collection preserves its existing local inventory
 scope, applies bounded deterministic inspection, and fails explicitly on
 observation errors rather than silently recording partial successful evidence.
@@ -645,14 +1022,15 @@ progress: a notice and diagnostic event explicitly discard the incomplete
 response, whose proposals were never executable. No retry replays effects,
 verification, or an entire task.
 
-Execution/verification failures return nonzero, retain the cause in the blocked
-task and report the attempt, log and explicit retry command. A failure to
+Explicit task execution/verification failures return nonzero. A blocked task
+retains the cause and reports the attempt, log and explicit retry command.
+Continuous execution uses the scoped reporting rules above. A failure to
 persist that disposition instead reports the unresolved attempt and retains
 its fence. Separate attempts retain distinct evidence even when started within
 one clock second. `task next` and automatic selection refuse unresolved attempts.
-Continuous runs stop at decisions or unresolved evidence, rather than
-calling an unfinished task completed. Diagnostic EOF or a different next-ready
-task is never evidence of completion.
+Continuous runs leave decision-blocked tasks unfinished while independent
+work proceeds, and stop on unresolved evidence. Diagnostic EOF or a different
+next-ready task is never evidence of completion.
 
 `task finalize COMPONENT TASK ATTEMPT block --reason TEXT` can explicitly
 abandon the latest task attempt even while valid intent is stale or another
@@ -724,6 +1102,19 @@ same per-task reason and next-command details. Every Action line names a concret
 next command or the `kvist help <TOPIC>` that explains a required human
 decision. Invalid `task transition` failures report the legal transitions from
 the current state plus a pointer to `kvist help task-states`.
+
+`status --unfinished` hides a current component only if its valid task queue
+has no incomplete tasks. For dependency-ready work `status` distinguishes
+intent state from continuous-run checkpoint blockers. A dirty initial scope
+lists repository-relative paths and whether each differs in the index or
+worktree, then directs the operator to review and commit intended changes or
+set drafts aside explicitly. A retained definition mismatch names the ledger
+and known active item; it directs the operator to inspect retained evidence,
+not commit or discard the ledger. A retained mismatch may be shown alongside
+stale intent; a fresh-baseline check is only relevant for runnable intent.
+These are read-only observations, not a
+preflight authorization. Native text and JSON may add a `checkpoint` report
+without changing the version-one envelope.
 Gating success messages chain to the next lifecycle stage (`component accept`
 points at `task next`; `task run` points at `task log`; `task approve-policy`
 points at `task run`). Agent configuration commands operate on the project
@@ -800,9 +1191,11 @@ Component-validation JSON keeps structural `valid` separate from readiness
 proposal using a native profile from the shared project/user registry, independent
 of `kvist.toml`. PATH must be outside managed artifacts and workflow/VCS storage,
 with real existing directory parents; an existing file is never overwritten.
-Only deterministic failures or data-discarding salvage qualify. Each inference
-contains one target and its local intent bundle, nearest parent contract and root
-contract, never peer internals, and has no tools or workspace executor. There are
+Only deterministic failures or data-discarding salvage qualify. Each target
+starts with a path map, not file bodies. The model may request up to two
+batches of three bounded excerpts from the target, local intent, nearest
+parent contract and root contract. No peer internals, execution tools or live
+filesystem access are available. There are
 at most eight targets, 64 KiB per target, 256 KiB per context, 256 KiB per response,
 8192 output tokens and a shared 120-second inference deadline. Configured context
 capacity is honored; absent capacity uses an explicit provisional 32768-token
@@ -945,8 +1338,8 @@ closed value sets for `help [TOPIC]`) and dynamic completion covers component
 paths, task IDs, attempt IDs, model profile names, and the active VCS branch; dynamic sets are refreshed after
 every executed command and each source degrades independently without aborting
 the session. The shell builtins are `cd [COMPONENT_DIR]`,
-`tasks [COMPONENT_DIR] [--status STATUS] [--all]`, `run COMPONENT_DIR
-[TASK_ID|N]`, `help [TOPIC]`, `last [COUNT]`, `history [COUNT]`, `journal`,
+`tasks [COMPONENT_DIR] [--status STATUS] [--all]`, `run [COMPONENT_DIR
+[TASK_ID|N]]`, `help [TOPIC]`, `last [COUNT]`, `history [COUNT]`, `journal`,
 `locks [clean]`, `theme [set <NAME|PATH>]`, and `exit`/`quit`. `tasks` lists
 only ready (schedulable) tasks by default, numbered in queue order so row 1 is
 the next task, with the full count always shown; `--all` (or an explicit
@@ -964,8 +1357,8 @@ unchanged. Bare `cd` (or `cd -`) clears focus and returns to project scope.
 `cd` never prefills a destination. `status` visibly prefills the selected
 component even when entered without trailing whitespace; deletion remains
 effective, and `--details` expands only the chosen scope.
-`run` without a task ID starts continuous component work without
-confirmation. `prompt TASK_ID` opens the external
+`run` without a task ID starts continuous work without confirmation. If no
+component remains in the input, it runs across the project. `prompt TASK_ID` opens the external
 editor seeded with
 the task context and submits only after explicit confirmation. `theme`
 previews every available theme (the current one first, then built-ins and
@@ -1039,8 +1432,8 @@ produced and retains the full bounded log as evidence. The prompt and status
 line report the active VCS branch, the default component, the configured
 sandbox backend, the default model, and task-lock counts that distinguish
 live locks from stale ones. Destructive operations (`task unlock --force`,
-`agent remove --all`, `component accept --commit`, `vcs commit-accepted`)
-require an explicit in-shell confirmation.
+`agent remove --all`, `component accept --commit`, `vcs commit-accepted`,
+`locks clean`) require an explicit in-shell confirmation.
 
 ### Markdown-first output and the interactive TUI
 
@@ -1054,6 +1447,28 @@ The workspace captures child stdout/stderr without a shell. Its command
 footer stays available during execution for interactive answers; Ctrl+C
 requests cancellation, not rollback or replay. PageUp/PageDown and mouse wheel
 browse output without editing input; Ctrl+Home/End reach history ends.
+
+Until the [Sovra cutover](#sovra-decision-workspace), the Workspace **View**
+menu selects **Kvist only**, **Skott only**, or **Split: Kvist + Skott**,
+including while work runs. F3 cycles views; F4/F5 select Kvist/Skott, and F6
+switches input focus in split view. A narrow terminal stacks the panes.
+The Skott pane uses its standalone multiline
+prompt and statistics; prompts use the project’s Skott configuration and
+sandbox. Free-form sessions retain their conversation between prompts and
+view changes. During a protected native task the Skott pane shows live
+model and tool events, including each tool proposal with its path or
+destination, read range/search, dependency identity or decision summary as
+applicable. Details are bounded and redacted; raw argument objects, edit
+excerpts and payloads are not displayed. The pane also shows the reasoning
+effort sent on the current request, or `unknown` before it is observed.
+The pane cannot change the approved task's model or effort. Its prompt sends
+supplemental guidance through the
+private supervised control, which the workspace enables on its owned task
+subprocess; the independent-review boundary still rejects
+guidance. Free-form prompts cannot run concurrently with a protected task.
+After the run, F7 switches between the last task and the free-form session.
+Kvist shows the current turn on one replaceable line and writes final task
+statistics to its own transcript.
 Tab/Shift+Tab navigate completion, Enter accepts a visible candidate before
 submission, Up/Down recall command history, F1 opens help and F2 settings.
 Escape dismisses completion first, otherwise returns one menu level, and opens
@@ -1064,6 +1479,64 @@ execution request. Destructive confirmations remain explicit.
 Persisted settings, including appearance and component shortcuts, cannot change
 while an owned command is active. Read-only inspection and transcript navigation
 remain available.
+
+### Sovra decision workspace
+
+This section records the existing Bark plan. The
+[Sovra proposal](../docs/proposals/decision-engine.md) would move the
+interactive experience to Krona; that change is not part of this contract.
+
+At cutover, **Decisions (Sovra)** replaces Split in the Workspace View menu
+and in the F3 cycle. F6 opens Sovra while idle or while work runs, including
+from Skott. F4/F5 keep selecting the existing full-screen views. Entering
+Sovra does not change the workspace's component focus or either prompt draft.
+The ordinary Kvist status and new decision notices then point to Sovra and
+show the count when known. They do not duplicate the choices or background;
+existing transcripts, failure/recovery information and explicit CLI inspection
+retain their behavior.
+
+Sovra opens a project-wide inbox of tasks in `awaiting-decision`, by component
+path and queue order. It distinguishes an empty inbox, an empty filter result,
+and incomplete inspection. Enter opens the focused decision. The choices view
+shows the question, consequence and recommendation when available, with
+actions to browse the background, discuss or dismiss. Esc from Blad or the
+Skott discussion returns to Choices; Esc from Choices returns to the inbox
+without changing the decision; Esc from the inbox returns to the originating
+workspace view. A saved filter need not be cleared to leave; Esc first leaves
+filter editing if it is active.
+
+Preparing a plan does not choose or approve it. The explicit **Apply choice
+and schedule** action in the final preview approves only the reviewed,
+authenticated resolve plan shown, without `--continue`, auto-commit or
+implementation acceptance. **Dismiss decision** is a separate, confirmed
+action that records a reason and returns exactly that pause to `pending`
+without retiring or completing the task. No other task or intent changes on
+dismissal. Withdrawal stays in the existing explicit command path.
+
+If execution owns the target component, Sovra can record either exact approved
+action for later application. **Approval queued** means the decision remains
+open, not that its task is runnable. Maerg attempts those actions when the
+target becomes available while the workspace is open, and checks retained
+actions when it is reopened. Other components' runs do not prevent
+application. **Applied** means the ordinary guarded mutation has finished
+with durable evidence; **Needs review** means current inputs no longer match,
+or a recovery fence needs attention. A target that changed never inherits a
+previous approval. If there is no exact plan to approve yet, the operator
+can save a preferred direction during the run, but it does not schedule
+anything. No Sovra action directly starts, restarts or stops a task run.
+An existing run may pick up newly ready work through its normal scheduler.
+An applied or queued action returns to the inbox; queued decisions are still
+inspectable there, and the next open decision is highlighted when possible.
+After the final resolution the inbox remains open with an empty state.
+
+In the embedded Skott discussion, only explicit send contacts the configured
+decision-support model. Questions and replies are scoped to a decision
+revision. The discussion cannot steer the running task, access workspace
+tools, or approve any action. Cancellation there targets only the advisory
+request. On unavailable evidence, configuration or provider capacity, Sovra
+explains the limitation and leaves the decision accessible.
+
+### Workspace transcripts
 
 Transcript segments live in private `.kvist/transcript/` directories (project
 scope) and component `.kvist/transcript/` directories (focused scope).
@@ -1131,11 +1604,9 @@ still applies. The stable `status --format text` and `--format json` report
 forms are unchanged for non-interactive consumers.
 
 Bare `task run COMPONENT_DIR` runs the whole selected component: it iterates
-the component's tasks in dependency order, running each ready task, and stops
-when the component is complete, when a task becomes blocked, or when a task
-reaches an awaiting-decision point. It never auto-resolves a decision or
-unblocks a blocked task; it pauses and reports the exact state and the command
-that resolves it, leaving durable task state for explicit finalize or recovery.
+the component's tasks in dependency order, running each ready task. It never
+auto-resolves a decision or unblocks a blocked task; it reports waiting work
+and leaves durable task state for explicit decision resolution or recovery.
 It respects the same locking, policy-approval, and evidence guarantees as
 `task run`.
 
@@ -1266,17 +1737,15 @@ retired `program`, `arguments`, `mounts`, or `context_files` fields. The
 independently installed runner strictly parses and validates this request and
 rejects the retired shape. Bubblewrap enforcement remains fail-closed;
 there is no fallback to a legacy request or host execution.
-The maerg builds fallible typed mediated-acquisition and offline-verification
-plans with distinct canonical UTF-8 host sources and fixed sandbox
-destinations. Native acquisition is exactly `cargo fetch --locked`, with
-incremental writable selected registry/Git data, private administrative home,
-isolated manifest/lock snapshot and separate scratch. Lock identities are
-rechecked before the small receipt is published; no default generation copy
-or promotion occurs. Native verification is exactly
+Maerg rejects network acquisition in a configured Galla sandbox, even for
+approved sources. It neither launches the sandbox for that fetch nor falls back
+to host acquisition. An operator must separately provision missing native data.
+Maerg builds typed offline-verification plans with canonical UTF-8 host
+sources and fixed sandbox destinations. Native verification is exactly
 `cargo test --offline --locked` with denied network, read-only selected data and
 separate private administrative/target scratch. Native admission uses the exact
-offline/locked metadata operation. Strict acquisition configuration controls
-package-source authority; protected model-requested acquisition remains refused.
+offline/locked metadata operation. Protected model-requested acquisition
+remains refused.
 
 Language support is declared per language with executable evidence. Rust is
 first-class for verification: `kvist task verify` routes Rust projects
@@ -1324,7 +1793,8 @@ create policy-controlled unaccepted checkpoints; final component approval is
 still separate. Transport retries never replay prior tool effects.
 
 An acceptance with `--commit` creates one local commit from a canonical set of
-accepted paths and maerg-written state. It leaves unrelated staged, unstaged,
+accepted paths and maerg-written state. Success also synchronizes those paths
+in the Git index with the new commit. It leaves unrelated staged, unstaged,
 and untracked paths unchanged and refuses any overlap or concurrent head
 change. Commit automation does not push or amend. A commit failure does not
 reverse acceptance; it returns the acceptance ID and leaves a retryable
@@ -1349,7 +1819,7 @@ runs.
 This section describes the target multi-turn agent tier. The current tier
 performs a single, write-only authoring turn; the target tier runs a multi-turn
 loop that persists the agent's intermediate reasoning in a per-run trajectory
-and persists only the final brokered effect, preserving Kvist's durable,
+and persists confirmed brokered effects, preserving Kvist's durable,
 inspectable state rather than in-chat context. When `task run` executes an
 external agent, the maerg performs each model turn on the host, outside the
 effect sandbox. The selected model command must target a numeric loopback model
@@ -1362,37 +1832,69 @@ that does not accept a connection fails fast with `LocalModelGatewayUnreachable`
 and an actionable "ensure the model server is running and listening on
 `{endpoint}" hint.
 
-The loop advertises the closed authoring tool set (`read_file`, `write_file`,
-`edit_file`, `request_dependency`, and `propose_decision`). The broker reduces
+The loop advertises the closed authoring tool set (`read_file`, `list_files`,
+`search_files`, `write_file`, `edit_file`, `request_dependency`,
+`propose_decision`, `request_information`, and `report_result`), narrowed for
+tests-only scopes. The broker reduces
 each turn's untrusted tool intents to capability-bound effects under a
-deny-by-default policy; a dropped intent fails that turn without ending the run.
+deny-by-default policy. Rejected file proposals receive tool feedback; other
+denied intents may withhold the turn's effects.
 `read_file` is honored within the read scope and logged to the trajectory but
 produces no persisted effect. `write_file` and `edit_file` are reduced to the
 writable component scope and applied by the maerg itself inside the effect
 sandbox against a read-only staged-intent mount; the host never writes component
-state for an effect, and only the final brokered effect of a run is persisted.
+source or test files for an effect.
+Same-file `edit_file` calls in one turn run in proposal order as one atomic
+file replacement. Each `replace` must match exactly once in the result of
+the preceding edits. Kvist gives every call a result. An invalid batch
+(including more than 32 edits),
+a mixture of `write_file` and `edit_file` for the same destination in one
+turn, or a confirmed stale, missing, or non-text/oversized starting revision
+writes nothing for that file. The model gets steering to inspect and revise
+its request before reporting completion on a later turn. Other files are
+independently eligible for application under the same turn-wide limits and
+decision gates. There is no multi-file transaction or guarantee against
+concurrent independent writers.
+The broker does not count Rust braces to decide whether to apply an otherwise
+authorized write. The approved verifier reports syntax errors through normal
+verification and repair.
 `request_dependency` is evaluated by the broker's dependency-origin policy rather
 than executed inline: a request whose origin is an exact, pinned registry
 revision or a public VCS origin with an exact pinned revision (never a private,
 link-local, loopback, or unverified production address, and never a wildcard or
-unpinned range) is recorded and accepted so the agent continues without
-interruption and acquires the revision through the build/verification step; a
-request outside that policy is surfaced as a decision. `propose_decision`
-records an impactful, uncovered decision for the user as a redacted proposal under
+unpinned range) is recorded for review. Model-requested acquisition is refused
+until an exact request-to-lock binding exists; approved host provisioning is
+separate. A request outside the origin policy is surfaced as a decision.
+`propose_decision` takes
+`summary` (the choice), `intent_reference` (a local `REQUIREMENTS.md`,
+`CONTRACT.md`, `DESIGN.md`, or `TODOS.yaml` path with `#section-or-task`),
+`why` (what intent leaves open, material impact, and why work cannot safely
+proceed), two to four `alternatives` (each with a distinct `action` and its
+`consequence`), `recommendation` (one alternative and why), and optional
+`patch` (a draft, never applied). The broker validates structure and citation
+scope, not whether the cited intent actually leaves the choice open.
+Incomplete or malformed proposals return actionable failure feedback in the
+same attempt; no writes or dependency acquisitions from that turn are dispatched.
+A later tool-free final report is required to enter verification.
+
+A qualifying proposal records an impactful, uncovered decision for the user as a redacted proposal under
 the component state directory and ends the run by placing the component in an
 awaiting-decision state; the run harness transitions the task to that state and
 never runs verification or jumps to completed. A decision never writes a protected
-intent document, and it never blocks on a trivial matter. A run succeeds only when
+intent document. The human evaluates the actual significance and cited rationale.
+Host-generated manifest and dependency policy escalations remain unchanged.
+A run succeeds only when
 the agent reports completion, no decision worthy of intervention remains surfaced,
-and every authorized effect applied. Once such a decision is accepted, `TODOS.yaml` MUST gain the tasks needed
+and no dispatched effect has an unconfirmed outcome. Once such a decision is
+accepted, `TODOS.yaml` MUST gain the tasks needed
 to implement it and `IMPL.md` MUST become stale; the component then remains in the
 awaiting-decision state until an updated advisory review is performed and accepted,
 after which `IMPL.md` is rederived from the code.
 
-The model phase runs under one shared wall-clock budget equal to the configured
-profile timeout, covering the liveness probe, every model and brokered turn, every read and effect, and every
-retry backoff; each per-attempt transport deadline is clipped to the remaining
-budget and independent transport/profile ceiling. When
+When a role timeout is configured, its shared wall-clock budget covers the
+liveness probe, model and brokered turns, reads, effects and retry backoffs.
+Each per-attempt transport deadline is clipped to the remaining task budget
+when present and the independent transport/profile ceiling. When
 the gateway accepts but a turn still hits a transient availability failure — a
 socket connection refused, timed out, interrupted, or reset error, a
 slot-allocation timeout, or an overall transport timeout — the maerg retries it

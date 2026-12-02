@@ -12,6 +12,8 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("sav currently supports Linux only");
 
+pub mod acp;
+mod acp_wire;
 mod catalog;
 mod command;
 mod direct_transport;
@@ -44,8 +46,8 @@ pub use interrupt::{
 };
 pub use model::{
     CancellationToken, FinishReason, LocalModelProvider, ModelMessage, ModelRequest,
-    ModelStreamEvent, ModelTransport, ModelTurn, ModelUsage, ReasoningEffort, ToolChoice,
-    ToolDefinition, ToolIntent,
+    ModelStreamEvent, ModelTimings, ModelTransport, ModelTurn, ModelUsage, ReasoningEffort,
+    ToolChoice, ToolDefinition, ToolIntent,
 };
 pub use profile::{
     MAX_PROFILE_CONFIG_BYTES, ModelProfile, default_profile_config_path, load_profile,

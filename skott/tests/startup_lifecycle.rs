@@ -78,7 +78,7 @@ impl Provider {
                     serde_json::from_slice(&body).unwrap()
                 };
                 requests.send((path.clone(), body.clone())).unwrap();
-                if path.starts_with(block_path) {
+                if path == block_path {
                     loop {
                         if stopping.load(Ordering::SeqCst) {
                             return;
@@ -151,6 +151,22 @@ impl Provider {
             .recv_timeout(Duration::from_secs(3))
             .expect("provider request")
     }
+
+    fn next_inference(&self) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let (path, body) = self
+                .requests
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("provider inference request");
+            match path.as_str() {
+                "/v1/chat/completions" => return body,
+                "/props" | "/models" => {}
+                path if path.starts_with("/props?model=") => {}
+                path => panic!("unexpected provider request: {path}"),
+            }
+        }
+    }
 }
 
 impl Drop for Provider {
@@ -193,6 +209,267 @@ fn phase4_real_pty_cli_generation_exception_reaches_native_worker_builder() {
         tui.wait_for(if flags.is_empty() { "stalled" } else { "done" });
         tui.quit();
     }
+}
+
+#[test]
+fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    let bin = root.path().join("bin");
+    let logs = root.path().join("logs");
+    let xdg = root.path().join("config");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let copilot = bin.join("copilot");
+    std::fs::write(&copilot, include_bytes!("fixtures/acp_copilot.sh")).unwrap();
+    std::fs::set_permissions(&copilot, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        work.join("skott.toml"),
+        "schema_version = 1\ndefault_provider = 'ollama'\n\
+         [[models]]\nid = 'local'\nprovider = 'ollama'\nmodel = 'local'\n\
+         base_url = 'http://127.0.0.1:1'\ncontext_limit = 4096\n",
+    )
+    .unwrap();
+    let path = std::env::join_paths([bin.as_path(), std::path::Path::new("/usr/bin")]).unwrap();
+    let configure = |command: &mut Command| {
+        command
+            .current_dir(&work)
+            .env("HOME", &work)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env("PATH", &path);
+    };
+    let mut setup = Command::new(env!("CARGO_BIN_EXE_skott"));
+    configure(&mut setup);
+    let mut child = setup
+        .arg("--setup")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"4\n\ngpt-6.2-sol\n")
+        .unwrap();
+    let setup = child.wait_with_output().unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+
+    let launches = work.join("launches");
+    let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
+        configure(command);
+        command.args(["--no-logs", "--effort", "high"]);
+    });
+    tui.wait_for("skott ready");
+    tui.type_text(b"\x1b");
+    tui.wait_for("Select model");
+    tui.type_text(b"\r");
+    tui.wait_for("gpt-6.2-sol");
+    tui.type_text(b"j\r");
+    tui.wait_for("model: gpt-6.2-sol");
+    tui.type_text(b"rfixture prompt\r\r");
+    tui.wait_for("needs [hosted_acp.copilot]");
+    tui.quit();
+    assert!(!launches.exists(), "selection did not authorize execution");
+
+    let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
+        configure(command);
+        command
+            .args([
+                "--allow-host-execution",
+                "--acp",
+                "--effort",
+                "high",
+                "--max-results",
+                "2",
+            ])
+            .arg("--log-dir")
+            .arg(&logs);
+    });
+    tui.wait_for("model: local");
+    tui.wait_for("Context:");
+    tui.type_text(b"\x1b");
+    tui.wait_for("Select model");
+    tui.type_text(b"\r");
+    tui.wait_for("gpt-6.2-sol");
+    tui.type_text(b"j\r");
+    tui.wait_for("model: gpt-6.2-sol");
+    assert!(!launches.exists(), "opening the editor launched a prompt");
+    tui.type_text(b"rfixture prompt blocked\r\r");
+    tui.wait_for("Copilot stopped after Skott denied tool permission");
+    assert!(!visible_text(&tui.output).contains("Operationcancelledbyuser"));
+    tui.type_text(b"rfixture prompt\r\r");
+    for text in [
+        "ACP request denied: session/request_permission [edit]",
+        "ACP request denied: session/request_permission [execute]",
+        "Thinking fixture",
+        "Read fixture finished",
+        "Fixture answer",
+        "1.05k tok",
+    ] {
+        tui.wait_for(text);
+    }
+    assert!(!visible_text(&tui.output).contains("Fixturestartupwarning"));
+    tui.quit();
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap(),
+        "dispatched\ndispatched\n"
+    );
+    let journals: Vec<_> = std::fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("acp-") && name.ends_with(".events.jsonl"))
+        })
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert_eq!(journals.len(), 2);
+    let blocked = journals
+        .iter()
+        .find(|log| log.contains("\"disposition\":\"permission_blocked\""))
+        .expect("blocked run has a distinct disposition");
+    assert!(blocked.contains("\"reason\":\"end_turn\""));
+    assert!(!blocked.contains("Operation cancelled by user"));
+    let log = journals
+        .iter()
+        .find(|log| log.contains("\"disposition\":\"completed\""))
+        .expect("following prompt completed normally");
+    assert!(log.contains("\"total_tokens\":1051"), "{log}");
+    let denials: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].clone())
+        .filter(|event| event["type"] == "acp_request_denied")
+        .map(|event| event["data"].clone())
+        .collect();
+    assert_eq!(
+        denials,
+        ["edit", "edit", "execute"].map(|tool_kind| serde_json::json!({
+            "method":"session/request_permission","tool_kind":tool_kind,"reason":"permission_policy"
+        }))
+    );
+    for text in [
+        "Thinking fixture",
+        "Read fixture",
+        "private tool arguments",
+        "private permission args",
+        "private permission title",
+        "/private/permission-path",
+        "Fixture answer",
+    ] {
+        assert!(!log.contains(text), "{log}");
+    }
+
+    let headless = |prompt| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_skott"));
+        configure(&mut command);
+        command
+            .env("COPILOT_OFFLINE", "true")
+            .env("COPILOT_MODEL", "wrong-model")
+            .env("COPILOT_PROVIDER_BASE_URL", "http://127.0.0.1:1")
+            .env(
+                "COPILOT_PROVIDERS_CONFIG",
+                work.join("unused-providers.json"),
+            )
+            .args([
+                "--headless",
+                "--json",
+                "--allow-host-execution",
+                "--acp",
+                "--model",
+                "gpt-6.2-sol",
+                "--effort",
+                "high",
+                "--log-dir",
+            ])
+            .arg(&logs)
+            .arg(prompt)
+            .output()
+            .unwrap()
+    };
+    let blocked = headless("fixture prompt blocked");
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    let json = String::from_utf8(blocked.stdout).unwrap();
+    assert!(json.contains("Copilot stopped after Skott denied tool permission"));
+    assert!(!json.contains("Operation cancelled by user"));
+    assert!(!json.contains("\"type\":\"finished\""));
+    let summary: Value = serde_json::from_str(json.lines().last().unwrap()).unwrap();
+    assert_eq!(summary["event"]["type"], "run_summary");
+    assert_eq!(summary["event"]["data"]["disposition"], "failed");
+    assert_eq!(summary["event"]["data"]["cancelled"], false);
+
+    let output = headless("fixture prompt");
+    assert!(output.status.success(), "{output:?}");
+    let json = String::from_utf8(output.stdout).unwrap();
+    let events: Vec<Value> = json
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].clone())
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "reasoning" && e["data"] == "Thinking fixture")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "tool_result" && e["data"]["failed"] == false)
+    );
+    let progress = events
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "progress")
+        .unwrap();
+    assert_eq!(progress["data"]["token_accounting"], "provider");
+    assert_eq!(progress["data"]["total_tokens"], 1051);
+    assert_eq!(progress["data"]["context_tokens"], 1024);
+    assert_eq!(progress["data"]["context_limit"], 8192);
+    for kind in ["edit", "execute"] {
+        assert_eq!(
+            json.matches(&format!(
+                "ACP request denied: session/request_permission [{kind}]"
+            ))
+            .count(),
+            1
+        );
+    }
+    assert!(!json.contains("Fixture startup warning"));
+    assert!(!json.contains("private permission args"));
+    assert!(!json.contains("private permission title"));
+    assert!(!json.contains("/private/permission-path"));
+    assert!(!json.contains("private tool arguments"));
+
+    std::fs::write(&copilot, include_bytes!("fixtures/external_prompt.sh")).unwrap();
+    let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
+        configure(command);
+        command.args([
+            "--allow-host-execution",
+            "--model",
+            "gpt-6.2-sol",
+            "--effort",
+            "high",
+            "--max-results",
+            "2",
+            "--no-logs",
+        ]);
+    });
+    tui.wait_for("External agent (prompt)");
+    tui.type_text(b"fixture wait\r\r");
+    tui.wait_for("tool: wait-fixture");
+    tui.type_text(b"\x03");
+    tui.wait_for("completed effects are not rolled back");
+    tui.type_text(b"fixture permission denied\r\r");
+    tui.wait_for("Copilot denied a tool permission");
+    tui.type_text(b"--fixture literal $(touch should-not-exist)\r\r");
+    tui.wait_for("Copilot fixture answer");
+    tui.quit();
+    assert!(!work.join("should-not-exist").exists());
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap(),
+        "dispatched\ndispatched\ndispatched\ndispatched\ncopilot\ncopilot\ncopilot\n"
+    );
 }
 
 // Model the screen operations used by the TUI, not just the printable byte history.
@@ -315,6 +592,52 @@ fn visible_text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn terminal_result_limit_prints_answer_after_restoring_the_terminal() {
+    let provider = Provider::blocked("/v1/chat/completions");
+    let mut tui = Tui::start_options_with_flags(
+        &provider,
+        Some("a"),
+        false,
+        false,
+        false,
+        &["--max-results", "1", "finish one task"],
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut released = false;
+    loop {
+        let mut bytes = [0; 32768];
+        match tui.master.read(&mut bytes) {
+            Ok(count) => tui.output.extend_from_slice(&bytes[..count]),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == Some(nix::libc::EIO) => {}
+            Err(error) => panic!("terminal read: {error}"),
+        }
+        while let Ok((path, _)) = provider.requests.try_recv() {
+            if path == "/v1/chat/completions" {
+                assert!(!released, "unexpected extra model request");
+                provider.release.send(()).unwrap();
+                released = true;
+            }
+        }
+        if let Some(status) = tui.child.try_wait().unwrap()
+            && let Some((_, restored)) =
+                String::from_utf8_lossy(&tui.output).rsplit_once("\x1b[?1049l")
+            && restored.contains("answer-ready")
+        {
+            assert!(status.success());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "terminal did not restore and print the final result: {}",
+            String::from_utf8_lossy(&tui.output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
 fn terminal_output_matches_input_across_interleaved_redraws() {
     let prompt = "typed-before-discovery";
     let mut output = Vec::new();
@@ -381,8 +704,7 @@ fn interactive_control_socket_cancels_quiet_provider_without_becoming_context_or
         path.display()
     );
     tui.type_text(b"operator controlled task\r\r");
-    let (route, request) = provider.next();
-    assert_eq!(route, "/v1/chat/completions");
+    let request = provider.next_inference();
     assert!(!request.to_string().contains(path.to_str().unwrap()));
     let reply = send_control(&path, &ControlRequest::cancel(71), Duration::from_secs(1)).unwrap();
     assert_eq!(reply.status, "cancellation_requested");
@@ -511,6 +833,29 @@ impl Tui {
              [[models]]\nid='b'\nprovider='llama-server'\nmodel='Model-B'\nbase_url={:?}\n{capacity}",
              workdir.to_str().unwrap(), provider.endpoint, provider.endpoint,
         )).unwrap();
+        let config_home = root.path().join("test-user");
+        Self::launch(root, control_logs, |command| {
+            command
+                .arg("--config")
+                .arg(config)
+                .env("TMPDIR", &fixture_parent)
+                .env("HOME", &config_home)
+                .env("XDG_CONFIG_HOME", &config_home);
+            if let Some(id) = explicit {
+                command.args(["--model", id]);
+            }
+            command.args(flags);
+            if !allow_control {
+                command.arg("--no-logs");
+            }
+        })
+    }
+
+    fn launch(
+        root: tempfile::TempDir,
+        control_logs: Option<tempfile::TempDir>,
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
         let pty = openpty(
             Some(&Winsize {
                 ws_row: TERMINAL_ROWS,
@@ -531,10 +876,7 @@ impl Tui {
         let mut command = Command::new("setsid");
         command.args(["--ctty", "--wait", env!("CARGO_BIN_EXE_skott")]);
         command
-            .arg("--config")
-            .arg(config)
             .env("TERM", "xterm-256color")
-            .env("TMPDIR", &fixture_parent)
             .stdin(Stdio::from(slave.try_clone().unwrap()))
             .stdout(Stdio::from(slave.try_clone().unwrap()))
             .stderr(Stdio::from(slave));
@@ -543,13 +885,8 @@ impl Tui {
                 .arg("--allow-control")
                 .arg("--log-dir")
                 .arg(logs.path().join("private"));
-        } else {
-            command.arg("--no-logs");
         }
-        if let Some(id) = explicit {
-            command.args(["--model", id]);
-        }
-        command.args(flags);
+        configure(&mut command);
         let child = command.spawn().unwrap();
         Self {
             child,
@@ -678,8 +1015,7 @@ fn submitted_prompts_wait_for_router_discovery_and_use_the_loaded_model() {
     provider.release.send(()).unwrap();
     assert_eq!(provider.next().0, "/models");
     for prompt in ["first-pending", "second-pending"] {
-        let (path, request) = provider.next();
-        assert_eq!(path, "/v1/chat/completions");
+        let request = provider.next_inference();
         assert_eq!(request["model"], "Model-B");
         assert!(
             request["messages"]
@@ -708,16 +1044,12 @@ fn manual_model_choice_survives_a_late_active_model_result() {
     tui.type_text(b"\t\tmanual-choice\r\r");
     tui.wait_for("manual-choice");
     provider.release.send(()).unwrap();
-    let requests = [provider.next(), provider.next()];
-    assert!(requests.iter().any(|(path, _)| path == "/models"));
-    let (_, request) = requests
-        .iter()
-        .find(|(path, _)| path == "/v1/chat/completions")
-        .unwrap();
+    assert_eq!(provider.next().0, "/models");
+    let request = provider.next_inference();
     assert_eq!(request["model"], "Model-A");
     tui.wait_for("answer-ready");
     tui.type_text(b"after-discovery\r\r");
-    let (_, request) = provider.next();
+    let request = provider.next_inference();
     assert_eq!(request["model"], "Model-A");
     tui.quit();
 }

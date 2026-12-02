@@ -156,16 +156,20 @@ invocations are never automatically restarted.
 
 ## Headless mode
 
-`skott --headless "..."` runs one sandboxed prompt without a terminal,
-writing the durable session journal and transcript. `--json` emits version-one
-NDJSON events rather than only the final answer. Headless execution is
-sandbox-only: it requires durable logging and rejects `--allow-host-execution`,
-`--host-turns`, and `--no-logs`. `kvist prompt` uses this same headless path
-when no terminal is attached.
+`skott --headless "..."` runs one prompt without a terminal and requires
+durable logging. `--json` emits version-one NDJSON rather than only the final
+answer. Native, [hosted](CONTRACT.md#hosted-provider-relay) and [named ACP profiles](CONTRACT.md#named-acp-launcher-profiles)
+use the same `--model` and `--cwd`. In both UI and headless modes, effects run
+in Galla unless you explicitly add `--allow-host-execution` (full host
+privileges). Galla denies outside networking; an ACP profile can opt into a
+fixed local or hosted inference relay carrying model input/output, not
+general network access. Neither execution scope has a default turn cap;
+`--max-results N` optionally ends the invocation after N completed answers.
+`kvist prompt` uses the headless path when no terminal is attached.
 
-Headless model selection is deterministic: use `--model`, a sole configured
-default-provider model, or that provider's configured default. It never changes
-selection to whichever model happens to be loaded.
+Headless model selection is deterministic: use `--model`, a sole ACP profile
+when no native models exist, a sole default-provider model, or that provider's
+configured default. It never switches to whichever model happens to be loaded.
 
 ## Live inspection and optional controls
 
@@ -200,20 +204,50 @@ are incompatible with unconfined host execution.
 
 ## External coding agents
 
-Shared external profiles, including Copilot, are listed by `--list-models`.
-Select one explicitly:
+Shared external profiles are listed by `--list-models`. The same ID selects
+the same provider and model in either effect scope:
 
 ```bash
-skott --model copilot-coder --allow-host-execution "Review this workspace"
+skott --model gpt-6.2-sol --cwd "$(mktemp -d)"
+skott --model gpt-6.2-sol --allow-host-execution
+skott --model gpt-6.2-sol --allow-host-execution --acp
 ```
 
-This terminal-only path requires an explicit **HOST UNCONFINED**
-acknowledgement. The provider owns its loop; Sav supervises its literal command
-once, without native tool interpretation or automatic retry. Private journals
-retain bounded output. Viewer `c` cancels; `q` detaches while the owner keeps
-waiting (Ctrl+C then requests cancellation). Native-only tool/context/token
-overrides, headless external execution and protected task authoring are
-refused. External live steering is unsupported rather than simulated.
+The first command requires a pinned effect runtime and a provider-owned
+inference service. The [Rust relay](CONTRACT.md#hosted-provider-relay) starts
+automatically; only the provider signs in or contacts GitHub. No editor,
+password manager integration or local model server is required. **No live
+Copilot subscription connector is shipped yet**: without a compatible
+provider socket this command fails.
+
+On the host, shared Copilot and Gemini profiles default to prompt mode.
+Each submission starts a fresh CLI process using the provider's existing
+sign-in, without Galla or the relay. Copilot gets workspace file edits and
+specific Cargo commands (`build`, `check`, `clippy`, `fmt`, and `test`),
+not blanket approval. Gemini uses its `auto_edit` policy.
+These are CLI permission rules, not host isolation; use a trusted workspace.
+The prompt is visible to local process inspection as an argument.
+
+Use `--acp` to opt back into ACP on the host. Both transports support the
+editor and `--headless`. Named ACP profiles remain ACP. A failure never
+switches transport, model, or scope. If an agent requests additional permission over ACP,
+Skott denies the request without automatically replaying the prompt. The
+transcript and private run journal show the reason and the type of operation
+reported by the agent, without raw request payloads. A finished turn does not
+mean a denied operation succeeded. In particular, Copilot can report
+`Operation cancelled by user` after Skott rejects a permission request, even
+when the operator did not cancel. Skott reports this as an incomplete turn.
+
+For interactive **host** work that needs permission prompts, run
+`copilot --model gpt-6.2-sol --mode interactive` in the workspace. Copilot owns the
+terminal, permissions, session history, and sign-in; there is no Skott
+journal or Galla confinement. The Connectors sign-in warning is only about
+Connectors, not ordinary model access. Use Copilot's own sign-in only if the
+feature you need actually requires it. Skott never switches to this path on
+failure or replays a possibly effectful prompt.
+
+Opaque CLIs without session/relay support remain terminal-only
+and require explicit host execution; they are not substitutes for ACP.
 
 ## Configuration
 
@@ -232,7 +266,7 @@ complete, commented example. Key points:
 - Explicit `models` overrides declare a local provider (`llama-server` or
   `ollama`), base URL, provider model name, and a per-turn deadline. Serving
   context is discovered for the selected model, not assumed to be 8192 tokens.
-  Set per-model `context_limit` when the server cannot report its actual window
+  Set per-model `context_limit` as a fallback when the server cannot report its actual window
   (including an unloaded Ollama model). `response_reserve` controls the initial
   generation budget; by default it is up to 8192 tokens or a quarter of a small
   window. CLI budget overrides take precedence.
@@ -399,7 +433,12 @@ before any tools execute. Attempts share the prompt's time/token limits; a
 truncated proposal or unknown-effect tool call is never replayed.
 Summaries are bounded and lossy; older file references may be dropped when
 fitting them to the available context. Context estimates are heuristic rather
-than a guarantee of exact provider-token accounting.
+than a guarantee of exact provider-token accounting. Both Skott views prefer
+provider usage and decode timings and mark estimated context with `~`. Context
+rejection starts a fresh conversation for the same task, with links between
+recorded sessions and bounded observations for the agent. It does not issue
+another copy of prior tool calls or reset the task budget. A fresh context
+that still cannot fit the task is reported as a blocker.
 
 For Rust, startup resolves an already installed standard rustup toolchain from
 the workspace's `rust-toolchain.toml`/`rust-toolchain` pin or the user's default.

@@ -98,8 +98,11 @@ fn accepts_a_fenced_recovery_state_only_for_an_in_progress_task() {
 fn rejects_lifecycle_tasks_without_their_required_predecessor_role() {
     for (name, invalid) in [
         (
-            "implementation without test",
-            VALID_QUEUE.replace("kind: test", "kind: implementation"),
+            "contract tests without implementation",
+            VALID_QUEUE.replace(
+                "kind: implementation",
+                "kind: contract-test\n    regression_tests: [public_queue_contract]",
+            ),
         ),
         (
             "security audit without implementation",
@@ -118,6 +121,19 @@ fn rejects_lifecycle_tasks_without_their_required_predecessor_role() {
             "{name} must be rejected"
         );
     }
+}
+
+#[test]
+fn implementation_can_start_without_tests_and_contract_tests_follow_it() {
+    let mut queue = parse(VALID_QUEUE).unwrap();
+    queue.tasks.reverse();
+    queue.tasks[0].depends_on.clear();
+    queue.tasks[1].kind = maerg::task_queue::TaskKind::ContractTest;
+    queue.tasks[1].status = TaskStatus::Pending;
+    queue.tasks[1].timestamps.completed_at = None;
+    queue.tasks[1].depends_on = vec![queue.tasks[0].id.clone()];
+    queue.tasks[1].regression_tests = vec!["public_queue_contract".into()];
+    assert_eq!(parse(&serialize(&queue).unwrap()).unwrap(), queue);
 }
 
 #[test]

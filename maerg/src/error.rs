@@ -33,9 +33,7 @@ pub enum KvistError {
         path: PathBuf,
     },
     /// Initialization would follow a project-root symbolic link.
-    #[error(
-        "refusing to initialize through link-like path `{path}` (symbolic link or Windows reparse point)"
-    )]
+    #[error("refusing to initialize through link-like path `{path}` (symbolic link)")]
     ProjectPathIsSymlink {
         /// Symbolic-link path supplied to `kvist init`.
         path: PathBuf,
@@ -47,9 +45,7 @@ pub enum KvistError {
         path: PathBuf,
     },
     /// Initialization would follow an artifact-directory symbolic link.
-    #[error(
-        "refusing to write artifacts through link-like path `{path}` (symbolic link or Windows reparse point)"
-    )]
+    #[error("refusing to write artifacts through link-like path `{path}` (symbolic link)")]
     ArtifactParentIsSymlink {
         /// Symbolic-link parent path.
         path: PathBuf,
@@ -168,9 +164,7 @@ pub enum KvistError {
         path: PathBuf,
     },
     /// Discovery would follow a symbolic-link component root.
-    #[error(
-        "refusing to discover components through link-like path `{path}` (symbolic link or Windows reparse point)"
-    )]
+    #[error("refusing to discover components through link-like path `{path}` (symbolic link)")]
     ComponentRootIsSymlink {
         /// Symbolic-link component-root path.
         path: PathBuf,
@@ -250,7 +244,7 @@ pub enum KvistError {
     },
     /// Loading configuration would follow a symbolic-link project root.
     #[error(
-        "refusing to load project configuration through link-like path `{path}` (symbolic link or Windows reparse point)"
+        "refusing to load project configuration through link-like path `{path}` (symbolic link)"
     )]
     ProjectRootIsSymlink {
         /// Symbolic-link project-root path.
@@ -303,7 +297,7 @@ pub enum KvistError {
     },
     /// Loading configuration would follow a symbolic link.
     #[error(
-        "refusing to load project configuration through link-like path `{path}` (symbolic link or Windows reparse point)"
+        "refusing to load project configuration through link-like path `{path}` (symbolic link)"
     )]
     ProjectConfigurationIsSymlink {
         /// Symbolic-link configuration path.
@@ -365,6 +359,20 @@ pub enum KvistError {
         /// Execution failure, if any, plus the failed evidence operations.
         reason: String,
     },
+    /// A read-only review was cancelled and its diagnostics closed successfully.
+    #[error("independent review cancelled; diagnostics: {log}", log = .log.display())]
+    ReviewCancelled {
+        /// Retained attempt log.
+        log: PathBuf,
+    },
+    /// A review returned unusable report content, independently of evidence persistence.
+    #[error("review phase `{phase}` rejected the report: {reason}")]
+    ReviewReportInvalid {
+        /// Name of the review or advisory phase.
+        phase: &'static str,
+        /// Exact report validation failure.
+        reason: String,
+    },
     /// The selected agent model command does not target a local model gateway.
     ///
     /// The supervised task path performs the model turn on the host against a
@@ -403,7 +411,7 @@ pub enum KvistError {
     },
     /// Component-document generation would follow a component-directory symlink.
     #[error(
-        "refusing to create component documents through link-like path `{path}` (symbolic link or Windows reparse point)"
+        "refusing to create component documents through link-like path `{path}` (symbolic link)"
     )]
     ComponentDirectoryIsSymlink {
         /// Symbolic-link component-directory path.
@@ -447,7 +455,7 @@ pub enum KvistError {
     },
     /// Validation would follow a symbolic-link component document.
     #[error(
-        "refusing to validate component document through link-like path `{path}` (symbolic link or Windows reparse point)"
+        "refusing to validate component document through link-like path `{path}` (symbolic link)"
     )]
     ComponentDocumentIsSymlink {
         /// Symbolic-link document path.
@@ -473,6 +481,16 @@ pub enum KvistError {
     #[error("VCS commit automation failed: {reason}")]
     VcsCommitFailed {
         /// A descriptive failure reason.
+        reason: String,
+    },
+    /// The acceptance ref advanced, but index publication did not finish normally.
+    #[error(
+        "acceptance commit {commit} is already published; Git index synchronization did not finish normally: {reason}. Inspect `git diff --cached` and `git diff HEAD`; reconcile only the accepted index entries before starting work. Do not create another acceptance commit"
+    )]
+    AcceptanceIndexIncomplete {
+        /// Published commit.
+        commit: String,
+        /// Why the index update could not be confirmed.
         reason: String,
     },
     /// A task command can only run from a complete current project.
@@ -557,6 +575,55 @@ pub enum KvistError {
         /// The task that failed.
         task_id: String,
         /// Bounded, redacted failure diagnostic.
+        reason: String,
+    },
+    /// An isolated failure with a durably blocked task.
+    #[error("task `{task_id}` failed: {reason}")]
+    TaskLocallyBlocked {
+        /// The blocked task.
+        task_id: String,
+        /// Bounded, redacted failure diagnostic.
+        reason: String,
+    },
+    /// A reconciled task returned to pending without replay.
+    #[error("task `{task_id}` deferred until the next run: {reason}")]
+    TaskDeferred {
+        /// The deferred task.
+        task_id: String,
+        /// Bounded, redacted failure and recovery detail.
+        reason: String,
+    },
+    /// An authenticated retained run cannot adopt the current definitions.
+    #[error(
+        "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to preview recovery of {ledger}, then approve the proposed action. If no checkpoint is prepared, use `{recovery} --keep-work` to preview preserving current files without automatic checkpoints"
+    )]
+    ContinuousDefinitionMismatch {
+        /// Component-root-relative component path.
+        component: PathBuf,
+        /// Retained ledger path.
+        ledger: PathBuf,
+        /// Exact read-only recovery command.
+        recovery: String,
+    },
+    /// Retained run recovery could not safely proceed.
+    #[error("cannot recover retained run at {}: {reason}", path.display())]
+    RunRecoveryFailed {
+        /// Ledger or archive that requires attention.
+        path: PathBuf,
+        /// Explanation and, when available, the next safe recovery step.
+        reason: String,
+    },
+    /// Admission failed within a component, without starting task execution.
+    #[error("{source}")]
+    ContinuousComponentFenced {
+        /// Local admission failure.
+        #[source]
+        source: Box<KvistError>,
+    },
+    /// The worktree or index differs from the baseline inside a checkpoint scope.
+    #[error("VCS commit automation failed: continuous checkpoint: {reason}")]
+    DirtyCheckpointScope {
+        /// Details of the local overlap.
         reason: String,
     },
     /// A task requires verification but the test-command policy has changed or is not approved.

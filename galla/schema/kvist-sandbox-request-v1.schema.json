@@ -62,23 +62,13 @@
     "additionalProperties": false,
     "required": ["mode", "allowed_sources"],
     "properties": {
-      "mode": { "enum": ["deny", "package-sources"] },
+      "mode": { "enum": ["deny"] },
       "allowed_sources": {
         "type": "array",
-        "maxItems": 64,
+        "maxItems": 0,
         "items": { "$ref": "#/$defs/allowedSource" }
       }
-    },
-    "allOf": [
-      {
-        "if": { "properties": { "mode": { "const": "deny" } } },
-        "then": { "properties": { "allowed_sources": { "maxItems": 0 } } }
-      },
-      {
-        "if": { "properties": { "mode": { "const": "package-sources" } } },
-        "then": { "properties": { "allowed_sources": { "minItems": 1 } } }
-      }
-    ]
+    }
   },
   "allowedSource": {
     "oneOf": [

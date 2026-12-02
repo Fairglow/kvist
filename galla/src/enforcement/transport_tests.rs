@@ -1,4 +1,4 @@
-use super::start_network_guard_proxy;
+use super::transport::start as start_network_guard_proxy;
 use super::transport::{self, Limits};
 use crate::protocol::AllowedSource;
 use std::io::{Read, Write};

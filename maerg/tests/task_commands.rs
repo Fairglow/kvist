@@ -68,10 +68,12 @@ fn configure_fake_sandbox(project: &TempDir) {
     maerg::init_test_logging();
     use std::os::unix::fs::PermissionsExt;
 
+    // Mock verification policies use Bash builtins rather than coreutils paths,
+    // which may be multicall symlinks instead of admissible executables.
     let runner = fake_galla_path(project);
     fs::write(
         &runner,
-        r#"#!/bin/sh
+        concat!(r#"#!/bin/sh
 if [ "$1" = "--kvist-sandbox-probe-v1" ]; then
   runner_digest=$(sha256sum "$0" | cut -d' ' -f1)
   backend=$(readlink -f /usr/bin/true) || exit 1
@@ -85,10 +87,31 @@ printf '%s' "${KVIST_UNAPPROVED_ENV-unset}" > runner-ambient-env.txt
 case "$request" in
   *'authoring-apply'*)
     printf '%s' "$request" > agent-sandbox-request.json
+    if [ -f src/tests/result-evidence.txt ]; then
+      set -- src/.kvist/authoring/*.json
+      [ "$#" -eq 1 ] || exit 1
+      exec '"#, env!("CARGO_BIN_EXE_kvist"), r#"' authoring-apply --component src --intent-file "$1"
+    fi
+    if [ -f src/tests/atomic-edit-fixture.txt ]; then
+      if ! grep -q '^external$' src/tests/atomic-edit-fixture.txt; then
+        printf 'external\n' >> src/tests/atomic-edit-fixture.txt
+      fi
+      set -- src/.kvist/authoring/*.json
+      [ "$#" -eq 1 ] || exit 1
+      exec '"#, env!("CARGO_BIN_EXE_kvist"), r#"' authoring-apply --component src --intent-file "$1"
+    fi
+    printf '%s\n' '{"result":"applied","call_id":"call_1","tool":"write_file","destination":"tests/generated.rs"}'
+    exit 0
     ;;
 esac
 case "$request" in
-  *'"argv":["/usr/bin/false"'*) exit 1 ;;
+  *'"clippy","--offline","--locked"'*)
+    if [ -f fail-clippy ]; then
+      printf 'fixture clippy failure\n' >&2
+      exit 1
+    fi
+    ;;
+  *'"argv":["/usr/bin/bash","-c","false"'*) exit 1 ;;
   *'verification-secret'*)
     printf 'agent-redaction-secret'
     printf '%s' "$KVIST_TEST_SECRET" >&2
@@ -105,7 +128,7 @@ case "$request" in
   *'sleep'*) sleep 2 ;;
 esac
 printf 'fake sandbox runner\n'
-"#,
+"#),
     )
     .expect("write fake sandbox runner");
     fs::set_permissions(&runner, fs::Permissions::from_mode(0o755))
@@ -185,18 +208,6 @@ impl MockGateway {
                 } else {
                     gateway_text_body("Implementation complete.")
                 }
-            },
-            delay,
-        )
-    }
-
-    /// Spawns a gateway that echoes the request's user-message content back as a
-    /// text response, so a test can observe the rendered prompt the maerg sent.
-    fn spawn_echo_prompt(delay: std::time::Duration) -> Self {
-        Self::serve(
-            move |request| {
-                let prompt = extract_user_content(request).unwrap_or_default();
-                gateway_text_body(&prompt)
             },
             delay,
         )
@@ -400,6 +411,24 @@ fn gateway_text_body(content: &str) -> String {
         }],
     })
     .to_string()
+}
+
+#[cfg(target_os = "linux")]
+fn gateway_review_body(report: &str, decision_required: bool) -> String {
+    let mut response = serde_json::json!({"report":report,"decision_required":decision_required});
+    if decision_required {
+        response["decision"] = serde_json::json!({
+            "summary":"Which output format should be used for existing clients?",
+            "why":"Intent does not settle whether existing clients must keep working. Breaking compatibility requires approval.",
+            "requirement":"REQUIREMENTS.md#Task-selection-and-state-updates",
+            "alternatives":[
+                {"action":"Preserve the current format","consequence":"Existing clients keep working, but new metadata needs a separate field."},
+                {"action":"Replace the current format","consequence":"One format carries all metadata, but consumers must migrate."}
+            ],
+            "recommendation":"Preserve the current format to avoid breaking existing clients."
+        });
+    }
+    gateway_text_body(&response.to_string())
 }
 /// A chat-completion body carrying a single `write_file` tool call, so the
 /// brokered effect loop stages the intent and dispatches the in-sandbox
@@ -950,6 +979,138 @@ tasks: []
 
 #[test]
 #[cfg(target_os = "linux")]
+fn stale_edit_batch_steers_to_a_corrected_turn_in_the_same_attempt() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let project = TempDir::new().expect("project");
+    initialize(project.path()).expect("initialize");
+    fs::write(project.path().join("src/TODOS.yaml"), queue()).expect("write queue");
+    fs::create_dir(project.path().join("src/tests")).expect("test scope");
+    const DESTINATION: &str = "tests/atomic-edit-fixture.txt";
+    let target = project.path().join("src").join(DESTINATION);
+    fs::write(&target, "alpha\nomega\n").expect("starting revision");
+    let counter = AtomicUsize::new(0);
+    let observed = target.clone();
+    let gateway = MockGateway::serve(
+        move |request| {
+            let request: serde_json::Value =
+                serde_json::from_slice(request).expect("model request");
+            assert_eq!(request["reasoning_effort"], "xhigh");
+            let tools = request["messages"]
+                .as_array()
+                .expect("messages")
+                .iter()
+                .filter(|message| message["role"] == "tool")
+                .collect::<Vec<_>>();
+            let turn = counter.fetch_add(1, Ordering::Relaxed);
+            match turn {
+                0 => assert!(tools.is_empty()),
+                1 => {
+                    assert_eq!(
+                        fs::read_to_string(&observed).unwrap(),
+                        "alpha\nomega\nexternal\n"
+                    );
+                    assert_eq!(tools.len(), 2);
+                    for (tool, id) in tools.iter().zip(["edit-0-a", "edit-0-b"]) {
+                        assert_eq!(tool["tool_call_id"], id);
+                        let feedback = tool["content"].as_str().expect("rejection feedback");
+                        assert!(
+                            feedback.contains("None of the edits in this batch were written"),
+                            "{feedback}"
+                        );
+                        assert!(feedback.contains("Reread the file"), "{feedback}");
+                    }
+                }
+                2 => {
+                    assert_eq!(
+                        fs::read_to_string(&observed).unwrap(),
+                        "gamma\nomega\nexternal\n"
+                    );
+                    assert_eq!(tools.len(), 4);
+                    for (tool, id) in tools[2..].iter().zip(["edit-1-a", "edit-1-b"]) {
+                        assert_eq!(tool["tool_call_id"], id);
+                        assert!(tool["content"].as_str().unwrap().contains("applied."));
+                    }
+                    return gateway_text_body("Corrected both edits.");
+                }
+                _ => panic!("unexpected fourth model turn"),
+            }
+            let calls =
+                [("a", "alpha", "beta"), ("b", "beta", "gamma")].map(|(suffix, before, after)| {
+                    serde_json::json!({
+                        "id": format!("edit-{turn}-{suffix}"),
+                        "type": "function",
+                        "function": {
+                            "name": "edit_file",
+                            "arguments": serde_json::json!({
+                                "destination": DESTINATION, "replace": before, "content": after
+                            }).to_string()
+                        }
+                    })
+                });
+            serde_json::json!({
+                "model": "kvist-test-mock",
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "", "tool_calls": calls}
+                }]
+            })
+            .to_string()
+        },
+        std::time::Duration::ZERO,
+    );
+    fs::write(
+        project.path().join("kvist.toml"),
+        format!(
+            r#"schema_version = 1
+component_root = "src"
+[agent.profiles.developer]
+command_template = '{}'
+[test_policy]
+schema_version = 1
+working_directory = "component"
+environment_allowlist = []
+timeout_seconds = 5
+max_output_bytes = 1000
+[[test_policy.commands]]
+component = "."
+command = "/usr/bin/bash -c :"
+"#,
+            gateway_command(&gateway.endpoint)
+        ),
+    )
+    .expect("write config");
+    track_project(&project);
+
+    let approve = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(
+        approve.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approve.stderr)
+    );
+    let output = run_kvist(&project, &["task", "run", ".", "implement-code"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(target).unwrap(),
+        "gamma\nomega\nexternal\n"
+    );
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/implement-code.jsonl"),
+    )
+    .expect("attempt journal");
+    assert!(journal.contains("\"phase\":\"pending-human-disposition\""));
+    assert!(!journal.contains("attempt-0002"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn task_run_executes_successfully_and_transitions_completed() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
@@ -974,7 +1135,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo 'mocking verify'"
+command = "/usr/bin/bash -c : 'mocking verify'"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -1120,7 +1281,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "ordinary/component"
-command = "/usr/bin/echo 'mocking verify'"
+command = "/usr/bin/bash -c : 'mocking verify'"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -1176,7 +1337,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
     )
     .expect("write config");
@@ -1235,7 +1396,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
     )
     .expect("write config");
@@ -1287,7 +1448,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
     )
     .expect("write project config");
@@ -1378,7 +1539,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
     )
     .expect("write forged config");
@@ -1453,7 +1614,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
             gateway_command(&gateway.endpoint)
         ),
@@ -1556,7 +1717,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
     )
     .expect("write config");
@@ -1766,7 +1927,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo 'mocking verify'"
+command = "/usr/bin/bash -c : 'mocking verify'"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -1809,7 +1970,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#;
     fs::write(project.path().join("kvist.toml"), config_toml).expect("write config");
     track_project(&project);
@@ -1847,6 +2008,14 @@ command = "/usr/bin/echo verify"
     .unwrap();
     assert!(attempts.contains("\"phase\":\"agent-execution\""));
     assert!(attempts.contains("\"success\":false"));
+    let brief = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist/attention/implement-code.md"),
+    )
+    .expect("read failure brief");
+    assert!(brief.contains("kvist task run . implement-code"), "{brief}");
+    assert!(!brief.contains("## Choose or approve"), "{brief}");
     let transition = run_kvist(
         &project,
         &["task", "transition", ".", "implement-code", "pending"],
@@ -1972,6 +2141,2283 @@ fn continuous_project(endpoint: &str, frequency: &str) -> TempDir {
     project
 }
 
+#[cfg(target_os = "linux")]
+fn add_continuous_peer(project: &TempDir) {
+    let root = project.path();
+    fs::create_dir(root.join("z-peer")).unwrap();
+    for file in [
+        "REQUIREMENTS.md",
+        "CONTRACT.md",
+        "DESIGN.md",
+        "TODOS.yaml",
+        "IMPL.md",
+    ] {
+        fs::copy(root.join("src").join(file), root.join("z-peer").join(file)).unwrap();
+    }
+    let config_path = root.join("kvist.toml");
+    let config = fs::read_to_string(&config_path)
+        .unwrap()
+        .replace("component_root = \"src\"", "component_root = \".\"");
+    fs::write(
+        config_path,
+        config.replace(
+            "component = \".\"",
+            &format!(
+                "component = \"src\"\ncommand = \"{}\"\n[[test_policy.commands]]\ncomponent = \"z-peer\"",
+                fake_backend().display()
+            ),
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let git = Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+    let git = Command::new("git")
+        .args(["commit", "--quiet", "-m", "Add peer"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_finalization_fences_staged_overlap_without_replaying_completed_tasks() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "component");
+    add_continuous_peer(&project);
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    git(&["config", "commit.gpgsign", "true"]);
+    git(&[
+        "config",
+        "gpg.program",
+        "/nonexistent-kvist-signing-fixture",
+    ]);
+    let failed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("signing"),
+        "{failed:?}"
+    );
+    git(&["config", "commit.gpgsign", "false"]);
+    let queue_path = project.path().join("src/TODOS.yaml");
+    let queue = fs::read_to_string(&queue_path).unwrap();
+    assert!(
+        maerg::task_queue::parse(&queue)
+            .unwrap()
+            .tasks
+            .iter()
+            .all(|task| task.status == maerg::task_queue::TaskStatus::Completed)
+    );
+    let attempt = project
+        .path()
+        .join("src/.kvist-attempts/one-write-tests.jsonl");
+    let journal = fs::read(&attempt).unwrap();
+    let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("still needs finalization"),
+        "{status:?}"
+    );
+
+    git(&["add", "src/TODOS.yaml"]);
+    let run = run_kvist(&project, &["task", "run"]);
+    assert!(run.status.success(), "{run:?}");
+    let summary = String::from_utf8(run.stdout).unwrap();
+    assert!(
+        summary.contains("Skipped component `src`") && summary.contains("staged changes overlap"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Component `z-peer` execution is complete"),
+        "{summary}"
+    );
+    let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        status.contains("retained_recovery") && status.contains("staged changes overlap"),
+        "{status}"
+    );
+    let head = git(&["rev-parse", "HEAD"]);
+    let staged = git(&["ls-files", "--stage", "--", "src"]);
+    let preview = run_kvist(
+        &project,
+        &[
+            "--json",
+            "recover",
+            "src",
+            "run",
+            "--keep-work",
+            "--paths-per-page",
+            "1000",
+        ],
+    );
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let token = report["result"]["approval"].as_str().unwrap();
+    let applied = run_kvist(
+        &project,
+        &["recover", "src", "run", "--keep-work", "--approve", token],
+    );
+    assert!(applied.status.success(), "{applied:?}");
+    let resumed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(
+        String::from_utf8_lossy(&resumed.stdout).contains("awaiting human approval"),
+        "{resumed:?}"
+    );
+    assert_eq!(fs::read_to_string(queue_path).unwrap(), queue);
+    assert_eq!(fs::read(attempt).unwrap(), journal);
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["ls-files", "--stage", "--", "src"]), staged);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
+    let gateway = MockGateway::serve(
+        |body| {
+            let body = String::from_utf8_lossy(body);
+            if body.contains("Phase `source-only-security`")
+                && !body.contains("previous response was rejected")
+            {
+                gateway_text_body("Audit report in the wrong format.")
+            } else {
+                gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "task");
+    add_continuous_peer(&project);
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let first = stdout
+        .find("Component `src` execution is complete")
+        .unwrap();
+    let second = stdout
+        .find("Component `z-peer` execution is complete")
+        .unwrap();
+    assert!(first < second, "{stdout}");
+    for component in ["src", "z-peer"] {
+        let report = project
+            .path()
+            .join(component)
+            .join(".kvist/continuous-reviews/component.json");
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        assert_eq!(report["state"], "awaiting-approval");
+        assert_eq!(report["human_acceptance"], false);
+        for task in ["one-security-audit", "one-compliance-review"] {
+            let path = project.path().join(component).join(format!(
+                ".kvist/continuous-reviews/{task}.attempt-0001.json"
+            ));
+            let evidence: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let at = evidence["recorded_at"].as_str().unwrap();
+            assert!(at.contains('T') && at.ends_with('Z'), "{evidence}");
+            assert_eq!(evidence["task_id"], task);
+            assert!(
+                fs::read_to_string(path.with_extension("md"))
+                    .unwrap()
+                    .contains(at)
+            );
+        }
+    }
+    let output = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(response["component_dir"].is_null());
+    assert!(response["task_id"].is_null());
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap()
+            .contains("No more ready tasks")
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn continuous_run_handles_interleaved_item_dependencies_without_misattributing_commits() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[4].depends_on.clear();
+    queue.tasks[3].depends_on = vec!["one-security-audit".into(), "two-compliance-review".into()];
+    let first_review = queue.tasks.remove(3);
+    queue.tasks.push(first_review);
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let commit = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-am",
+            "Interleave lifecycle prerequisites",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    let output = run_kvist(&project, &["task", "run", "."]);
+    assert!(output.status.success(), "{output:?}");
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(log.matches("checkpoint(").count(), 1, "{log}");
+    assert!(
+        log.contains("checkpoint(.): complete component execution"),
+        "{log}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_continues_after_an_observed_verification_failure() {
+    assert_workspace_run_isolates_verification_failure("item", 0, None);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work() {
+    use maerg::task_queue::TaskStatus;
+
+    let gateway = MockGateway::serve(
+        |request| {
+            let body = String::from_utf8_lossy(request);
+            if body.contains("Selected component `src`") && body.contains("`one-implement-code`") {
+                gateway_text_body("KVIST_TASK_BLOCKED: The required fixture is unavailable.")
+            } else if body.contains("`two-write-tests`") {
+                gateway_text_body(
+                    "All tests are in place. Enabling native mode still requires a later review.",
+                )
+            } else {
+                gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut queue = read();
+    queue.tasks.truncate(5);
+    queue.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let git = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-am",
+            "Stage independent authoring fixtures",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("Component `z-peer` execution is complete"),
+        "{text}"
+    );
+    assert!(
+        text.contains("**Project tasks awaiting decisions:** 0."),
+        "{text}"
+    );
+    let queue = read();
+    assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+    assert!(
+        queue.tasks[1]
+            .blocked_reason
+            .as_deref()
+            .unwrap()
+            .contains("required fixture is unavailable")
+    );
+    assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+    let brief = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist/attention/one-implement-code.md"),
+    )
+    .unwrap();
+    assert!(brief.contains("No human decision was requested"), "{brief}");
+    let attempt = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-implement-code.jsonl"),
+    )
+    .unwrap();
+    assert!(!attempt.contains("\"phase\":\"verification\""), "{attempt}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{Arc, Mutex};
+
+    for recovers in [true, false] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let gateway = MockGateway::serve(
+            move |body| {
+                let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+                let serialized = body.to_string();
+                if !serialized.contains("Selected component `src`")
+                    || !serialized.contains("`one-implement-code`")
+                    || !body["tools"].is_array()
+                {
+                    return gateway_text_body(
+                        r#"{"report":"Fixture evidence.","decision_required":false}"#,
+                    );
+                }
+                let mut requests = captured.lock().unwrap();
+                requests.push(body);
+                let calls = match (recovers, requests.len()) {
+                    (true, 2) => serde_json::json!([
+                        {"id":"corrected","type":"function","function":{
+                            "name":"read_file","arguments":"{\"path\":\"TASK_BRIEF.json\",\"start_line\":1,\"end_line\":2}"
+                        }}
+                    ]),
+                    (true, 3) => return gateway_text_body("Done inspecting the fixture."),
+                    _ => serde_json::json!([
+                        {"id":"missing-path","type":"function","function":{
+                            "name":"read_file","arguments":"{}"
+                        }},
+                        {"id":"withheld","type":"function","function":{
+                            "name":"write_file","arguments":"{\"destination\":\"tests/unexpected.rs\",\"content\":\"not applied\"}"
+                        }}
+                    ]),
+                };
+                serde_json::json!({
+                    "model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls",
+                    "message":{"role":"assistant","content":"","tool_calls":calls}}]
+                })
+                .to_string()
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "item");
+        add_continuous_peer(&project);
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(5);
+        queue.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        let commit = Command::new("git")
+            .args(["commit", "--quiet", "-am", "Stage malformed read fixture"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(commit.status.success(), "{commit:?}");
+
+        let output = run_kvist(&project, &["task", "run"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("Component `z-peer` execution is complete"),
+            "{text}"
+        );
+        assert!(!project.path().join("src/tests/unexpected.rs").exists());
+        assert_eq!(read().tasks[4].status, TaskStatus::Completed);
+
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let messages = requests[1]["messages"].as_array().unwrap();
+        for (id, expected) in [
+            ("missing-path", "missing required argument `path`"),
+            ("withheld", "not executed"),
+        ] {
+            assert!(
+                messages.iter().any(|message| {
+                    message["role"] == "tool"
+                        && message["tool_call_id"] == id
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(expected))
+                }),
+                "{messages:?}"
+            );
+        }
+        let attempt = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(attempt.matches(r#""phase":"agent-execution""#).count(), 1);
+        let queue = read();
+        if recovers {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
+            assert!(
+                requests[2]["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|message| {
+                        message["role"] == "tool" && message["tool_call_id"] == "corrected"
+                    })
+            );
+        } else {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+            assert!(
+                queue.tasks[1]
+                    .blocked_reason
+                    .as_deref()
+                    .unwrap()
+                    .contains("read argument correction allowance exhausted")
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn protected_authoring_does_not_verify_a_prose_only_completion() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body("This is done."),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    queue.tasks[1].regression_tests = vec!["protected_fixture_requires_a_useful_edit".into()];
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let output = run_kvist(&project, &["task", "run", "src", "one-implement-code"]);
+    assert!(!output.status.success(), "{output:?}");
+    let queue = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        queue.tasks[1].status,
+        maerg::task_queue::TaskStatus::Blocked
+    );
+    assert!(
+        queue.tasks[1]
+            .blocked_reason
+            .as_deref()
+            .unwrap()
+            .contains("no confirmed net file change")
+    );
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-implement-code.jsonl"),
+    )
+    .unwrap();
+    assert!(!journal.contains(r#""phase":"verification""#));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
+    let gateway = MockGateway::serve(
+        |body| {
+            let body = String::from_utf8_lossy(body);
+            if !body.contains("`one-implement-code`") {
+                return gateway_text_body(
+                    r#"{"report":"Fixture evidence.","decision_required":false}"#,
+                );
+            }
+            let result_args = serde_json::json!({"summary":"Updated fixture",
+                "evidence":[{"path":"tests/result-evidence.txt","observation":"Fixture content changed"}]});
+            let call = |id, name, args: serde_json::Value| {
+                serde_json::json!({
+                    "id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}
+                })
+            };
+            let calls = if body.contains("changed-write") {
+                vec![call("report-valid", "report_result", result_args)]
+            } else if body.contains("report-after-noop") {
+                vec![call(
+                    "changed-write",
+                    "write_file",
+                    serde_json::json!({
+                        "destination":"tests/result-evidence.txt","content":"new contents\n"
+                    }),
+                )]
+            } else if body.contains("noop-write") {
+                vec![call("report-after-noop", "report_result", result_args)]
+            } else if body.contains("must be submitted alone") {
+                vec![call(
+                    "noop-write",
+                    "write_file",
+                    serde_json::json!({
+                        "destination":"tests/result-evidence.txt","content":"original\n"
+                    }),
+                )]
+            } else if body.contains("report-after-read") {
+                vec![
+                    call("report-mixed", "report_result", result_args),
+                    call(
+                        "mixed-write",
+                        "write_file",
+                        serde_json::json!({
+                            "destination":"tests/must_not_write.rs","content":"not authorized in a report batch"
+                        }),
+                    ),
+                ]
+            } else if body.contains("read-evidence") {
+                vec![call("report-after-read", "report_result", result_args)]
+            } else if body.contains("report-premature") {
+                vec![call(
+                    "read-evidence",
+                    "read_file",
+                    serde_json::json!({"path":"tests/result-evidence.txt"}),
+                )]
+            } else if body.contains("does not fit") {
+                vec![call(
+                    "report-premature",
+                    "report_result",
+                    serde_json::json!({"summary":"Premature report",
+                    "evidence":[{"path":"not-observed.rs","observation":"Unverified claim"}]}),
+                )]
+            } else {
+                vec![call(
+                    "large-write",
+                    "write_file",
+                    serde_json::json!({"destination":"tests/must_not_write.rs",
+                    "content":"x".repeat(90_000)}),
+                )]
+            };
+            serde_json::json!({
+                "model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls",
+                "message":{"role":"assistant","content":"","tool_calls":calls}}]
+            })
+            .to_string()
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+
+    // These scenarios model a small serving window in which an oversized
+    // proposal cannot fit; pin the context limit (and re-approve the policy,
+    // which the registry change invalidates) so the provisional budget cannot
+    // grow past the modeled window.
+    let registry = project.path().join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "{}\ncontext_limit = 32768\n",
+            fs::read_to_string(&registry).unwrap()
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let evidence = project.path().join("src/tests/result-evidence.txt");
+    fs::create_dir_all(evidence.parent().unwrap()).unwrap();
+    fs::write(&evidence, "original\n").unwrap();
+    let output = run_kvist(&project, &["task", "run", "src", "one-implement-code"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Updated fixture"), "{text}");
+    assert!(text.contains("Fixture content changed"), "{text}");
+    assert_eq!(fs::read_to_string(evidence).unwrap(), "new contents\n");
+    assert!(!project.path().join("src/tests/must_not_write.rs").exists());
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-implement-code.jsonl"),
+    )
+    .unwrap();
+    assert_eq!(journal.matches(r#""phase":"agent-execution""#).count(), 1);
+    assert_eq!(journal.matches(r#""phase":"verification""#).count(), 1);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    for detail in [
+        "does not fit",
+        "input tokens",
+        "reserved output tokens",
+        "(limit ",
+    ] {
+        assert!(diagnostics.contains(detail), "{diagnostics}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let proposals = Arc::new(AtomicUsize::new(0));
+    let count = proposals.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            if !String::from_utf8_lossy(body).contains("`one-write-tests`") {
+                return gateway_text_body("Independent work complete.");
+            }
+            if count.fetch_add(1, Ordering::Relaxed) >= 6 {
+                return gateway_text_body("Unexpected extra retry.");
+            }
+            serde_json::json!({"model":"fixture","choices":[{
+                "index":0,"finish_reason":"tool_calls","message":{
+                    "role":"assistant","content":"","tool_calls":[{
+                        "id":"large-write","type":"function","function":{
+                            "name":"write_file","arguments":serde_json::json!({
+                                "destination":"tests/must_not_write.rs","content":"x".repeat(90_000)
+                            }).to_string()
+                        }
+                    }]
+                }
+            }]})
+            .to_string()
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+
+    // These scenarios model a small serving window in which an oversized
+    // proposal cannot fit; pin the context limit (and re-approve the policy,
+    // which the registry change invalidates) so the provisional budget cannot
+    // grow past the modeled window.
+    let registry = project.path().join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "{}\ncontext_limit = 32768\n",
+            fs::read_to_string(&registry).unwrap()
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut tasks = read();
+    tasks.tasks.truncate(5);
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+    let commit = Command::new("git")
+        .args(["commit", "--quiet", "-am", "Set up context deferral"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    for (index, selection) in [vec!["task", "run", "src"], vec!["task", "run"]]
+        .iter()
+        .enumerate()
+    {
+        let output = run_kvist(&project, selection);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("Deferred until a later run (see task logs): one-write-tests"),
+            "{output:?}"
+        );
+        let tasks = read();
+        assert_eq!(tasks.tasks[0].status, TaskStatus::Pending);
+        assert_eq!(tasks.tasks[1].status, TaskStatus::Pending);
+        assert_eq!(tasks.tasks[4].status, TaskStatus::Completed);
+        assert_eq!(proposals.load(Ordering::Relaxed), 3 * (index + 1));
+        assert!(!project.path().join("src/tests/must_not_write.rs").exists());
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_does_not_preload_large_task_prose_during_preflight() {
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let requested = seen.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let body = String::from_utf8_lossy(body);
+            assert!(!body.contains("fixture-large-task-prose"));
+            if body.contains("`one-write-tests`") {
+                requested.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            gateway_text_body("Independent work complete.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut tasks = read();
+    tasks.tasks.truncate(5);
+    tasks.tasks[0].description = format!("fixture-large-task-prose {}", "x".repeat(1500));
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+    let registry = project.path().join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "{}\ncontext_limit = 4096\n",
+            fs::read_to_string(&registry).unwrap()
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+
+    let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    assert!(output.status.success(), "{output:?}");
+    let tasks = read();
+    assert_eq!(
+        tasks.tasks[0].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    assert!(seen.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
+    use maerg::task_queue::TaskStatus;
+    for uncertain in [false, true] {
+        let gateway = MockGateway::serve(
+            move |body| {
+                if !String::from_utf8_lossy(body).contains("`one-write-tests`") {
+                    return gateway_text_body("Independent work complete.");
+                }
+                let name = if uncertain {
+                    "write_file"
+                } else {
+                    "unknown_tool"
+                };
+                let args =
+                    serde_json::json!({"destination":"tests/fixture.rs","content":"fixture"});
+                serde_json::json!({"model":"fixture","choices":[{
+                    "index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
+                    "content":"","tool_calls":[{
+                        "id":"refused-or-uncertain","type":"function",
+                        "function":{"name":name,"arguments":args.to_string()}
+                    }]}
+                }]})
+                .to_string()
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "manual");
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut tasks = read();
+        tasks.tasks.truncate(5);
+        tasks.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+        let output = run_kvist(&project, &["task", "run"]);
+        assert_eq!(output.status.success(), !uncertain, "{output:?}");
+        let tasks = read();
+        assert_eq!(tasks.tasks[0].status, TaskStatus::Blocked);
+        assert_eq!(tasks.tasks[1].status, TaskStatus::Pending);
+        assert_eq!(
+            tasks.tasks[4].status,
+            if uncertain {
+                TaskStatus::Pending
+            } else {
+                TaskStatus::Completed
+            }
+        );
+        assert_eq!(
+            project.path().join("agent-sandbox-request.json").exists(),
+            uncertain
+        );
+        if !uncertain {
+            let reason = tasks.tasks[0].blocked_reason.as_deref().unwrap();
+            assert!(
+                reason.contains("proposal correction allowance exhausted"),
+                "{reason}"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_defers_transient_transport_exhaustion() {
+    let gateway = MockGateway::serve_with_status(
+        |request| {
+            if request.starts_with(b"GET ") {
+                return (404, "{}".into());
+            }
+            if String::from_utf8_lossy(request).contains("`one-write-tests`") {
+                return (503, "{}".into());
+            }
+            (200, gateway_text_body("Independent work complete."))
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut tasks = read();
+    tasks.tasks.truncate(5);
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Deferred until a later run"));
+    let tasks = read();
+    assert_eq!(
+        tasks.tasks[0].status,
+        maerg::task_queue::TaskStatus::Pending
+    );
+    assert_eq!(
+        tasks.tasks[4].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-write-tests.jsonl"),
+    )
+    .unwrap();
+    assert!(
+        journal.contains("stopped after 5/5 attempt(s)"),
+        "{journal}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_does_not_checkpoint_past_a_blocked_task() {
+    assert_workspace_run_isolates_verification_failure("task", 1, None);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_continues_after_verification_repairs_stop() {
+    for (diagnostic, rounds) in [
+        ("no source/test progress", 1),
+        ("four repair rounds exhausted", 4),
+    ] {
+        assert_workspace_run_isolates_verification_failure("item", 0, Some((diagnostic, rounds)));
+    }
+}
+
+#[cfg(target_os = "linux")]
+const ONLY_DURING_IMPLEMENTATION: &str = r#"awk '
+  $1 == "-" && $2 == "id:" { task=$3; gsub(/"/, "", task) }
+  task == "one-implement-code" && $1 == "status:" && $2 == "in-progress" { found=1 }
+  END { exit !found }
+' src/TODOS.yaml || exit 0"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    for recovers in [true, false] {
+        let corrections = Arc::new(AtomicUsize::new(0));
+        let seen = corrections.clone();
+        let gateway = MockGateway::serve(
+            move |request| {
+                let body = String::from_utf8_lossy(request);
+                if body.contains("fixture-truncated-repair") && body.contains("Repair Round") {
+                    if body.contains("previous generation hit the provider's output-token limit") {
+                        assert!(!body.contains("FINAL ASSERTION"), "{body}");
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        if recovers {
+                            return gateway_text_body("Focused repair complete.");
+                        }
+                    } else if body.contains("call-diagnostics") {
+                        assert!(body.contains("FINAL ASSERTION: fixture failed"), "{body}");
+                    } else {
+                        assert!(body.contains("VERIFICATION_DIAGNOSTICS.txt"), "{body}");
+                        assert!(!body.contains("FINAL ASSERTION"), "{body}");
+                        return r#"{"model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"call-diagnostics","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"VERIFICATION_DIAGNOSTICS.txt\",\"search\":\"FINAL ASSERTION\"}"}}]}}]}"#.to_owned();
+                    }
+                    return GATEWAY_WRITE_FILE_BODY.replace(
+                        "\"finish_reason\":\"tool_calls\"",
+                        "\"finish_reason\":\"length\"",
+                    );
+                }
+                gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#)
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "item");
+        add_continuous_peer(&project);
+        let queue_path = project.path().join("src/TODOS.yaml");
+        let read_queue =
+            || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+        let mut queue = read_queue();
+        queue.tasks.truncate(5);
+        queue.tasks[4].depends_on.clear();
+        fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+        let runner = fake_galla_path(&project);
+        let fixture = format!(
+            r#"  *'fixture-truncated-repair'*)
+    {ONLY_DURING_IMPLEMENTATION}
+    if {recovers} && [ -f repair-verification-seen ]; then exit 0; fi
+    : > repair-verification-seen
+    i=0
+    while [ "$i" -lt 400 ]; do printf 'Earlier passing test %s\n' "$i"; i=$((i + 1)); done
+    printf 'FINAL ASSERTION: fixture failed\n'
+    exit 101 ;;
+  *'verification-secret'*)"#,
+        );
+        let original = fs::read_to_string(&runner).unwrap();
+        fs::write(
+            runner,
+            original.replacen("  *'verification-secret'*)", &fixture, 1),
+        )
+        .unwrap();
+        let config = project.path().join("kvist.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            original
+                .replacen("max_output_bytes = 1000", "max_output_bytes = 16384", 1)
+                .replacen(
+                    &format!("command = \"{}\"", fake_backend().display()),
+                    "command = \"/usr/bin/echo fixture-truncated-repair\"",
+                    1,
+                ),
+        )
+        .unwrap();
+        let approval = run_kvist(&project, &["task", "approve-policy"]);
+        assert!(approval.status.success(), "{approval:?}");
+        let commit = Command::new("git")
+            .args(["commit", "--quiet", "-am", "Stage truncated repair fixture"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(commit.status.success(), "{commit:?}");
+
+        let output = run_kvist(&project, &["task", "run"]);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Component `z-peer` execution is complete"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        assert!(corrections.load(Ordering::SeqCst) > 0);
+        assert!(!project.path().join("agent-sandbox-request.json").exists());
+        let attempt = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        let repair = attempt
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["phase"] == "verification-repair")
+            .unwrap();
+        assert_eq!(
+            repair["model_sequence"]["stall_corrections_used"],
+            if recovers { 1 } else { 2 }
+        );
+        assert_eq!(
+            attempt.matches(r#""phase":"verification""#).count(),
+            if recovers { 2 } else { 1 }
+        );
+        let queue = read_queue();
+        assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+        if recovers {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
+        } else {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+            assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+            let reason = queue.tasks[1].blocked_reason.as_deref().unwrap();
+            assert!(reason.starts_with("Model generation"), "{reason}");
+            assert!(
+                reason.contains("FINAL ASSERTION: fixture failed"),
+                "{reason}"
+            );
+        }
+        fs::remove_file(fake_galla_path(&project)).unwrap();
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{Arc, Mutex};
+
+    for recovers in [true, false] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let gateway = MockGateway::serve_raw(
+            move |request| {
+                let (status, content_type, response) = if request.starts_with(b"GET ") {
+                    (404, "application/json", "{}".to_owned())
+                } else {
+                    let start = request
+                        .windows(4)
+                        .position(|part| part == b"\r\n\r\n")
+                        .unwrap()
+                        + 4;
+                    let request = &request[start..];
+                    let body = String::from_utf8_lossy(request);
+                    let mut response = gateway_stream_body(&[
+                        r#"{"report":"Fixture evidence.","decision_required":false}"#,
+                    ]);
+                    if body.contains("Selected component `src`")
+                        && body.contains("`one-implement-code`")
+                    {
+                        captured
+                            .lock()
+                            .unwrap()
+                            .push(serde_json::from_slice::<serde_json::Value>(request).unwrap());
+                        if !recovers
+                            || !body.contains("Continue the same task from a fresh context")
+                        {
+                            let fragment = serde_json::json!({"choices":[{"index":0,"delta":{
+                                "content":"PROVISIONAL-ANSWER",
+                                "tool_calls":[{"index":0,"id":"call_1","function":{
+                                    "name":"write_file",
+                                    "arguments":"{\"destination\":\"tests/generated.rs\",\"content\":\"discard me\"}"
+                                }}]
+                            }}]});
+                            response = format!(
+                                "data: {fragment}\n\nevent: error\ndata: {{\"error\":{{\"message\":\"got exception: Unexpected empty grammar stack after accepting piece: PRIVATE-FRAGMENT\"}}}}\n\n"
+                            );
+                        }
+                    }
+                    (200, "text/event-stream", response)
+                };
+                format!(
+                    "HTTP/1.1 {status} Fixture\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                    response.len()
+                )
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "item");
+        add_continuous_peer(&project);
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(5);
+        queue.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        let commit = Command::new("git")
+            .args(["commit", "--quiet", "-am", "Stage grammar failure fixture"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(commit.status.success(), "{commit:?}");
+
+        let output = run_kvist(&project, &["task", "run", "--stream"]);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Component `z-peer` execution is complete"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let corrected = requests[1].to_string();
+        assert!(corrected.contains("Continue the same task from a fresh context"));
+        assert!(!corrected.contains("PROVISIONAL-ANSWER"));
+        assert!(
+            requests[1]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|message| matches!(message["role"].as_str(), Some("system" | "user")))
+        );
+        assert_eq!(requests[1]["tools"], requests[0]["tools"]);
+        assert_eq!(requests[1]["model"], requests[0]["model"]);
+        assert!(!project.path().join("agent-sandbox-request.json").exists());
+        let attempt = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(attempt.matches(r#""phase":"agent-execution""#).count(), 1);
+        assert_eq!(
+            attempt.matches(r#""phase":"verification""#).count(),
+            usize::from(recovers)
+        );
+        assert!(attempt.contains(r#""stall_corrections_used":1"#));
+        assert!(!attempt.contains("PRIVATE-FRAGMENT"));
+        let run = fs::read_dir(project.path().join("src/.kvist/runs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("one-implement-code_")
+                    && path.to_str().unwrap().ends_with(".events.jsonl")
+            })
+            .unwrap();
+        let journal = fs::read_to_string(run).unwrap();
+        assert_eq!(
+            journal
+                .matches(r#""reason":"provider_grammar_failure""#)
+                .count(),
+            1
+        );
+        assert_eq!(
+            journal
+                .matches(r#""type":"provisional_output_discarded""#)
+                .count(),
+            if recovers { 1 } else { 2 },
+        );
+        assert!(!journal.contains("PRIVATE-FRAGMENT"));
+        let queue = read();
+        assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+        if recovers {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
+        } else {
+            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+            assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+            let brief = fs::read_to_string(
+                project
+                    .path()
+                    .join("src/.kvist/attention/one-implement-code.md"),
+            )
+            .unwrap();
+            assert!(brief.contains("llama-server grammar"), "{brief}");
+            assert!(brief.contains("No human decision was requested"), "{brief}");
+            assert!(!brief.contains("## Choose or approve"), "{brief}");
+            assert!(!brief.contains("PRIVATE-FRAGMENT"), "{brief}");
+            assert!(!brief.contains("PROVISIONAL-ANSWER"), "{brief}");
+        }
+        fs::remove_file(fake_galla_path(&project)).unwrap();
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_regenerates_a_stalled_review_in_the_same_attempt() {
+    assert_workspace_run_recovers_or_isolates_review_stall(true);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_continues_after_review_correction_is_exhausted() {
+    assert_workspace_run_recovers_or_isolates_review_stall(false);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
+    use maerg::task_queue::TaskStatus;
+
+    for (bytes, completes) in [(8430, true), (65_536, true), (65_537, false)] {
+        let mut report: String = (0..4096)
+            .map(|index| format!("Observation {index}: recorded behavior.\n"))
+            .collect();
+        report.truncate(bytes - 18);
+        report.push_str("End of comparison.");
+        assert_eq!(report.len(), bytes);
+        let comparison = gateway_review_body(&report, false);
+        let schema = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured = schema.clone();
+        let gateway = MockGateway::serve(
+            move |request| {
+                let body = String::from_utf8_lossy(request);
+                if body.contains("independent-comparison")
+                    && extract_user_content(request).is_some_and(|user| {
+                        user.contains(r#""component_path":["src"]"#)
+                            && user.contains("`one-compliance-review`")
+                    })
+                {
+                    let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+                    *captured.lock().unwrap() = Some(
+                        request["response_format"]["json_schema"]["schema"]["properties"]["report"]
+                            .clone(),
+                    );
+                    comparison.clone()
+                } else {
+                    gateway_review_body("Fixture evidence.", false)
+                }
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "manual");
+        add_continuous_peer(&project);
+        let root = project.path().join("src");
+        let path = root.join("TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(7);
+        queue.tasks[4].depends_on.clear();
+        let review_id = queue.tasks[3].id.clone();
+        queue.tasks[6].depends_on.insert(0, review_id);
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        fs::write(
+            root.join("src/lib.rs"),
+            "// fixture-review-length\npub fn observed_marker() {}\n",
+        )
+        .unwrap();
+        let output = run_kvist(&project, &["task", "run"]);
+        assert!(output.status.success(), "{output:?}");
+        let schema = schema.lock().unwrap();
+        let schema = schema.as_ref().expect("comparison schema");
+        assert_eq!(schema["type"], "string");
+        assert!(schema.get("maxLength").is_none(), "{schema}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Component `z-peer` execution is complete"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        let queue = read();
+        assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+        assert_eq!(queue.tasks[5].status, TaskStatus::Completed);
+        assert_eq!(
+            queue.tasks[6].status,
+            if completes {
+                TaskStatus::Completed
+            } else {
+                TaskStatus::Pending
+            }
+        );
+        let evidence = root.join(".kvist/continuous-reviews");
+        assert!(
+            evidence
+                .join("one-compliance-review.attempt-0001.observation.json")
+                .is_file()
+        );
+        let result = evidence.join("one-compliance-review.attempt-0001.json");
+        let attempt =
+            fs::read_to_string(root.join(".kvist-attempts/one-compliance-review.jsonl")).unwrap();
+        let execution = attempt
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["phase"] == "agent-execution")
+            .unwrap();
+        if completes {
+            assert_eq!(queue.tasks[3].status, TaskStatus::Completed);
+            let result: serde_json::Value =
+                serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+            assert_eq!(result["comparison_or_audit"]["report"], report);
+            if bytes == 65_536 {
+                let excerpt = execution["stdout"].as_str().unwrap();
+                assert!(
+                    excerpt.contains("Review excerpt; full report:"),
+                    "{excerpt}"
+                );
+                let markdown = evidence.join("one-compliance-review.attempt-0001.md");
+                assert!(fs::read_to_string(markdown).unwrap().contains(&report));
+            }
+        } else {
+            assert_eq!(queue.tasks[3].status, TaskStatus::Blocked);
+            assert!(!result.exists());
+            let reason = queue.tasks[3].blocked_reason.as_deref().unwrap();
+            assert!(
+                reason.contains("independent-comparison")
+                    && reason.contains("65537")
+                    && reason.contains("65536"),
+                "{reason}"
+            );
+            assert!(!reason.contains("TODO queue"), "{reason}");
+            let log = execution["log_path"].as_str().unwrap();
+            assert!(std::path::Path::new(log).is_file(), "{log}");
+            assert_eq!(execution["surfaced_decision"], false);
+        }
+        fs::remove_file(fake_galla_path(&project)).unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let runs = Arc::new(AtomicUsize::new(0));
+    let seen = runs.clone();
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let requests = frames.clone();
+    let success = gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#);
+    let gateway = MockGateway::serve(
+        move |request| {
+            let body = String::from_utf8_lossy(request);
+            if body.contains("source-only-security")
+                && extract_user_content(request).is_some_and(|user| {
+                    user.contains(r#""component_path":["src"]"#)
+                        && user.contains("`one-security-audit`")
+                })
+            {
+                let count = seen.fetch_add(1, Ordering::SeqCst);
+                requests
+                    .lock()
+                    .unwrap()
+                    .push(extract_user_content(request).unwrap());
+                if count == 0 || !recovers || !body.contains("previous generation repeated") {
+                    return serde_json::json!({
+                        "model":"kvist-test-mock",
+                        "choices":[{
+                            "finish_reason":"stop",
+                            "message":{
+                                "role":"assistant",
+                                "content":"",
+                                "reasoning_content":
+                                    "The same discussion returns with no new observation of the input. ".repeat(30),
+                            },
+                        }],
+                    }).to_string();
+                }
+            }
+            success.clone()
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let mut tasks = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    tasks.tasks.truncate(5);
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+    let output = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let queue = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let message = response["message"].as_str().unwrap();
+    assert!(
+        message.contains("Component `z-peer` execution is complete"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Project tasks awaiting decisions: 0."),
+        "{message}"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    let frames = frames.lock().unwrap();
+    assert_eq!(frames[0], frames[1]);
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-security-audit.jsonl"),
+    )
+    .unwrap();
+    assert_eq!(journal.matches(r#""phase":"agent-execution""#).count(), 1);
+    if recovers {
+        assert_eq!(queue.tasks[2].status, TaskStatus::Completed);
+        assert_eq!(queue.tasks[3].status, TaskStatus::Completed);
+    } else {
+        assert_eq!(queue.tasks[2].status, TaskStatus::Blocked);
+        assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+        assert!(
+            message.contains("one-security-audit: blocked")
+                && message.contains("repetitive generation detected: reasoning"),
+            "{message}"
+        );
+        let brief = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist/attention/one-security-audit.md"),
+        )
+        .unwrap();
+        assert!(brief.starts_with("# Task blocked"), "{brief}");
+        assert!(
+            brief.contains("repetitive generation detected: reasoning"),
+            "{brief}"
+        );
+        assert!(!brief.contains("kvist decision"), "{brief}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_keeps_an_unresolved_component_fenced_and_runs_its_peer() {
+    let gateway = MockGateway::spawn(
+        &gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    add_continuous_peer(&project);
+    let journal = project
+        .path()
+        .join("src/.kvist-attempts/one-write-tests.jsonl");
+    fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    let prepared = b"{\"phase\":\"prepared\",\"task_id\":\"one-write-tests\",\"from_status\":\"pending\",\"to_status\":\"in-progress\",\"timestamp\":\"2026-08-16T12:54:50Z\",\"reason\":null}\n";
+    fs::write(&journal, prepared).unwrap();
+    let queue = project.path().join("src/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+
+    let explicit = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!explicit.status.success(), "{explicit:?}");
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr).contains("recovery"),
+        "{explicit:?}"
+    );
+    let project_run = run_kvist(&project, &["task", "run"]);
+    assert!(project_run.status.success(), "{project_run:?}");
+    let stdout = String::from_utf8(project_run.stdout).unwrap();
+    assert!(
+        stdout.contains("Skipped component `src`") && stdout.contains("recovery"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read(queue).unwrap(), before);
+    assert_eq!(fs::read(journal).unwrap(), prepared);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() {
+    let gateway = MockGateway::spawn(
+        &gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    let path = project.path().join("src/src/lib.rs");
+    fs::write(&path, "fn retained_local_edit() {}\n").unwrap();
+
+    let record = project.path().join("src/IMPL.md");
+    let mut record_text = fs::read_to_string(&record).unwrap();
+    record_text.push_str("\nA staged observation.\n");
+    fs::write(&record, &record_text).unwrap();
+    let staged = Command::new("git")
+        .args(["add", "--", "src/IMPL.md"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(staged.status.success(), "{staged:?}");
+    let index = project.path().join(".git/index");
+    let before = fs::read(&index).unwrap();
+
+    let status = run_kvist(&project, &["status", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let overview = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        overview.contains("Checkpoint blocked: local edits"),
+        "{overview}"
+    );
+    assert!(overview.contains("kvist status src"), "{overview}");
+    assert!(overview.contains("kvist task run z-peer"), "{overview}");
+
+    let status = run_kvist(&project, &["status", "src"]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8(status.stdout).unwrap();
+    assert!(details.contains("src/IMPL.md | staged"), "{details}");
+    assert!(details.contains("src/src/lib.rs | worktree"), "{details}");
+    assert!(details.contains("diff --cached --"), "{details}");
+    assert!(
+        !details.contains("kvist task run src one-write-tests"),
+        "{details}"
+    );
+
+    let status = run_kvist(&project, &["--json", "status", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let components = report["components"].as_array().unwrap();
+    let component = components.iter().find(|row| row["path"] == "src").unwrap();
+    assert_eq!(component["checkpoint"]["blocker"]["kind"], "dirty_baseline");
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(fs::read_to_string(&record).unwrap(), record_text);
+    assert!(!project.path().join("src/.kvist/continuous.json").exists());
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("Skipped component `src`") && stdout.contains("dirty overlapping"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("src/IMPL.md (staged)"), "{stdout}");
+    assert!(stdout.contains("src/src/lib.rs (worktree)"), "{stdout}");
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    assert!(!project.path().join("src/.kvist/continuous.json").exists());
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "fn retained_local_edit() {}\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn assert_workspace_run_isolates_verification_failure(
+    frequency: &str,
+    prior_checkpoints: usize,
+    repair_stop: Option<(&str, usize)>,
+) {
+    use maerg::task_queue::TaskStatus;
+
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, frequency);
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks.truncate(5);
+    queue.tasks[4].depends_on.clear();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let config = project.path().join("kvist.toml");
+    let original_config = fs::read_to_string(&config).unwrap();
+    let runner = fake_galla_path(&project);
+    let original = fs::read_to_string(&runner).unwrap();
+    let failure = match repair_stop {
+        Some((_, rounds)) if rounds > 1 => {
+            "printf 'x\\n' >> verification-count; wc -l < verification-count"
+        }
+        _ => "printf 'fixture verification failure\\n'",
+    };
+    let script = format!(
+        r#"  *'fixture-repair-stop'*)
+    {ONLY_DURING_IMPLEMENTATION}
+    {failure}; exit 1 ;;
+  *'verification-secret'*)"#
+    );
+    fs::write(
+        runner,
+        original.replacen("  *'verification-secret'*)", &script, 1),
+    )
+    .unwrap();
+    let command = "/usr/bin/echo fixture-repair-stop";
+    fs::write(
+        &config,
+        original_config.replacen(
+            &format!("command = \"{}\"", fake_backend().display()),
+            &format!("command = \"{command}\""),
+            1,
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let commit = Command::new("git")
+        .args(["commit", "--quiet", "-am", "Fail verification only in src"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+    assert!(
+        queue.tasks[1]
+            .blocked_reason
+            .as_ref()
+            .unwrap()
+            .contains("verification failed")
+    );
+    assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
+    assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("one-implement-code") && stdout.contains("blocked"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    if let Some((diagnostic, rounds)) = repair_stop {
+        assert!(stdout.contains(diagnostic), "{stdout}");
+        assert!(
+            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            "{stdout}"
+        );
+        let evidence = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-implement-code.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(
+            evidence
+                .matches("\"phase\":\"verification-repair\"")
+                .count(),
+            rounds
+        );
+        let brief = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist/attention/one-implement-code.md"),
+        )
+        .unwrap();
+        assert!(brief.contains("No human decision was requested"), "{brief}");
+        assert!(!brief.contains("## Choose or approve"), "{brief}");
+    }
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(
+        log.matches("checkpoint(src)").count(),
+        prior_checkpoints,
+        "{log}"
+    );
+
+    fs::write(&config, original_config).unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let transition = run_kvist(
+        &project,
+        &["task", "transition", "src", "one-implement-code", "pending"],
+    );
+    assert!(transition.status.success(), "{transition:?}");
+    let resumed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    let stdout = String::from_utf8(resumed.stdout).unwrap();
+    assert!(
+        stdout.contains("Component `src` execution is complete"),
+        "{stdout}"
+    );
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(
+        log.matches("checkpoint(src)").count(),
+        prior_checkpoints + 1,
+        "{log}"
+    );
+    assert!(
+        log.contains("checkpoint(src): complete component execution"),
+        "{log}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
+    let gateway = MockGateway::serve(
+        |_| gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    for (key, value) in [
+        ("commit.gpgsign", "true"),
+        ("gpg.program", "/nonexistent-kvist-signing-fixture"),
+    ] {
+        assert!(
+            Command::new("git")
+                .args(["config", key, value])
+                .current_dir(project.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let failed = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("signing"),
+        "{failed:?}"
+    );
+    assert!(
+        Command::new("git")
+            .args(["config", "commit.gpgsign", "false"])
+            .current_dir(project.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[4].title.push_str(" (revised)");
+    let mut waiting = queue.tasks[3].clone();
+    waiting.id = "waiting-compliance-review".into();
+    waiting.status = maerg::task_queue::TaskStatus::AwaitingDecision;
+    waiting.timestamps.completed_at = None;
+    waiting.blocked_reason = Some("Awaiting operator disposition.".into());
+    queue.tasks.push(waiting);
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    let before = fs::read(&ledger).unwrap();
+    let queue_before = fs::read(&path).unwrap();
+
+    let status = run_kvist(&project, &["status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        details.contains("Checkpoint blocked: task definitions changed"),
+        "{details}"
+    );
+    assert!(details.contains("src/.kvist/continuous.json"), "{details}");
+    assert!(details.contains("**Active item:** one"), "{details}");
+    assert!(
+        details.contains("A Git commit alone does not clear this blocker"),
+        "{details}"
+    );
+    assert!(details.contains("kvist recover src run"), "{details}");
+    let json = run_kvist(&project, &["--json", "status", "src"]);
+    assert!(json.status.success(), "{json:?}");
+    let json = String::from_utf8(json.stdout).unwrap();
+    assert!(json.contains("kvist recover src run"), "{json}");
+    assert!(
+        !details.contains("kvist task run src two-write-tests"),
+        "{details}"
+    );
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    assert_eq!(fs::read(&path).unwrap(), queue_before);
+
+    let explicit = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!explicit.status.success(), "{explicit:?}");
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr).contains("definitions changed"),
+        "{explicit:?}"
+    );
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("Skipped component `src`") && stdout.contains("definitions changed"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    let skipped_only = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(skipped_only.status.success(), "{skipped_only:?}");
+    let response: serde_json::Value = serde_json::from_slice(&skipped_only.stdout).unwrap();
+    assert!(response["component_dir"].is_null());
+    assert!(response["task_id"].is_null());
+    let message = response["message"].as_str().unwrap();
+    assert!(
+        message.contains("Skipped component `src`")
+            && message.contains("Project tasks awaiting decisions: 1.")
+            && message.contains("kvist decision src"),
+        "{message}"
+    );
+    assert_eq!(fs::read(ledger).unwrap(), before);
+    assert_eq!(fs::read(path).unwrap(), queue_before);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let first_decision = AtomicBool::new(true);
+    let gateway = MockGateway::serve(
+        move |body| {
+            let decision = String::from_utf8_lossy(body).contains("independent-comparison")
+                && first_decision.swap(false, Ordering::Relaxed);
+            gateway_review_body("Observed evidence.", decision)
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    let first_queue = project.path().join("src/TODOS.yaml");
+    let peer_queue = project.path().join("z-peer/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&first_queue).unwrap()).unwrap();
+    queue.tasks[4].depends_on.clear();
+    let mut dependent = queue.tasks[2].clone();
+    dependent.id = "waiting-security-audit".into();
+    dependent.depends_on = vec!["one-compliance-review".into()];
+    queue.tasks.push(dependent);
+    fs::write(&first_queue, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let git = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-m",
+            "Add independent and decision-dependent work",
+            "--",
+            "src/TODOS.yaml",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("one-compliance-review") && stdout.contains("awaiting-decision"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Component `z-peer` execution is complete"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 1."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("`kvist decision src`"), "{stdout}");
+    let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
+    assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
+    assert!(
+        queue.tasks[4..8]
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+    );
+    assert_eq!(queue.tasks[8].status, TaskStatus::Pending);
+    let peer = maerg::task_queue::parse(&fs::read_to_string(peer_queue).unwrap()).unwrap();
+    assert!(
+        peer.tasks
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+    );
+    let git = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(git.stdout).unwrap();
+    assert!(!log.contains("checkpoint(src)"), "{log}");
+    assert_eq!(log.matches("checkpoint(z-peer)").count(), 2, "{log}");
+
+    let reopened = run_kvist(
+        &project,
+        &[
+            "task",
+            "transition",
+            "src",
+            "one-compliance-review",
+            "pending",
+        ],
+    );
+    assert!(reopened.status.success(), "{reopened:?}");
+    let resumed = run_kvist(&project, &["task", "run"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    let stdout = String::from_utf8(resumed.stdout).unwrap();
+    assert!(
+        stdout.contains("Component `src` execution is complete"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 0."),
+        "{stdout}"
+    );
+    let git = Command::new("git")
+        .args(["show", "--format=%s", "--name-only", "HEAD"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let commit = String::from_utf8(git.stdout).unwrap();
+    assert!(
+        commit.starts_with("checkpoint(src): complete component execution (unaccepted)"),
+        "{commit}"
+    );
+    assert!(!commit.contains("z-peer/"), "{commit}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn continuous_run_keeps_unactionable_review_requests_advisory() {
+    let gateway = MockGateway::serve(
+        move |body| {
+            let body = String::from_utf8_lossy(body);
+            if body.contains("source-only-security") {
+                gateway_text_body(
+                    r#"{"report":"A portable test result was not supplied.","decision_required":true}"#,
+                )
+            } else if body.contains("independent-comparison") {
+                gateway_text_body(
+                    r#"{"report":"The missing result is still an evidence gap.","decision_required":true,"decision":{"summary":"Choose.","why":"Unclear.","alternatives":[{"action":"Run the test","consequence":"Adds evidence."},{"action":"Defer the test","consequence":" "}],"recommendation":"Run it."}}"#,
+                )
+            } else {
+                gateway_review_body("Observed evidence.", false)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let output = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let message = response["message"].as_str().unwrap();
+    assert!(message.contains("execution is complete"), "{message}");
+    assert!(
+        message.contains("Project tasks awaiting decisions: 0."),
+        "{message}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Decision not surfaced"), "{stderr}");
+    let evidence = project.path().join("src/.kvist/continuous-reviews");
+    let audit = fs::read_to_string(evidence.join("one-security-audit.attempt-0001.md")).unwrap();
+    let comparison =
+        fs::read_to_string(evidence.join("one-compliance-review.attempt-0001.md")).unwrap();
+    assert!(audit.contains("A portable test result was not supplied."));
+    assert!(comparison.contains("The missing result is still an evidence gap."));
+    assert!(!audit.contains("## Choose or approve"));
+    assert!(!comparison.contains("## Choose or approve"));
+    assert!(
+        !project
+            .path()
+            .join("src/.kvist/attention/one-security-audit.md")
+            .exists()
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn continuous_review_only_pauses_for_a_scoped_final_choice() {
+    let frames = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = frames.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request = String::from_utf8_lossy(body);
+            let Some(user) = extract_user_content(body) else {
+                return gateway_text_body("Authoring finished.");
+            };
+            if request.contains("source-only-") || request.contains("independent-comparison") {
+                captured
+                    .lock()
+                    .unwrap()
+                    .push((request.to_string(), user.clone()));
+            }
+            if request.contains("source-only-observation") {
+                if !user.contains("requested_excerpts") {
+                    return gateway_text_body(
+                        r#"{"report":"Need a focused excerpt.","decision_required":false,"evidence_requests":[{"path":"src/lib.rs","start_line":2,"end_line":2},{"path":"REQUIREMENTS.md","start_line":1,"end_line":1}]}"#,
+                    );
+                }
+                return gateway_review_body("The observer found missing execution evidence.", true);
+            }
+            if request.contains("source-only-security") && user.contains("Selected review task") {
+                return gateway_review_body("Audit synthesis retained the missing evidence.", true)
+                    .replace(
+                        "REQUIREMENTS.md#Task-selection-and-state-updates",
+                        "REQUIREMENTS.md#Unrelated",
+                    );
+            }
+            if request.contains("independent-comparison") && !user.contains("requested_excerpts") {
+                return gateway_text_body(
+                    r#"{"report":"Need review scope and observations.","decision_required":false,"evidence_requests":[{"path":"REVIEW_TASK.json","start_line":1,"end_line":12},{"path":"OBSERVATION.md","start_line":1,"end_line":2}]}"#,
+                );
+            }
+            let decision =
+                request.contains("independent-comparison") && user.contains("two-scope-marker");
+            gateway_review_body("Final comparison retained its findings.", decision)
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    fs::write(
+        project.path().join("src/src/lib.rs"),
+        format!(
+            "pub fn unrelated_first_line() {{}}\npub fn exact_requested_line() {{}}\n{}",
+            "pub fn unrelated_bulk_marker() {}\n".repeat(9000)
+        ),
+    )
+    .unwrap();
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    queue.tasks[7].description =
+        "two-scope-marker: inspect the expected compatibility choice.".into();
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    let output = run_kvist(&project, &["task", "run", "."]);
+    assert!(output.status.success(), "{output:?}");
+    let queue = fs::read_to_string(path).unwrap();
+    let queue = maerg::task_queue::parse(&queue).unwrap();
+    let evidence_dir = project.path().join("src/.kvist/continuous-reviews");
+    for label in ["one-security-audit", "one-compliance-review"] {
+        let task = queue.tasks.iter().find(|task| task.id == label).unwrap();
+        assert_eq!(task.status, maerg::task_queue::TaskStatus::Completed);
+        let evidence = fs::read(evidence_dir.join(format!("{label}.attempt-0001.json"))).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&evidence).unwrap();
+        assert!(evidence["observed"]["decisions"].is_null());
+        assert!(evidence["comparison_or_audit"]["decisions"].is_null());
+        assert!(
+            !project
+                .path()
+                .join(format!("src/.kvist/attention/{label}.md"))
+                .exists()
+        );
+        if label == "one-security-audit" {
+            let report = evidence["comparison_or_audit"]["report"].as_str().unwrap();
+            assert!(report.contains("Audit synthesis retained the missing evidence."));
+        }
+    }
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(log.contains("outside the selected review task"), "{log}");
+    let frames = frames.lock().unwrap();
+    assert!(frames.iter().all(|(_, user)| user.len() < 12 * 1024));
+    assert!(
+        frames
+            .iter()
+            .all(|(_, user)| !user.contains("unrelated_bulk_marker"))
+    );
+    let observed: Vec<_> = frames
+        .iter()
+        .filter(|(request, _)| request.contains("source-only-observation"))
+        .map(|(_, user)| user)
+        .collect();
+    assert_eq!(observed.len(), 4);
+    for [initial, lookup] in observed.as_chunks::<2>().0 {
+        assert!(initial.contains("src/lib.rs"));
+        assert!(!initial.contains("exact_requested_line"));
+        assert!(!lookup.contains("unrelated_first_line"));
+        assert!(lookup.contains("exact_requested_line"));
+        assert!(lookup.contains("not available in this review phase"));
+        assert!(!lookup.contains("Define the task-command contract"));
+        assert!(!lookup.contains("Selected review task"));
+    }
+    let comparisons = frames
+        .iter()
+        .filter(|(request, _)| request.contains("independent-comparison"))
+        .map(|(_, user)| user.as_str())
+        .collect::<Vec<_>>();
+    for [initial, lookup] in comparisons.as_chunks::<2>().0 {
+        assert!(initial.contains("REVIEW_TASK.json") && initial.contains("OBSERVATION.md"));
+        assert!(!initial.contains("The observer found missing execution evidence."));
+        assert!(!initial.contains("two-scope-marker"));
+        assert!(lookup.contains("The observer found missing execution evidence."));
+    }
+    assert_eq!(
+        queue.tasks[7].status,
+        maerg::task_queue::TaskStatus::AwaitingDecision
+    );
+    let final_report =
+        fs::read(evidence_dir.join("two-compliance-review.attempt-0001.json")).unwrap();
+    let final_report: serde_json::Value = serde_json::from_slice(&final_report).unwrap();
+    assert!(final_report["observed"]["decisions"].is_null());
+    let choices = final_report["comparison_or_audit"]["decisions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(
+        choices[0]["requirement"],
+        "REQUIREMENTS.md#Task-selection-and-state-updates"
+    );
+    let brief = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist/attention/two-compliance-review.md"),
+    )
+    .unwrap();
+    assert!(
+        brief.contains("kvist recover . task two-compliance-review"),
+        "{brief}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_drains_ready_work_and_pools_preexisting_decisions() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let first_decision = AtomicBool::new(true);
+    let gateway = MockGateway::serve(
+        move |body| {
+            let decision = String::from_utf8_lossy(body).contains("independent-comparison")
+                && first_decision.swap(false, Ordering::Relaxed);
+            gateway_review_body("Observed evidence.", decision)
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+
+    let first_queue = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&first_queue).unwrap()).unwrap();
+    queue.tasks[4].depends_on.clear();
+    let mut started = queue.tasks[1].clone();
+    started.id = "one-extra-implement-code".into();
+    started.status = TaskStatus::InProgress;
+    queue.tasks.insert(4, started);
+    fs::write(&first_queue, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+    let peer_queue = project.path().join("z-peer/TODOS.yaml");
+    let mut peer = maerg::task_queue::parse(&fs::read_to_string(&peer_queue).unwrap()).unwrap();
+    for task in &mut peer.tasks[..3] {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    peer.tasks[3].status = TaskStatus::AwaitingDecision;
+    peer.tasks[3].blocked_reason = Some("A decision from a previous run.".into());
+    fs::write(&peer_queue, maerg::task_queue::serialize(&peer).unwrap()).unwrap();
+    let git = Command::new("git")
+        .args([
+            "commit",
+            "--quiet",
+            "-m",
+            "Set up paused and independent work",
+            "--",
+            "src/TODOS.yaml",
+            "z-peer/TODOS.yaml",
+        ])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 2."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("`kvist decision src`"), "{stdout}");
+    assert!(stdout.contains("`kvist decision z-peer`"), "{stdout}");
+    assert!(
+        stdout.contains("**one-extra-implement-code:** in-progress"),
+        "{stdout}"
+    );
+    let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
+    assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
+    assert_eq!(queue.tasks[4].status, TaskStatus::InProgress);
+    assert!(
+        queue.tasks[5..]
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+    );
+    assert!(
+        !project
+            .path()
+            .join("z-peer/.kvist/continuous.json")
+            .exists()
+    );
+    let git = Command::new("git")
+        .args(["log", "-1", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(git.stdout).unwrap().trim(),
+        "Set up paused and independent work"
+    );
+
+    let rerun = run_kvist(&project, &["--json", "task", "run"]);
+    assert!(rerun.status.success(), "{rerun:?}");
+    let response: serde_json::Value = serde_json::from_slice(&rerun.stdout).unwrap();
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap()
+            .contains("Project tasks awaiting decisions: 2"),
+        "{response}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_revisits_components_unblocked_during_the_run() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{Arc, Mutex};
+
+    let reopen = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+    let during_run = Arc::clone(&reopen);
+    let gateway = MockGateway::serve(
+        move |body| {
+            if String::from_utf8_lossy(body).contains("independent-comparison")
+                && let Some(root) = during_run.lock().unwrap().take()
+            {
+                let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
+                    .args([
+                        "task",
+                        "transition",
+                        "src",
+                        "one-compliance-review",
+                        "pending",
+                    ])
+                    .current_dir(root)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+            }
+            gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    add_continuous_peer(&project);
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    for task in &mut queue.tasks {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    queue.tasks.truncate(4);
+    queue.tasks[3].status = TaskStatus::AwaitingDecision;
+    queue.tasks[3].timestamps.completed_at = None;
+    queue.tasks[3].blocked_reason = Some("Awaiting operator disposition.".into());
+    fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    *reopen.lock().unwrap() = Some(project.path().to_path_buf());
+
+    let output = run_kvist(&project, &["task", "run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let peer = stdout
+        .find("Component `z-peer` execution is complete")
+        .unwrap();
+    let reopened = stdout
+        .find("Component `src` execution is complete")
+        .unwrap();
+    assert!(peer < reopened, "{stdout}");
+    assert!(
+        stdout.contains("**Project tasks awaiting decisions:** 0."),
+        "{stdout}"
+    );
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
@@ -1982,6 +4428,14 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
             let text = String::from_utf8_lossy(body);
             if !body.is_empty() {
                 observed.lock().unwrap().push(text.to_string());
+            }
+            if text.contains("Phase `decision-discussion`")
+                && text.contains("Why preserve the guarantee?")
+                && !text.contains("requested_excerpts")
+            {
+                return gateway_text_body(
+                    r#"{"report":"Need the prior exchange.","decision_required":false,"evidence_requests":[{"path":"DISCUSSION.md","start_line":1,"end_line":8}]}"#,
+                );
             }
             let report = if text.contains("Phase `decision-options`") {
                 serde_json::json!({
@@ -2075,12 +4529,17 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
         .iter()
         .filter(|request| request.contains("Phase `decision-discussion`"))
         .collect::<Vec<_>>();
-    assert_eq!(discussion.len(), 2);
-    assert!(
-        discussion[1].contains("Explain option-4"),
-        "history must reach follow-up"
-    );
-    assert!(discussion[1].contains("Advisory answer"));
+    assert_eq!(discussion.len(), 3);
+    assert!(discussion[1].contains("DISCUSSION.md"));
+    assert!(!discussion[1].contains("Explain option-4"));
+    assert!(discussion[2].contains("Explain option-4"));
+    assert!(discussion[2].contains("Advisory answer"));
+    let planning = requests
+        .iter()
+        .find(|request| request.contains("Phase `decision-plan`"))
+        .unwrap();
+    assert!(planning.contains("SELECTED_OPTION.json") && planning.contains("option-4"));
+    assert!(!planning.contains("Approach 4"));
     assert!(
         requests
             .iter()
@@ -2096,7 +4555,7 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn decision_unknown_capacity_keeps_large_intent_instead_of_asserting_32k_limit() {
+fn decision_options_requests_excerpts_without_sending_large_intent() {
     let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = requests.clone();
     let gateway = MockGateway::serve(
@@ -2106,6 +4565,11 @@ fn decision_unknown_capacity_keeps_large_intent_instead_of_asserting_32k_limit()
                     .lock()
                     .unwrap()
                     .push(String::from_utf8_lossy(body).to_string());
+            }
+            if !String::from_utf8_lossy(body).contains("requested_excerpts") {
+                return gateway_text_body(
+                    r#"{"report":"Need the relevant design.","decision_required":false,"evidence_requests":[{"path":"DESIGN.md","query":"large-intent-end"}]}"#,
+                );
             }
             let options = serde_json::json!({"summary":"Investigate conservatively.","options":[{
             "id":"investigate","title":"Investigation","consequences":"Preserves the guarantees.",
@@ -2131,38 +4595,115 @@ fn decision_unknown_capacity_keeps_large_intent_instead_of_asserting_32k_limit()
         "bounded-context-evidence\n".repeat(8000)
     );
     fs::write(&design_path, &design).unwrap();
+    let registry = project.path().join("providers.toml");
+    let content = fs::read_to_string(&registry).unwrap();
+    fs::write(&registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
     let output = run_kvist(&project, &["decision", ".", "options"]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("capacity is unconfigured"));
-    let request_store = requests.clone();
     let requests = requests.lock().unwrap();
-    let request = requests
-        .iter()
-        .find(|request| request.contains("Phase `decision-options`"))
-        .unwrap();
-    assert!(request.len() > 180_000);
-    assert!(request.contains("large-intent-start") && request.contains("large-intent-end"));
-    assert!(!request.contains("source-only-observation"));
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].len() < 12 * 1024 && requests[0].contains("DESIGN.md"));
+    assert!(!requests[0].contains("large-intent-start"));
+    assert!(!requests[0].contains("bounded-context-evidence"));
+    assert!(requests[1].contains("requested_excerpts"));
+    assert!(requests[1].contains("large-intent-end"));
+    assert!(!requests[1].contains("large-intent-start"));
     assert_eq!(fs::read(&queue_path).unwrap(), before);
     assert_eq!(fs::read_to_string(&design_path).unwrap(), design);
-    let request_count = requests.len();
-    drop(requests);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn component_intent_review_pages_snapshots_and_binds_unread_changes() {
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = requests.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let body = String::from_utf8_lossy(body);
+            if !body.is_empty() {
+                observed.lock().unwrap().push(body.to_string());
+            }
+            if body.contains("requested_excerpts") {
+                gateway_text_body(
+                    r#"{"report":"Reviewed one relevant design clause.","decision_required":false}"#,
+                )
+            } else {
+                gateway_text_body(
+                    r#"{"report":"Need the scoped clause.","decision_required":false,"evidence_requests":[{"path":"DESIGN.md","query":"REVIEWED_CLAUSE"},{"path":"src/lib.rs","start_line":1,"end_line":2}]}"#,
+                )
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
     let registry = project.path().join("providers.toml");
     let content = fs::read_to_string(&registry).unwrap();
-    fs::write(&registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
-    let output = run_kvist(&project, &["decision", ".", "options"]);
-    assert!(!output.status.success());
+    fs::write(registry, format!("{content}\ncontext_limit = 32768\n")).unwrap();
+    let design_path = project.path().join("src/DESIGN.md");
+    let design = format!(
+        "{}\n{}\nREVIEWED_CLAUSE\n\nThe host preserves the original.\n",
+        fs::read_to_string(&design_path).unwrap(),
+        "UNREAD_ARTIFACT_BODY\n".repeat(9000),
+    );
+    fs::write(&design_path, &design).unwrap();
+    let output = run_kvist(&project, &["--json", "component", "review", "."]);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("selected model capacity"),
+        output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(request_store.lock().unwrap().len(), request_count);
-    assert_eq!(fs::read(&queue_path).unwrap(), before);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].len() < 12 * 1024 && requests[0].contains("TASK_PROJECTION"));
+    assert!(!requests[0].contains("UNREAD_ARTIFACT_BODY"));
+    assert!(!requests[0].contains("observed_marker"));
+    assert!(requests[1].contains("The host preserves the original."));
+    assert!(requests[1].contains("not available in this review phase"));
+    drop(requests);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipt = result["receipt_id"].as_str().unwrap();
+    fs::write(
+        design_path,
+        design.replacen("UNREAD_ARTIFACT_BODY", "CHANGED_UNREAD_BODY", 1),
+    )
+    .unwrap();
+    let output = run_kvist(
+        &project,
+        &["component", "accept", ".", "--review-ack", receipt],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("does not authenticate the current intent bundle"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn component_intent_review_requires_a_final_report_after_lookups() {
+    let gateway = MockGateway::serve(
+        |_| {
+            gateway_text_body(
+                r#"{"report":"Need more evidence.","decision_required":false,"evidence_requests":[{"path":"DESIGN.md","start_line":1,"end_line":2}]}"#,
+            )
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let output = run_kvist(&project, &["component", "review", "."]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("after the lookup limit"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!project.path().join("src/.kvist/reviews").exists());
 }
 
 #[test]
@@ -2358,6 +4899,11 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
                 }]})
                 .to_string()
             } else if text.contains("Phase `decision-plan`") {
+                if !text.contains("requested_excerpts") {
+                    return gateway_text_body(
+                        r#"{"report":"Need the exact selected option.","decision_required":false,"evidence_requests":[{"path":"SELECTED_OPTION.json","start_line":1,"end_line":10}]}"#,
+                    );
+                }
                 serde_json::json!({"schema_version":1,"rationale":"Prepare the explicitly selected investigation.",
                 "documents":{},"tasks":[],"disposition":"resolve"}).to_string()
             } else {
@@ -2439,13 +4985,18 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
         before,
         "choosing never applies unseen effects"
     );
-    assert!(
-        seen.lock()
-            .unwrap()
+    {
+        let seen = seen.lock().unwrap();
+        let planning: Vec<_> = seen
             .iter()
-            .any(|text| text.contains("Phase `decision-plan`")
-                && text.contains("Investigation revision 1"))
-    );
+            .filter(|text| text.contains("Phase `decision-plan`"))
+            .collect();
+        assert_eq!(planning.len(), 2);
+        assert!(planning[0].contains("SELECTED_OPTION.json"));
+        assert!(!planning[0].contains("Investigation revision 1"));
+        assert!(planning[1].contains("Investigation revision 1"));
+        assert!(!planning[1].contains("Investigation revision 0"));
+    }
     let registry = project.path().join("src/.kvist/decisions/shortcuts.json");
     let original = fs::read_to_string(&registry).unwrap();
     let mut changed: serde_json::Value = serde_json::from_str(&original).unwrap();
@@ -2520,12 +5071,9 @@ fn applied_decision_continues_prerequisites_before_retrying_a_real_paused_review
         move |body| {
             let comparison = String::from_utf8_lossy(body).contains("independent-comparison");
             let decision = comparison && !state.swap(true, std::sync::atomic::Ordering::SeqCst);
-            gateway_text_body(
-                &serde_json::json!({
-                    "report":"Observed evidence; bounded investigation requested.",
-                    "decision_required":decision,
-                })
-                .to_string(),
+            gateway_review_body(
+                "Observed evidence; bounded investigation requested.",
+                decision,
             )
         },
         std::time::Duration::ZERO,
@@ -2713,13 +5261,14 @@ fn continuous_run_completes_two_items_with_separate_unaccepted_checkpoints() {
         .collect::<Vec<_>>();
     assert_eq!(source_only.len(), 2);
     for request in source_only {
-        assert!(request.contains("observed_marker"));
+        assert!(request.contains("src/lib.rs"));
+        assert!(!request.contains("pub fn observed_marker"));
         assert!(!request.contains("Define the task-command contract"));
         assert!(!request.contains("requirements_revision"));
         assert!(!request.contains("ROOT_CONTRACT.md"));
+        assert!(!request.contains("Selected review task"));
         assert!(request.contains("human-readable Markdown"));
-        assert!(request.contains("alternatives and their tradeoffs"));
-        assert!(request.contains("advisory recommendation"));
+        assert!(request.contains("This request is advisory only"));
     }
     let comparisons = requests
         .iter()
@@ -2730,6 +5279,11 @@ fn continuous_run_completes_two_items_with_separate_unaccepted_checkpoints() {
         comparisons
             .iter()
             .all(|request| !request.contains("pub fn observed_marker"))
+    );
+    assert!(
+        comparisons
+            .iter()
+            .all(|request| request.contains("Selected review task"))
     );
     let head = Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -2845,6 +5399,385 @@ fn continuous_run_new_work_uses_a_fresh_baseline_and_approved_commit_policy() {
     assert_eq!(String::from_utf8(log.stdout).unwrap().lines().count(), 5);
 }
 
+#[cfg(target_os = "linux")]
+fn rust_quality_project(endpoint: &str) -> TempDir {
+    let project = continuous_project(endpoint, "task");
+    for (path, bytes) in [
+        ("Cargo.toml", "[workspace]\nmembers=['src']\nresolver='3'\n"),
+        (
+            "src/Cargo.toml",
+            "[package]\nname='quality-fixture'\nversion='0.1.0'\nedition='2024'\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname = \"quality-fixture\"\nversion = \"0.1.0\"\n",
+        ),
+    ] {
+        fs::write(project.path().join(path), bytes).unwrap();
+    }
+    let output = Command::new("git")
+        .args(["add", "--", "Cargo.toml", "Cargo.lock", "src/Cargo.toml"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new("git")
+        .args(["commit", "--quiet", "-m", "Rust workspace"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    project
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
+    use maerg::task_queue::TaskStatus;
+
+    let gateway = MockGateway::spawn(
+        &gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = rust_quality_project(&gateway.endpoint);
+    fs::write(project.path().join("fail-clippy"), "").unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let head = git(&["rev-parse", "HEAD"]);
+    let blocked = run_kvist(&project, &["task", "run", "."]);
+    assert!(blocked.status.success(), "{blocked:?}");
+    assert!(
+        String::from_utf8_lossy(&blocked.stdout).contains("**one-write-tests:** blocked"),
+        "{blocked:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("fixture clippy failure"),
+        "{blocked:?}"
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    let queue = || {
+        maerg::task_queue::parse(
+            &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(queue().tasks[0].status, TaskStatus::Blocked);
+    assert_eq!(queue().tasks[1].status, TaskStatus::Pending);
+
+    let journal = || {
+        fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-write-tests.jsonl"),
+        )
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["phase"] == "verification")
+        .map(|event| event["command"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>()
+    };
+    let checks = [
+        "cargo fmt --check",
+        "cargo clippy --offline --locked --all-targets -- -D warnings",
+        "cargo build --offline --locked",
+        "cargo test --offline --locked",
+    ];
+    let failed_checks = journal();
+    let (rounds, remainder) = failed_checks.as_chunks::<2>();
+    assert!(!rounds.is_empty());
+    assert!(rounds.iter().all(|round| round == &checks[..2]));
+    assert!(remainder.is_empty());
+
+    fs::remove_file(project.path().join("fail-clippy")).unwrap();
+    let reset = run_kvist(
+        &project,
+        &["task", "transition", ".", "one-write-tests", "pending"],
+    );
+    assert!(reset.status.success(), "{reset:?}");
+    let completed = run_kvist(&project, &["task", "run", "."]);
+    assert!(completed.status.success(), "{completed:?}");
+    assert!(journal().ends_with(&checks.map(str::to_owned)));
+    assert!(
+        queue()
+            .tasks
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+    );
+    let subjects = git(&["log", "--format=%s"]);
+    assert!(subjects.contains("complete one-write-tests execution (unaccepted)"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn rust_verification_process_limit_recovers_in_the_same_attempt() {
+    check_rust_verification_process_recovery(0);
+    check_rust_verification_process_recovery(1);
+    check_rust_verification_process_recovery(2);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn rust_verification_nesting_gets_one_focused_recovery() {
+    use std::sync::{Arc, Mutex};
+
+    for persists in [false, true] {
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let observed = prompts.clone();
+        let gateway = MockGateway::serve(
+            move |body| {
+                if String::from_utf8_lossy(body).contains("nesting-write") {
+                    return gateway_text_body("Work complete.");
+                }
+                let prompt = extract_user_content(body).unwrap_or_default();
+                let initial = !prompt.contains("Verification environment recovery");
+                observed.lock().unwrap().push(prompt);
+                if persists && initial {
+                    let arguments = serde_json::json!({
+                        "destination":"tests/fixture_probe.rs",
+                        "content":"#[test]\nfn fixture_probe() { assert!(std::env::var_os(\"FIXTURE_INNER_SANDBOX\").is_none()); }\n"
+                    });
+                    serde_json::json!({
+                        "model":"fixture",
+                        "choices":[{"index":0,"finish_reason":"tool_calls","message":{
+                            "role":"assistant","content":"","tool_calls":[{"id":"nesting-write","type":"function",
+                                "function":{"name":"write_file","arguments":arguments.to_string()}}]
+                        }}]
+                    }).to_string()
+                } else {
+                    gateway_text_body("Work complete.")
+                }
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = rust_quality_project(&gateway.endpoint);
+        if persists {
+            let path = project.path().join("src/TODOS.yaml");
+            let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+            queue.tasks[0].regression_tests = vec!["fixture_probe".into()];
+            fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+            fs::create_dir_all(project.path().join("src/tests")).unwrap();
+            fs::write(
+                project.path().join("src/tests/result-evidence.txt"),
+                "fixture\n",
+            )
+            .unwrap();
+        }
+        let runner = fake_galla_path(&project);
+        let script = fs::read_to_string(&runner).unwrap();
+        let repeat = if persists { "true" } else { "false" };
+        fs::write(
+            &runner,
+            script.replace(
+                r#"  *'"clippy","--offline","--locked"'*)"#,
+                &format!(
+                    r#"  *'"test","--offline","--locked"'*)
+    if {repeat} || [ ! -f nesting-seen ]; then
+      touch nesting-seen
+      printf 'test fixture_probe ... FAILED\n'
+      printf 'fixture probe failed: galla: already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly\n'
+      printf 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+      exit 101
+    fi
+    ;;
+  *'"clippy","--offline","--locked"'*)"#
+                ),
+            ),
+        )
+        .unwrap();
+        let approval = run_kvist(&project, &["task", "approve-policy"]);
+        assert!(approval.status.success(), "{approval:?}");
+        let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+        fs::remove_file(runner).unwrap();
+        assert_eq!(output.status.success(), !persists, "{output:?}");
+        let prompts = prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].contains("Do not launch Galla from protected tests"));
+        assert!(prompts[1].contains("Verification environment recovery"));
+        assert!(prompts[1].contains("Do not skip, ignore, or weaken"));
+
+        let records = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-write-tests.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(
+            records
+                .matches(r#""phase":"verification-environment-recovery""#)
+                .count(),
+            1
+        );
+        assert!(!records.contains(r#""phase":"verification-repair""#));
+        assert_eq!(
+            records.matches(r#""nested_sandbox":true"#).count(),
+            1 + usize::from(persists)
+        );
+        if persists {
+            let attention = fs::read_to_string(
+                project
+                    .path()
+                    .join("src/.kvist/attention/one-write-tests.md"),
+            )
+            .unwrap();
+            let summary = attention.split("## ").nth(1).unwrap();
+            assert!(
+                summary.contains("cargo test --offline --locked"),
+                "{summary}"
+            );
+            assert!(summary.contains("outer Linux host"), "{summary}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_rust_verification_process_recovery(serial_failures: u8) {
+    let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = prompts.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            recorded
+                .lock()
+                .unwrap()
+                .push(extract_user_content(body).unwrap_or_default());
+            gateway_text_body("Work complete.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = rust_quality_project(&gateway.endpoint);
+    let runner = fake_galla_path(&project);
+    let original = fs::read_to_string(&runner).unwrap();
+    fs::write(
+        &runner,
+        original.replace(
+            "    if [ -f fail-clippy ]; then",
+            r#"    printf '%s\n' "$request" >> clippy-requests.jsonl
+    case "$request" in
+      *'"CARGO_BUILD_JOBS":"1"'*'"RUST_TEST_THREADS":"1"'*)
+        if [ -f serial-failures ] && [ "$(cat serial-failures)" -gt 0 ]; then
+          failures=$(cat serial-failures)
+          printf '%s' "$((failures - 1))" > serial-failures
+          printf 'galla: process count limit exceeded\n' >&2
+          exit 3
+        fi
+        ;;
+      *) printf 'galla: process count limit exceeded\n' >&2; exit 3 ;;
+    esac
+    if [ -f fail-clippy ]; then"#,
+        ),
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("serial-failures"),
+        serial_failures.to_string(),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    fs::remove_file(runner).unwrap();
+    assert_eq!(output.status.success(), serial_failures < 2, "{output:?}");
+    let requests = fs::read_to_string(project.path().join("clippy-requests.jsonl")).unwrap();
+    let requests = requests
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), if serial_failures > 0 { 3 } else { 2 });
+    assert!(requests[0]["environment"]["CARGO_BUILD_JOBS"].is_null());
+    for request in &requests {
+        assert_eq!(request["argv"], requests[0]["argv"]);
+        assert_eq!(request["resources"]["max_processes"], 4096);
+        assert_eq!(request["network"]["mode"], "deny");
+    }
+    for request in &requests[1..] {
+        assert_eq!(request["environment"]["CARGO_BUILD_JOBS"], "1");
+        assert_eq!(request["environment"]["RUST_TEST_THREADS"], "1");
+    }
+    let prompts = prompts.lock().unwrap();
+    assert_eq!(prompts.len(), if serial_failures > 0 { 2 } else { 1 });
+    if serial_failures > 0 {
+        assert!(prompts[1].contains("4096"), "{prompts:?}");
+        assert!(prompts[1].contains("not a compiler"), "{prompts:?}");
+        assert!(prompts[1].contains("Do not skip"), "{prompts:?}");
+    }
+    let records = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-write-tests.jsonl"),
+    )
+    .unwrap();
+    let records = records
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        records
+            .iter()
+            .filter(|record| record["phase"] == "verification-resource-recovery")
+            .count(),
+        usize::from(serial_failures > 0)
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|record| record["phase"] == "verification-repair")
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|record| record["process_limit_exceeded"] == true)
+            .count(),
+        1 + usize::from(serial_failures)
+    );
+    let stages = records
+        .iter()
+        .filter(|record| record["phase"] == "verification")
+        .map(|record| {
+            (
+                record["command"].as_str().unwrap(),
+                record["exit_code"].as_i64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let clippy = "cargo clippy --offline --locked --all-targets -- -D warnings";
+    let mut expected = vec![("cargo fmt --check", 0), (clippy, 3)];
+    if serial_failures > 0 {
+        expected.extend([(clippy, 3), ("cargo fmt --check", 0)]);
+    }
+    if serial_failures < 2 {
+        expected.extend([
+            (clippy, 0),
+            ("cargo build --offline --locked", 0),
+            ("cargo test --offline --locked", 0),
+        ]);
+    } else {
+        expected.push((clippy, 3));
+        let attention = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist/attention/one-write-tests.md"),
+        )
+        .unwrap();
+        let summary = attention.split("## ").nth(1).unwrap();
+        assert!(
+            summary.contains(clippy) && summary.contains("4096 process/thread limit"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("focused recovery round did not resolve it"),
+            "{summary}"
+        );
+    }
+    assert_eq!(stages, expected);
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn continuous_run_commit_policy_and_overlap_refusal() {
@@ -2852,8 +5785,19 @@ fn continuous_run_commit_policy_and_overlap_refusal() {
         &gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
         std::time::Duration::ZERO,
     );
-    for (policy, expected_commits) in [("component", 2), ("manual", 1)] {
+    for (policy, expected_commits) in [("task", 9), ("component", 2), ("manual", 1)] {
         let project = continuous_project(&gateway.endpoint, policy);
+        if policy == "task" {
+            fs::write(project.path().join("unrelated"), "preserve my staging\n").unwrap();
+            assert!(
+                Command::new("git")
+                    .args(["add", "--", "unrelated"])
+                    .current_dir(project.path())
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         let output = run_kvist(&project, &["task", "run", "."]);
         assert!(
             output.status.success(),
@@ -2865,10 +5809,18 @@ fn continuous_run_commit_policy_and_overlap_refusal() {
             .current_dir(project.path())
             .output()
             .unwrap();
-        assert_eq!(
-            String::from_utf8(log.stdout).unwrap().lines().count(),
-            expected_commits
-        );
+        let subjects = String::from_utf8(log.stdout).unwrap();
+        assert_eq!(subjects.lines().count(), expected_commits);
+        if policy == "task" {
+            assert!(subjects.contains("complete one-write-tests execution"));
+            assert!(subjects.contains("complete two-compliance-review execution"));
+            let staged = Command::new("git")
+                .args(["diff", "--cached", "--name-only"])
+                .current_dir(project.path())
+                .output()
+                .unwrap();
+            assert_eq!(staged.stdout, b"unrelated\n");
+        }
     }
     let project = continuous_project(&gateway.endpoint, "item");
     let path = project.path().join("src/src/lib.rs");
@@ -2893,13 +5845,11 @@ fn continuous_run_commit_policy_and_overlap_refusal() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn continuous_run_pauses_on_review_decision_without_running_later_items() {
+fn continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item() {
     let gateway = MockGateway::serve(
         move |body| {
             let comparison = String::from_utf8_lossy(body).contains("independent-comparison");
-            gateway_text_body(&format!(
-                r#"{{"report":"Human arbitration required.","decision_required":{comparison}}}"#
-            ))
+            gateway_review_body("Human arbitration required.", comparison)
         },
         std::time::Duration::ZERO,
     );
@@ -2910,7 +5860,7 @@ fn continuous_run_pauses_on_review_decision_without_running_later_items() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let tasks = maerg::task_queue::parse(
+    let mut tasks = maerg::task_queue::parse(
         &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
     )
     .unwrap();
@@ -2952,15 +5902,46 @@ fn continuous_run_pauses_on_review_decision_without_running_later_items() {
         .contains("Human arbitration required.")
     );
     let before = fs::read(project.path().join("src/TODOS.yaml")).unwrap();
-    let paused = run_kvist(&project, &["task", "run", "."]);
-    assert!(!paused.status.success());
-    let run_brief = fs::read_to_string(project.path().join("src/.kvist/attention/run.md")).unwrap();
-    assert!(run_brief.contains("one-compliance-review"));
-    assert!(run_brief.contains("awaiting-decision"));
+    let paused = run_kvist(&project, &["--json", "task", "run", "."]);
+    assert!(paused.status.success(), "{paused:?}");
+    let waiting: serde_json::Value = serde_json::from_slice(&paused.stdout).unwrap();
+    let message = waiting["message"].as_str().unwrap();
+    assert!(
+        message.contains("one-compliance-review: awaiting-decision")
+            && message.contains("Tasks awaiting decisions: 1")
+            && message.contains("kvist decision ."),
+        "{message}"
+    );
     assert_eq!(
         fs::read(project.path().join("src/TODOS.yaml")).unwrap(),
         before
     );
+
+    let path = project.path().join("src/TODOS.yaml");
+    tasks.tasks.truncate(5);
+    let mut independent = tasks.tasks.pop().unwrap();
+    independent.depends_on.clear();
+    tasks.tasks.insert(3, independent);
+    fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+
+    let resumed = run_kvist(&project, &["task", "run", "."]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    let tasks = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        tasks.tasks[3].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    assert_eq!(
+        tasks.tasks[4].status,
+        maerg::task_queue::TaskStatus::AwaitingDecision
+    );
+    let log = Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    assert!(!log.contains("checkpoint("), "{log}");
 }
 
 #[test]
@@ -2974,7 +5955,13 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
                     "name":"propose_decision",
                     "arguments":serde_json::json!({
                         "summary":"Choose the supported approach",
-                        "why":"## Situation\nA design choice is uncovered.\n\n## Design implications\nPublic behavior changes.\n\n## Alternatives\nA preserves the contract; B changes it.\n\n## Recommendation\nA, because it preserves guarantees.\n\n## Missing evidence\nConfirm consumer expectations."
+                        "intent_reference":"CONTRACT.md#public-behavior",
+                        "why":"Neither design is specified and both affect consumers. Safe implementation needs a choice.",
+                        "alternatives":[
+                            {"action":"Preserve public behavior","consequence":"The new operation needs a compatibility layer."},
+                            {"action":"Change public behavior","consequence":"Existing consumers must migrate."}
+                        ],
+                        "recommendation":"Preserve public behavior to avoid migrating existing consumers."
                     }).to_string()
                 }
             }]
@@ -2996,7 +5983,9 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
     .unwrap();
     for text in [
         "Choose the supported approach",
+        "CONTRACT.md#public-behavior",
         "## Alternatives",
+        "Existing consumers must migrate.",
         "## Recommendation",
         "## Ask for clarification",
     ] {
@@ -3039,9 +6028,7 @@ fn decision_brief_write_failure_retains_the_original_stop_and_unresolved_attempt
             let paths = target.lock().unwrap();
             let (outside, attention) = paths.as_ref().unwrap();
             symlink(outside, attention).unwrap();
-            gateway_text_body(
-                r#"{"report":"Investigate before approving.","decision_required":true}"#,
-            )
+            gateway_review_body("Investigate before approving.", true)
         },
         std::time::Duration::ZERO,
     );
@@ -3120,6 +6107,8 @@ fn continuous_run_retries_failed_checkpoint_without_replaying_completed_tasks() 
     assert!(brief.contains("Host diagnostic"));
     assert!(brief.contains("signing"));
     assert!(brief.contains("without rerunning completed tasks"));
+    assert!(!brief.contains("kvist task run . continuous-run"));
+    assert!(!brief.contains("## Choose or approve"));
     let tasks = maerg::task_queue::parse(
         &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
     )
@@ -3191,9 +6180,146 @@ fn continuous_run_explicit_selection_is_single_and_prerequisite_checked() {
     assert!(!project.path().join("src/.kvist/continuous.json").exists());
 }
 
+#[cfg(target_os = "linux")]
+fn delivery_review_project(endpoint: &str) -> TempDir {
+    use maerg::task_queue::{TaskKind, TaskStatus, parse, serialize};
+
+    let project = continuous_project(endpoint, "manual");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut implementation = queue.tasks[1].clone();
+    implementation.depends_on.clear();
+    implementation.status = TaskStatus::Completed;
+    implementation.timestamps.completed_at = Some(implementation.timestamps.updated_at.clone());
+    let mut contract = implementation.clone();
+    contract.id = "one-contract-tests".into();
+    contract.kind = TaskKind::ContractTest;
+    contract.regression_tests = vec!["fixture_public_contract".into()];
+    contract.depends_on = vec![implementation.id.clone()];
+    let mut source = queue.tasks[2].clone();
+    source.id = "one-source-review".into();
+    source.kind = TaskKind::SourceReview;
+    source.depends_on = vec![contract.id.clone()];
+    let mut security = queue.tasks[2].clone();
+    security.depends_on = vec![source.id.clone()];
+    let mut other = queue.tasks[4].clone();
+    other.depends_on.clear();
+    queue.tasks = vec![
+        implementation,
+        contract,
+        source,
+        security,
+        queue.tasks[3].clone(),
+    ];
+    for phase in &mut queue.tasks {
+        phase.item = Some("one".into());
+    }
+    queue.tasks.push(other);
+    fs::write(&path, serialize(&queue).unwrap()).unwrap();
+    project
+}
+
 #[test]
 #[cfg(target_os = "linux")]
-fn continuous_run_batches_large_independent_review_inputs_without_dropping_evidence() {
+fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
+    use maerg::task_queue::{TaskStatus, parse};
+    use std::sync::{Arc, Mutex};
+
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let requests = observed.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let body = String::from_utf8_lossy(body);
+            for phase in [
+                "source-only-quality",
+                "source-only-security",
+                "source-only-observation",
+                "independent-comparison",
+            ] {
+                if body.contains(phase) {
+                    requests.lock().unwrap().push(phase);
+                    return gateway_review_body("No material findings.", false);
+                }
+            }
+            gateway_text_body("Unexpected authoring request.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = delivery_review_project(&gateway.endpoint);
+    let denied = run_kvist(&project, &["task", "run", ".", "one-source-review"]);
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(observed.lock().unwrap().is_empty());
+    let next = run_kvist(&project, &["task", "next", "."]);
+    assert_eq!(
+        String::from_utf8_lossy(&next.stdout).lines().last(),
+        Some("one")
+    );
+
+    let run = run_kvist(&project, &["task", "run", ".", "one"]);
+    assert!(run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stdout).contains("Task `one` completed"));
+    let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
+    assert!(
+        queue.tasks[..5]
+            .iter()
+            .all(|phase| phase.status == TaskStatus::Completed)
+    );
+    assert_eq!(queue.tasks[5].status, TaskStatus::Pending);
+    assert_eq!(
+        *observed.lock().unwrap(),
+        [
+            "source-only-quality",
+            "source-only-security",
+            "source-only-observation",
+            "independent-comparison"
+        ],
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn delivery_source_findings_pause_the_public_task_before_specialist_review() {
+    use maerg::task_queue::{TaskStatus, parse};
+
+    let gateway = MockGateway::serve(
+        move |body| {
+            if String::from_utf8_lossy(body).contains("source-only-quality") {
+                gateway_review_body("A material source defect needs remediation.", true)
+            } else {
+                gateway_review_body("A later phase should not run.", false)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = delivery_review_project(&gateway.endpoint);
+    let run = run_kvist(&project, &["task", "run", ".", "1"]);
+    assert!(run.status.success(), "{run:?}");
+    let output = String::from_utf8_lossy(&run.stdout);
+    assert!(output.contains("in source review"), "{output}");
+    assert!(output.contains("show one"), "{output}");
+    let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
+    assert_eq!(queue.tasks[2].status, TaskStatus::AwaitingDecision);
+    assert!(
+        queue.tasks[3..]
+            .iter()
+            .all(|phase| phase.status == TaskStatus::Pending)
+    );
+    let status = run_kvist(&project, &["status", ".", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.contains("awaiting-decision in source review"),
+        "{status}"
+    );
+    assert!(!status.contains("`one-source-review`"), "{status}");
+    let log = run_kvist(&project, &["task", "log", ".", "one"]);
+    assert!(log.status.success(), "{log:?}");
+    assert!(String::from_utf8_lossy(&log.stdout).contains("material source defect"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn continuous_run_keeps_large_review_inputs_compact_at_both_context_sizes() {
     let review_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = review_sizes.clone();
     let gateway = MockGateway::serve(
@@ -3215,7 +6341,7 @@ fn continuous_run_batches_large_independent_review_inputs_without_dropping_evide
                 );
             }
             gateway_text_body(
-                r#"{"report":"Fragment evidence observed.","decision_required":false}"#,
+                r#"{"report":"Evidence map observed; source lines were not inspected.","decision_required":false}"#,
             )
         },
         std::time::Duration::ZERO,
@@ -3241,21 +6367,8 @@ fn continuous_run_batches_large_independent_review_inputs_without_dropping_evide
             String::from_utf8_lossy(&output.stderr)
         );
         let sizes = review_sizes.lock().unwrap();
-        if context == 32768 {
-            assert!(
-                sizes.len() > 6,
-                "small contexts must receive all bounded fragments"
-            );
-            assert!(sizes.iter().all(|size| *size < 70_000), "{sizes:?}");
-        } else {
-            assert_eq!(
-                sizes.len(),
-                6,
-                "larger contexts avoid unnecessary review fragments"
-            );
-            assert!(sizes.iter().any(|size| *size > 240_000), "{sizes:?}");
-            assert!(sizes.iter().all(|size| *size < 400_000), "{sizes:?}");
-        }
+        assert_eq!(sizes.len(), 6, "only the requested review phases run");
+        assert!(sizes.iter().all(|size| *size < 12 * 1024), "{sizes:?}");
     }
 }
 
@@ -3268,8 +6381,10 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
     );
     let project = continuous_project(&gateway.endpoint, "manual");
     let output = run_kvist(&project, &["task", "run", "."]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid report JSON"));
+    assert!(output.status.success(), "{output:?}");
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("invalid report JSON"), "{diagnostic}");
+    assert!(diagnostic.contains("regenerating"), "{diagnostic}");
     let brief = fs::read_to_string(
         project
             .path()
@@ -3303,12 +6418,330 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
     let mut ledger: serde_json::Value =
         serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
     ledger["phase"] = serde_json::json!("awaiting-approval");
-    fs::write(ledger_path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+    let forged_ledger = serde_json::to_vec(&ledger).unwrap();
+    fs::write(&ledger_path, &forged_ledger).unwrap();
     let before = fs::read(&path).unwrap();
+    let status = run_kvist(&project, &["status", "."]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        details.contains("Checkpoint inspection unavailable"),
+        "{details}"
+    );
+    assert!(details.contains("authentication failed"), "{details}");
+    assert!(
+        !details.contains("kvist task run . one-security-audit"),
+        "{details}"
+    );
+    assert_eq!(fs::read(&ledger_path).unwrap(), forged_ledger);
     let forged = run_kvist(&project, &["task", "run", "."]);
     assert!(!forged.status.success());
     assert!(String::from_utf8_lossy(&forged.stderr).contains("authentication failed"));
     assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bulk_retry_resets_unfinished_tasks_without_rolling_back_files() {
+    use maerg::task_queue::{RecoveryState, RecoveryStateKind, TaskStatus};
+
+    let gateway = MockGateway::serve(
+        |_| panic!("bulk retry must not contact the model"),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut queue = read();
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.created_at.clone());
+    queue.tasks[1].status = TaskStatus::Blocked;
+    queue.tasks[1].blocked_reason = Some("fixture failure".into());
+    queue.tasks[2].status = TaskStatus::AwaitingDecision;
+    queue.tasks[2].blocked_reason = Some("fixture decision".into());
+    queue.tasks[3].status = TaskStatus::InProgress;
+    let source = project.path().join("src/src/lib.rs");
+    fs::write(&source, "pub fn operator_draft() {}\n").unwrap();
+    let save_queue = |queue: &maerg::task_queue::TaskQueue| {
+        let contents = maerg::task_queue::serialize(queue).unwrap();
+        fs::write(&path, &contents).unwrap();
+        contents
+    };
+    let original = save_queue(&queue);
+    let args = ["recover", ".", "task", "--all"];
+    let preview = run_kvist(&project, &[&["--json"][..], &args].concat());
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "preview");
+    let message = report["result"]["message"].as_str().unwrap();
+    assert!(message.contains("one-implement-code") && message.contains("blocked"));
+    assert!(message.contains("one-security-audit") && message.contains("awaiting-decision"));
+    assert!(message.contains("two-write-tests") && message.contains("Already pending"));
+    assert!(!message.contains("one-write-tests"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let approval = report["result"]["approval"].as_str().unwrap();
+    let approved = [&args[..], &["--approve", approval]].concat();
+
+    queue.tasks[3].recovery_state = Some(RecoveryState {
+        state: RecoveryStateKind::Fenced,
+        attempt_id: "attempt-0001".into(),
+        reason: "uncertain launch".into(),
+    });
+    let fenced = save_queue(&queue);
+    let refused = run_kvist(&project, &approved);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("one-compliance-review"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), fenced);
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "pub fn operator_draft() {}\n",
+        "the fenced refusal must not roll back the unrelated operator draft"
+    );
+    queue.tasks[3].recovery_state = None;
+    queue.tasks[1].blocked_reason = Some("changed".into());
+    let changed = save_queue(&queue);
+    assert!(!run_kvist(&project, &approved).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    fs::write(&path, &original).unwrap();
+    let decision = project.path().join("src/.kvist/decisions/pending.json");
+    fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    fs::write(&decision, "{}").unwrap();
+    let refused = run_kvist(&project, &approved);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("pending plan transaction"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::remove_file(decision).unwrap();
+
+    let applied = run_kvist(&project, &approved);
+    assert!(applied.status.success(), "{applied:?}");
+    let after = read();
+    assert_eq!(after.tasks[0], queue.tasks[0]);
+    assert_eq!(after.tasks[4..], queue.tasks[4..]);
+    assert!(
+        after.tasks[1..4]
+            .iter()
+            .all(|task| task.status == TaskStatus::Pending && task.blocked_reason.is_none())
+    );
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "pub fn operator_draft() {}\n"
+    );
+    let noop = run_kvist(&project, &[&["--json"][..], &args].concat());
+    assert!(noop.status.success(), "{noop:?}");
+    let report: serde_json::Value = serde_json::from_slice(&noop.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "already_pending");
+    assert!(report["result"]["approval"].is_null());
+    assert!(
+        !run_kvist(
+            &project,
+            &["recover", ".", "task", "one-write-tests", "--all"]
+        )
+        .status
+        .success()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let blocked = Arc::new(AtomicBool::new(true));
+    let block_initially = Arc::clone(&blocked);
+    let gateway = MockGateway::serve(
+        move |request| {
+            if block_initially.load(Ordering::Relaxed)
+                && String::from_utf8_lossy(request).contains("`one-write-tests`")
+            {
+                gateway_text_body("KVIST_TASK_BLOCKED: The fixture is initially blocked.")
+            } else {
+                gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#)
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let queue_path = project.path().join("src/TODOS.yaml");
+    let read = || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+    let mut queue = read();
+    queue.tasks.truncate(4);
+    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    git(&["commit", "--quiet", "-am", "Prepare retry fixture"]);
+
+    let initial = run_kvist(&project, &["task", "run", "."]);
+    assert!(initial.status.success(), "{initial:?}");
+    let mut queue = read();
+    assert_eq!(queue.tasks[0].status, TaskStatus::Blocked);
+    let journal = project
+        .path()
+        .join("src/.kvist-attempts/one-write-tests.jsonl");
+    let recorded = fs::read_to_string(&journal).unwrap();
+    let mut prefix = String::new();
+    let mut attempt_id = None;
+    for line in recorded.lines() {
+        prefix.push_str(line);
+        prefix.push('\n');
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if event["phase"] == "prepared"
+            && let Some(id) = event["attempt_id"].as_str()
+        {
+            attempt_id = Some(id.to_owned());
+            break;
+        }
+    }
+    let attempt_id = attempt_id.expect("authenticated prepared attempt");
+    // Reconstruct an interruption before execution or its outcome was recorded.
+    fs::write(&journal, &prefix).unwrap();
+    queue.tasks[0].status = TaskStatus::InProgress;
+    queue.tasks[0].blocked_reason = None;
+    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    let original_ledger = fs::read(&ledger).unwrap();
+    let source = project.path().join("src/src/lib.rs");
+    fs::write(&source, "pub fn operator_draft() {}\n").unwrap();
+    let head = git(&["rev-parse", "HEAD"]);
+    let staged = git(&["diff", "--cached", "--name-only"]);
+
+    let retry = ["recover", ".", "task", "one-write-tests"];
+    let keep = ["recover", ".", "run", "--keep-work"];
+    let approve = |args: &[&str], expected: &str| {
+        let result = run_kvist(&project, &[&["--json"][..], args].concat());
+        assert!(result.status.success(), "{result:?}");
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["result"]["state"], "preview");
+        assert!(
+            report["result"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected)
+        );
+        let approval = report["result"]["approval"].as_str().unwrap();
+        let applied = run_kvist(&project, &[args, &["--approve", approval]].concat());
+        assert!(applied.status.success(), "{applied:?}");
+    };
+    approve(&retry, &attempt_id);
+    assert_eq!(read().tasks[0].status, TaskStatus::Pending);
+    let evidence = fs::read_to_string(&journal).unwrap();
+    let appended: serde_json::Value =
+        serde_json::from_str(evidence.strip_prefix(&prefix).unwrap()).unwrap();
+    assert_eq!(appended["attempt_id"], attempt_id);
+    assert_eq!(appended["phase"], "human-finalized");
+    assert_eq!(appended["disposition"], "reset");
+    assert_eq!(fs::read(&ledger).unwrap(), original_ledger);
+    queue = read();
+    queue.tasks[3].title.push_str(" (revised)");
+    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    approve(&keep, "src/src/lib.rs");
+
+    blocked.store(false, Ordering::Relaxed);
+    let resumed = run_kvist(&project, &["task", "run", "."]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(
+        read()
+            .tasks
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed),
+        "{resumed:?}"
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["diff", "--cached", "--name-only"]), staged);
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "pub fn operator_draft() {}\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_recovery_archives_exact_opaque_ledger_without_running_work() {
+    let gateway = MockGateway::serve(
+        |_| panic!("run recovery must not contact the model"),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    let original = b"unreadable ledger: \xff\n";
+    fs::write(&ledger, original).unwrap();
+    let queue = project.path().join("src/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+
+    let preview = run_kvist(&project, &["--json", "recover", "src", "run", "--archive"]);
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "preview");
+    let approval = report["result"]["approval"].as_str().unwrap();
+    assert_eq!(
+        report["result"]["apply_command"],
+        format!("kvist recover . run --archive --approve {approval}")
+    );
+    assert!(
+        report["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing has changed")
+    );
+    assert_eq!(fs::read(&ledger).unwrap(), original);
+
+    let bad_state = project.path().join("not-created-state");
+    for args in [
+        vec!["recover", "src", "run", "--archive"],
+        vec!["recover", "src", "run", "--archive", "--approve", approval],
+    ] {
+        let refused = Command::new(env!("CARGO_BIN_EXE_kvist"))
+            .args(args)
+            .current_dir(project.path())
+            .env("XDG_STATE_HOME", &bad_state)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("outside the project"));
+        assert!(!bad_state.exists());
+        assert_eq!(fs::read(&ledger).unwrap(), original);
+    }
+
+    fs::write(&ledger, b"different contents").unwrap();
+    let apply_args = ["recover", "src", "run", "--archive", "--approve", approval];
+    let stale = run_kvist(&project, &apply_args);
+    assert!(!stale.status.success(), "{stale:?}");
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("run --archive"));
+    assert_eq!(fs::read(&ledger).unwrap(), b"different contents");
+
+    fs::write(&ledger, original).unwrap();
+    let json_args = [&["--json"][..], &apply_args].concat();
+    let applied = run_kvist(&project, &json_args);
+    assert!(applied.status.success(), "{applied:?}");
+    let report: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "applied");
+    assert!(!ledger.exists());
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    let archive = ledger.parent().unwrap().join(format!(
+        "run-recovery/{}.ledger",
+        approval.trim_start_matches("sha256:")
+    ));
+    assert_eq!(fs::read(archive).unwrap(), original);
+    let repeated = run_kvist(&project, &json_args);
+    assert!(repeated.status.success(), "{repeated:?}");
+    let report: serde_json::Value = serde_json::from_slice(&repeated.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "already_applied");
+    let empty = run_kvist(&project, &["--json", "recover", "src", "run"]);
+    assert!(empty.status.success(), "{empty:?}");
+    let report: serde_json::Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(report["result"]["state"], "no_retained_run");
 }
 
 #[cfg(target_os = "linux")]
@@ -3407,14 +6840,114 @@ fn independent_review_redacts_escaped_secrets_from_stream_logs_and_reports() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
+fn workspace_feed_tracks_a_steered_task_without_printing_the_capability() {
+    use sav::observation::{ControlRequest, send_control};
+    use std::time::{Duration, Instant};
+
+    let (observed, requests) = std::sync::mpsc::channel();
+    let gateway = MockGateway::serve(
+        move |body| {
+            if !body.is_empty() {
+                let body = String::from_utf8_lossy(body);
+                observed.send(body.to_string()).unwrap();
+                if !body.contains("Use the revised wording") {
+                    std::thread::sleep(Duration::from_millis(650));
+                }
+            }
+            gateway_stream_body(&[r#"{"report":"Workspace fixture.","decision_required":false}"#])
+        },
+        Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let feed = tempfile::NamedTempFile::new().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
+        .args([
+            "task",
+            "run",
+            ".",
+            "one-write-tests",
+            "--stream",
+            "--allow-control",
+        ])
+        .env("KVIST_WORKSPACE_FEED", feed.path())
+        .current_dir(project.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let events = || {
+        fs::read_to_string(feed.path())
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .collect::<Vec<_>>()
+    };
+    let first = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!first.contains("Use the revised wording"));
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let socket = loop {
+        let current = events();
+        if current.iter().any(|event| event["type"] == "model_request")
+            && let Some(path) = current.iter().find_map(|event| {
+                (event["type"] == "workspace_control")
+                    .then(|| event["data"].as_str())
+                    .flatten()
+            })
+        {
+            assert!(
+                !current
+                    .iter()
+                    .any(|event| event["type"] == "workspace_task_end")
+            );
+            break std::path::PathBuf::from(path);
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let reply = send_control(
+        &socket,
+        &ControlRequest::guide(1, "Use the revised wording"),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert_eq!(reply.status, "queued");
+    let second = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(second.contains("Use the revised wording"), "{second}");
+    assert!(wait_cancelled_task(&mut child).success());
+    let output = child.wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private run control"));
+    let events = events();
+    assert!(events.iter().any(|event| event["type"] == "workspace_turn"));
+    assert!(events.iter().any(|event| {
+        event["type"] == "text"
+            && event["data"]
+                .as_str()
+                .is_some_and(|text| text.contains("Workspace fixture"))
+    }));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "control" && event["data"]["state"] == "delivered")
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "workspace_task_end")
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn cancelled_review_returns_to_pending_and_stops_scheduling() {
     use sav::observation::{ControlRequest, send_control};
     use std::io::{BufRead, BufReader, Read};
     let (started, receiving) = std::sync::mpsc::channel();
     let gateway = MockGateway::serve(
         move |body| {
-            if !body.is_empty() {
-                started.send(()).unwrap();
+            if !body.is_empty() && started.send(()).is_ok() {
                 std::thread::sleep(std::time::Duration::from_secs(3));
             }
             gateway_text_body(r#"{"report":"Unused cancelled result.","decision_required":false}"#)
@@ -3430,7 +6963,7 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     }
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
-        .args(["task", "run", ".", "one-security-audit", "--allow-control"])
+        .args(["task", "run", ".", "--allow-control"])
         .current_dir(project.path())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -3449,6 +6982,7 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     receiving
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap();
+    drop(receiving);
     let rejected = send_control(
         &socket,
         &ControlRequest::guide(1, "DO_NOT_INJECT_REVIEW_GUIDANCE"),
@@ -3469,7 +7003,7 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     let log = run_kvist(&project, &["task", "log", ".", "one-security-audit"]);
     assert!(log.status.success());
     let diagnostic = String::from_utf8_lossy(&log.stdout);
-    assert!(diagnostic.contains("failed"), "{diagnostic}");
+    assert!(diagnostic.contains("cancelled"), "{diagnostic}");
     let journals = fs::read_dir(project.path().join("src/.kvist/runs"))
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
@@ -3479,12 +7013,32 @@ fn independent_review_controls_reject_guidance_and_cancel_quiet_inference() {
     let queue = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
         queue.tasks[2].status,
-        maerg::task_queue::TaskStatus::Blocked
+        maerg::task_queue::TaskStatus::Pending
     );
+    assert!(queue.tasks[2].blocked_reason.is_none());
+    assert!(
+        !project
+            .path()
+            .join("src/.kvist-attempts/one-compliance-review.jsonl")
+            .exists()
+    );
+    let status = run_kvist(&project, &["status", "."]);
+    assert!(status.status.success(), "{status:?}");
+    assert!(!String::from_utf8_lossy(&status.stdout).contains("requires recovery"));
     assert!(
         queue.tasks[3..]
             .iter()
             .all(|task| task.status == maerg::task_queue::TaskStatus::Pending)
+    );
+    let retried = run_kvist(&project, &["task", "run", ".", "one-security-audit"]);
+    assert!(retried.status.success(), "{retried:?}");
+    let queue = maerg::task_queue::parse(
+        &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        queue.tasks[2].status,
+        maerg::task_queue::TaskStatus::Completed
     );
 }
 
@@ -3590,7 +7144,10 @@ fn task_run_runtime_budgets_allow_large_wire_responses_and_text_deltas() {
         let output = run_kvist(&project, &arguments);
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{diagnostic}");
-        assert!(diagnostic.contains("task timeout 7200s"), "{diagnostic}");
+        assert!(
+            diagnostic.contains("task timeout not configured"),
+            "{diagnostic}"
+        );
         assert!(
             diagnostic.contains("response limit 16777216 bytes"),
             "{diagnostic}"
@@ -3617,7 +7174,8 @@ fn task_run_runtime_budgets_allow_large_wire_responses_and_text_deltas() {
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .find(|event| event["event"]["type"] == "execution_limits")
             .expect("execution limits recorded");
-        assert_eq!(limits["event"]["data"]["task_timeout_seconds"], 7200);
+        assert!(limits["event"]["data"]["task_timeout_seconds"].is_null());
+        assert_eq!(limits["event"]["data"]["effect_deadline_seconds"], 1800);
         assert_eq!(
             limits["event"]["data"]["max_response_bytes"],
             16 * 1024 * 1024
@@ -3845,7 +7403,7 @@ fn unavailable_capacity_preserves_inference_retry_limits_and_persisted_state() {
         "{diagnostic}"
     );
     assert!(
-        diagnostic.contains("transitioned to blocked"),
+        diagnostic.contains("deferred until the next run"),
         "{diagnostic}"
     );
     assert!(!diagnostic.contains("could not persist"), "{diagnostic}");
@@ -4099,7 +7657,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4167,7 +7725,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4185,7 +7743,14 @@ command = "/usr/bin/echo verify"
     assert!(String::from_utf8_lossy(&output.stderr).contains("timed out"));
     let queue_contents =
         fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("read queue");
-    assert!(queue_contents.contains("agent execution timed out"));
+    let task = maerg::task_queue::parse(&queue_contents)
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == "implement-code")
+        .unwrap();
+    assert_eq!(task.status, maerg::task_queue::TaskStatus::Pending);
+    assert!(task.blocked_reason.is_none());
     assert!(
         project
             .path()
@@ -4225,7 +7790,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4295,7 +7860,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verification-secret"
+command = "/usr/bin/bash -c : verification-secret"
 "#,
             gateway_command(&gateway.endpoint),
             fake_backend().display()
@@ -4374,7 +7939,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4513,7 +8078,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo 'mocking verify'"
+command = "/usr/bin/bash -c : 'mocking verify'"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4568,7 +8133,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo 'mocking verify'"
+command = "/usr/bin/bash -c : 'mocking verify'"
 "#;
     fs::write(project.path().join("kvist.toml"), config_toml).expect("write config");
     track_project(&project);
@@ -4653,7 +8218,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/false"
+command = "/usr/bin/bash -c false"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4710,7 +8275,13 @@ fn resilience_repair_fixture(mode: &'static str) -> (TempDir, MockGateway) {
                     "id":"decision","type":"function","function":{
                         "name":"propose_decision","arguments":serde_json::json!({
                             "summary":"Verification requires an uncovered architecture choice",
-                            "why":"## Alternatives\nA: change public API.\nB: change approved requirement.\nNeither is covered by the current task."
+                            "intent_reference":"REQUIREMENTS.md#response-bounds",
+                            "why":"Neither change is covered by the current task, which cannot meet the response bound without an approved change.",
+                            "alternatives":[
+                                {"action":"Change public API","consequence":"Consumers need to migrate."},
+                                {"action":"Change approved requirement","consequence":"The old bound no longer applies."}
+                            ],
+                            "recommendation":"Revise the bound if preserving the public API is more important."
                         }).to_string()
                     }
                 }]}}]
@@ -4847,16 +8418,28 @@ fn resilience_repair_cancellation_stops_without_another_verification() {
         time::{Duration, Instant},
     };
     let (project, _gateway) = resilience_repair_fixture("cancelled");
-    let child = Command::new(env!("CARGO_BIN_EXE_kvist"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args(["task", "run", ".", "implement-code"])
         .current_dir(project.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("run");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !project.path().join("repair-started").exists() {
-        assert!(Instant::now() < deadline, "repair did not start");
+        let exited = child.try_wait().expect("check run status").is_some();
+        if exited || Instant::now() >= deadline {
+            if !exited {
+                child.kill().expect("stop timed-out fixture");
+            }
+            let output = child.wait_with_output().expect("collect failed fixture");
+            fs::remove_file(fake_galla_path(&project)).expect("clean runner");
+            panic!(
+                "repair did not start ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     nix::sys::signal::kill(
@@ -4911,7 +8494,7 @@ timeout_seconds = 1
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/sleep 5"
+command = "/usr/bin/bash -c : sleep"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -4967,7 +8550,7 @@ timeout_seconds = 5
 max_output_bytes = 10
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo emit-and-fail"
+command = "/usr/bin/bash -c : emit-and-fail"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -5032,7 +8615,7 @@ timeout_seconds = 10
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
         gateway_command(&gateway.endpoint)
     );
@@ -5176,7 +8759,7 @@ command_template = "my-special-security-agent-cmd {{prompt}}"
 
 #[test]
 #[cfg(target_os = "linux")]
-fn test_language_specific_prompt_templates() {
+fn language_specific_guidance_is_available_only_when_the_agent_reads_it() {
     use std::os::unix::fs::PermissionsExt;
 
     let project = tempfile::TempDir::new().expect("create temp dir");
@@ -5201,10 +8784,21 @@ fi
     fs::set_permissions(&runner, fs::Permissions::from_mode(0o755))
         .expect("make runner executable");
 
-    // The brokered turn runs on the host against a loopback gateway. The mock
-    // echoes the rendered prompt back as the model response, so the durable
-    // log reveals which language-specific template was interpolated.
-    let gateway = MockGateway::spawn_echo_prompt(std::time::Duration::ZERO);
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = requests.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request = String::from_utf8_lossy(body);
+            if request.contains("\"messages\"") {
+                received.lock().unwrap().push(request.to_string());
+            }
+            if !request.contains("\"tool_call_id\"") {
+                return r#"{"model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"guidance","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"AUTHORING_GUIDANCE.txt\",\"start_line\":1,\"end_line\":1}"}},{"id":"task","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"TASK_BRIEF.json\",\"start_line\":1,\"end_line\":40}"}}]}}]}"#.into();
+            }
+            gateway_text_body("Authoring fixture finished.")
+        },
+        std::time::Duration::ZERO,
+    );
 
     // Write customized kvist.toml
     let config_content = format!(
@@ -5236,7 +8830,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo verify"
+command = "/usr/bin/bash -c : verify"
 "#,
         runner.display(),
         fake_backend().display(),
@@ -5318,23 +8912,12 @@ tasks:
         String::from_utf8_lossy(&run_task.stderr)
     );
 
-    // Load the task log to verify the custom BKM template prompt was used!
-    let logs_dir = project.path().join("src").join(".kvist").join("logs");
-    let log_entries = fs::read_dir(logs_dir).expect("read logs dir");
-    let mut log_content = String::new();
-    for entry in log_entries.flatten() {
-        let content = fs::read_to_string(entry.path()).expect("read log file");
-        if content.contains("CUSTOM_RUST_BKM") {
-            log_content = content;
-            break;
-        }
-    }
-
-    assert!(
-        log_content.contains("CUSTOM_RUST_BKM: write-test-fixtures - Write some fixtures"),
-        "prompt did not match custom BKM: {}",
-        log_content
-    );
+    let requests = requests.lock().unwrap();
+    assert!(requests[0].contains("AUTHORING_GUIDANCE.txt"));
+    assert!(!requests[0].contains("CUSTOM_RUST_BKM"));
+    assert!(!requests[0].contains("Write some fixtures"));
+    assert!(requests[1].contains("CUSTOM_RUST_BKM: {id} - {title}"));
+    assert!(requests[1].contains("Write some fixtures"));
 }
 
 #[test]
@@ -5420,7 +9003,7 @@ timeout_seconds = 5
 max_output_bytes = 1000
 [[test_policy.commands]]
 component = "."
-command = "/usr/bin/echo 'mocking verify'"
+command = "/usr/bin/bash -c : 'mocking verify'"
 "#,
         gateway_command(&gateway.endpoint)
     );

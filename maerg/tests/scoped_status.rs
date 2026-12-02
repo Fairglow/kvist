@@ -182,18 +182,58 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     use maerg::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
     let project = tempfile::tempdir().unwrap();
     maerg::init::initialize(project.path()).unwrap();
+    // The Next-action column suggests execution, which requires an approved
+    // execution policy: a sandbox configuration, a VCS worktree, and the
+    // policy approval the task-command fixtures provide.
+    let config_path = project.path().join("kvist.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    let executable = fs::canonicalize("/usr/bin/bash").unwrap();
+    fs::write(
+        config_path,
+        format!(
+            "{config}\n[sandbox]\nschema_version = 1\nrunner = \"{0}\"\nbackend = \"{0}\"\nnetwork = \"deny\"\nenvironment_allowlist = []\nmount = \"component\"\n",
+            executable.display()
+        ),
+    )
+    .unwrap();
+    for arguments in [
+        vec!["init", "--quiet"],
+        vec!["config", "user.name", "Fixture"],
+        vec!["config", "user.email", "fixture@example.invalid"],
+        vec!["config", "commit.gpgsign", "false"],
+        vec!["add", "-A"],
+        vec!["commit", "--quiet", "-m", "baseline"],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(project.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let approval = run(project.path(), &["task", "approve-policy"]);
+    assert!(
+        approval.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approval.stderr)
+    );
     let path = project.path().join("src/TODOS.yaml");
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let timestamp: maerg::task_queue::Timestamp =
         serde_json::from_str("\"2026-11-04T08:54:29Z\"").unwrap();
     let template = Task {
+        item: None,
         id: "pending-work".into(),
         title: "Test compact progress".into(),
         description: "Expose deterministic progress and next actions.".into(),
         context: "Read-only status fixture.".into(),
         purpose: "Verify all workflow state counts.".into(),
-        expected_outcome: "Counts are explicit; blocked components do not suggest execution."
-            .into(),
+        expected_outcome:
+            "Counts are explicit; task-local blockers leave independent work eligible.".into(),
+        regression_tests: Vec::new(),
+        required_read_paths: Vec::new(),
         kind: TaskKind::Test,
         status: TaskStatus::Pending,
         depends_on: vec![],
@@ -228,12 +268,24 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         queue.tasks.push(task);
     }
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    // Re-commit the queue so the checkpoint baseline is clean: the test asserts
+    // the Next-action suggests execution, which a dirty baseline must not mask.
+    for arguments in [vec!["add", "-A"], vec!["commit", "--quiet", "-m", "queue"]] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(project.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     let overview = text(run(project.path(), &["status"]));
     assert!(
         overview.contains("1/5 completed; 1 in-progress; 1 blocked; 1 awaiting-decision"),
         "{overview}"
     );
-    assert!(!overview.contains("kvist task run"), "{overview}");
+    assert!(overview.contains("kvist task run . |"), "{overview}");
     assert!(
         !overview.contains("Explicit human arbitration required."),
         "{overview}"
@@ -243,9 +295,26 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         details.contains("Explicit human arbitration required."),
         "{details}"
     );
-    assert!(!details.contains("kvist task run"), "{details}");
+    assert!(
+        details.contains("**Continue independent work:** `kvist task run .`"),
+        "{details}"
+    );
+    assert!(
+        !details.contains("kvist task run . pending-work"),
+        "{details}"
+    );
     queue.tasks = vec![template];
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+    for arguments in [vec!["add", "-A"], vec!["commit", "--quiet", "-m", "ready"]] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(project.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     let ready = text(run(project.path(), &["status"]));
     assert!(ready.contains("kvist task run . pending-work"), "{ready}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();

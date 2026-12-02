@@ -1,0 +1,10 @@
+{"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}}}}}
+{"receive":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}}
+{"send":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/workspace/component","mcpServers":[]}}}
+{"receive":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-session"}}}
+{"send":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"fixture-session","prompt":[{"type":"text","text":"Inspect the example."}]}}}
+{"receive":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Inspecting the example."}}}}}
+{"receive":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect the example","priority":"medium","status":"in_progress"}]}}}}
+{"receive":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"tool_call","toolCallId":"fixture-tool","title":"Read example","kind":"read","status":"in_progress"}}}}
+{"receive":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"fixture-tool","status":"completed"}}}}
+{"receive":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}

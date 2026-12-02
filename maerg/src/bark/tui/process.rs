@@ -85,12 +85,39 @@ fn reader(
 }
 
 impl Running {
-    pub(super) fn spawn(directory: &Path, arguments: &[String]) -> io::Result<Self> {
-        Self::spawn_program(&std::env::current_exe()?, directory, arguments)
+    pub(super) fn spawn_with_feed(
+        directory: &Path,
+        arguments: &[String],
+        feed: Option<&Path>,
+        authored_prompt: Option<String>,
+    ) -> io::Result<Self> {
+        Self::spawn_inner(
+            &std::env::current_exe()?,
+            directory,
+            arguments,
+            feed,
+            authored_prompt,
+        )
     }
 
+    #[cfg(test)]
     fn spawn_program(program: &Path, directory: &Path, arguments: &[String]) -> io::Result<Self> {
-        let mut child = Command::new(program)
+        Self::spawn_inner(program, directory, arguments, None, None)
+    }
+
+    fn spawn_inner(
+        program: &Path,
+        directory: &Path,
+        arguments: &[String],
+        feed: Option<&Path>,
+        authored_prompt: Option<String>,
+    ) -> io::Result<Self> {
+        let mut command = Command::new(program);
+        command.env_remove(crate::workspace_feed::ENV);
+        if let Some(path) = feed {
+            command.env(crate::workspace_feed::ENV, path);
+        }
+        let mut child = command
             .args(arguments)
             .current_dir(directory)
             .env("NO_COLOR", "1")
@@ -118,8 +145,17 @@ impl Running {
         let (sender, receiver) = mpsc::sync_channel(32);
         let (answers, answer_receiver) = mpsc::sync_channel::<String>(2);
         let writer = sender.clone();
+        let accepts_answers = authored_prompt.is_none();
         let readers = vec![
             thread::spawn(move || {
+                if let Some(prompt) = authored_prompt {
+                    if let Err(error) = input.write_all(prompt.as_bytes()) {
+                        let _ = writer.send(Output::Error(io::Error::other(format!(
+                            "authored prompt input failed: {error}"
+                        ))));
+                    }
+                    return;
+                }
                 for answer in answer_receiver {
                     if let Err(error) = writeln!(input, "{answer}").and_then(|_| input.flush()) {
                         let _ = writer.send(Output::Error(io::Error::other(format!(
@@ -134,7 +170,7 @@ impl Running {
         ];
         Ok(Self {
             child,
-            input: Some(answers),
+            input: accepts_answers.then_some(answers),
             output: Some(receiver),
             readers,
             started: Instant::now(),

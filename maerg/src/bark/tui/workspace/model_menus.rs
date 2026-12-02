@@ -23,9 +23,7 @@ fn scope(scope: Scope) -> &'static str {
 }
 
 fn effort(value: Option<sav::ReasoningEffort>) -> &'static str {
-    value
-        .map(|value| value.as_str())
-        .unwrap_or("provider default (unknown)")
+    value.map(|value| value.as_str()).unwrap_or("unavailable")
 }
 
 fn role_info(snapshot: &SettingsInspection, role: Role) -> io::Result<&RoleInspection> {
@@ -206,7 +204,7 @@ impl Workspace {
             }
             Page::Role { role, global }
             | Page::RoleModel { role, global }
-            | Page::Effort { role, global } => {
+            | Page::Effort { role, global, .. } => {
                 self.role_menu(page.clone(), *role, *global, &snapshot)
             }
             Page::Models => {
@@ -315,7 +313,13 @@ impl Workspace {
             .unwrap_or(&assignment.effective_profile);
         let override_effort = binding.map_or(assignment.role_override, |entry| entry.role_override);
         let profile = profile_for_role(snapshot, name);
-        let effective = override_effort.or_else(|| profile.and_then(|entry| entry.default_effort));
+        let effective = profile.map(|entry| {
+            crate::config::resolve_role_effort(
+                override_effort,
+                entry.default_effort,
+                entry.supports_thinking,
+            )
+        });
         let role_page = Page::Role { role, global };
         let source = if global { "user" } else { "project" };
         let title = format!(
@@ -340,7 +344,11 @@ impl Workspace {
                                 ""
                             }
                         ),
-                        Action::Open(Page::Effort { role, global }),
+                        Action::Open(Page::Effort {
+                            role,
+                            global,
+                            model: None,
+                        }),
                     ),
                     Entry::new(
                         format!(
@@ -389,17 +397,6 @@ impl Workspace {
                     let current = candidate.name == name
                         && profile
                             .is_some_and(|profile| profile.source.path == candidate.source.path);
-                    let mut arguments = role_arguments(snapshot, &path, global, "set", role);
-                    arguments.insert(4, candidate.name.clone());
-                    arguments.extend([
-                        "--profile-source".into(),
-                        candidate.source.path.to_string_lossy().into_owned(),
-                        "--profile-revision".into(),
-                        candidate.source.revision.clone(),
-                    ]);
-                    let warning = (!candidate.native_backend).then(|| format!(
-                        "Assign external/local command profile `{}` to {}? This profile is not a native protected-task executor. Qualification does not approve task execution.",
-                        candidate.name, role.as_str()));
                     entries.push(
                         Entry::new(
                             format!(
@@ -414,15 +411,11 @@ impl Workspace {
                                     " [not native task execution]"
                                 }
                             ),
-                            if current {
-                                Action::Back
-                            } else {
-                                Action::Command {
-                                    arguments,
-                                    confirm: warning,
-                                    return_to: role_page.clone(),
-                                }
-                            },
+                            Action::Open(Page::Effort {
+                                role,
+                                global,
+                                model: Some(key(candidate)),
+                            }),
                         )
                         .current(current),
                     );
@@ -432,95 +425,111 @@ impl Workspace {
                         title: "No assignable model".into(), markdown: "Add a model using Models / Add model, then return to this role. Disabled definitions cannot be assigned.".into(),
                     }));
                 }
-                Ok(Menu::new(page, format!("{title} / Model"), entries))
-            }
-            Page::Effort { .. } => {
-                let mut entries = Vec::new();
-                let mut inherited = role_arguments(snapshot, &path, global, "set", role);
-                inherited.insert(4, name.to_owned());
-                inherited.push("--inherit-effort".into());
-                if let Some(profile) = profile {
-                    inherited.extend([
-                        "--profile-source".into(),
-                        profile.source.path.to_string_lossy().into_owned(),
-                        "--profile-revision".into(),
-                        profile.source.revision.clone(),
-                    ]);
-                }
-                entries.push(
-                    Entry::new(
-                        format!(
-                            "Default / inherit (profile: {})",
-                            effort(profile.and_then(|entry| entry.default_effort))
-                        ),
-                        if override_effort.is_none() {
-                            Action::Back
-                        } else {
-                            Action::Command {
-                                arguments: inherited,
-                                confirm: None,
-                                return_to: role_page.clone(),
-                            }
-                        },
-                    )
-                    .current(override_effort.is_none()),
-                );
-                let support = profile.and_then(|entry| entry.supports_thinking);
-                if support != Some(false) && profile.is_some_and(|profile| profile.enabled) {
-                    for value in [
-                        sav::ReasoningEffort::None,
-                        sav::ReasoningEffort::Minimal,
-                        sav::ReasoningEffort::Low,
-                        sav::ReasoningEffort::Medium,
-                        sav::ReasoningEffort::High,
-                        sav::ReasoningEffort::Xhigh,
-                        sav::ReasoningEffort::Max,
-                    ] {
-                        let current = override_effort == Some(value);
-                        let mut arguments = role_arguments(snapshot, &path, global, "set", role);
-                        arguments.insert(4, name.to_owned());
-                        arguments.extend(["--thinking-effort".into(), value.as_str().into()]);
-                        if let Some(profile) = profile {
-                            arguments.extend([
-                                "--profile-source".into(),
-                                profile.source.path.to_string_lossy().into_owned(),
-                                "--profile-revision".into(),
-                                profile.source.revision.clone(),
-                            ]);
-                        }
-                        entries.push(
-                            Entry::new(
-                                format!(
-                                    "{}{}",
-                                    value.as_str(),
-                                    if support.is_none() {
-                                        " (support unverified)"
-                                    } else {
-                                        ""
-                                    }
-                                ),
-                                if current {
-                                    Action::Back
-                                } else {
-                                    Action::Command {
-                                        arguments,
-                                        confirm: None,
-                                        return_to: role_page.clone(),
-                                    }
-                                },
-                            )
-                            .current(current),
-                        );
-                    }
-                } else {
-                    entries.push(Entry::new("Explicit effort unavailable for this model", Action::Details {
-                        title: "Reasoning support".into(),
-                        markdown: format!("The configured profile does not expose supported reasoning effort. Current role override: {}. Choose Default / inherit to remove an existing override, or assign a capable model first.", effort(override_effort)),
-                    }).current(override_effort.is_some()));
-                }
                 Ok(Menu::new(
                     page,
-                    format!("{title} / Reasoning effort"),
+                    format!("{title} / Model (then choose effort)"),
+                    entries,
+                ))
+            }
+            Page::Effort { model, .. } => {
+                let selected = match model {
+                    Some(pin) => Some(
+                        profile_for_role(snapshot, &pin.name)
+                            .filter(|profile| {
+                                profile.enabled
+                                    && profile.source.path == pin.source
+                                    && profile.source.revision == pin.revision
+                            })
+                            .ok_or_else(|| {
+                                io::Error::other("model selection changed; reopen the model picker")
+                            })?,
+                    ),
+                    None => profile.filter(|profile| profile.enabled),
+                };
+                let Some(selected) = selected else {
+                    return Ok(Menu::new(
+                        page,
+                        format!("{title} / Reasoning effort"),
+                        vec![Entry::new(
+                            "No enabled model assigned; go back to choose one",
+                            Action::Back,
+                        )],
+                    ));
+                };
+                let changing_model = selected.name != name;
+                let return_to = if model.is_some() {
+                    Page::RoleModel { role, global }
+                } else {
+                    role_page
+                };
+                let mut arguments = role_arguments(snapshot, &path, global, "set", role);
+                arguments.insert(4, selected.name.clone());
+                arguments.extend([
+                    "--profile-source".into(),
+                    selected.source.path.to_string_lossy().into_owned(),
+                    "--profile-revision".into(),
+                    selected.source.revision.clone(),
+                ]);
+                let confirmation = (changing_model && !selected.native_backend).then(|| format!(
+                    "Assign external/local command profile `{}` to {}? This profile is not a native protected-task executor. Qualification does not approve task execution.",
+                    selected.name, role.as_str()));
+                let choose = |value: Option<sav::ReasoningEffort>| {
+                    if !changing_model && override_effort == value {
+                        return Action::Back;
+                    }
+                    let mut arguments = arguments.clone();
+                    if let Some(value) = value {
+                        arguments.extend(["--thinking-effort".into(), value.as_str().into()]);
+                    } else {
+                        arguments.push("--inherit-effort".into());
+                    }
+                    Action::Command {
+                        arguments,
+                        confirm: confirmation.clone(),
+                        return_to: return_to.clone(),
+                    }
+                };
+                let baseline = crate::config::resolve_role_effort(
+                    None,
+                    selected.default_effort,
+                    selected.supports_thinking,
+                );
+                let mut entries = vec![
+                    Entry::new(
+                        format!("Default / inherit ({})", baseline.as_str()),
+                        choose(None),
+                    )
+                    .current(override_effort.is_none()),
+                ];
+                for value in [
+                    sav::ReasoningEffort::None,
+                    sav::ReasoningEffort::Minimal,
+                    sav::ReasoningEffort::Low,
+                    sav::ReasoningEffort::Medium,
+                    sav::ReasoningEffort::High,
+                    sav::ReasoningEffort::Xhigh,
+                    sav::ReasoningEffort::Max,
+                ] {
+                    if value != sav::ReasoningEffort::None
+                        && selected.supports_thinking == Some(false)
+                    {
+                        continue;
+                    }
+                    let support = if value != sav::ReasoningEffort::None
+                        && selected.supports_thinking.is_none()
+                    {
+                        " (support unverified)"
+                    } else {
+                        ""
+                    };
+                    entries.push(
+                        Entry::new(format!("{}{support}", value.as_str()), choose(Some(value)))
+                            .current(override_effort == Some(value)),
+                    );
+                }
+                Ok(Menu::new(
+                    page.clone(),
+                    format!("{title} / Reasoning effort for {}", selected.name),
                     entries,
                 ))
             }

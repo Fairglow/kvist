@@ -7,6 +7,7 @@ pub(super) struct AgentAttempt<'a> {
     pub context: &'a TaskContext,
     pub lock: &'a TaskLock,
     pub task_id: &'a str,
+    pub item: &'a str,
     pub attempt_id: &'a str,
     pub journal: &'a Path,
     pub redactions: &'a [String],
@@ -19,6 +20,7 @@ impl AgentAttempt<'_> {
         execution: Result<AgentRunResult>,
         prior_cause: Option<&str>,
         sequence: Option<&crate::agent::AuthoringSequence>,
+        can_defer: bool,
     ) -> Result<AgentRunResult> {
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         let (success, timed_out, output_limit_exceeded, stdout, stderr) = match &execution {
@@ -79,17 +81,49 @@ impl AgentAttempt<'_> {
             stderr
         };
         let reason = self.cause(prior_cause, &stderr);
+        let cancelled_review = matches!(&execution, Err(KvistError::ReviewCancelled { .. }));
+        let cancelled = cancelled_review
+            || sequence.is_some_and(|sequence| {
+                sequence.cancellation().is_cancelled()
+                    || sequence.last_stop == sav::runtime::StopReason::Cancelled
+            })
+            || execution.as_ref().err().is_some_and(|error| {
+                crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
+            });
+        let deferred = cancelled_review
+            || can_defer
+                && !cancelled
+                && (execution
+                    .as_ref()
+                    .err()
+                    .is_some_and(crate::agent::transient_model_failure)
+                    || (matches!(
+                        sequence.map(|sequence| sequence.last_stop),
+                        Some(sav::runtime::StopReason::Limit(
+                            sav::runtime::BudgetResource::Context
+                        ))
+                    ) && execution
+                        .as_ref()
+                        .is_ok_and(|run| !run.success && !run.halt_scheduling)));
         let log_path = execution
             .as_ref()
             .ok()
             .map(|run| run.log_path.as_path())
+            .or(match &execution {
+                Err(KvistError::ReviewCancelled { log }) => Some(log.as_path()),
+                _ => None,
+            })
             .or_else(|| sequence.and_then(|sequence| sequence.current_log_path.as_deref()));
         append_agent_execution(
             self.journal,
             AgentExecutionRecord {
                 schema_version: ATTEMPT_SCHEMA_VERSION,
                 attempt_id: self.attempt_id,
-                phase,
+                phase: if cancelled_review {
+                    "review-cancelled"
+                } else {
+                    phase
+                },
                 task_id: self.task_id,
                 timestamp: &at,
                 success,
@@ -97,12 +131,9 @@ impl AgentAttempt<'_> {
                 output_limit_exceeded,
                 stdout,
                 stderr: &reason,
-                cancelled: sequence.is_some_and(|sequence| {
-                    sequence.last_stop == sav::runtime::StopReason::Cancelled
-                }) || execution.as_ref().err().is_some_and(|error| {
-                    crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
-                }),
+                cancelled,
                 surfaced_decision: execution.as_ref().is_ok_and(|run| run.surfaced_decision),
+                deferred,
                 model_sequence: diagnostics.map(serde_json::to_value).transpose().map_err(
                     |error| KvistError::AgentEvidenceFailed {
                         reason: format!("cannot encode sequence diagnostics: {error}"),
@@ -122,8 +153,29 @@ impl AgentAttempt<'_> {
             )
         })?;
         match execution {
+            _ if cancelled_review => {
+                self.disposition(TaskStatus::Pending, &reason)?;
+                Err(KvistError::TaskRunFailed {
+                    task_id: self.task_id.to_owned(),
+                    reason: format!(
+                        "{reason}\nAttempt `{}` is reconciled to pending; scheduling stopped. Run the task again explicitly to retry.",
+                        self.attempt_id
+                    ),
+                })
+            }
+            _ if deferred => {
+                self.disposition(TaskStatus::Pending, &reason)?;
+                Err(KvistError::TaskDeferred {
+                    task_id: self.task_id.to_owned(),
+                    reason,
+                })
+            }
             Ok(run) => Ok(run),
-            Err(_) => Err(self.block(&reason, log_path)?),
+            Err(ref error) => Err(self.block_with_disposition(
+                &reason,
+                log_path,
+                can_defer && !cancelled && crate::agent::isolated_model_failure(error),
+            )?),
         }
     }
 
@@ -131,16 +183,16 @@ impl AgentAttempt<'_> {
         redact_bounded(
             match prior {
                 Some(prior) => format!(
-                    "{}\nVerification repair: {}",
-                    redact_bounded(
-                        prior.to_owned(),
-                        self.redactions,
-                        MAX_VERIFICATION_EVIDENCE_BYTES / 2
-                    ),
+                    "{}\n\nEarlier verification and repair evidence:\n{}",
                     redact_bounded(
                         cause.to_owned(),
                         self.redactions,
                         MAX_VERIFICATION_EVIDENCE_BYTES / 2 - 64
+                    ),
+                    redact_bounded(
+                        prior.to_owned(),
+                        self.redactions,
+                        MAX_VERIFICATION_EVIDENCE_BYTES / 2
                     )
                 ),
                 None => cause.to_owned(),
@@ -151,13 +203,64 @@ impl AgentAttempt<'_> {
     }
 
     pub fn block(&self, reason: &str, log: Option<&Path>) -> Result<KvistError> {
+        self.block_with_disposition(reason, log, false)
+    }
+
+    pub fn block_authoring(
+        &self,
+        reason: &str,
+        run: &AgentRunResult,
+        sequence: Option<&crate::agent::AuthoringSequence>,
+        continue_independent: bool,
+    ) -> Result<KvistError> {
+        self.block_with_disposition(
+            reason,
+            Some(&run.log_path),
+            continue_independent
+                && !run.halt_scheduling
+                && sequence.is_none_or(|sequence| !sequence.cancellation().is_cancelled()),
+        )
+    }
+
+    pub fn block_verification(
+        &self,
+        reason: &str,
+        log: &Path,
+        result: &VerificationResult,
+        continue_independent: bool,
+    ) -> Result<KvistError> {
+        self.block_with_disposition(
+            reason,
+            Some(log),
+            continue_independent && reconciled_verification_failure(result),
+        )
+    }
+
+    fn block_with_disposition(
+        &self,
+        reason: &str,
+        log: Option<&Path>,
+        task_local: bool,
+    ) -> Result<KvistError> {
+        self.disposition(TaskStatus::Blocked, reason)?;
+        Ok(blocked_run_error_with_disposition(
+            self.context,
+            self.task_id,
+            self.attempt_id,
+            reason,
+            log,
+            task_local,
+        ))
+    }
+
+    fn disposition(&self, status: TaskStatus, reason: &str) -> Result<()> {
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         transition_locked(
             self.context,
             self.lock,
             self.task_id,
-            TaskStatus::Blocked,
-            Some(reason),
+            status,
+            (status == TaskStatus::Blocked).then_some(reason),
             &at,
             Some(self.attempt_id),
         )
@@ -170,13 +273,7 @@ impl AgentAttempt<'_> {
                 &recording,
             )
         })?;
-        Ok(blocked_run_error(
-            self.context,
-            self.task_id,
-            self.attempt_id,
-            reason,
-            log,
-        ))
+        Ok(())
     }
 
     pub fn digests(&self, prior: &str, log: &Path) -> Result<(String, String)> {
@@ -214,7 +311,7 @@ impl AgentAttempt<'_> {
     }
 
     pub fn decision(&self, run: &AgentRunResult, kind: TaskKind) -> Result<String> {
-        let evidence_dir = if matches!(kind, TaskKind::SecurityAudit | TaskKind::ComplianceReview) {
+        let evidence_dir = if kind.is_review() {
             self.context.component_dir.join(".kvist/continuous-reviews")
         } else {
             self.context
@@ -231,7 +328,7 @@ impl AgentAttempt<'_> {
             self.lock,
         )?;
         let reason = format!(
-            "one or more impactful, uncovered decisions surfaced and require a human decision before implementation continues. Human-readable summary: {}. Raw proposal evidence: {}.",
+            "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: {}. Raw proposal evidence: {}.",
             summary.display(),
             evidence_dir.display(),
         );
@@ -247,12 +344,12 @@ impl AgentAttempt<'_> {
         )?;
         let component = decisions::component_argument(&self.context.component_path);
         Ok(format!(
-            "# Decision required\n\ntask `{}` paused and transitioned to awaiting-decision. A decision is required before implementation continues.\n\nHuman-readable summary: {}\n\nOpen this Markdown file for alternatives, recommendations and response instructions.\nRaw proposal evidence: {}.\nLogs written to: {}\nNext Step: use `kvist decision {component} show {}` to discuss and stage the complete resolution; inspect its exact approval command before applying.",
-            self.task_id,
+            "# Decision required\n\ntask `{}` paused and transitioned to awaiting-decision. Only this task and its dependents wait for the decision.\n\nHuman-readable summary: {}\n\nOpen this Markdown file for alternatives, recommendations and response instructions.\nRaw proposal evidence: {}.\nLogs written to: {}\nNext Step: use `kvist decision {component} show {}` to discuss and stage the complete resolution; inspect its exact approval command before applying.",
+            self.item,
             summary.display(),
             evidence_dir.display(),
             run.log_path.display(),
-            self.task_id,
+            self.item,
         ))
     }
 }
@@ -264,19 +361,55 @@ pub(super) fn source_test_digests(component: &Path) -> Result<(String, String)> 
     ))
 }
 
-pub(super) fn verification_cause(result: &VerificationResult) -> String {
+pub(super) fn verification_cause(result: &VerificationResult, redactions: &[String]) -> String {
+    if result.process_limit_exceeded {
+        return format!(
+            "Galla ended `{}` after its {} process/thread limit was exceeded (exit {}). No compiler or test verdict was obtained.",
+            result.command,
+            galla::protocol::MAX_PROCESSES,
+            galla::protocol::PROCESS_LIMIT_EXIT
+        );
+    }
+    if result.nested_sandbox {
+        return format!(
+            "`{}` reported Galla's no-nesting refusal (exit {:?}). Protected tests already run inside Galla; this is not evidence that the native assertion ran.",
+            result.command, result.exit_code
+        );
+    }
     format!(
         "test-command verification failed. Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
-        result.command, result.exit_code, result.stdout, result.stderr,
+        result.command,
+        result.exit_code,
+        super::repair::failure_excerpt(result.stdout.clone(), redactions, 2800),
+        super::repair::failure_excerpt(result.stderr.clone(), redactions, 2800),
     )
 }
 
-pub(super) fn repairable(result: &VerificationResult) -> bool {
+fn observed_nonzero_exit(result: &VerificationResult) -> bool {
     !result.success
         && !result.timed_out
         && !result.output_limit_exceeded
         && !result.cancelled
+        && !result.process_limit_exceeded
         && result.exit_code.is_some_and(|code| code != 0)
+}
+
+pub(super) fn reconciled_verification_failure(result: &VerificationResult) -> bool {
+    // A typed process-limit termination is positive runner evidence, unlike
+    // a bare runner exit code. Nested-test failures must still have a known exit.
+    if result.process_limit_exceeded {
+        return !result.success
+            && !result.timed_out
+            && !result.output_limit_exceeded
+            && !result.cancelled;
+    }
+    // Galla uses 2 and 3 for runner failures; 126 and above can denote
+    // shell launch failures or signals. Do not treat ambiguous exits as local.
+    observed_nonzero_exit(result) && matches!(result.exit_code, Some(1 | 4..=125))
+}
+
+pub(super) fn repairable(result: &VerificationResult) -> bool {
+    observed_nonzero_exit(result)
         && (!result.stdout.trim().is_empty() || !result.stderr.trim().is_empty())
 }
 
@@ -293,10 +426,14 @@ mod tests {
             timed_out: false,
             output_limit_exceeded: false,
             cancelled: false,
+            process_limit_exceeded: false,
+            nested_sandbox: false,
+            tests_failed: false,
             stdout: "failure diagnostics".into(),
             stderr: String::new(),
         };
         assert!(repairable(&result));
+        assert!(reconciled_verification_failure(&result));
         for unsafe_outcome in [
             VerificationResult {
                 cancelled: true,
@@ -324,6 +461,22 @@ mod tests {
             },
         ] {
             assert!(!repairable(&unsafe_outcome));
+            assert!(!reconciled_verification_failure(&unsafe_outcome));
+        }
+        assert!(reconciled_verification_failure(&VerificationResult {
+            nested_sandbox: true,
+            ..result.clone()
+        }));
+        assert!(reconciled_verification_failure(&VerificationResult {
+            process_limit_exceeded: true,
+            exit_code: Some(3),
+            ..result.clone()
+        }));
+        for ambiguous_code in [2, 3, 126, 127, 130] {
+            assert!(!reconciled_verification_failure(&VerificationResult {
+                exit_code: Some(ambiguous_code),
+                ..result.clone()
+            }));
         }
     }
 }
