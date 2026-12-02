@@ -154,12 +154,14 @@ impl Refocus {
         session.push_user(
             "Kvist refocus: Identify the next unmet requirement \
              and take one concrete, authorized step toward it. If one fact is still missing, make \
-             one focused inspection instead of repeating prior exploration. If the fact or artifact \
-             is unavailable, call `request_information` alone with what you checked and why it matters. \
-             For test or implementation work make the smallest useful authorized edit, then \
-             cite its changed file in `report_result`. For read-only work report your findings \
-             without inventing edits. Keep completed changes and do not replay prior effects; \
-             surface a decision only when a specific choice requires human authority.",
+             one focused inspection instead of repeating prior exploration: use `read_file` with a \
+             narrow `search` or a `start_line`/`end_line` range, or inspect a different relevant path. \
+             If the fact or artifact is unavailable, call `request_information` alone with what you \
+             checked and why it matters. For test or implementation work make the smallest useful \
+             authorized edit, then cite its changed file in `report_result`. For read-only work report \
+             your findings without inventing edits. Keep completed changes and do not replay prior \
+             effects; surface a decision with `propose_decision` only when a specific choice requires \
+             human authority.",
         );
         Ok(())
     }
