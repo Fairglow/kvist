@@ -35,24 +35,116 @@ If work **already paused** for a decision, use `kvist decision COMPONENT`
 instead. It shows the blocker and offers ways to discuss, revise, or stage
 follow-up work. See the [command reference](command-set.md#45-the-interactive-tui-and-markdown-first-output).
 
-## What makes a task ready?
+## How to write each `TODOS.yaml` field
 
-| Include | Write it so a fresh agent can act |
+A task is a handoff to someone who has not read the conversation. Specify one
+observable change or review deliverable, a good place to start, and enough
+evidence to decide when to stop. If two behaviors can be tested and delivered
+independently, give them separate phases or items. For example, removing a
+scrollbar and changing the footer format use different code paths and deserve
+separate implementation phases, even if they share one delivery item.
+
+Keep requirements in `REQUIREMENTS.md`, consumer guarantees in `CONTRACT.md`,
+and design decisions in `DESIGN.md`. The task selects the relevant clauses
+and turns them into a bounded step; it does not replace them.
+
+| Field | What to write |
 | --- | --- |
-| Outcome and scope | State one observable change. Name the component boundary, fixtures or files if known, and important non-goals. |
-| Context and purpose | Explain the starting condition and why it matters. Link to evidence instead of pasting long logs or work history. |
-| References and dependencies | Cite exact `DOCUMENT.md#LOCATOR` entries and only real prerequisites. Use local requirements, contract and design, the root contract, or the immediate parent contract. Prefer stable requirement IDs over broad headings. |
-| Expected evidence | Name the fixture, exact check, or review deliverable and the result that counts. Include a positive case and a meaningful boundary case when relevant. “Tests pass” or “review complete” alone isn't enough. |
+| `id`, `item` | Give each phase a stable, queue-unique lowercase kebab-case `id`. When grouping phases, use the same public `item` for all of them. Preserve IDs when refining work so evidence stays traceable. |
+| `kind` | Choose `implementation`, `contract-test`, `source-review`, `security-audit`, or `compliance-review` for new delivery work. The queue also supports standalone `test` tasks; write white-box tests in `implementation` for a new delivery item. |
+| `title` | One line naming the change or deliverable: “Omit the vertical scrollbar,” not “Fix rendering.” |
+| `description` | Say what to do, where to start (an existing symbol, file, fixture, or public entry point), and what not to change. Name files the agent should create here. Suggest a first assertion or edit without prescribing an unapproved design. |
+| `context` | Give the facts that would otherwise cost an investigation: what happens now, where it happens, and any surprising constraint or choice already made. A few sentences is a good starting point, not a quota. Include a small reproduction if it saves a search; link to durable evidence instead of pasting logs, whole documents, or chat history. |
+| `purpose` | Explain why the change matters in one sentence, e.g. “Keep terminal mouse selection free of scrollbar glyphs.” Don't restate the implementation. |
+| `expected_outcome` | Describe what an observer should see and what must stay unchanged. Name a fixture, behavior before and after the change, or a concrete review deliverable with evidence and limitations. “Tests pass” is a shared quality gate, not the outcome. |
+| `requirements` | Cite the exact approved clauses, e.g. `"REQUIREMENTS.md#R-007"`. Prefer stable IDs to broad headings; check that each locator resolves uniquely. Supplement the local requirement with relevant design or allowed contract locators, not peer internals. If intent is unsettled, resolve it before implementation. |
+| `depends_on` | In YAML, list the IDs of earlier phases in the same queue that really must complete. Depend on the producer of a required artifact (or its verification phase if passing evidence is required). Don't add ordering just because two tasks touch the same area; it can strand otherwise runnable work. |
+| `required_read_paths` | List only existing files that must be readable before this authoring phase can begin. Omit optional pointers, directories, and files this phase is to create. |
+| `regression_tests` | For Rust, name exact libtest cases that must run and pass, including the module path for nested cases. Prefer a discriminating check and a meaningful boundary case over a long list. Required for `contract-test`; for implementation, pin task-specific white-box regressions when useful. |
 
-Protected authoring starts from this task definition, not the full intent
-documents or queue. Keep the task-specific `context` to a few sentences and
-put clause locators in `requirements`; the agent can look up the full clauses
-as needed. The task brief and initial instructions share an 8 KiB budget.
-For a fixture or reference that must exist before authoring, put its
-component-relative `read_file` path in `required_read_paths` (up to eight,
-sorted, unique). Kvist checks those files through the normal broker before
-inference; a path listed in prose or operator guidance is not a mount.
-Flat public-contract suites accept only their own `tests/<file>` inputs.
+Keep the four lists `depends_on`, `requirements`, `required_read_paths`, and
+`regression_tests` sorted and duplicate-free. Quote YAML strings with
+punctuation when needed, especially `DOCUMENT.md#LOCATOR` references. Let Kvist
+populate and maintain queue revisions, `status`, `timestamps`,
+`blocked_reason`, and attempt/recovery/acceptance metadata. Don't clear a
+blocker by editing its state fields.
+
+### Inputs are not outputs
+
+`required_read_paths` is a **preflight check**, not a list of files the agent
+may edit. Kvist checks up to eight exact, broker-readable, component-relative
+file paths before inference. No globs, absolute paths, or `..` segments. Listing
+a path in the task grants neither a mount nor write authority. In a flat public
+contract suite the paths are relative to the authoring view, such as
+`tests/contract.rs`, not paths into component source.
+
+For example, the following is one phase of a Blad delivery item, not an entire
+queue. The existing syntax lookup is an input; `src/syntax.rs` is an output.
+
+```yaml
+- id: blad-polyglot-source-implement-code
+  item: polyglot-source-viewing
+  kind: implementation
+  title: Render source files using their detected syntax
+  description: >-
+    Start at src/markdown.rs::syntax_assets. Add a white-box regression for
+    explicit syntax overriding file extension, then create src/syntax.rs
+    and wire it into file display. Don't change Markdown rendering.
+  context: >-
+    Markdown already uses syntect. Reuse its syntax assets rather than
+    introducing a separate cache or configuration path.
+  purpose: Give source files language-appropriate highlighting.
+  expected_outcome: >-
+    A Rust file is styled by extension, an extensionless Python script by
+    shebang, and an unknown file as plain text. An explicit override wins.
+  requirements:
+    - "REQUIREMENTS.md#R-002"
+    - "REQUIREMENTS.md#R-005"
+    - "REQUIREMENTS.md#R-006"
+  depends_on: []
+  required_read_paths:
+    - src/markdown.rs
+  regression_tests:
+    - explicit_syntax_overrides_file_extension
+```
+
+In the later diff/log phase, `src/syntax.rs` **is** an input. That phase can
+list it under `required_read_paths` because it depends on
+`blad-polyglot-source-implement-code`. The same distinction applies to tests:
+an existing fixture can be a prerequisite; a fixture this phase adds is an
+output. An existing file being edited may be both an input and an output.
+There is no `outputs` field; describe deliverables in the task prose.
+For a genuinely missing prerequisite, identify the producer or ask for the
+specific artifact, dependency approval, or contract decision. Don't have the
+agent guess a missing interface or create a placeholder just to pass preflight.
+
+### Give a fresh agent a first move
+
+For an existing-code fix, “start at `src/viewport.rs::compose`; render a
+document taller than the viewport and check the rightmost body cell before and
+after scrolling; preserve the last visible text cell and leave footer
+formatting alone” is more useful than “inspect `src/display.rs` and fix the
+viewport.” The handoff names the code that owns the behavior, gives the agent a
+first failing assertion to try, and prevents a second change from being
+silently bundled in.
+
+Protected authoring can read `TASK_BRIEF.json` for the selected definition,
+clause line hints, and bounded direct-prerequisite observations. The initial
+message-text budget is 8 KiB, separate from the model's context window. On
+refocus, Kvist can carry bounded clauses and read excerpts, not the entire
+investigation. Keep the brief self-contained enough to recover the goal
+without copying whole artifacts. A retained test result is historical
+evidence, not a fresh pass or human acceptance.
+
+Start with `read_file` at the named location or use a literal `search_files`
+query under a narrow path if the symbol moved. After that, aim for a focused
+test or the smallest justified edit and cite the changed file in
+`report_result`. If focused inspection can't supply a required fact or file,
+use `request_information` to say what is missing, what was checked, and why
+it blocks progress. Don't write an uninformed patch. Read-only investigation,
+identical writes, and reverted edits do not count as a net change.
+
+## Plan the phases and evidence
 
 Use the five phases for distinct outcomes: **implementation** delivers the
 behavior with passing white-box tests; **public-contract tests** independently
@@ -63,29 +155,16 @@ evidence against intent without source access. A completed report is not
 a clean verdict or acceptance. Discrepancies requiring arbitration should
 pause dependent work rather than be rewritten as passes.
 
-Use the public delivery ID in selection, status, logs, decisions and recovery.
-Each phase keeps a separate durable brief under that shared `item` identity.
-Do not use a phase record's internal ID at a command prompt.
+Each phase depends directly on its predecessor within the item. Use the
+public delivery ID (`item`, or `id` for an ungrouped task) for CLI selection,
+status, logs, decisions, and recovery. Each phase has its own durable brief
+under that shared identity.
 
-Shared quality gates (approved formatting, lint, build and test policy;
-independent review and human acceptance) are the common Definition of
-Done. They do not replace the per-task evidence above. A task may be
-schedulable by dependencies but still need a clearer brief.
-
-Protected native authoring sees line hints in its selected intent files and a
-bounded summary of direct prerequisites. A retained verification observation is
-historical, not a fresh pass or a human acceptance decision.
-
-For each implementation and contract-test pair, name **one observable behavior, one starting
-file or fixture, one exact regression, and explicit non-goals**. Make the smallest
-authorized edit that proves or delivers the behavior, then cite the changed file
-in `report_result`. Read-only investigation, identical writes, and reverted edits
-are not file evidence. For tasks with named regressions, the host requires a
-confirmed net edit before starting verification. Use `read_file` for known locations and
-`search_files` for a literal query under a narrow component-relative path.
-Search counts directory entries as it visits them (no pre-scan), shares a 10,000
-entry, 8 MiB, and cooperative two-second budget per tool turn, and labels partial
-results. It does not expose a shell or invoke `grep` or `rg`.
+Tasks with named regressions normally need a confirmed net edit before
+verification. Review phases instead name the boundary to inspect, the
+evidence needed (including failure cases), and how to report gaps without
+claiming a pass. Shared formatting, lint, build, and suite checks do not
+replace those phase-specific outcomes.
 
 Rust components register an unconditional Cargo integration target named
 `kvist-contract`. Its entry is `tests/<component path>/contract.rs` from the
@@ -119,6 +198,24 @@ dependency changes and approve the exact plan. If work has already paused, revis
 workflow; if a retained run no longer matches approved definitions, use
 [run recovery](recovery.md) rather than editing its ledger.
 
+## Before starting a batch
+
+Read the brief as if it were the only handoff. Can you identify the first
+useful action, tell which inputs should exist, predict which files might be
+created, and say exactly what will prove completion? Check the locators and
+the producer dependencies, review the plan, and use `kvist task next COMPONENT`
+to confirm what will run. For a revised or unfamiliar queue, run one delivery
+item first and inspect its evidence with `kvist task log COMPONENT TASK_ID`.
+
+If execution stops, distinguish **no inference** (missing input, stale
+approval, or a startup context rejection) from **inference without progress**
+(repeated inspections without an edit or a specific blocker). Fix the
+prerequisite in the first case; tighten the starting point and expected
+evidence in the second. Treat capacity rejection, even after inference, as a
+[runtime issue](runtime-selection.md#protected-task-retries-and-failure-recovery),
+not a reason to lengthen the brief. Retain prior attempt evidence when
+revising a task.
+
 ## Local manual draft
 
 `kvist task plan COMPONENT --import FILE` skips model drafting. Add
@@ -127,8 +224,8 @@ exception; it also works offline without an architect model. A draft can
 contain up to 16 ordered work items. It does not contain a whole queue,
 timestamps, status, acceptance or recovery fields.
 
-For a Rust component whose requirements already contain `REQ-EMPTY-QUEUE`,
-save this as `draft.json`:
+For a Rust component with an existing `src/status.rs` renderer and a
+`REQ-EMPTY-QUEUE` requirement, save this as `draft.json`:
 
 ```json
 {
@@ -142,12 +239,13 @@ save this as `draft.json`:
     "requirements": ["REQUIREMENTS.md#REQ-EMPTY-QUEUE"],
     "regression_tests": ["empty_queue_has_distinct_message"],
     "implement_code": {
-      "description": "Change the empty-state renderer and add white-box coverage for the formatting branch.",
-      "expected_outcome": "All component tests pass and blocked-state output is unchanged."
+      "description": "Start with the empty-state branch in src/status.rs. Add a white-box check comparing empty and blocked queues, then change only the empty-state message.",
+      "expected_outcome": "An empty queue prints 'No tasks queued'; a nonempty queue with no ready work keeps the existing blocked message.",
+      "required_read_paths": ["src/status.rs"]
     },
     "contract_tests": {
       "description": "Exercise public status output from empty and blocked queues in the external suite.",
-      "expected_outcome": "The named public case runs and passes with the approved component suite."
+      "expected_outcome": "The named public case checks that an empty queue prints 'No tasks queued' and a blocked queue does not."
     },
     "source_review": {
       "description": "Review renderer structure, error behavior and the test coverage for both states.",
@@ -165,12 +263,16 @@ save this as `draft.json`:
 }
 ```
 
-Use optional `depends_on` for existing or earlier generated public task IDs. Use
-optional `document_edits` entries with `path`, unique exact `before`, and
-literal `after` when a clause needs to be added or revised. The planner
-validates new locators in the materialized candidate; supported locators
-are Markdown headings or visible `REQ-ID:`-style labels. It does not infer a
-clause from an example in a code block or accept an ambiguous heading.
+In an import, `depends_on` takes public delivery IDs for existing or earlier
+drafted work; the planner translates those to earlier phase IDs in the YAML.
+Set `required_read_paths` on the individual authoring phase, not the item.
+The item's `regression_tests` names the public contract cases; put the intended
+white-box check in `implement_code.description`. Use optional `document_edits`
+entries with `path`, unique exact `before`, and literal `after` when a clause
+needs to be added or revised. The planner verifies new locators in the
+candidate documents. Use unique Markdown headings or visible labels such as
+`REQ-ID:` and Blad's `7. **R-007 Omission of vertical scrollbar:**`, not text
+inside a code block.
 
 For public-contract tasks `regression_tests` is required. Name exact, unique
 libtest cases (not shell commands, wildcards, or doctest labels). The host
@@ -188,6 +290,11 @@ accept, block, or reset supervised implementation attempts using
 `kvist task finalize COMPONENT TASK_ID ATTEMPT_ID`. A manual `task transition`
 to `completed` runs approved verification; it isn't a substitute for
 evidence-bound acceptance of a supervised attempt.
+
+See the [Root Contract](../ROOT_CONTRACT.md#change-and-compliance-rules) for
+authority and review rules, the [architecture](../ARCHITECTURE.md#cross-cutting-policies-and-security)
+for artifact ownership and traceability, and the [Blad queue](../blad/TODOS.yaml)
+for the source, diff/log, and viewport phase examples.
 
 The checklist draws on [INVEST](https://agilealliance.org/glossary/invest/) for
 small testable work, [Given/When/Then](https://cucumber.io/docs/gherkin/reference/)

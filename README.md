@@ -187,9 +187,9 @@ Kvist follows a disciplined lifecycle: structure precedes syntax.
    component `REQUIREMENTS.md`, `CONTRACT.md`, and `DESIGN.md`.
 2. **Proposals**: Material changes flow through Forma in `.kvist/proposals/`
    for explicit review and acceptance before queue entry.
-3. **Queue**: `TODOS.yaml` tracks ordered implementation tasks: white-box
-   tests, public-contract tests, code quality review, security audit, and
-   independent compliance review.
+3. **Queue**: [`TODOS.yaml` task authoring](docs/task-authoring.md) defines
+   ordered implementation with white-box tests, public-contract tests, code
+   quality review, security audit, and independent compliance review.
 4. **Decisions**: Paused tasks are resolved through Sovra with deterministic
    action plans.
 5. **Independent Evidence**: A clean-slate documenter derives `IMPL.md` from

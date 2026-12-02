@@ -85,33 +85,32 @@ invalid configuration and recording failures stop
 without retry. Tool effects, verification commands and entire tasks are never
 automatically replayed: an interrupted operation may already have changed files.
 
-Protected task startup does not require serving-capacity metadata. The optional
-probe has at most one second or 10% of remaining task time, whichever is smaller.
-A configured native `context_limit` is a fallback, not an override. Missing capacity,
-an unsupported metadata route or a transient failure produces a warning and a
-`capacity_unavailable` event, then inference proceeds. Invalid metadata,
-authorization failures and cancellation still stop explicitly. Inference retains
-its own retries; optional metadata consumes none of those generation attempts.
+Protected native authoring and review always query the selected model's
+serving window, including for loopback command profiles. Each attempt is
+limited to one second or 10% of remaining task time, whichever is smaller.
+Missing metadata, an unsupported route, or a transient failure records a
+`capacity_unavailable` event and triggers one retry before fallback. A provider
+answer takes precedence over a configured `context_limit` (or legacy
+`context_window`); the hint is not an override. Invalid metadata,
+authorization failures, and cancellation stop explicitly. Capacity probes do
+not consume inference attempts.
 
 Unknown capacity with no configured hint uses a **provisional local working
 budget**, not an inferred server limit: the larger of 65536 and estimated
 initial input plus output reserve plus 8192 tokens of history headroom, capped
-at 1048576. The provisional output reserve is configured or 8192. Explicit
-command-endpoint profiles retain their
-existing 8192-token local context and 1024-token output reserve without a probe.
-If estimated initial input, reserve and headroom exceed the provisional ceiling,
-startup fails explicitly rather than silently dropping headroom or input.
-When the first valid model response requests tools and capacity is still
-unconfirmed, Kvist probes the same model once more within the same time bound,
-even if startup used a configured hint.
-Confirmed capacity updates the current conversation and live display; an
-unavailable probe leaves the fallback in place. The run journal
-records the result as `capacity_refresh`. Kvist does not reuse capacity from
-another attempt. For native protected authoring, Kvist warns below 65,536
-tokens and identifies whether the value came from the provider or the selected
-registry. This is a recommendation, not an override or a hard minimum: fix an
-incorrect hint in the selected registry, or use a larger serving window or
-another model if the provider actually reports a smaller window.
+at 1048576. The provisional output reserve is configured or 8192. If the
+estimate exceeds the ceiling, startup fails instead of dropping headroom.
+After startup fallback, authoring refreshes capacity before dispatching its
+first proposed tools; review refreshes before using the first answer.
+A successful refresh updates the live budget; unavailable metadata leaves
+the current budget in place. Kvist does not reuse capacity from another attempt.
+
+An effective window below **65,536 tokens** stops native developer, architect,
+and security-reviewer runs, including after refresh. Kvist records
+`capacity_rejected` with provenance and stops scheduling without blocking
+independent tasks. The navigator is exempt. If the rejected value came from
+configuration, check the selected profile's hint; if it came from the provider,
+increase the actual serving window or select a suitable model.
 The provider can reject a request exceeding its actual window. Set the shared
 profile's `context_limit` to the actual per-request serving window for predictable
 compaction; context size does not measure throughput or predict prefill duration.
@@ -119,8 +118,9 @@ Skott's separate workspace startup still requires configured or discovered capac
 
 Protected test and implementation tasks start with an 8 KiB escaped
 message-text budget; provider tool schemas and protocol framing are separate.
-Write `context` in `TODOS.yaml` as a short set of task-specific facts and add
-exact intent locators to `requirements`. The host validates the full queue
+See [Writing and scheduling tasks](task-authoring.md#how-to-write-each-todosyaml-field)
+for how to specify task-specific context and exact requirement locators.
+The host validates the full queue
 but initial instructions name only the selected task and the read-only
 document map. The model can read `TASK_BRIEF.json` for the selected definition,
 prerequisite observations, and clause locators. It can look up clauses by line

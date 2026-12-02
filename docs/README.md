@@ -35,6 +35,7 @@ Authoritative specifications for Kvist's core subsystems and shipped features:
 | [Component Naming](component-naming.md)                                 | Rationale and source of truth for component names mirroring botanical counterparts.                        |
 | [Standards and Interoperability Profile](standards.md)                  | External standards, POSIX/Linux compliance, and native interoperability baselines.                         |
 | [Why Kvist](why-kvist.md)                                               | Grounded architectural comparison with coding agents, specification kits, sandboxes, and governance tools. |
+| [Writing and Scheduling Tasks](task-authoring.md)                       | `TODOS.yaml` field guidance, input and output examples, and a preflight checklist.                          |
 | [Logging and Observability Guide](logging.md)                           | Dual-audience structured logging, tracing infrastructure, and rotating diagnostic log policies.            |
 | [Sandbox Toolchains and Vendoring](sandbox-toolchains-and-vendoring.md) | Toolchain mounting, discovery, and dependency vendoring inside the Galla Bubblewrap sandbox.               |
 | [Offline Dependencies](offline-dependencies.md)                         | Native package manager caches, incremental acquisition, and offline verification topology.                 |
