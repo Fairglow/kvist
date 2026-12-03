@@ -32,6 +32,10 @@ struct Provider {
 
 impl Provider {
     fn blocked(block_path: &'static str) -> Self {
+        Self::start(block_path, "")
+    }
+
+    fn start(block_path: &'static str, extra_sse: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -115,7 +119,7 @@ impl Provider {
                         let delta = json!({"model":body["model"],"choices":[{"index":0,"delta":content,"finish_reason":null}]});
                         let finish = if failure { "tool_calls" } else { "stop" };
                         format!(
-                            "data: {delta}\n\ndata: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{finish}\"}}]}}\n\ndata: [DONE]\n\n"
+                            "{extra_sse}data: {delta}\n\ndata: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{finish}\"}}]}}\n\ndata: [DONE]\n\n"
                         )
                     }
                     path if path.starts_with("/props?model=") => {
@@ -182,6 +186,41 @@ struct Tui {
     output: Vec<u8>,
     _root: tempfile::TempDir,
     control_logs: Option<tempfile::TempDir>,
+}
+
+#[test]
+fn application_diagnostics_render_above_the_live_prompt() {
+    let provider = Provider::start("/v1/chat/completions", "diagnostic-fixture: unexpected\n\n");
+    let mut tui = Tui::start(&provider, Some("a"), false);
+    tui.wait_for("Context:");
+    tui.type_text(b"run a prompt\r\r");
+    provider.next_inference();
+    tui.type_text(b"my-draft");
+    tui.wait_for("my-draft");
+
+    provider.release.send(()).unwrap();
+    for text in [
+        "WARN sav::direct_transport:",
+        "Warning: ignoring unsupported SSE field",
+        "answer-ready",
+    ] {
+        tui.wait_for(text);
+    }
+    tui.type_text(b"-still-editable");
+    tui.wait_for("my-draft-still-editable");
+    let screen = visible_text(&tui.output);
+    let prompt_row = screen
+        .lines()
+        .position(|line| line.contains("my-draft-still-editable"))
+        .unwrap();
+    for diagnostic in ["WARNsav::direct_transport:", "Warning:ignoringunsupported"] {
+        let row = screen
+            .lines()
+            .position(|line| line.contains(diagnostic))
+            .unwrap();
+        assert!(row < prompt_row, "{screen}");
+    }
+    tui.quit();
 }
 
 #[test]
@@ -877,6 +916,7 @@ impl Tui {
         command.args(["--ctty", "--wait", env!("CARGO_BIN_EXE_skott")]);
         command
             .env("TERM", "xterm-256color")
+            .env("SKOTT_LOG", "warn")
             .stdin(Stdio::from(slave.try_clone().unwrap()))
             .stdout(Stdio::from(slave.try_clone().unwrap()))
             .stderr(Stdio::from(slave));

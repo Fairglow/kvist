@@ -68,7 +68,14 @@ If neither is set, Kvist defaults to `warn` to keep CLI execution quiet and clea
 ## Skott Rust sandbox diagnostics
 
 Skott uses `SKOTT_LOG`, falling back to `RUST_LOG`, with the same quiet warning
-default and stderr-only tracing. For the prepared Rust workspace path:
+default. While the interactive composer is open, application diagnostics from
+stderr appear as plain text in the on-screen transcript, not in the prompt
+editor. This does not add them to the agent conversation or the saved session
+journal. If diagnostics arrive faster than the UI can display them, the
+transcript reports how many were omitted. Diagnostics outside the interactive
+session, including headless commands and startup errors, still go to stderr.
+
+For the prepared Rust workspace path:
 
 ```bash
 SKOTT_LOG=skott::toolchain::rust_environment=debug,skott::sandbox=trace skott ...

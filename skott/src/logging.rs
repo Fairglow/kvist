@@ -1,8 +1,8 @@
 //! Diagnostic logging for skott.
 //!
 //! Structured, level-filtered logging over `tracing`. Diagnostic events are
-//! directed exclusively to standard error so they never interfere with the
-//! transcript or structured output on standard output.
+//! written to standard error, never structured output on standard output.
+//! The interactive UI routes stderr into its on-screen transcript.
 
 use std::io::IsTerminal;
 use std::sync::Once;

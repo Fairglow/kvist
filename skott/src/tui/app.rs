@@ -1677,6 +1677,10 @@ impl App {
         self.push_wrapped(color, text);
     }
 
+    pub(super) fn push_diagnostic(&mut self, text: &str) {
+        self.note(self.theme.dim, text);
+    }
+
     /// Leaves the "working" state: clears the running flag and its spinner
     /// timer so the header stops animating once control has returned to the
     /// caller. Shared by every terminal event so the UI never looks stuck.

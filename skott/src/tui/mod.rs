@@ -1,6 +1,7 @@
 //! The terminal UI: setup, event loop, and teardown.
 
 pub mod app;
+mod diagnostics;
 mod render;
 mod startup;
 pub mod theme;
@@ -28,6 +29,7 @@ use ratatui::backend::CrosstermBackend;
 use sav::ReasoningEffort;
 
 use self::app::{App, KeyAction};
+use self::diagnostics::Diagnostics;
 use self::startup::Job;
 use crate::config::Config;
 use crate::error::{Error, Result};
@@ -88,6 +90,9 @@ pub fn run(config: Config, overrides: Overrides) -> ExitCode {
 }
 
 /// Runs interactively with optional private operator-only IPC controls.
+///
+/// Owns the process terminal until it returns, routing stderr diagnostics to
+/// the on-screen transcript. Do not run it alongside another terminal UI.
 pub fn run_with_controls(
     config: Config,
     mut overrides: Overrides,
@@ -219,17 +224,27 @@ pub fn run_with_controls(
         allow_control,
         native_tools: None,
     };
-    let discovery = match Discovery::start(&builder) {
-        Ok(discovery) => discovery,
+    let mut diagnostics = match Diagnostics::start() {
+        Ok(diagnostics) => diagnostics,
         Err(error) => {
+            let error = crate::error::io_error("capture interactive diagnostics", None, error);
             eprintln!("{}", error.describe());
             return ExitCode::from(error.exit_code());
         }
     };
-    match ui_loop(app, discovery, builder) {
+    let result = Discovery::start(&builder)
+        .and_then(|discovery| ui_loop(app, discovery, builder, &diagnostics));
+    let restored = diagnostics
+        .restore()
+        .map_err(|error| crate::error::io_error("restore interactive diagnostics", None, error));
+    if let Err(error) = &restored {
+        diagnostics.report_error(&error.describe());
+    }
+    match result {
+        Ok(()) if restored.is_err() => ExitCode::FAILURE,
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{}", error.describe());
+            diagnostics.report_error(&error.describe());
             ExitCode::from(error.exit_code())
         }
     }
@@ -586,7 +601,12 @@ impl Drop for TerminalRestore {
     }
 }
 
-fn ui_loop(mut app: App, mut discovery: Discovery, mut builder: SessionBuilder) -> Result<()> {
+fn ui_loop(
+    mut app: App,
+    mut discovery: Discovery,
+    mut builder: SessionBuilder,
+    diagnostics: &Diagnostics,
+) -> Result<()> {
     enable_raw_mode()?;
     let mut terminal_restore = TerminalRestore(true);
     let mut stdout = std::io::stdout();
@@ -603,6 +623,7 @@ fn ui_loop(mut app: App, mut discovery: Discovery, mut builder: SessionBuilder) 
         &mut builder,
         &mut worker,
         &mut bootstrap,
+        diagnostics,
     );
 
     discovery.cancel();
@@ -637,6 +658,7 @@ fn run_ui<M: std::io::Write>(
     builder: &mut SessionBuilder,
     worker: &mut Option<Worker>,
     bootstrap: &mut Option<Bootstrap>,
+    diagnostics: &Diagnostics,
 ) -> Result<()> {
     // A prompt held while the session worker is starting (or being replaced
     // after a model/effort change or a new session); dispatched to the worker
@@ -660,6 +682,7 @@ fn run_ui<M: std::io::Write>(
     }
 
     loop {
+        diagnostics.display_pending(app);
         terminal.draw(|frame| render::render(frame, app))?;
 
         if let Some(result) = discovery.model.as_ref().and_then(Job::poll) {
