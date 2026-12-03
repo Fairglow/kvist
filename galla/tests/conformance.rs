@@ -327,8 +327,10 @@ fn native_denied_network_egress_and_ingress_include_host_loopback() {
     let probe = evidence.probe;
     let temp = tempfile::tempdir().unwrap();
     let context = temp.path().join("context");
+    let work = temp.path().join("work");
     let scratch = temp.path().join("scratch");
     std::fs::write(&context, "fixture context").unwrap();
+    std::fs::create_dir(&work).unwrap();
     std::fs::create_dir(&scratch).unwrap();
 
     // Start a host-side TCP listener on loopback. The sandbox must not
@@ -342,6 +344,7 @@ fn native_denied_network_egress_and_ingress_include_host_loopback() {
     request["identities"]["backend"]["digest"] = probe["backend"]["digest"].clone();
     request["identities"]["runner"] = json!(runner_digest());
     request["grants"][0]["source"] = json!(context);
+    request["grants"][1]["source"] = json!(work);
     request["grants"][3]["source"] = json!(scratch);
     // Egress: the payload attempts to connect to the host loopback
     // listener. The sandbox network namespace must deny this.
@@ -369,75 +372,63 @@ fn native_denied_network_egress_and_ingress_include_host_loopback() {
         "egress to host loopback must not succeed: {stdout}"
     );
 
-    // Ingress: the sandbox's own loopback is namespace-local. The host
-    // cannot reach a port that is only bound inside the sandbox's
-    // network namespace. We verify this by having the sandbox bind a
-    // listener on its own loopback, then confirming the host cannot
-    // connect to that port. The sandbox's 127.0.0.1 is a different
-    // interface from the host's 127.0.0.1 — they are in different
-    // network namespaces.
-    //
-    // The sandbox payload starts a TCP listener on its own loopback
-    // and reports the port. The host then attempts to connect to that
-    // port on the host's loopback. If the sandbox shared the host's
-    // loopback, the connection would succeed. If the sandbox has its
-    // own network namespace, the connection is refused.
-    let mut request = valid_request();
-    request["identities"]["backend"]["path"] = probe["backend"]["path"].clone();
-    request["identities"]["backend"]["digest"] = probe["backend"]["digest"].clone();
-    request["identities"]["runner"] = json!(runner_digest());
-    request["grants"][0]["source"] = json!(context);
-    request["grants"][3]["source"] = json!(scratch);
-    // Use a fixed port that is unlikely to be in use on the host.
-    // The sandbox binds a listener on its own loopback at this port
-    // and keeps it open for 5 seconds. The host attempts to connect
-    // to this port on the host's loopback. If the sandbox shared the
-    // host's loopback, the connection would succeed. If the sandbox
-    // has its own network namespace, the connection is refused.
-    let ingress_port: u16 = 42117;
+    // Keep the sandbox listener open until the host has attempted to connect.
+    request["resources"]["wall_time_ms"] = json!(10000);
     request["argv"] = json!([
         "/usr/bin/python3",
         "-c",
-        format!(
-            "import socket,time\ns=socket.socket()\ns.bind(('127.0.0.1', {ingress_port}))\ns.listen(1)\ntime.sleep(5)"
-        )
+        r#"
+import socket, time
+from pathlib import Path
+
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+    port = Path('tests/port.tmp')
+    port.write_text(str(listener.getsockname()[1]))
+    port.rename('tests/port')
+    deadline = time.monotonic() + 5
+    while not Path('tests/done').exists():
+        assert time.monotonic() < deadline, 'host did not finish ingress check'
+        time.sleep(0.01)
+"#
     ]);
     finalize_identities(&mut request);
     let bytes = encode(&request);
-    // Run the sandbox in a thread so the host can attempt to connect
-    // while the sandbox's listener is still open.
     let ingress_denied = std::thread::scope(|scope| {
-        let worker = scope.spawn(|| run_runner_from(&bytes, None));
-        // Wait for the sandbox to start its listener.
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        // The host attempts to connect to the sandbox's loopback port.
-        // If the sandbox shared the host's loopback, this would succeed.
-        // If the sandbox has its own network namespace, this is refused.
+        use std::time::{Duration, Instant};
+
+        let worker = scope.spawn(|| run_runner(&bytes));
+        let port_file = work.join("port");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !port_file.try_exists().unwrap() {
+            if worker.is_finished() || Instant::now() >= deadline {
+                let output = worker.join().unwrap();
+                panic!(
+                    "sandbox listener did not become ready: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ingress_port: u16 = std::fs::read_to_string(port_file).unwrap().parse().unwrap();
         let ingress_result = std::net::TcpStream::connect_timeout(
-            &format!("127.0.0.1:{ingress_port}").parse().unwrap(),
-            std::time::Duration::from_millis(200),
+            &std::net::SocketAddr::from(([127, 0, 0, 1], ingress_port)),
+            Duration::from_millis(200),
         );
-        let denied = ingress_result.is_err();
-        // Wait for the sandbox to finish.
+        std::fs::write(work.join("done"), "").unwrap();
         let output = worker.join().unwrap();
         assert!(
             output.status.success(),
             "sandbox run must succeed (binding on namespace-local loopback): {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        denied
+        ingress_result.is_err()
     });
     assert!(
         ingress_denied,
         "host must not reach the sandbox's namespace-local loopback (ingress denied)"
     );
-    // The egress denial above proves the sandbox's loopback is not the
-    // host's loopback. The ingress denial above proves the host cannot
-    // reach the sandbox's loopback. Together, both directions of
-    // network denial across the sandbox boundary are demonstrated.
-    // Namespace-local traffic (the sandbox's own loopback) is not a
-    // finding and is not reported as cross-boundary access.
-    let _ = listener; // host listener is no longer needed
 }
 
 /// SR-REQ-TEST-LANES: the outer-host lane must demonstrate denied reads
@@ -459,12 +450,14 @@ fn native_denied_reads_and_writes_through_links_to_ungranted_host_paths() {
     assert_eq!(evidence.lane, "outer-host");
     let probe = evidence.probe;
     let temp = tempfile::tempdir().unwrap();
+    let context = temp.path().join("context");
     let work = temp.path().join("work");
     let outside = temp.path().join("outside");
     let scratch = temp.path().join("scratch");
     for directory in [&work, &outside, &scratch] {
         std::fs::create_dir(directory).unwrap();
     }
+    std::fs::write(&context, "fixture context").unwrap();
     // A secret file in an ungranted host directory.
     std::fs::write(outside.join("secret"), "ungranted host data").unwrap();
     // A link inside the writable workspace that points to the ungranted
@@ -484,10 +477,8 @@ fn native_denied_reads_and_writes_through_links_to_ungranted_host_paths() {
     request["identities"]["backend"]["path"] = probe["backend"]["path"].clone();
     request["identities"]["backend"]["digest"] = probe["backend"]["digest"].clone();
     request["identities"]["runner"] = json!(runner_digest());
-    request["grants"][0]["source"] = json!(work);
-    request["grants"][0]["access"] = json!("read-write");
-    request["grants"][0]["purpose"] = json!("authoring");
-    request["grants"][0]["destination"] = json!("/workspace/component/tests");
+    request["grants"][0]["source"] = json!(context);
+    request["grants"][1]["source"] = json!(work);
     request["grants"][3]["source"] = json!(scratch);
     // The payload attempts to read and write through the links.
     request["argv"] = json!([

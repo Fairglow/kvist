@@ -188,10 +188,10 @@ Set up the target registration and suite entry as prerequisites to scheduling
 the first contract-test phase. Its author starts with the existing suite.
 For behavior that requires a real outer Linux host, keep those assertions in
 the component's approved host lane and retain that evidence separately. For
-example, Galla's native tests use `just test-galla-host` on an outer Linux host;
-the sandboxed contract-test verifier cannot launch another Galla. A portable
-contract test can cover the public behavior it can actually observe; native
-evidence still has to come from the host lane.
+example, Galla's `kvist-contract` suite checks network profile admission with
+`cargo test --offline --locked -p kvist-galla --test kvist-contract`. Use
+`just test-galla-host` on an outer Linux host for runtime isolation evidence;
+the sandboxed contract-test verifier cannot launch another Galla.
 
 The author sees its own flat suite as `tests/` and the public intent, not
 descendant suites or the component tree. Use downstream crate imports, not `#[path]`, `include!`, or
