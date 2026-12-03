@@ -954,9 +954,14 @@ at most six distinct recently read file locators across a refocus restart.
 Preserve bounded redacted excerpts from focused ranges, the selected task's
 starting guidance, and exact requirement locators/excerpts, including numbered
 requirement labels. Retained excerpts are observations, not authority or edit
-preconditions. Also retain the latest bounded redacted reasons for a refused
-read and a rejected file proposal. These are rejection facts, not tool payloads
-or permission to replay them. Steer sooner
+preconditions. In the initial handoff name the selected work, concrete
+starting evidence, writable roots, and how to submit the result. Leave
+phase-specific test locations and checks to the brief. If a lookup is refused
+at the scope boundary, retain the exact redacted reason in the operator
+journal and direct the model to the selected task's readable paths. On
+refocus, a rejected file proposal warrants a fresh, smaller submission based
+on the current file, not a replay of its destination, payload, or rejection
+text. Steer sooner
 after repeated tool activity, asking for one justified test or edit, one
 focused inspection, or a specific blocker rather than more broad exploration.
 Use a typed

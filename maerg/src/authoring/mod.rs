@@ -1035,17 +1035,15 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "read_file".to_owned(),
-            description:
-                "Read a file in the component (such as Cargo.toml, src/..., or tests/...) \
-             with 1-based line numbers. Always read existing files before modifying them so you \
-             preserve existing code."
-                    .to_owned(),
+            description: "Read a file in the working scope with 1-based line numbers. \
+             Read the relevant range of an existing file before editing it."
+                .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Component-relative file path to read (for example Cargo.toml, src/lib.rs, or tests/conformance.rs)"
+                        "description": "Path relative to the working scope or an exact artifact path from the context"
                     },
                     "start_line": {
                         "type": "integer",
@@ -1066,9 +1064,8 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "list_files".to_owned(),
-            description: "List existing files and directories inside the component (excluding \
-             .kvist, .git, and target). Use this when the target path is unknown. \
-             If you know the path, read the relevant lines directly."
+            description: "List files and directories in the working scope when the target path \
+             is unknown. For a known file, read its relevant lines directly."
                 .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
@@ -1084,15 +1081,16 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         search::definition(),
         ToolDefinition {
             name: "write_file".to_owned(),
-            description: "Create or overwrite a single file under src/ or tests/ with \
+            description:
+                "Create or overwrite a single file in the task's writable directories with \
              the exact supplied content."
-                .to_owned(),
+                    .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "destination": {
                         "type": "string",
-                        "description": "Component-relative path under src/ or tests/; the parent directory must exist"
+                        "description": "Relative path within a writable directory; the parent directory must exist"
                     },
                     "content": {
                         "type": "string",
@@ -1105,10 +1103,11 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "edit_file".to_owned(),
-            description: "Replace one exact substring in an existing file under src/ or tests/. \
+            description:
+                "Replace one exact substring in an existing file in a writable directory. \
              Use a short, unique excerpt from a focused read. Same-file edits in one turn \
              apply in order as one batch; a rejected batch writes nothing."
-                .to_owned(),
+                    .to_owned(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {

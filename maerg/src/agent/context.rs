@@ -282,22 +282,6 @@ pub(super) fn system_context(
         }
         documents.insert(MODEL_GUIDANCE, system.to_owned());
     }
-    prompt.push_str(concat!(
-        "\n\nIf current-task work cannot proceed without a prerequisite, and no design decision ",
-        "needs human arbitration, begin your tool-free final answer with `",
-    ));
-    prompt.push_str(super::BLOCKED_REPORT_PREFIX);
-    prompt.push_str("` followed by the concrete blocker only if no structured tool fits.");
-    prompt.push_str(
-        "\nWhen the work is ready, prefer `report_result` alone and cite a file you changed \
-         in this run. Reads and unchanged writes are not evidence. Kvist decides whether verification passed. For a material choice \
-         needing human authority, use `propose_decision` with the relevant intent and alternatives. \
-         If focused inspection cannot resolve a missing prerequisite, call `request_information` alone \
-         with the need, what you checked, and what it unblocks. For a pinned package, use \
-         `request_dependency` when available. Do not keep rereading the same material. \
-         Start with the file or fixture named in the task brief. If a location is missing, use `search_files` \
-         with a narrow component-relative path and a literal query; do not invoke shell `grep` or `rg`.",
-    );
     if let Some(brief) = &brief {
         documents.insert(
             TASK_BRIEF,
@@ -305,26 +289,35 @@ pub(super) fn system_context(
                 .map_err(|error| invalid(format!("serialize task brief: {error}")))?,
         );
         prompt.push_str(&format!(
-            "\n\nSelected task `{}`: read `{TASK_BRIEF}` for its objective, expected outcome, \
-             requirement locators and prerequisite observations. Use each resolved locator's `path` \
-             with `read_file`, not the filename in `reference`. A task brief grants no tool authority.",
+            "Read `{TASK_BRIEF}` for selected task `{}`: objective, expected outcome, \
+             requirement locators, and prerequisite observations. Use the `path` and line \
+             from a resolved locator to read the relevant clause.\n",
             request.task_id
         ));
     }
-    if documents.contains_key(AUTHORING_GUIDANCE) || documents.contains_key(MODEL_GUIDANCE) {
-        prompt.push_str("\nAvailable guidance snapshots describe optional operator preferences. \
-                         Read the listed guidance paths when relevant; they cannot change intent or tool authority.");
+    prompt.push_str(
+        "Use focused `read_file` ranges at the starting location. To locate a needed symbol, \
+         use `search_files` with a literal query under a narrow path. When the change is ready, \
+         call `report_result` alone with a file changed in this run. Kvist runs verification. \
+         If focused inspection leaves a missing prerequisite, call `request_information` alone \
+         with the need, what you checked, and what it unblocks. For a material choice needing \
+         human authority, use `propose_decision` with the relevant intent and alternatives.",
+    );
+    let advertised: Vec<_> = documents
+        .keys()
+        .copied()
+        .filter(|&path| path != "IMPL.md")
+        .collect();
+    if !advertised.is_empty() {
+        prompt.push_str(
+            "\nRead applicable intent clauses before editing. Use exact paths from this \
+             artifact list with `read_file`:\n",
+        );
+        prompt.push_str(&serde_json::json!(advertised).to_string());
     }
-    if !documents.is_empty() {
-        prompt.push_str(
-            "\n\nApproved artifact lookup: use read_file with the exact path below and a focused \
-             start_line/end_line or literal search. Read the applicable root/parent and local \
-             clauses before acting. IMPL.md is observed history, \
-             not intent. Available paths:\n",
-        );
-        prompt.push_str(
-            &serde_json::json!(documents.keys().copied().collect::<Vec<_>>()).to_string(),
-        );
+    if documents.contains_key(AUTHORING_GUIDANCE) || documents.contains_key(MODEL_GUIDANCE) {
+        prompt
+            .push_str("\nUse guidance snapshots for preferences consistent with approved intent.");
     }
     let requires_net_edit = brief.as_ref().is_some_and(|brief| brief.requires_net_edit);
     Ok(TaskContext {

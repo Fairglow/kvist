@@ -183,6 +183,20 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
         dir.path(),
         move |index, request| {
             let messages = request["messages"].as_array().expect("messages");
+            let tool_text = messages
+                .iter()
+                .filter(|m| m["role"] == "tool")
+                .filter_map(|m| m["content"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if index == 2 {
+                assert!(tool_text.contains("readable path named in the task brief"));
+                assert!(!tool_text.contains("../tests/contract.rs"));
+            }
+            if index == 3 {
+                assert!(tool_text.contains("Submit a smaller, complete call"));
+                assert!(!tool_text.contains("rejected-payload-marker"));
+            }
             let text = messages
                 .iter()
                 .filter_map(|m| m["content"].as_str())
@@ -205,9 +219,10 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
                         .contains("// retained observation")
                 );
                 assert!(text.contains("first assertion that would"));
-                assert!(text.contains("read_file: path") && text.contains("../tests/contract.rs"));
-                assert!(text.contains("write_file: malformed or truncated JSON arguments"));
-                assert!(text.contains("submit one smaller valid edit or test"));
+                assert!(!text.contains("../tests/contract.rs"));
+                assert!(text.contains("last file proposal was not applied"));
+                assert!(text.contains("complete tool call at the file named in the brief"));
+                assert!(!text.contains("src/new.rs"));
                 assert!(!text.contains("rejected-payload-marker"));
                 assert!(!text.contains("Use the result already in context"));
                 assert!(!messages.iter().any(|m| m["role"] == "tool"));
@@ -242,6 +257,13 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
     assert!(calls < 20, "same tool loop was not broken");
     assert!(!dir.path().join("src/new.rs").exists());
     let journal = events(dir.path());
+    assert!(journal.iter().any(|e| {
+        e["type"] == "tool_failure"
+            && e["data"]["name"] == "read_file"
+            && e["data"]["failure"]["message"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("../tests/contract.rs"))
+    }));
     assert_eq!(
         journal
             .iter()

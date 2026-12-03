@@ -90,15 +90,15 @@ pub(super) fn stage_with(
             })
             .collect::<Vec<_>>();
         let phase = serde_json::json!({
-            "description":"One observable behavior, one starting file or fixture, and explicit non-goals",
-            "expected_outcome":"Passing component tests, named public cases, or one concrete review deliverable, as appropriate to the phase"
+            "description":"One observable behavior or review goal, a relevant starting point, and the next useful action",
+            "expected_outcome":"A discriminating assertion or concrete review evidence for this phase"
         });
         let brief = serde_json::json!({
             "human_request":guidance,
-            "drafting_guidance":"Use public delivery IDs in depends_on. On an authoring phase, optionally declare already-existing required_read_paths for required fixtures or references (at most eight exact component-relative read_file paths; only tests/<file> in a flat contract suite). Implement with white-box tests first. Independently test the public contract in the external suite without reading component source. Name exact public Rust libtest cases and expect them to pass. Follow with source review, specialist security audit and compliance. Do not rewrite or retire existing tasks.",
+            "drafting_guidance":"Preserve existing tasks. Use public delivery IDs in depends_on for real prerequisites. For each phase, give a self-contained handoff with the starting symbol, fixture or evidence and a concrete result. In implement_code, name the implementation target, component test location, and assertion. In contract_tests, name the public entry point and expected output in the flat suite's tests/ directory, and pin exact public Rust libtest cases. For required existing inputs, use up to eight exact broker-readable paths in that phase's required_read_paths. Describe files to create in the phase description. Follow test authoring with source review, specialist security audit and compliance.",
             "draft_schema":{
                 "schema_version":1,
-                "rationale":"Why this work is needed and what is deliberately excluded",
+                "rationale":"Why the bounded change is needed",
                 "document_edits":[{"path":"REQUIREMENTS.md", "before":"unique exact excerpt", "after":"replacement with stable clause"}],
                 "items":[{
                     "id":"a-new-kebab-case-stem", "title":"One bounded outcome",
@@ -350,7 +350,7 @@ pub(super) fn definitions(
         for (suffix, label, kind, phase) in [
             (
                 "implement-code",
-                "Implementation and white-box tests",
+                "Implementation and component tests",
                 TaskKind::Implementation,
                 item.implement_code,
             ),

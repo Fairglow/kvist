@@ -740,7 +740,9 @@ fn resilience_repeated_reads_receive_steering_until_the_model_returns_a_result()
                     .expect("steering");
                 assert!(steering.contains("next unmet requirement"), "{steering}");
                 assert!(steering.contains("start_line") && steering.contains("search"));
-                assert!(steering.contains("propose_decision"));
+                assert!(
+                    steering.contains("request_information") && steering.contains("report_result")
+                );
                 return (serde_json::json!([]), "Verified final result".into());
             }
             (read_call("src/file.rs"), String::new())

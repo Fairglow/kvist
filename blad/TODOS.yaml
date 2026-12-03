@@ -3130,8 +3130,8 @@ tasks:
   - id: "blad-polyglot-source-syntax-precedence"
     item: "polyglot-source-viewing"
     title: "implement_code: select explicit syntax before a file extension"
-    description: "Start at src/markdown.rs::find_syntax. Create and register src/syntax.rs with a small internal selector. Put explicit_syntax_overrides_file_extension in its #[cfg(test)] module: sample.rs selects Rust without an override and Python with one. Use the same selector for existing fenced-code tags with no file path so the helper has a production caller. Do not change Markdown output, standalone file rendering, or shebang detection."
-    context: "Use the existing syntect assets and preserve the current language lookup, alias handling, and plain-text fallback. The test belongs in src/syntax.rs."
+    description: "Start at src/markdown.rs::find_syntax. Create and register src/syntax.rs with a small internal selector. In that file's test module, add explicit_syntax_overrides_file_extension: sample.rs selects Rust by extension and Python when explicitly selected. Route existing fenced-code tags through the selector using the supplied tag alone."
+    context: "Reuse the shared syntect assets and preserve the language lookup, aliases, and plain-text fallback for fenced-code tags."
     purpose: "Establish syntax precedence before connecting it to document rendering."
     expected_outcome: "The local regression distinguishes an explicit Python selection from automatic Rust selection for the same path."
     kind: implementation
@@ -3153,8 +3153,8 @@ tasks:
   - id: "blad-polyglot-source-implement-code"
     item: "polyglot-source-viewing"
     title: "implement_code: support source code viewing with syntect autodetection"
-    description: "Start with the selection helper in src/syntax.rs. Add extensionless Python shebang detection and a plain-text fallback, with source_selection_handles_shebang_and_plain_text in the same file. Then use the helper in src/display.rs to render source files without changing Markdown behavior. Preserve wrapping and optional left-margin line numbers."
-    context: "The preceding phase established explicit-over-extension precedence. Use its syntect assets and do not implement diff or log styling here."
+    description: "Start with the selector in src/syntax.rs. Add source_selection_handles_shebang_and_plain_text there, using an extensionless Python script and an unrecognized file. Extend the selector to pass those cases, then use it for source documents in src/display.rs. Preserve the existing Markdown route, wrapping, and optional left-margin line numbers."
+    context: "Reuse the selector's syntect assets. Try explicit syntax and recognized extensions before the first-line match."
     purpose: "Provide native syntax highlighting across Rust, Python, Go, TypeScript, TOML, and JSON files."
     expected_outcome: "A Rust file is styled by extension, an extensionless Python script by shebang, and an unknown file as inert plain text. Explicit syntax wins; wrapping and optional left-margin line numbers remain available."
     kind: implementation
@@ -3179,8 +3179,8 @@ tasks:
   - id: "blad-polyglot-source-contract-tests"
     item: "polyglot-source-viewing"
     title: "Public contract: polyglot source code detection and rendering"
-    description: "Assert that various source languages are detected and styled correctly through the public CLI and viewer."
-    context: "Independent public contract test outside the component boundary."
+    description: "Add test_polyglot_source_detection_and_highlighting in tests/contract.rs. Open a Rust file, an extensionless Python script, and an unknown file in a terminal and assert the rendered styles and visible text. Exercise --syntax on the Rust path with Python content to check explicit precedence."
+    context: "Use the documented blad CLI in a terminal view; redirected output defaults to plain text."
     purpose: "Verify public behavior of polyglot-source-viewing under contract."
     expected_outcome: "Integration tests confirm syntax highlighting across languages without escape corruption."
     kind: contract-test
@@ -3372,10 +3372,10 @@ tasks:
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: omit the vertical scrollbar"
-    description: "Start at src/viewport.rs::compose. Add scrolling_keeps_the_rightmost_body_cell_blank in that file's #[cfg(test)] module: render more body rows than fit and assert that the last visual cell is whitespace before and after scrolling. Then remove the scrollbar overlay without clipping the preceding text cell or changing the footer."
+    description: "Start at src/viewport.rs::compose. Add scrolling_keeps_the_rightmost_body_cell_blank beside its existing tests: render more body rows than fit and assert that the last visual cell is whitespace before and after scrolling. Keep the existing padded body rows as rendered, preserving the preceding visible text cell and the footer."
     context: "compose replaces the rightmost padding cell with a thumb or track. Reuse the fixture and terminal cell-width helpers in src/viewport.rs."
     purpose: "Remove scrollbar glyphs from terminal copy-paste."
-    expected_outcome: "Scrolling a tall document leaves the rightmost body cell whitespace at the top and after scrolling, without clipping the last visible text cell."
+    expected_outcome: "At the top and after scrolling, the rightmost body cell is whitespace and the preceding text cell stays visible."
     kind: implementation
     status: pending
     depends_on: []
@@ -3394,8 +3394,8 @@ tasks:
   - id: "blad-viewport-location-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: report viewport position in the footer"
-    description: "Start at src/display.rs::viewer_session where footer is computed before constructing the frame. Test top, middle and bottom positions for a multi-page document, then format the location according to the Window location indicator in CONTRACT.md. Preserve search and stream notices."
-    context: "The scrollbar omission is a separate phase. Derive line bounds from the visible body, not the header or footer rows."
+    description: "Start at src/display.rs::viewer_session where the footer is computed before constructing the frame. Add footer_displays_top_middle_and_bottom_locations beside the footer logic, using a multi-page document. Format the location according to the Window location indicator in CONTRACT.md and preserve search and stream notices."
+    context: "Derive the visible range from the body's line bounds."
     purpose: "Keep viewing coordinates visible without a scrollbar."
     expected_outcome: "A multi-page document shows the bracketed percentage, 1-based visible range and TOP, SCROLL or BOTTOM as applicable."
     kind: implementation
@@ -3417,8 +3417,8 @@ tasks:
   - id: "blad-clean-viewport-contract-tests"
     item: "clean-viewport-location"
     title: "Public contract: clean viewport copy-paste and status location"
-    description: "Open a document taller than the viewport and check the visible body right edge and the exact bottom status format before and after navigation. Use documented CLI behavior only."
-    context: "Independent public contract test outside the component boundary."
+    description: "Add test_clean_viewport_selection_and_location in tests/contract.rs. Open a document taller than the terminal viewport, navigate through top, middle and bottom, and assert right-edge whitespace in the body and the exact location format in the footer."
+    context: "Use a fixed viewport height and known document length so the visible line bounds are predictable."
     purpose: "Verify public behavior of clean-viewport-location under contract."
     expected_outcome: "Viewport buffers contain whitespace margins and correct location formatting."
     kind: contract-test
@@ -3499,8 +3499,8 @@ tasks:
   - id: "blad-tool-inspection-implement-code"
     item: "tool-call-inspection"
     title: "implement_code: format agent tool calls and deterministic CLI headers"
-    description: "Start with a render fixture for a structured tool call. Use src/syntax.rs for the JSON arguments and diff payload, with stdout and stderr separately labelled. Add a header using the canonical CLI equivalent from the approved tool record or mapping; never execute the command or guess a mapping that is not available."
-    context: "This phase reuses the source and patch renderers. Ask for the exact canonical mapping if a required Kvist operation has no approved source for it."
+    description: "Start in src/display.rs with known_tool_record_renders_canonical_cli_and_payloads and a fixture for one structured tool call. Use src/syntax.rs for the JSON and patch rendering and label stdout and stderr separately. Render the canonical CLI equivalent as header text from the approved tool record or mapping."
+    context: "Use the approved mapping for the fixture's operation. If that mapping is missing, request the exact mapping needed for the header."
     purpose: "Provide transparent tool execution inspection with CLI command mapping."
     expected_outcome: "A known Kvist tool record renders the exact CLI header, indented JSON, a styled file patch, and distinct stdout and stderr sections."
     kind: implementation
@@ -3607,7 +3607,7 @@ tasks:
     item: "document-viewer-library"
     title: "implement_code: export DocumentViewer library API for Ratatui embedding"
     description: "Start at src/lib.rs and the exact blad.library/v1 signatures in CONTRACT.md. Create src/viewer.rs and put the render regression in its #[cfg(test)] module: sentinel cells outside a nonzero-origin Ratatui sub-viewport must be unchanged. Export the approved API and test one forwarded scroll event and one ignored F-key."
-    context: "src/viewer.rs is a new output; tests/viewer.rs already exercises the standalone terminal viewer. Reuse local rendering where practical; do not start a terminal loop or inspect host internals. Use the approved dependency request path if Ratatui is not declared."
+    context: "Reuse local rendering helpers. Render directly into the caller's Ratatui buffer and consume only the events described by the library contract."
     purpose: "Provide zero-overhead library embedding into terminal host viewports."
     expected_outcome: "Rendering updates only the supplied Ratatui rectangle; scrolling changes the location and a host F-key is ignored."
     kind: implementation
@@ -3633,8 +3633,8 @@ tasks:
   - id: "blad-library-v1-contract-tests"
     item: "document-viewer-library"
     title: "Public contract: DocumentViewer library embedding contract"
-    description: "Verify DocumentViewer rendering and event handling when embedded in an external Ratatui buffer."
-    context: "Independent public contract test outside the component boundary."
+    description: "Add test_document_viewer_library_embedding in tests/contract.rs using the exported DocumentViewer API. Render into an offset Viewport and check the surrounding sentinel cells, then forward a scroll event and a function key and assert their outcomes and the viewer location."
+    context: "Use a document taller than the fixture viewport so a forwarded scroll changes the location."
     purpose: "Verify public behavior of document-viewer-library under contract."
     expected_outcome: "Library embedding fixtures pass with correct sub-viewport clipping and event propagation."
     kind: contract-test
@@ -3716,7 +3716,7 @@ tasks:
     item: "standalone-xdg-config"
     title: "implement_code: load XDG configuration and themes in standalone mode"
     description: "Start at src/main.rs::render_options. Add a resolver test beside it using isolated user and system fixture roots, then wire TOML config and named themes into render options. Check that absent config preserves defaults and that an explicit CLI theme still takes precedence."
-    context: "src/theme_file.rs currently handles explicit JSON files; preserve that interface. Use the user and system paths in R-022/R-023 without probing unrelated project files. Use the approved dependency request path if a TOML parser is needed."
+    context: "Use the user and system paths in R-022/R-023. Preserve explicit JSON theme files handled by src/theme_file.rs."
     purpose: "Support user XDG themes and zero-setup execution."
     expected_outcome: "A standalone invocation in a temporary directory honors a valid XDG theme. With no config it succeeds using existing defaults; neither invocation creates .kvist or writes config files."
     kind: implementation

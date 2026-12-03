@@ -65,13 +65,13 @@ impl Budget {
 pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "search_files".into(),
-        description: "Find a literal string in component files with 1-based line numbers. Start with a narrow path such as src/agent and an optional literal file_pattern such as .rs. Partial results require a narrower query or directory. No shell or regular expressions.".into(),
+        description: "Find a literal string in working-scope files with 1-based line numbers. Start with a specific file or directory; narrow the query or directory when results are partial.".into(),
         parameters: json!({
             "type":"object","additionalProperties":false,"required":["path","query"],
             "properties":{
                 "path":{"type":"string","description":"Component-relative file or directory; prefer a narrow path."},
                 "query":{"type":"string","minLength":1,"maxLength":MAX_QUERY,"description":"Single-line literal substring."},
-                "file_pattern":{"type":"string","minLength":1,"maxLength":MAX_QUERY,"description":"Optional literal substring of the file path, not a glob."}
+                "file_pattern":{"type":"string","minLength":1,"maxLength":MAX_QUERY,"description":"Optional literal substring of the file path."}
             }
         }),
     }

@@ -23,9 +23,8 @@ const REQUIRED: [&str; 5] = [
 pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         name: NAME.to_owned(),
-        description: "Pause only for a material choice that local intent does not settle and \
-            that you cannot safely make. Do not use this for clarification of routine work, \
-            progress or completion. Use `report_result` when work is ready for verification."
+        description: "Pause for a material choice that local intent leaves open and that \
+            needs human authority. Cite the applicable intent and compare concrete alternatives."
             .to_owned(),
         parameters: json!({
             "type":"object",

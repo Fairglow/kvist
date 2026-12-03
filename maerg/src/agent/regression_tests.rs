@@ -562,6 +562,7 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
         ),
     )
     .unwrap();
+    fs::write(dir.path().join("IMPL.md"), "# Past observations\n").unwrap();
     let root_contract = dir.path().join("ROOT_CONTRACT.md");
     fs::write(&root_contract, "# Project\n\n## Root rules\n\nRoot text.\n").unwrap();
     let root_alias = "/workspace/context/ROOT_CONTRACT.md";
@@ -569,6 +570,7 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     let selected = [
         PathBuf::from("/workspace/component/TODOS.yaml"),
         PathBuf::from("/workspace/component/REQUIREMENTS.md"),
+        PathBuf::from("/workspace/component/IMPL.md"),
         PathBuf::from(root_alias),
     ];
     request.context_paths = &selected;
@@ -577,6 +579,19 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
     let prepared = context::system_context(&request, "private model preference").unwrap();
     let system = &prepared.system;
     assert!(system.contains("TASK_BRIEF.json") && system.contains("MODEL_GUIDANCE.txt"));
+    assert!(system.contains("path` and line"));
+    assert!(system.contains("`report_result` alone with a file changed"));
+    assert!(system.contains("`request_information` alone"));
+    for unrelated in [
+        "grep",
+        "KVIST_TASK_BLOCKED:",
+        "white-box",
+        "black-box",
+        "IMPL.md",
+    ] {
+        assert!(!system.contains(unrelated), "{system}");
+    }
+    assert!(prepared.documents.contains_key("IMPL.md"));
     assert!(!system.contains("exact selected context"));
     assert!(!system.contains("private model preference"));
     assert!(!system.contains("The linked clause"));

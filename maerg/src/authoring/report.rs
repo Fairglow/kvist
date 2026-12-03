@@ -27,9 +27,8 @@ struct FileEvidence {
 pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         name: NAME.into(),
-        description: "When work is ready for Kvist to verify, call this tool alone. Cite files \
-            you changed in this run and what each demonstrates. Reading files and identical \
-            writes do not count. It cannot mark the task complete."
+        description: "When the change is ready for Kvist to verify, call this tool alone. Cite \
+            confirmed file changes from this run and what each demonstrates."
             .into(),
         parameters: json!({
             "type":"object","additionalProperties":false,"required":["summary","evidence"],

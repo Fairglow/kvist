@@ -227,9 +227,13 @@ The system MUST enforce four explicit, bounded roles for all model interactions:
    independent tasks. Free-form prompts delegated to Skott and non-role repair
    assistance use separate runtime policies.
 3. **Focused authoring**: Resolve selected requirement locators and check
-   required existing inputs before inference. On repeated inspections without
+   required existing inputs before inference. Give the author a constructive
+   handoff for the selected phase: relevant inputs, working scope, first
+   action, and evidence of completion. On repeated inspections without
    progress, preserve bounded relevant observations and direct the agent to a
-   concrete next step or a specific blocker. Never require an uninformed edit.
+   concrete next step or a specific blocker. Keep out-of-scope lookup details
+   in operator diagnostics rather than refocus guidance. Never require an
+   uninformed edit.
 
 ### REQ-ARTIFACT-MODEL
 

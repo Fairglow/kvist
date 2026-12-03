@@ -19,8 +19,8 @@ pub struct InformationRequest {
 pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         name: NAME.into(),
-        description: "Call alone to pause the task for one missing fact, artifact or readable \
-            location after focused checks. This cannot grant rights or install a dependency."
+        description: "Call alone to pause for one missing fact, artifact or readable location \
+            after focused checks. Say what the answer would let you do next."
             .into(),
         parameters: json!({
             "type":"object","additionalProperties":false,

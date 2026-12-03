@@ -4512,20 +4512,6 @@ pub fn commit_accepted(project_dir: &Path, acceptance_id: &str, is_json: bool) -
     }
 }
 
-const RUST_GUIDANCE: &str = r#"Language: Rust:
-- Code Style: Ensure code is perfectly formatted according to `rustfmt` conventions.
-- Error Handling: Avoid generic errors. Use idiomatic `Result<T, E>` and `Option<T>` types. Avoid `unwrap()` and `expect()` in production code.
-- Visibility: Keep struct fields, modules, and functions private unless they are explicitly part of the public contract.
-- Tests: Write unit tests in a `mod tests` block with `#[cfg(test)]`. Use doctests `/// ```rust` for public library items.
-"#;
-
-const PYTHON_GUIDANCE: &str = r#"Language: Python:
-- PEP 8: Follow PEP 8 style guide strictly (proper spacing, naming conventions).
-- Type Annotations: Use explicit type hints (PEP 484) on all function signatures and complex variables.
-- Data Structures: Use standard Python dataclasses, typed dictionaries, or Pydantic models for structured data.
-- Tests: Write unit/integration tests using `unittest` or `pytest` suites.
-"#;
-
 const ATTEMPT_SCHEMA_VERSION: u32 = 1;
 const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 1_048_576;
 const MAX_ATTEMPT_EVENTS: usize = 1_024;
@@ -4669,33 +4655,30 @@ fn detect_language(component_dir: &Path) -> &'static str {
     "generic"
 }
 
-fn authoring_prompt(component: &Path, lang: &str, write_scope: &[AttemptWriteScope]) -> String {
-    let mut prompt = format!(
-        "Selected component `{}`. Execute the selected task according to the approved intent. \
-         Deliver the change with passing component-local tests. Put any regression named \
-         in the brief beside its implementation or in this \
-         component's `tests/`. Inspect and change only component-local source and tests; \
-         do not look for files in parent directories.\n",
+fn authoring_prompt(component: &Path, write_scope: &[AttemptWriteScope]) -> String {
+    format!(
+        "Implement the selected task for `{}`. Start at the symbol or fixture named in the brief. \
+         Inspect the relevant lines, then make the smallest change that satisfies the selected \
+         requirement and add a focused regression where the brief or component conventions \
+         place it. Use `edit_file` with a short, exact excerpt for an existing file.{}",
         component.display(),
-    );
-    prompt.push_str(match lang {
-        "rust" => RUST_GUIDANCE,
-        "python" => PYTHON_GUIDANCE,
-        _ => "",
-    });
-    prompt.push_str(&authoring_scope_directive(write_scope));
-    prompt
+        authoring_scope_directive(write_scope)
+    )
+}
+
+fn contract_authoring_prompt(component: &Path) -> String {
+    format!(
+        "Verify the public contract of `{}` using the selected brief and published intent. \
+         Exercise the public Rust APIs or documented CLI with representative inputs and \
+         assert the documented outputs. Add the named cases to `tests/contract.rs` or a \
+         sibling module it declares. Keep assertions aligned with the contract when they \
+         uncover a discrepancy.",
+        component.display()
+    )
 }
 
 /// A prompt directive naming the component-relative directories the model may
 /// write to, derived from the same approved write scope the broker enforces.
-///
-/// The task prompt advertises code best practices but not the authoring
-/// boundary, so a model that has never seen the scope proposes writes at the
-/// component root (which the broker then drops). Telling the model the exact
-/// boundary up front keeps its first proposal inside it. The roots are the
-/// final path component of each approved scope entry (component-relative), so
-/// the directive always matches the enforcement.
 fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
     let mut roots: Vec<String> = write_scope
         .iter()
@@ -4711,16 +4694,7 @@ fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
     }
     let list: Vec<String> = roots.iter().map(|root| format!("`{root}/`")).collect();
     format!(
-        "\nAuthoring Scope:\n\
-         - Start with the brief's named symbol or fixture. Use focused `read_file` ranges before editing; use `list_files` only when the relevant path is unknown.\n\
-         - Prefer `edit_file` for targeted changes to existing files; never overwrite an existing module with a stub.\n\
-         - You may only create or modify files under {} within this component, using \
-         component-relative destinations (for example `src/main.rs`).\n\
-         - Do not write at the component root or anywhere outside those directories; \
-         the sandbox rejects any other destination. Use `read_file` to read `Cargo.toml` and `request_dependency` to request dependencies.\n\
-         - This task is ALREADY approved by the user. If local intent settles an issue, keep working within it. Use `propose_decision` only for a material uncovered choice that blocks safe progress; cite local intent and explain the consequences of each alternative. Do not use it for progress, completion, or normal implementation/test details.\n\
-         - There is no shell or `cargo` tool during authoring. Report changed files with `report_result`; Kvist runs offline verification separately. If a necessary fact or artifact is unavailable after focused checks, call `request_information` alone. Never skip, ignore, or weaken a test to pass verification.\n\
-         - Do not launch Galla from protected tests: the verifier is already inside Galla and nesting is refused. Run portable assertions directly; put assertions that genuinely need a fresh sandbox in the project's explicit outer-host test lane. Do not hide a failed prerequisite behind an early return. No tool runs tests on the host.\n",
+        "\nUse component-relative edit paths under {}.",
         list.join(", ")
     )
 }
@@ -5662,23 +5636,11 @@ fn execute_task_under_lock(
         let prompt = if review {
             String::new()
         } else if suite.is_some() {
-            format!(
-                "Author independent tests for the public contract of `{}`. Read the selected task \
-                 and public intent. Use only public Rust APIs or the documented CLI, and public \
-                 inputs/outputs. Your `tests/` exposes only the flat external suite, not the \
-                 component's own files or descendant suites. Add named cases to `tests/contract.rs` \
-                 or sibling modules it declares. \
-                 Do not import source with include or path attributes, inspect source at runtime, \
-                 use private fixtures, or alter the implementation. Cite changed files in \
-                 `report_result`; Kvist runs verification and completes the task only when all \
-                 tests pass. If a valid assertion exposes a discrepancy, retain it for separate \
-                 development instead of weakening it.",
-                context.component_path.display()
-            )
+            contract_authoring_prompt(&context.component_path)
         } else {
             let lang = detect_language(&context.component_dir);
             context_files.extend(crate::agent::guidance_path(&context.component_dir, lang)?);
-            authoring_prompt(&context.component_path, lang, &write_scope)
+            authoring_prompt(&context.component_path, &write_scope)
         };
         let mut sequence = if review {
             None
@@ -8255,6 +8217,35 @@ mod tests {
         read_attempt_journal, read_queue, resolve_task_spec, unresolved_attempt_error,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
+
+    #[test]
+    fn authoring_prompts_name_the_phase_work_and_evidence() {
+        let scope = [super::AttemptWriteScope {
+            path: "demo/src".into(),
+            pre_digest: String::new(),
+        }];
+        let implementation = super::authoring_prompt(std::path::Path::new("demo"), &scope);
+        assert!(implementation.contains("symbol or fixture named in the brief"));
+        assert!(implementation.contains("`edit_file`"));
+        assert!(implementation.contains("under `src/`"));
+        for unrelated in [
+            "tests/contract.rs",
+            "white-box",
+            "black-box",
+            "parent directories",
+            "Galla",
+            "Cargo",
+            "shell",
+        ] {
+            assert!(!implementation.contains(unrelated), "{implementation}");
+        }
+
+        let contract = super::contract_authoring_prompt(std::path::Path::new("demo"));
+        assert!(contract.contains("public Rust APIs or documented CLI"));
+        assert!(contract.contains("named cases to `tests/contract.rs`"));
+        assert!(!contract.contains("src/"));
+        assert!(!contract.contains("include"));
+    }
 
     fn task(id: &str, status: TaskStatus, deps: &[&str]) -> Task {
         Task {

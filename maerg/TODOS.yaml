@@ -8548,16 +8548,17 @@ tasks:
   - id: "protected-authoring-context-recovery-implement-code"
     item: "protected-authoring-context-recovery"
     title: "Enforce role capacity and refocus on evidence"
-    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Resolve numbered requirement links and retain bounded, redacted excerpts and the next step when refocusing."
+    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Give authoring a phase-specific starting point and completion cue. Resolve numbered requirement links and carry bounded excerpts and the next useful action when refocusing."
     context: "Two Blad tasks stalled in read-only investigation. The later task-planning run compacted repeatedly under a command-profile default of 8192 tokens. Preserve prior attempts and enforce the approved broker scope."
     purpose: "Keep capacity and incomplete task input failures separate from model behavior."
-    expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. Refocus carries the selected task and useful observations without replay."
+    expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. The handoff identifies where to start and what to produce. A denied lookup stays in operator diagnostics; refocus carries the selected task, useful observations, and a focused next action."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
+      - "authoring_prompts_name_the_phase_work_and_evidence"
       - "independent_review_refuses_a_small_window_discovered_after_model_load"
       - "large_read_preview_carries_a_cursor_without_shortening_the_trajectory"
       - "persistent_read_loop_refocuses_with_recent_locators_without_replaying_results"

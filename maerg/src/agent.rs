@@ -1478,9 +1478,9 @@ fn context_correction(
         *used += 1;
     }
     let next = if fresh {
-        "Continue in fresh context: reissue only the needed call if it fits, or use a smaller focused proposal. Never replay effects."
+        "Continue from current file contents. Use a focused read or a smaller proposal for the next needed change."
     } else {
-        "Use a smaller batch, shorter edit, or focused read/search page. Do not retry the same oversized proposal."
+        "Use a smaller batch, shorter edit, or focused read/search page."
     };
     let notice = format!("{reason}\n{next}");
     live.record(
@@ -1898,13 +1898,22 @@ fn execute_agent_inner(
                 }));
             };
             let fresh_context = step.attempt == step.limit;
-            let mut feedback = report.feedback(step);
+            let mut feedback = format!(
+                "Detected repetitive generation ({report}). Recovery {}/{}: the incomplete \
+                 response was discarded before dispatch. Take one focused step for the selected \
+                 requirement: inspect a specific missing fact, make a justified edit, or report \
+                 the concrete blocker.",
+                step.attempt, step.limit,
+            );
             if fresh_context {
                 conversation.restart_context(execution_prompt, None);
                 context.clear_history();
-                feedback.push_str(
-                    " Fresh context: verify the latest relevant observation and take one concrete authorized step. For a rejected edit, reread only the affected file range and use a small exact replacement.",
-                );
+                feedback.push_str(" Use the current file contents as your baseline.");
+                if last_file_rejection.is_some() {
+                    feedback.push_str(
+                        " For the next edit, read the relevant range and submit a small, exact replacement.",
+                    );
+                }
             }
             *corrections_used = corrections_used.saturating_add(1);
             live.record(
@@ -2180,10 +2189,10 @@ fn execute_agent_inner(
                         conversation.push_user(feedback.clone());
                     }
                     conversation.push_user(notice);
-                    conversation.push_user(format!(
-                        "Predecessor: protected run {session_id}, generations through {generations}. The private operator journal at {} contains ordered JSONL model attempts, broker decisions and tool outcomes; it is not a sandbox input. Use approved workspace tools to reconcile prior work.",
-                        redact_bounded(&live_path.display().to_string(), &redactions, 4096),
-                    ));
+                    conversation.push_user(
+                        "Continue from current file contents. Read the relevant range in the \
+                         next file named in the brief, then take one focused step.",
+                    );
                     context.clear_history();
                     model_attempts = 0;
                     last_action_label = "context rollover".into();
@@ -2301,7 +2310,10 @@ fn execute_agent_inner(
                 conversation.restart_context(execution_prompt, None);
                 context.clear_history();
                 conversation.push_user(
-                    "The previous generation hit the provider's output-token limit. Earlier confirmed edits are retained, but none of the incomplete turn's calls ran. Do not retrace the full investigation. Inspect only the most relevant evidence, then make one small authorized change or submit `report_result` with a confirmed change if the work is ready."
+                    "The previous generation hit the provider's output-token limit before its \
+                     calls ran. Earlier confirmed edits remain in place. Check the relevant \
+                     range and submit one small, complete change, or call `report_result` with \
+                     a confirmed change if the work is ready."
                         .to_owned(),
                 );
                 model_attempts = 0;
@@ -2414,7 +2426,6 @@ fn execute_agent_inner(
             if let Some(read) = malformed_read
                 && plan.dropped.is_empty()
             {
-                focus.note_rejection(&read.tool, &read.content, &redactions);
                 progress::reject_malformed_read_batch(
                     current,
                     &plan.reads,
@@ -2559,7 +2570,7 @@ fn execute_agent_inner(
 
             if !plan.dropped.is_empty() {
                 for dropped in &plan.dropped {
-                    focus.note_rejection(&dropped.tool, &dropped.reason, &redactions);
+                    focus.note_file_rejection(&dropped.tool, &dropped.reason, &redactions);
                     failure::record(
                         &live,
                         &dropped.tool,
@@ -2597,7 +2608,12 @@ fn execute_agent_inner(
                         .iter()
                         .find(|dropped| dropped.call_id == intent.id)
                         .map_or("another proposal in this batch was refused", |dropped| {
-                            dropped.reason.as_str()
+                            match dropped.tool.as_str() {
+                                "read_file" | "list_files" | "search_files" => {
+                                    "use a readable path named in the task brief or a focused lookup in the working scope"
+                                }
+                                _ => dropped.reason.as_str(),
+                            }
                         });
                     let feedback =
                         redact_bounded(&format!("Not executed: {reason}"), &redactions, 320);
@@ -2608,7 +2624,9 @@ fn execute_agent_inner(
                     )?;
                 }
                 conversation.push_user(
-                    "Take one necessary step using the broker tools. Do not retry an out-of-scope lookup. If a file proposal was refused, submit one smaller valid change using the tool schema. If a necessary fact or artifact is unavailable after focused inspection, call `request_information` alone.",
+                    "Use the tool result to choose one focused step for the selected requirement. \
+                     If a necessary fact or artifact is unavailable after focused inspection, \
+                     call `request_information` alone.",
                 );
                 continue;
             }
@@ -2758,13 +2776,14 @@ fn execute_agent_inner(
                     output_limit_exceeded: false,
                     cancelled: false,
                 };
+                let malformed = raw.arguments.get("_malformed_arguments_error").is_some();
                 if outcome.failed() {
-                    let reason = if raw.arguments.get("_malformed_arguments_error").is_some() {
+                    let reason = if malformed {
                         "malformed or truncated JSON arguments; no call ran"
                     } else {
                         &read.content
                     };
-                    focus.note_rejection(&read.tool, reason, &redactions);
+                    focus.note_file_rejection(&read.tool, reason, &redactions);
                     failure::record(
                         &live,
                         &read.tool,
@@ -2788,7 +2807,13 @@ fn execute_agent_inner(
                     progress_since_rollover = true;
                     *accepted_generation = sav::loop_detection::StreamLoopDetector::default();
                 }
-                let mut redacted_content = redact_bounded(&read.content, &redactions, 65536);
+                let mut redacted_content = if malformed && outcome.failed() {
+                    "Not executed: the arguments were incomplete or invalid. Submit a smaller, \
+                     complete call using the tool schema if this step is needed."
+                        .to_owned()
+                } else {
+                    redact_bounded(&read.content, &redactions, 65536)
+                };
                 if read.tool == "read_file" && is_real_file_read {
                     if raw.arguments.get("search").is_none() {
                         redacted_content =
@@ -2919,7 +2944,9 @@ fn execute_agent_inner(
                             true,
                         )?;
                         conversation.push_user(
-                            "Kvist cannot verify a prose-only completion: there is no confirmed net file change. Make the smallest authorized test or implementation edit for the next unmet requirement and cite it with `report_result`. Do not invent an edit. If a concrete fact or artifact is missing, call `request_information` alone.",
+                            "Verification needs a confirmed file change. Make the smallest edit \
+                             for the next unmet requirement, then cite it in `report_result`. If \
+                             a necessary fact or artifact is missing, call `request_information` alone.",
                         );
                         continue;
                     }
@@ -3038,7 +3065,7 @@ fn execute_agent_inner(
                     focus.reset(Instant::now());
                 }
                 if !record.applied && !record.uncertain {
-                    focus.note_rejection(&record.tool, &record.detail, &redactions);
+                    focus.note_file_rejection(&record.tool, &record.detail, &redactions);
                 }
                 let content = if record.changed {
                     "applied. File changed; cite this path in `report_result` when ready for host verification.".to_owned()
