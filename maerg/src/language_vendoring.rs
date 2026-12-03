@@ -226,44 +226,49 @@ pub fn enforce_vendoring(
 ) -> Result<VendoringEnforcement> {
     let strategy = detect_language_strategy(project_dir)?;
     let mut report = strategy.enforce_with_sandbox(project_dir, sandbox_config)?;
-    if !report.ready() {
-        if auto_vendor {
-            tracing::warn!(
-                project = %project_dir.to_string_lossy(),
-                missing = report.missing_human_readable(),
-                "vendoring is out of date, running `kvist vendor` to fix"
-            );
-            // Run the vendor command to fix vendoring
-            crate::vendor_command::vendor_project(
-                project_dir,
-                crate::vendor_command::VendorOptions {
-                    vendored_dir: None,
-                    populate: true,
-                    force: false,
-                    sandbox: sandbox_config.cloned(),
-                },
-            )
-            .map_err(|source| KvistError::VendoringUnavailable {
-                path: project_dir.to_string_lossy().into_owned(),
-                reason: format!("automatic vendoring failed: {source}"),
-            })?;
-            // Re-check after vendoring
-            report = strategy.enforce_with_sandbox(project_dir, sandbox_config)?;
-            if !report.ready() {
-                return Err(KvistError::VendoringIncomplete {
-                    path: report.project_root.clone(),
-                    count: report.missing_dependencies.len(),
-                    missing: report.missing_human_readable(),
-                });
-            }
-        } else {
-            return Err(KvistError::VendoringIncomplete {
-                path: report.project_root.clone(),
-                count: report.missing_dependencies.len(),
-                missing: report.missing_human_readable(),
-            });
-        }
+    if !report.ready() && auto_vendor {
+        tracing::warn!(
+            project = %project_dir.to_string_lossy(),
+            missing = report.missing_human_readable(),
+            "vendoring is out of date, running `kvist vendor` to fix"
+        );
+        // Run the vendor command to fix vendoring
+        crate::vendor_command::vendor_project(
+            project_dir,
+            crate::vendor_command::VendorOptions {
+                vendored_dir: None,
+                populate: true,
+                force: false,
+                sandbox: sandbox_config.cloned(),
+            },
+        )
+        .map_err(|source| KvistError::VendoringUnavailable {
+            path: project_dir.to_string_lossy().into_owned(),
+            reason: format!("automatic vendoring failed: {source}"),
+        })?;
+        // Re-check after vendoring
+        report = strategy.enforce_with_sandbox(project_dir, sandbox_config)?;
     }
+    enforcement_from_report(project_dir, strategy.as_ref(), report)
+}
+
+fn require_ready(report: &VendoringReport) -> Result<()> {
+    if !report.ready() {
+        return Err(KvistError::VendoringIncomplete {
+            path: report.project_root.clone(),
+            count: report.missing_dependencies.len(),
+            missing: report.missing_human_readable(),
+        });
+    }
+    Ok(())
+}
+
+fn enforcement_from_report(
+    project_dir: &Path,
+    strategy: &dyn LanguageStrategy,
+    report: VendoringReport,
+) -> Result<VendoringEnforcement> {
+    require_ready(&report)?;
     let mounts = strategy.mounts(project_dir, &report.lockfile_digest)?;
     Ok(VendoringEnforcement {
         language: report.language,
@@ -316,10 +321,18 @@ struct RustStrategy;
 enum RustAdmission<'a> {
     InspectionOnly,
     Selected(Option<&'a crate::config::SandboxConfig>),
+    Protected(
+        &'a crate::config::SandboxConfig,
+        crate::vendor_command::ProtectedCargoAdmission<'a>,
+        &'a sav::CancellationToken,
+    ),
 }
 
 impl RustStrategy {
-    fn native_sources(project_dir: &Path) -> Result<roetter::rust::cache::SourceView> {
+    fn native_sources(
+        project_dir: &Path,
+        cancellation: &sav::CancellationToken,
+    ) -> Result<roetter::rust::cache::SourceView> {
         let home =
             roetter::rust::cache::home().map_err(|source| KvistError::VendoringUnavailable {
                 path: project_dir.to_string_lossy().into_owned(),
@@ -327,18 +340,23 @@ impl RustStrategy {
                     "cannot resolve native Cargo home (CARGO_HOME or HOME/.cargo): {source}"
                 ),
             })?;
-        roetter::rust::cache::sources(project_dir, &home, &sav::CancellationToken::new()).map_err(
-            |source| KvistError::VendoringUnavailable {
+        roetter::rust::cache::sources(project_dir, &home, cancellation).map_err(|source| {
+            KvistError::VendoringUnavailable {
                 path: project_dir.to_string_lossy().into_owned(),
                 reason: format!("cannot inspect native Cargo cache: {source}"),
-            },
-        )
+            }
+        })
     }
 
     fn report(project_dir: &Path, context: RustAdmission<'_>) -> Result<VendoringReport> {
         use roetter::rust::cache::SourceAdmission;
 
-        let sources = Self::native_sources(project_dir)?;
+        let fallback = sav::CancellationToken::new();
+        let cancellation = match context {
+            RustAdmission::Protected(_, _, cancellation) => cancellation,
+            _ => &fallback,
+        };
+        let sources = Self::native_sources(project_dir, cancellation)?;
         let report = match sources.admission {
             SourceAdmission::Catalogue(report) => report,
             SourceAdmission::CargoOfflineRequired { .. } => match context {
@@ -353,7 +371,17 @@ impl RustStrategy {
                         project_dir,
                         &sources.cargo_home,
                         sandbox,
-                        &sav::CancellationToken::new(),
+                        cancellation,
+                    )?
+                    .report
+                }
+                RustAdmission::Protected(sandbox, scope, cancellation) => {
+                    crate::vendor_command::protected_cargo_admission(
+                        project_dir,
+                        &sources.cargo_home,
+                        sandbox,
+                        scope,
+                        cancellation,
                     )?
                     .report
                 }
@@ -365,10 +393,14 @@ impl RustStrategy {
                 });
             }
         };
+        Ok(Self::summarize(report))
+    }
+
+    fn summarize(report: roetter::vendoring::VendoringReport) -> VendoringReport {
         let present_dependencies =
             (report.registry_dependencies + report.git_dependencies + report.path_dependencies)
                 .saturating_sub(report.missing_dependencies.len());
-        Ok(VendoringReport {
+        VendoringReport {
             language: "rust".to_owned(),
             project_root: report.project_root,
             lockfile_path: report.lockfile_path,
@@ -376,8 +408,38 @@ impl RustStrategy {
             vendored_dir: report.vendored_dir,
             present_dependencies,
             missing_dependencies: report.missing_dependencies,
-        })
+        }
     }
+}
+
+/// Inspect the locked Rust catalogue without starting Cargo. `false` means that
+/// actual offline sandbox admission is required for the selected source.
+pub(crate) fn inspect_rust_dependencies(project: &Path) -> Result<bool> {
+    use roetter::rust::cache::SourceAdmission;
+    match RustStrategy::native_sources(project, &sav::CancellationToken::new())?.admission {
+        SourceAdmission::Catalogue(report) => {
+            require_ready(&RustStrategy::summarize(report))?;
+            Ok(true)
+        }
+        SourceAdmission::CargoOfflineRequired { .. } => Ok(false),
+        SourceAdmission::NoLock => Err(KvistError::VendoringUnavailable {
+            path: project.to_string_lossy().into_owned(),
+            reason: "Cargo.lock is missing".into(),
+        }),
+    }
+}
+
+pub(crate) fn enforce_protected_rust(
+    project: &Path,
+    sandbox: &crate::config::SandboxConfig,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    cancellation: &sav::CancellationToken,
+) -> Result<VendoringEnforcement> {
+    let report = RustStrategy::report(
+        project,
+        RustAdmission::Protected(sandbox, scope, cancellation),
+    )?;
+    enforcement_from_report(project, &RustStrategy, report)
 }
 
 impl LanguageStrategy for RustStrategy {
@@ -410,7 +472,7 @@ impl LanguageStrategy for RustStrategy {
     }
 
     fn mounts(&self, project_dir: &Path, lockfile_digest: &str) -> Result<Vec<VendoredMount>> {
-        let view = Self::native_sources(project_dir)?;
+        let view = Self::native_sources(project_dir, &sav::CancellationToken::new())?;
         let current = view
             .lockfile_digest
             .ok_or_else(|| KvistError::VendoringUnavailable {

@@ -2069,13 +2069,32 @@ fn execute_offline_cargo_request(
     // Resolve the exact cargo executable so argv[0] and the toolchain block
     // agree, and derive the toolchain identity from its bytes like the system
     // path derives its identity from argv[0].
-    let resolved = resolve_program(config, &program, &environment)?;
-    let cargo_bytes = fs::read(&resolved.canonical_path).map_err(|source| KvistError::Io {
-        operation: "read cargo executable for offline verification toolchain identity",
-        path: PathBuf::from(&resolved.canonical_path),
-        source,
-    })?;
+    let readiness_error = |error| {
+        if projection.is_some() {
+            crate::rust_readiness::blocked(error)
+        } else {
+            error
+        }
+    };
+    let resolved = resolve_program(config, &program, &environment).map_err(readiness_error)?;
+    let cargo_bytes = fs::read(&resolved.canonical_path)
+        .map_err(|source| KvistError::Io {
+            operation: "read cargo executable for offline verification toolchain identity",
+            path: PathBuf::from(&resolved.canonical_path),
+            source,
+        })
+        .map_err(readiness_error)?;
     let toolchain_identity = digest_label(&cargo_bytes);
+    if projection.is_some() {
+        crate::rust_readiness::require_lockfile(request.project_root)?;
+        crate::toolchain::validate_stage_toolchain(
+            request.project_root,
+            request.toolchain_root,
+            Path::new(&resolved.canonical_path),
+            &toolchain_identity,
+        )
+        .map_err(crate::rust_readiness::blocked)?;
+    }
 
     let mut vendor_read = None;
     let encoded = match request.sources {
@@ -2362,14 +2381,24 @@ pub fn run_offline_cargo_verification(
     component_dir: &Path,
     options: ExecutionOptions,
 ) -> Result<ExecutionResult> {
+    let runner = runner_identity(config, project_root, vcs_selection)?;
+    if runner.digest != probe.runner_digest {
+        return Err(KvistError::SandboxUnavailable {
+            runner: config.runner.clone(),
+            reason: "the verification runner changed after the approved capability probe".into(),
+        });
+    }
     with_offline_cargo_workspace(
         config,
         project_root,
-        vcs_selection,
-        probe,
-        policy_identity,
+        crate::vendor_command::ProtectedCargoAdmission {
+            vcs: vcs_selection,
+            runner: &runner,
+            backend: &probe.backend,
+            policy_identity,
+        },
         component_dir,
-        false,
+        None,
         |request, _| execute_offline_cargo_verification(config, request, options),
     )
 }
@@ -2378,9 +2407,7 @@ pub fn run_offline_cargo_verification(
 pub(crate) fn run_offline_cargo_quality_checks<T>(
     config: &SandboxConfig,
     project_root: &Path,
-    vcs_selection: VcsSelection,
-    probe: &SandboxProbe,
-    policy_identity: &str,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
     component_dir: &Path,
     timeout: Duration,
     output_limit: usize,
@@ -2390,14 +2417,13 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
     check_retry: impl Fn() -> Result<()>,
     mut record: impl FnMut(&str, &ExecutionResult, bool) -> Result<(T, bool)>,
 ) -> Result<T> {
+    let fallback = sav::CancellationToken::new();
     with_offline_cargo_workspace(
         config,
         project_root,
-        vcs_selection,
-        probe,
-        policy_identity,
+        scope,
         component_dir,
-        true,
+        Some(cancellation.unwrap_or(&fallback)),
         |request, projection| {
             let started = Instant::now();
             let mut verify = |stage: native_cargo::OfflineCommand| {
@@ -2488,25 +2514,26 @@ fn reset_cargo_home_mountpoint(scratch: &Path) -> Result<()> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn with_offline_cargo_workspace<T>(
     config: &SandboxConfig,
     project_root: &Path,
-    vcs_selection: VcsSelection,
-    probe: &SandboxProbe,
-    policy_identity: &str,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
     component_dir: &Path,
-    project_workspace: bool,
+    protected_cancellation: Option<&sav::CancellationToken>,
     run: impl FnOnce(&OfflineCargoVerification<'_>, Option<&cargo_context::CargoContext>) -> Result<T>,
 ) -> Result<T> {
     // Enforce vendoring readiness against the manifest and lock file. This fails
     // closed with a clear message when the project is not vendored, the lockfile
     // has drifted since vendoring, or a registry or Git dependency is absent.
-    let enforcement = crate::language_vendoring::enforce_vendoring(
-        project_root,
-        !project_workspace,
-        Some(config),
-    )?;
+    let project_workspace = protected_cancellation.is_some();
+    let (toolchain, enforcement) = if let Some(cancellation) = protected_cancellation {
+        crate::rust_readiness::verification_inputs(project_root, config, scope, cancellation)?
+    } else {
+        (
+            crate::toolchain::resolve_pinned_toolchain(project_root, &config.runner)?,
+            crate::language_vendoring::enforce_vendoring(project_root, true, Some(config))?,
+        )
+    };
     if enforcement.language != "rust" {
         return Err(KvistError::SandboxUnavailable {
             runner: config.runner.clone(),
@@ -2527,18 +2554,9 @@ fn with_offline_cargo_workspace<T>(
             _ => {}
         }
     }
-    let toolchain = crate::toolchain::resolve_pinned_toolchain(project_root, &config.runner)?;
     let runtime_bin = provision_toolchain_bin(project_root, &config.runner)?;
     if project_workspace {
-        for tool in ["cargo-fmt", "rustfmt", "cargo-clippy", "clippy-driver"] {
-            if !toolchain.root.join("bin").join(tool).is_file() {
-                return Err(KvistError::SandboxUnavailable {
-                    runner: config.runner.clone(),
-                    reason: format!(
-                        "pinned Rust toolchain is missing `{tool}`; install its rustfmt and clippy components before retrying"
-                    ),
-                });
-            }
+        for tool in crate::toolchain::QUALITY_TOOLS {
             link_runtime_entry(
                 runtime_bin.path(),
                 tool,
@@ -2561,6 +2579,10 @@ fn with_offline_cargo_workspace<T>(
     let projection = project_workspace
         .then(|| {
             cargo_context::prepare_verification(config, project_root, component_dir, Instant::now())
+                .or_else(|error| {
+                    crate::rust_readiness::require_lockfile(project_root)?;
+                    Err(error)
+                })
         })
         .transpose()?;
     let staged_component = if projection.is_some() {
@@ -2583,29 +2605,9 @@ fn with_offline_cargo_workspace<T>(
         "executing native-cache offline Cargo verification"
     );
 
-    // The expected runner identity is derived from the configured trusted
-    // runner (its canonical path plus content digest), exactly as the generic
-    // verification path does via `approved_runner`. The capability probe
-    // reports the runner's `current_exe()`, which is the immutable copy the
-    // runner is executed from and therefore cannot equal the approved canonical
-    // path; the recomputed identity is the same content the probe confirmed.
-    let approved_runner = runner_identity(config, project_root, vcs_selection)
-        .map_err(|source| KvistError::SandboxUnavailable {
-            runner: config.runner.clone(),
-            reason: format!(
-                "cannot re-identify the trusted sandbox runner for offline cargo verification: {source}"
-            ),
-        })?;
-    if approved_runner.digest != probe.runner_digest {
-        return Err(KvistError::SandboxUnavailable {
-            runner: config.runner.clone(),
-            reason: "the verification runner changed after the approved capability probe".into(),
-        });
-    }
-
     let request = OfflineCargoVerification {
         project_root,
-        vcs_selection,
+        vcs_selection: scope.vcs,
         toolchain_root: &toolchain.root,
         cargo_path: &toolchain.cargo,
         sources: CargoSources::Native {
@@ -2616,10 +2618,10 @@ fn with_offline_cargo_workspace<T>(
         scratch_host_dir: scratch.path(),
         component_dir: effective_component_dir,
         lockfile_digest: enforcement.lockfile_digest,
-        policy_identity,
-        backend: &probe.backend,
+        policy_identity: scope.policy_identity,
+        backend: scope.backend,
         config,
-        expected_runner: &approved_runner,
+        expected_runner: scope.runner,
     };
 
     run(&request, projection.as_ref())

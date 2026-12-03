@@ -48,6 +48,7 @@ mod regression;
 mod repair;
 pub mod review;
 pub(crate) mod task_brief;
+mod verification_pause;
 
 /// Selects the first ready task in declared queue order, using the same
 /// definition as the overview, the shell, and the blank-task `task run`
@@ -99,14 +100,12 @@ pub fn transition(
                     .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
                         reason: "task completion requires a configured verification sandbox".into(),
                     })?;
-            let backend =
-                crate::sandbox::backend_identity(sandbox, &context.project_dir, config.vcs)?;
             let probe = crate::sandbox::ensure_available(
                 sandbox,
                 &context.project_dir,
                 config.vcs,
                 &runner,
-                &backend,
+                &approval.backend(),
             )?;
             let scopes = verification_source_scopes(&context)?;
             let verification = verify_task(
@@ -422,7 +421,7 @@ fn validate_context_where(
     allowed: impl FnOnce(&project_state::ComponentInspection) -> bool,
 ) -> Result<TaskContext> {
     let component_path = context::normalize_component_path(component_path)?;
-    let inspection = project_state::inspect(project_dir)?;
+    let inspection = project_state::inspect_artifacts(project_dir)?;
     if inspection.state != ProjectState::Current {
         return Err(KvistError::TaskProjectNotCurrent {
             project_dir: project_dir.to_path_buf(),
@@ -2214,6 +2213,7 @@ fn assess_attempt_journal(
             }
             "execution-finished"
             | "verification-finished"
+            | verification_pause::PHASE
             | contract_gate::HELD
             | "agent-execution"
             | "verification-repair"
@@ -4702,9 +4702,11 @@ fn authoring_scope_directive(write_scope: &[AttemptWriteScope]) -> String {
 enum TaskRunApproval {
     Ready {
         runner: crate::sandbox::RunnerIdentity,
+        backend: crate::sandbox::BackendIdentity,
         /// The authenticated execution-approval digest bound as the request
         /// policy identity.
         policy_identity: String,
+        secret: Vec<u8>,
     },
     DescriptorUnavailable {
         approval: Box<ExecutionApproval>,
@@ -4735,7 +4737,9 @@ fn task_run_approval(
             ensure_approval_matches(&approved, &current)?;
             Ok(TaskRunApproval::Ready {
                 runner,
-                policy_identity: approved.approval_digest.clone(),
+                backend: approved.backend(),
+                policy_identity: approved.approval_digest,
+                secret,
             })
         }
         Err(error) => {
@@ -4755,18 +4759,27 @@ fn task_run_approval(
 }
 
 fn fence_pre_spawn_failure(
-    component_path: &Path,
+    context: &TaskContext,
     task_id: &str,
-    project_dir: &Path,
-    _config: &crate::config::ProjectConfig,
+    inherited_lock: Option<&TaskLock>,
     approval: &ExecutionApproval,
     secret: &[u8],
     runner_error: &KvistError,
 ) -> Result<()> {
-    let context = validate_context(project_dir, component_path)?;
     let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-    let lock = TaskLock::for_context(&context, task_id, &timestamp)?;
+    let owned_lock = if inherited_lock.is_none() {
+        Some(TaskLock::for_context(context, task_id, &timestamp)?)
+    } else {
+        None
+    };
+    let lock = inherited_lock.or(owned_lock.as_ref()).ok_or_else(|| {
+        journal_error(
+            &context.component_dir,
+            "pre-spawn failure has no operation lock",
+        )
+    })?;
     let result = (|| {
+        lock.revalidate()?;
         let queue_path = context
             .component_dir
             .join(ComponentArtifact::TaskQueue.filename());
@@ -4779,6 +4792,9 @@ fn fence_pre_spawn_failure(
                 component: context.component_path.clone(),
                 task_id: task_id.to_owned(),
             })?;
+        if verification_pause::Pause::outstanding(context, &queue.tasks[index])? {
+            return Ok(());
+        }
         let pre_status = queue.tasks[index].status;
         if !can_fence_pre_spawn(&queue.tasks[index], &queue.tasks) {
             return Err(journal_error(
@@ -4792,7 +4808,8 @@ fn fence_pre_spawn_failure(
         let attempt_path = attempt_path(&context.component_dir, task_id)?;
         let attempt_id =
             next_attempt_id(&context.component_dir, &queue.tasks[index], &queue.tasks)?;
-        let write_scope = approved_write_scope(project_dir, &context, queue.tasks[index].kind)?;
+        let write_scope =
+            approved_write_scope(&context.project_dir, context, queue.tasks[index].kind)?;
         queue.tasks[index].status = TaskStatus::InProgress;
         queue.tasks[index].timestamps.updated_at = timestamp.clone();
         queue.tasks[index].recovery_state = Some(RecoveryState {
@@ -4862,7 +4879,7 @@ fn fence_pre_spawn_failure(
             "append authenticated pre-spawn failure",
         )
     })();
-    let release = lock.release();
+    let release = owned_lock.map_or(Ok(()), TaskLock::release);
     match (result, release) {
         (Ok(()), Ok(())) => Ok(()),
         (Ok(()), Err(error)) => Err(error),
@@ -4967,7 +4984,11 @@ fn contract_suite_digest(context: &TaskContext) -> Result<String> {
 }
 
 fn require_current_verification_scopes(context: &TaskContext, verified: &Value) -> Result<()> {
-    if verification_source_scopes(context)? != *verified {
+    require_matching_verification_scopes(&verification_source_scopes(context)?, verified)
+}
+
+fn require_matching_verification_scopes(current: &Value, verified: &Value) -> Result<()> {
+    if current != verified {
         return Err(KvistError::AgentEvidenceFailed {
             reason: "component source, build inputs, or tests changed since verification; rerun verification before completing the task".to_owned(),
         });
@@ -5294,6 +5315,7 @@ fn run_task_under_lock(
     continuous: bool,
     inherited_lock: Option<&TaskLock>,
 ) -> Result<String> {
+    let readiness = crate::rust_readiness::inspect(project_dir)?;
     let started = std::time::Instant::now();
     crate::workspace_feed::boundary(serde_json::json!({
         "type":"workspace_task_start","data":public_id,
@@ -5306,6 +5328,7 @@ fn run_task_under_lock(
         RunControls {
             stream,
             allow_control,
+            readiness,
         },
         continuous,
         inherited_lock,
@@ -5330,6 +5353,7 @@ fn run_task_under_lock(
 struct RunControls {
     stream: bool,
     allow_control: bool,
+    readiness: crate::rust_readiness::Readiness,
 }
 
 fn execute_task_under_lock(
@@ -5344,6 +5368,7 @@ fn execute_task_under_lock(
     let RunControls {
         stream,
         allow_control,
+        readiness,
     } = controls;
     let validate = if continuous {
         validate_continuous_context
@@ -5363,32 +5388,30 @@ fn execute_task_under_lock(
         });
     }
 
-    let (approved_runner, policy_identity, secret) = match task_run_approval(project_dir, &config)?
-    {
-        TaskRunApproval::Ready {
-            runner,
-            policy_identity,
-        } => {
-            let (_, secret) = load_authenticated_execution_approval(project_dir, &config)?;
-            (runner, policy_identity, secret)
-        }
-        TaskRunApproval::DescriptorUnavailable {
-            approval,
-            secret,
-            error,
-        } => {
-            fence_pre_spawn_failure(
-                component_path,
-                task_id,
-                project_dir,
-                &config,
-                &approval,
-                &secret,
-                &error,
-            )?;
-            return Err(error);
-        }
-    };
+    let (approved_runner, approved_backend, policy_identity, secret) =
+        match task_run_approval(project_dir, &config)? {
+            TaskRunApproval::Ready {
+                runner,
+                backend,
+                policy_identity,
+                secret,
+            } => (runner, backend, policy_identity, secret),
+            TaskRunApproval::DescriptorUnavailable {
+                approval,
+                secret,
+                error,
+            } => {
+                fence_pre_spawn_failure(
+                    &context,
+                    task_id,
+                    inherited_lock,
+                    &approval,
+                    &secret,
+                    &error,
+                )?;
+                return Err(error);
+            }
+        };
 
     let sandbox_config = config
         .sandbox
@@ -5397,8 +5420,6 @@ fn execute_task_under_lock(
             runner: "<unconfigured>".to_owned(),
             reason: "task execution requires a project-local [sandbox] configuration".to_owned(),
         })?;
-    let approved_backend =
-        crate::sandbox::backend_identity(sandbox_config, project_dir, config.vcs)?;
     let sandbox_probe = crate::sandbox::ensure_available(
         sandbox_config,
         project_dir,
@@ -5406,6 +5427,7 @@ fn execute_task_under_lock(
         &approved_runner,
         &approved_backend,
     )?;
+    let rust_verification = !matches!(readiness, crate::rust_readiness::Readiness::NotRequired);
 
     let started_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let owned_lock = if inherited_lock.is_none() {
@@ -5455,7 +5477,154 @@ fn execute_task_under_lock(
             .transpose()
             .map_err(continuous::component_fence)?;
         let reverification = contract_gate::ready_for_reverification(&context, task, &queue)?;
+        let needs_finalization = !continuous && task.kind == TaskKind::Implementation;
+        if let Some(pause) =
+            verification_pause::Pause::load(&context, &queue, task, &policy_identity, &secret)?
+        {
+            if pause.needs_finalization != needs_finalization {
+                let component = decisions::component_argument(component_path);
+                let command = if pause.needs_finalization {
+                    format!("kvist task run {component} {}", task.public_id())
+                } else {
+                    format!("kvist task run {component}")
+                };
+                return Err(journal_error(
+                    &context.component_dir,
+                    &format!("paused verification requires the original run mode; use `{command}`"),
+                ));
+            }
+            eprintln!(
+                "Resuming verification for `{}` without model execution...",
+                task.public_id()
+            );
+            let result = verify_task_controlled(
+                component_path,
+                task,
+                project_dir,
+                &config,
+                &sandbox_probe,
+                &policy_identity,
+                &mut crate::sandbox::CargoParallelism::Normal,
+                None,
+                continuous,
+                true,
+                || Ok(()),
+            )?;
+            require_current_verification_scopes(&context, &pause.scopes)?;
+            let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+            let journal = existing_attempt_path(&context.component_dir, task_id);
+            if task.kind == TaskKind::ContractTest && result.tests_failed {
+                contract_gate::retain(&context, &journal, task, &pause.attempt_id, &queue)?;
+                transition_locked(
+                    &context,
+                    lock,
+                    task_id,
+                    TaskStatus::Blocked,
+                    Some(
+                        "Retained public-contract tests failed; schedule a separate development task.",
+                    ),
+                    &at,
+                    Some(&pause.attempt_id),
+                )?;
+            }
+            require_green(&config, &result)?;
+            transition_locked(
+                &context,
+                lock,
+                task_id,
+                TaskStatus::InProgress,
+                None,
+                &at,
+                None,
+            )?;
 
+            let redactions = evidence_redactions(&config);
+            append_json_attempt(
+                &journal,
+                &serde_json::json!({
+                    "schema_version": ATTEMPT_SCHEMA_VERSION,
+                    "attempt_id": pause.attempt_id, "task_id": task_id,
+                    "phase": "execution-finished", "result": "success", "changes": pause.retained_changes,
+                }),
+                "record retained authoring completion",
+            )?;
+            append_json_attempt(
+                &journal,
+                &serde_json::json!({
+                    "schema_version": ATTEMPT_SCHEMA_VERSION,
+                    "attempt_id": pause.attempt_id, "task_id": task_id,
+                    "phase": "verification-finished", "result": "success",
+                    "command": result.command, "exit_code": result.exit_code,
+                    "regression_tests": task.regression_tests,
+                    "expected_test_result": (!task.regression_tests.is_empty()).then_some("green"),
+                    "source_scopes": pause.scopes,
+                    "stdout": redact_bounded(result.stdout, &redactions, 16384),
+                    "stderr": redact_bounded(result.stderr, &redactions, 16384),
+                }),
+                "record resumed verification success",
+            )?;
+            if pause.needs_finalization {
+                append_json_attempt(
+                    &journal,
+                    &serde_json::json!({
+                        "schema_version": ATTEMPT_SCHEMA_VERSION,
+                        "attempt_id": pause.attempt_id, "task_id": task_id,
+                        "phase": "pending-human-disposition",
+                    }),
+                    "record pending human disposition",
+                )?;
+                return Ok(format!(
+                    "Task `{}` passed verification without replaying authoring. Review the retained changes, then run `kvist task finalize {} {} {} accept`.",
+                    task.public_id(),
+                    decisions::component_argument(component_path),
+                    task.public_id(),
+                    pause.attempt_id,
+                ));
+            }
+            transition_locked(
+                &context,
+                lock,
+                task_id,
+                TaskStatus::Completed,
+                None,
+                &at,
+                Some(&pause.attempt_id),
+            )?;
+            return Ok(format!(
+                "Task `{}` passed verification without replaying authoring; no work was accepted automatically.",
+                task.public_id()
+            ));
+        }
+        if matches!(
+            readiness,
+            crate::rust_readiness::Readiness::NeedsOfflineAdmission
+        ) {
+            crate::rust_readiness::offline_dependencies(
+                project_dir,
+                sandbox_config,
+                crate::vendor_command::ProtectedCargoAdmission {
+                    vcs: config.vcs,
+                    runner: &approved_runner,
+                    backend: &approved_backend,
+                    policy_identity: &policy_identity,
+                },
+                &sav::CancellationToken::new(),
+            )?;
+        } else if rust_verification {
+            crate::rust_readiness::require_lockfile(project_dir)?;
+        }
+        let rust_lockfile_scope = rust_verification
+            .then(|| {
+                let lockfile = digest_path_tree(&project_dir.join("Cargo.lock"))?;
+                crate::rust_readiness::require_lockfile(project_dir)?;
+                if lockfile == scoped_digest(b"absent", b"") {
+                    return Err(crate::rust_readiness::blocked(KvistError::AgentEvidenceFailed {
+                        reason: "Cargo.lock changed while capturing Rust verification inputs; retry with a stable workspace lockfile".into(),
+                    }));
+                }
+                Ok(lockfile)
+            })
+            .transpose()?;
         let role = match task.kind {
             TaskKind::Test
             | TaskKind::Implementation
@@ -5543,6 +5712,7 @@ fn execute_task_under_lock(
                 &mut crate::sandbox::CargoParallelism::Normal,
                 None,
                 continuous,
+                rust_verification,
                 || Ok(()),
             );
             let mut observed_attempt = None;
@@ -5727,9 +5897,7 @@ fn execute_task_under_lock(
                 true,
             )?)
         } else if run_result.success {
-            let rust_verification = is_rust_verification(project_dir);
             if !review {
-                let needs_finalization = !continuous && task.kind == TaskKind::Implementation;
                 let verification_label = if rust_verification {
                     "Rust quality verification"
                 } else {
@@ -5777,9 +5945,36 @@ fn execute_task_under_lock(
                         &mut parallelism,
                         Some(sequence.cancellation()),
                         continuous,
+                        rust_verification,
                         || sequence.check(),
-                    )
-                    .and_then(|verification| {
+                    );
+                    if let Err(error @ KvistError::RustVerificationNotReady { .. }) = &res
+                        && !sequence.cancellation().is_cancelled()
+                    {
+                        let scopes = scopes_before?;
+                        let changes = match (suite.as_deref(), suite_before) {
+                            (Some(suite), Some(before)) => {
+                                completion::contract_changes(project_dir, suite, before)?
+                            }
+                            _ => completion::changes(project_dir, &context.component_dir, None)?,
+                        };
+                        verification_pause::Pause::record(
+                            &attempt,
+                            &queue,
+                            task,
+                            &policy_identity,
+                            &secret,
+                            needs_finalization,
+                            rust_lockfile_scope.as_deref(),
+                            scopes,
+                            changes,
+                        )?;
+                        let reason = attempt.cause(Some(&history.cause()), &format!(
+                            "{error}\nAuthoring was retained. After repairing readiness and returning the task to pending, run it again to resume verification without inference."
+                        ));
+                        return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                    }
+                    let res = res.and_then(|verification| {
                         let scopes = scopes_before.and_then(|scopes| {
                             require_current_verification_scopes(&context, &scopes)?;
                             Ok(scopes)
@@ -6248,6 +6443,7 @@ fn execute_task_under_lock(
                     &mut crate::sandbox::CargoParallelism::Normal,
                     None,
                     continuous,
+                    rust_verification,
                     || Ok(()),
                 );
                 let verification = verification.and_then(|result| {
@@ -6611,7 +6807,7 @@ fn report_workspace_skip(
 }
 
 pub(crate) fn workspace_run_components(project_dir: &Path) -> Result<Vec<TaskContext>> {
-    let inspection = project_state::inspect(project_dir)?;
+    let inspection = project_state::inspect_artifacts(project_dir)?;
     if inspection.state != ProjectState::Current {
         return Err(KvistError::TaskProjectNotCurrent {
             project_dir: project_dir.to_path_buf(),
@@ -6995,6 +7191,16 @@ struct ExecutionApproval {
     material: ExecutionApprovalMaterial,
     approval_digest: String,
     authentication_tag: String,
+}
+
+impl ExecutionApproval {
+    fn backend(&self) -> crate::sandbox::BackendIdentity {
+        crate::sandbox::BackendIdentity {
+            kind: "bubblewrap".to_owned(),
+            path: self.material.backend_path.clone(),
+            digest: self.material.backend_digest.clone(),
+        }
+    }
 }
 
 /// Approve the complete effective execution policy with a deterministic record.
@@ -7605,10 +7811,17 @@ pub fn check_execution_approved(
     project_dir: &Path,
     config: &crate::config::ProjectConfig,
 ) -> Result<crate::sandbox::RunnerIdentity> {
+    checked_execution_approval(project_dir, config).map(|(_, runner)| runner)
+}
+
+fn checked_execution_approval(
+    project_dir: &Path,
+    config: &crate::config::ProjectConfig,
+) -> Result<(ExecutionApproval, crate::sandbox::RunnerIdentity)> {
     let (approved, _) = load_authenticated_execution_approval(project_dir, config)?;
     let (current, runner) = build_execution_approval(project_dir, config)?;
     ensure_approval_matches(&approved, &current)?;
-    Ok(runner)
+    Ok((approved, runner))
 }
 
 fn load_authenticated_execution_approval(
@@ -7842,6 +8055,7 @@ pub fn verify_task(
         &mut crate::sandbox::CargoParallelism::Normal,
         None,
         false,
+        is_rust_verification(project_dir),
         || Ok(()),
     )
 }
@@ -7857,9 +8071,19 @@ fn verify_task_controlled(
     parallelism: &mut crate::sandbox::CargoParallelism,
     cancellation: Option<&sav::CancellationToken>,
     continuous: bool,
+    rust_verification_required: bool,
     check_retry: impl Fn() -> Result<()>,
 ) -> Result<VerificationResult> {
-    let approved_runner = check_execution_approved(project_dir, config)?;
+    let (approval, approved_runner) = checked_execution_approval(project_dir, config)?;
+    let backend = approval.backend();
+    if approval.approval_digest != policy_identity
+        || approved_runner.digest != probe.runner_digest
+        || backend != probe.backend
+    {
+        return Err(KvistError::UnapprovedExecutionPolicy {
+            reason: "verification approval or sandbox identity changed after dispatch".into(),
+        });
+    }
     let policy =
         config
             .test_policy
@@ -7887,13 +8111,13 @@ fn verify_task_controlled(
         validate_context(project_dir, component_path)?
     };
 
+    let rust_verification = rust_verification_required
+        || task.kind == TaskKind::ContractTest
+        || is_rust_verification(project_dir);
+    if rust_verification {
+        crate::rust_readiness::require_lockfile(project_dir)?;
+    }
     if task.kind == TaskKind::ContractTest {
-        if !is_rust_verification(project_dir) {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason: "external public-contract verification requires the approved Rust pipeline"
-                    .into(),
-            });
-        }
         if task.regression_tests.is_empty() {
             return Err(KvistError::AgentEvidenceFailed {
                 reason: "a public-contract task must name the exact cases that must run and pass"
@@ -7903,13 +8127,16 @@ fn verify_task_controlled(
         crate::contract_tests::required(project_dir, &context.component_dir)?;
     }
 
-    if is_rust_verification(project_dir) {
+    if rust_verification {
         return crate::sandbox::run_offline_cargo_quality_checks(
             sandbox_config,
             project_dir,
-            config.vcs,
-            probe,
-            policy_identity,
+            crate::vendor_command::ProtectedCargoAdmission {
+                vcs: config.vcs,
+                runner: &approved_runner,
+                backend: &backend,
+                policy_identity,
+            },
             &context.component_dir,
             std::time::Duration::from_secs(policy.timeout_seconds),
             policy.max_output_bytes,
@@ -8108,10 +8335,7 @@ fn vendored_language_verification(
 /// `detect_language_strategy` prefers Rust, so a mixed Rust workspace such as
 /// Kvist itself selects the cargo offline topology when a `Cargo.lock` is present.
 fn is_rust_verification(project_dir: &Path) -> bool {
-    matches!(
-        crate::language_vendoring::detect_language_strategy(project_dir),
-        Ok(strategy) if strategy.id() == "rust"
-    )
+    crate::rust_readiness::applies(project_dir)
 }
 
 /// Build the recorded verification result from a completed sandbox execution:
@@ -8228,10 +8452,12 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES,
-        TaskContext, TaskLock, Timestamp, append_encoded_attempt, attempt_path, digest,
-        digest_path_tree, is_rust_verification, next_attempt_id, public_attempt_phase,
-        read_attempt_journal, read_queue, resolve_task_spec, unresolved_attempt_error,
+        ATTEMPT_SCHEMA_VERSION, MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES,
+        MAX_SCOPE_FILE_BYTES, TaskContext, TaskLock, Timestamp, agent_outcome,
+        append_encoded_attempt, append_json_attempt, attempt_path, digest, digest_path_tree,
+        is_rust_verification, next_attempt_id, public_attempt_phase, read_attempt_journal,
+        read_queue, resolve_task_spec, unresolved_attempt_error, verification_pause,
+        verification_source_scopes,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
 
@@ -8290,6 +8516,87 @@ mod tests {
             acceptance_id: None,
             disposition: None,
         }
+    }
+
+    #[test]
+    fn verification_pause_requires_recovery_and_the_same_inputs() {
+        let project = TempDir::new().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: ".".into(),
+        };
+        let task = task("code", TaskStatus::Blocked, &[]);
+        let queue = read_queue(&context.component_dir).unwrap();
+        fs::write(project.path().join("Cargo.lock"), "version = 4\n").unwrap();
+        let source = context.component_dir.join("src");
+        fs::create_dir(&source).unwrap();
+        let file = source.join("lib.rs");
+        fs::write(&file, "pub fn retained() {}\n").unwrap();
+        let journal = attempt_path(&context.component_dir, &task.id).unwrap();
+        let at = Timestamp::now().unwrap();
+        let lock = TaskLock::for_context(&context, &task.id, &at).unwrap();
+        let attempt = agent_outcome::AgentAttempt {
+            context: &context,
+            lock: &lock,
+            task_id: &task.id,
+            item: &task.id,
+            attempt_id: "attempt-0001",
+            journal: &journal,
+            redactions: &[],
+        };
+        append_json_attempt(
+            &journal,
+            &serde_json::json!({
+                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                "phase": "prepared", "task_id": task.id, "attempt_id": attempt.attempt_id,
+            }),
+            "write fixture attempt",
+        )
+        .unwrap();
+        verification_pause::Pause::record(
+            &attempt,
+            &queue,
+            &task,
+            "policy",
+            b"fixture secret",
+            true,
+            None,
+            verification_source_scopes(&context).unwrap(),
+            vec![],
+        )
+        .unwrap();
+        let load = |task: &Task, secret: &[u8]| {
+            verification_pause::Pause::load(&context, &queue, task, "policy", secret)
+        };
+        assert!(load(&task, b"fixture secret").is_err());
+        let mut pending = task.clone();
+        pending.status = TaskStatus::Pending;
+        assert!(load(&pending, b"other secret").is_err());
+        let pause = load(&pending, b"fixture secret").unwrap().unwrap();
+        assert_eq!(pause.attempt_id, attempt.attempt_id);
+        assert!(pause.needs_finalization);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "pub fn retained() {}\n");
+        pending.required_read_paths.push("src/lib.rs".into());
+        assert!(load(&pending, b"fixture secret").is_err());
+        pending.required_read_paths.clear();
+        fs::write(&file, "pub fn changed() {}\n").unwrap();
+        assert!(load(&pending, b"fixture secret").is_err());
+        append_json_attempt(
+            &journal,
+            &serde_json::json!({
+                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                "phase": "human-finalized", "disposition": "reset",
+                "task_id": task.id, "attempt_id": attempt.attempt_id,
+            }),
+            "write fixture reset",
+        )
+        .unwrap();
+        assert!(load(&pending, b"fixture secret").is_err());
+        pending.disposition = Some(crate::task_queue::FinalizeDispositionArgument::Reset);
+        assert!(load(&pending, b"fixture secret").unwrap().is_none());
+        lock.release().unwrap();
     }
 
     #[test]

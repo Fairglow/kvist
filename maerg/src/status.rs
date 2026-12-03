@@ -83,6 +83,18 @@ fn render_text(
         output.push_str("\nroot-diagnostic: ");
         output.push_str(&escape_text(diagnostic));
     }
+    if let Some(toolchain) = &inspection.toolchain {
+        output.push_str("\nrust-verification: ");
+        output.push_str(match toolchain.available {
+            Some(true) => "ready",
+            Some(false) => "blocked",
+            None => "offline admission required",
+        });
+        if let Some(diagnostic) = &toolchain.diagnostic {
+            output.push_str("\nrust-verification-diagnostic: ");
+            output.push_str(&escape_text(diagnostic));
+        }
+    }
     if inspection.state != ProjectState::Current {
         output.push_str("\nNext Step: ");
         output.push_str(&project_action_line(inspection));
@@ -385,6 +397,17 @@ pub(super) fn execution_blocker(
     if !task_commands::runnable_component(component) {
         return Some(format!("component is {}", component.state.name()));
     }
+    if let Some(blocker) = inspection
+        .toolchain
+        .as_ref()
+        .and_then(|state| state.blocker())
+        && queue
+            .tasks
+            .iter()
+            .any(|task| task_commands::task_is_ready(task, &queue.tasks))
+    {
+        return Some(blocker.to_owned());
+    }
     if queue
         .tasks
         .iter()
@@ -639,6 +662,10 @@ fn render_json(
     }
     output.push_str(",\"guidance\":");
     json_string(&mut output, &inspection.guidance);
+    if let Some(toolchain) = &inspection.toolchain {
+        output.push_str(",\"toolchain\":");
+        output.push_str(&serde_json::json!(toolchain).to_string());
+    }
     output.push_str(",\"components\":[");
     let mut rendered_any = false;
     let execution_policy = std::cell::OnceCell::new();
@@ -839,6 +866,13 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
         inspection.project_dir.display(),
         inspection.state.name()
     ));
+    if let Some(diagnostic) = inspection
+        .toolchain
+        .as_ref()
+        .and_then(|state| state.diagnostic.as_deref())
+    {
+        output.push_str(&format!("│  {}\n", escape_text(diagnostic)));
+    }
 
     let mut total_tasks = 0;
     let mut total_completed = 0;

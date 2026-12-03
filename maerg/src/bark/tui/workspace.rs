@@ -392,6 +392,14 @@ impl Workspace {
             "\n\n# Kvist workspace\n\nCommands are Markdown. {}.\n\n",
             bindings::footer()
         ))?;
+        if let Some(diagnostic) = crate::project_state::inspect_toolchain(&workspace.project)
+            .and_then(|toolchain| toolchain.diagnostic)
+        {
+            workspace.append(&format!(
+                "**Rust verification:** {}\n\n",
+                crate::presentation::literal(&diagnostic)
+            ))?;
+        }
         Ok(workspace)
     }
 
@@ -431,7 +439,7 @@ impl Workspace {
         }
         self.state = DynamicState::load(&self.project);
         self.status = StatusContext::load(&self.project);
-        self.state_label = match crate::project_state::inspect(&self.project) {
+        self.state_label = match crate::project_state::inspect_artifacts(&self.project) {
             Ok(inspection) => {
                 let focus = self.focus();
                 if let Some(focus) = focus {

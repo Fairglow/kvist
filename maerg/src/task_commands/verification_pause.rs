@@ -1,0 +1,196 @@
+//! Authenticated handoff from successful authoring to deferred verification.
+
+use super::*;
+
+pub(super) const PHASE: &str = "verification-paused";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pause {
+    schema_version: u32,
+    phase: String,
+    task_id: String,
+    pub attempt_id: String,
+    task_binding: String,
+    policy_identity: String,
+    pub needs_finalization: bool,
+    pub scopes: Value,
+    pub retained_changes: Vec<Value>,
+    authentication_tag: String,
+}
+
+fn task_binding(queue: &TaskQueue, task: &Task) -> Result<String> {
+    let component = &queue.component;
+    let bytes = serde_json::to_vec(&(
+        &component.requirements_revision,
+        &component.contract_revision,
+        &component.design_revision,
+        &component.parent_contract,
+        (
+            &task.id,
+            &task.item,
+            task.kind,
+            &task.title,
+            &task.description,
+            &task.context,
+            &task.purpose,
+            &task.expected_outcome,
+            &task.depends_on,
+            &task.requirements,
+            &task.required_read_paths,
+            &task.regression_tests,
+        ),
+    ))
+    .map_err(|error| KvistError::AgentEvidenceFailed {
+        reason: format!("cannot bind retained authoring to task definition: {error}"),
+    })?;
+    Ok(digest(&bytes))
+}
+
+impl Pause {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record(
+        attempt: &agent_outcome::AgentAttempt<'_>,
+        queue: &TaskQueue,
+        task: &Task,
+        policy_identity: &str,
+        secret: &[u8],
+        needs_finalization: bool,
+        rust_lockfile_scope: Option<&str>,
+        mut scopes: Value,
+        retained_changes: Vec<Value>,
+    ) -> Result<()> {
+        let mut current = verification_source_scopes(attempt.context)?;
+        let absent = scoped_digest(b"absent", b"");
+        if scopes["lockfile"] == absent || current["lockfile"] == absent {
+            let original = rust_lockfile_scope.ok_or_else(|| KvistError::AgentEvidenceFailed {
+                reason: "cannot authenticate recovery of the missing Rust lockfile: no original lockfile identity was captured".into(),
+            })?;
+            for snapshot in [&mut scopes, &mut current] {
+                if snapshot["lockfile"] == absent {
+                    snapshot["lockfile"] = Value::String(original.to_owned());
+                }
+            }
+        }
+        require_matching_verification_scopes(&current, &scopes)?;
+        attempt.lock.revalidate()?;
+        let mut pause = Self {
+            schema_version: ATTEMPT_SCHEMA_VERSION,
+            phase: PHASE.into(),
+            task_id: task.id.clone(),
+            attempt_id: attempt.attempt_id.into(),
+            task_binding: task_binding(queue, task)?,
+            policy_identity: policy_identity.into(),
+            needs_finalization,
+            scopes,
+            retained_changes,
+            authentication_tag: String::new(),
+        };
+        pause.authentication_tag = pause.tag(attempt.context, secret)?;
+        append_json_attempt(attempt.journal, &pause, "retain paused Rust verification")
+    }
+
+    fn tag(&self, context: &TaskContext, secret: &[u8]) -> Result<String> {
+        let component = context
+            .component_dir
+            .canonicalize()
+            .map_err(|source| KvistError::Io {
+                operation: "identify component for paused verification",
+                path: context.component_dir.clone(),
+                source,
+            })?;
+        let bytes = serde_json::to_vec(&(
+            component.as_os_str().as_encoded_bytes(),
+            self.schema_version,
+            &self.phase,
+            &self.task_id,
+            &self.attempt_id,
+            &self.task_binding,
+            &self.policy_identity,
+            self.needs_finalization,
+            &self.scopes,
+            &self.retained_changes,
+        ))
+        .map_err(|error| KvistError::AgentEvidenceFailed {
+            reason: format!("cannot authenticate paused Rust verification: {error}"),
+        })?;
+        Ok(hmac_sha256(secret, &bytes))
+    }
+
+    fn outstanding_event<'a>(
+        path: &Path,
+        journal: &'a AttemptJournal,
+        task: &Task,
+    ) -> Result<Option<&'a Value>> {
+        let mut events = journal
+            .events
+            .iter()
+            .rev()
+            .filter(|event| event.get("schema_version").is_some());
+        let Some(latest) = events.next() else {
+            return Ok(None);
+        };
+        if latest["phase"] == PHASE {
+            return Ok(Some(latest));
+        }
+        let reset = latest["phase"] == "human-finalized"
+            && latest["disposition"] == "reset"
+            && task.disposition == Some(crate::task_queue::FinalizeDispositionArgument::Reset);
+        if !reset
+            && latest["phase"] != contract_gate::HELD
+            && events
+                .take_while(|event| event["attempt_id"] == latest["attempt_id"])
+                .any(|event| event["phase"] == PHASE)
+        {
+            return Err(journal_error(
+                path,
+                "resumed verification has retained publication evidence; inspect the attempt before proceeding, do not replay authoring",
+            ));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn outstanding(context: &TaskContext, task: &Task) -> Result<bool> {
+        let path = existing_attempt_path(&context.component_dir, &task.id);
+        Ok(Self::outstanding_event(&path, &read_attempt_journal(&path)?, task)?.is_some())
+    }
+
+    pub(super) fn load(
+        context: &TaskContext,
+        queue: &TaskQueue,
+        task: &Task,
+        policy_identity: &str,
+        secret: &[u8],
+    ) -> Result<Option<Self>> {
+        let path = existing_attempt_path(&context.component_dir, &task.id);
+        let journal = read_attempt_journal(&path)?;
+        let Some(event) = Self::outstanding_event(&path, &journal, task)? else {
+            return Ok(None);
+        };
+        let pause = decode_evidence::<Self>(event, &path, PHASE)?;
+        validate_finalization_identity(&path, &journal, &task.id, &pause.attempt_id)?;
+        if pause.authentication_tag != pause.tag(context, secret)? {
+            return Err(journal_error(
+                &path,
+                "paused verification evidence is not authenticated",
+            ));
+        }
+        if task.status != TaskStatus::Pending {
+            return Err(journal_error(
+                &path,
+                "return the paused task to pending through explicit recovery before retrying verification",
+            ));
+        }
+        if pause.task_binding != task_binding(queue, task)?
+            || pause.policy_identity != policy_identity
+        {
+            return Err(journal_error(
+                &path,
+                "task definition or execution policy changed; paused verification cannot resume",
+            ));
+        }
+        crate::rust_readiness::require_lockfile(&context.project_dir)?;
+        require_current_verification_scopes(context, &pause.scopes)?;
+        Ok(Some(pause))
+    }
+}

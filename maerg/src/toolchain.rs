@@ -9,6 +9,7 @@
 //! drift. Builds never install, upgrade, or modify a toolchain.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -29,6 +30,8 @@ pub const PIN_FILE_NAME: &str = "rust-toolchain";
 const MAX_PIN_BYTES: u64 = 4096;
 /// Bound for captured rustup diagnostics on failure.
 const MAX_RUSTUP_ERROR_BYTES: usize = 4096;
+pub(crate) const QUALITY_TOOLS: [&str; 4] =
+    ["cargo-fmt", "rustfmt", "cargo-clippy", "clippy-driver"];
 
 /// The effective toolchain selection for a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +233,8 @@ pub fn read_toolchain_pin(project_root: &Path) -> Result<ToolchainPin> {
 fn rustup_run(context: &str, args: &[&str]) -> Result<Output> {
     std::process::Command::new("rustup")
         .args(args)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env("RUSTUP_AUTO_INSTALL", "0")
         .output()
         .map_err(|source| {
             toolchain_error(
@@ -278,34 +283,43 @@ pub fn rustup_which_cargo_for_channel(context: &str, channel: &str) -> Result<Pa
     Ok(PathBuf::from(path))
 }
 
-/// The installed toolchain names from `rustup toolchain list`.
-fn rustup_toolchain_list(context: &str) -> Result<Vec<String>> {
-    let output = rustup_run(context, &["toolchain", "list"])?;
+fn default_channel(context: &str) -> Result<String> {
+    let output = rustup_run(context, &["default"])?;
     if !output.status.success() {
         return Err(toolchain_error(
             context,
             format!(
-                "`rustup toolchain list` failed: {}",
+                "cannot resolve the rustup default: {}; set a default or pin a channel, then run `kvist toolchain .`",
                 bounded_stderr(&output)
             ),
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| {
-            line.split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .filter(|name| !name.is_empty())
-        .collect())
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .filter(|name| !name.starts_with('-'))
+        .map(str::to_owned)
+        .ok_or_else(|| toolchain_error(context, "rustup returned no default channel".into()))
 }
 
 /// Install a toolchain channel on the host (the supported upgrade/downgrade
 /// path). This is the only step that may obtain a toolchain from the network.
 fn rustup_toolchain_install(context: &str, channel: &str) -> Result<()> {
-    let output = rustup_run(context, &["toolchain", "install", channel])?;
+    let output = rustup_run(
+        context,
+        &[
+            "toolchain",
+            "install",
+            channel,
+            "--profile",
+            "minimal",
+            "--component",
+            "rustfmt",
+            "--component",
+            "clippy",
+            "--no-self-update",
+        ],
+    )?;
     if !output.status.success() {
         return Err(toolchain_error(
             context,
@@ -383,37 +397,64 @@ pub fn record_manifest(project_root: &Path, manifest: &ToolchainManifest) -> Res
 /// durable manifest. Runs on the host, outside any sandbox.
 pub fn ensure_toolchain(project_root: &Path, context: &str) -> Result<ToolchainManifest> {
     let pin = read_toolchain_pin(project_root)?;
-    if !pin.pinned {
-        // The rustup default is the selection; it is always resolvable when
-        // rustup works, so no install is required.
-        let toolchain = crate::sandbox::resolve_cargo_toolchain(context)?;
-        let cargo_bytes = fs::read(&toolchain.cargo).map_err(|source| KvistError::Io {
-            operation: "read cargo executable for toolchain identity",
-            path: toolchain.cargo.clone(),
-            source,
-        })?;
-        let manifest = ToolchainManifest {
-            schema_version: TOOLCHAIN_SCHEMA_VERSION,
-            channel: "default".to_owned(),
-            toolchain_root: toolchain.root.to_string_lossy().into_owned(),
-            cargo_path: toolchain.cargo.to_string_lossy().into_owned(),
-            cargo_digest: crate::vendoring::lockfile_digest(&cargo_bytes),
-            provisioned_at_unix_secs: crate::language_vendoring::now_unix_secs(),
-        };
-        record_manifest(project_root, &manifest)?;
-        return Ok(manifest);
+    let channel = selected_channel(&pin, context)?;
+    let cargo = match rustup_which_cargo_for_channel(context, &channel) {
+        Err(error @ KvistError::ToolchainUnavailable { .. }) if pin.pinned => {
+            // Only install an absent channel; do not upgrade a broken installation.
+            let installed = rustup_run(context, &["toolchain", "list"])?;
+            let names = String::from_utf8_lossy(&installed.stdout);
+            let prefix = format!("{channel}-");
+            let already_installed = names
+                .lines()
+                .filter_map(|line| line.split_whitespace().next())
+                .any(|name| {
+                    name == channel
+                        || name
+                            .strip_prefix(&prefix)
+                            .is_some_and(|target| !target.starts_with(|c: char| c.is_ascii_digit()))
+                });
+            if !installed.status.success() {
+                return Err(toolchain_error(
+                    context,
+                    format!(
+                        "cannot list installed toolchains: {}",
+                        bounded_stderr(&installed)
+                    ),
+                ));
+            }
+            if already_installed {
+                return Err(error);
+            }
+            rustup_toolchain_install(context, &channel)?;
+            rustup_which_cargo_for_channel(context, &channel)?
+        }
+        result => result?,
+    };
+    let toolchain = resolved_layout(&cargo, context)?;
+    require_runtime_tools(context, &toolchain.root, &toolchain.cargo)?;
+    if missing_quality_tool(&toolchain.root).is_some() {
+        let output = rustup_run(
+            context,
+            &[
+                "component",
+                "add",
+                "rustfmt",
+                "clippy",
+                "--toolchain",
+                &channel,
+            ],
+        )?;
+        if !output.status.success() {
+            return Err(toolchain_error(
+                context,
+                format!(
+                    "cannot install the required rustfmt and clippy components for `{channel}`: {}",
+                    bounded_stderr(&output)
+                ),
+            ));
+        }
+        require_quality_tools(project_root, &toolchain.root)?;
     }
-
-    let installed = rustup_toolchain_list(context)?;
-    let channel = pin.channel.clone();
-    if !installed
-        .iter()
-        .any(|name| name == &channel || name.starts_with(&format!("{channel}-")))
-    {
-        rustup_toolchain_install(context, &channel)?;
-    }
-    let cargo = rustup_which_cargo_for_channel(context, &channel)?;
-    let toolchain = crate::sandbox::cargo_toolchain_from_path(&cargo.to_string_lossy(), context)?;
     let cargo_bytes = fs::read(&toolchain.cargo).map_err(|source| KvistError::Io {
         operation: "read cargo executable for toolchain identity",
         path: toolchain.cargo.clone(),
@@ -421,7 +462,7 @@ pub fn ensure_toolchain(project_root: &Path, context: &str) -> Result<ToolchainM
     })?;
     let manifest = ToolchainManifest {
         schema_version: TOOLCHAIN_SCHEMA_VERSION,
-        channel,
+        channel: pin.channel,
         toolchain_root: toolchain.root.to_string_lossy().into_owned(),
         cargo_path: toolchain.cargo.to_string_lossy().into_owned(),
         cargo_digest: crate::vendoring::lockfile_digest(&cargo_bytes),
@@ -429,6 +470,72 @@ pub fn ensure_toolchain(project_root: &Path, context: &str) -> Result<ToolchainM
     };
     record_manifest(project_root, &manifest)?;
     Ok(manifest)
+}
+
+fn selected_channel(pin: &ToolchainPin, context: &str) -> Result<String> {
+    if pin.pinned {
+        Ok(pin.channel.clone())
+    } else {
+        default_channel(context)
+    }
+}
+
+fn resolved_layout(cargo: &Path, context: &str) -> Result<ResolvedCargoToolchain> {
+    crate::sandbox::cargo_toolchain_from_path(&cargo.to_string_lossy(), context)
+        .map_err(|error| toolchain_error(context, format!("{error}; run `kvist toolchain .`")))
+}
+
+fn missing_quality_tool(root: &Path) -> Option<&'static str> {
+    QUALITY_TOOLS
+        .into_iter()
+        .find(|tool| !is_toolchain_executable(root, &root.join("bin").join(tool)))
+}
+
+fn is_toolchain_executable(root: &Path, path: &Path) -> bool {
+    path.canonicalize().is_ok_and(|resolved| {
+        resolved.starts_with(root)
+            && resolved.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+    })
+}
+
+fn require_runtime_tools(context: &str, root: &Path, cargo: &Path) -> Result<()> {
+    let bin = root.join("bin");
+    for (name, path) in [
+        ("cargo", cargo.to_path_buf()),
+        ("rustc", bin.join("rustc")),
+        ("rustdoc", bin.join("rustdoc")),
+    ] {
+        if !is_toolchain_executable(root, &path) {
+            return Err(toolchain_error(
+                context,
+                format!(
+                    "the selected installation is missing executable `{name}` at `{}`; repair the Cargo and rustc components in that Rust installation, then run `kvist toolchain .`",
+                    path.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn require_quality_tools(project: &Path, root: &Path) -> Result<()> {
+    if let Some(tool) = missing_quality_tool(root) {
+        return Err(toolchain_error(
+            &project.to_string_lossy(),
+            format!(
+                "the selected installation is missing executable `{tool}`; run `kvist toolchain .` to provision rustfmt and clippy"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_quality_toolchain(project: &Path) -> Result<ResolvedCargoToolchain> {
+    let toolchain = resolve_pinned_toolchain(project, &project.to_string_lossy())?;
+    require_quality_tools(project, &toolchain.root)?;
+    Ok(toolchain)
 }
 
 /// Resolve the project's pinned toolchain for use by a build, re-checking the
@@ -441,45 +548,69 @@ pub fn resolve_pinned_toolchain(
     context: &str,
 ) -> Result<ResolvedCargoToolchain> {
     let pin = read_toolchain_pin(project_root)?;
-    let toolchain = if pin.pinned {
-        let cargo = rustup_which_cargo_for_channel(context, &pin.channel)?;
-        crate::sandbox::cargo_toolchain_from_path(&cargo.to_string_lossy(), context)?
-    } else {
-        crate::sandbox::resolve_cargo_toolchain(context)?
-    };
-    let expected_channel = if pin.pinned {
-        pin.channel.clone()
-    } else {
-        "default".to_owned()
-    };
+    let channel = selected_channel(&pin, context)?;
+    let cargo = rustup_which_cargo_for_channel(context, &channel)?;
+    let toolchain = resolved_layout(&cargo, context)?;
+    require_runtime_tools(context, &toolchain.root, &toolchain.cargo)?;
     if let Some(manifest) = load_manifest(project_root)? {
         let cargo_bytes = fs::read(&toolchain.cargo).map_err(|source| KvistError::Io {
             operation: "read cargo executable for toolchain re-check",
             path: toolchain.cargo.clone(),
             source,
         })?;
-        let current_digest = crate::vendoring::lockfile_digest(&cargo_bytes);
-        let root = toolchain.root.to_string_lossy().into_owned();
-        if manifest.channel != expected_channel {
-            return Err(toolchain_error(
-                &project_root.to_string_lossy(),
-                format!(
-                    "toolchain channel `{expected_channel}` no longer matches the recorded manifest channel `{}`; \
-                     re-run `kvist toolchain`",
-                    manifest.channel
-                ),
-            ));
-        }
-        if manifest.toolchain_root != root || manifest.cargo_digest != current_digest {
-            return Err(toolchain_error(
-                &project_root.to_string_lossy(),
-                "the on-disk Rust toolchain no longer matches the recorded toolchain manifest; \
-                 re-run `kvist toolchain`"
-                    .to_owned(),
-            ));
-        }
+        validate_recorded_identity(
+            project_root,
+            &manifest,
+            &pin.channel,
+            &toolchain.root,
+            &toolchain.cargo,
+            &crate::vendoring::lockfile_digest(&cargo_bytes),
+        )?;
     }
     Ok(toolchain)
+}
+
+pub(crate) fn validate_stage_toolchain(
+    project: &Path,
+    root: &Path,
+    cargo: &Path,
+    cargo_digest: &str,
+) -> Result<()> {
+    require_runtime_tools(&project.to_string_lossy(), root, cargo)?;
+    if let Some(manifest) = load_manifest(project)? {
+        let pin = read_toolchain_pin(project)?;
+        validate_recorded_identity(project, &manifest, &pin.channel, root, cargo, cargo_digest)?;
+    }
+    require_quality_tools(project, root)
+}
+
+fn validate_recorded_identity(
+    project: &Path,
+    manifest: &ToolchainManifest,
+    channel: &str,
+    root: &Path,
+    cargo: &Path,
+    cargo_digest: &str,
+) -> Result<()> {
+    if manifest.channel != channel {
+        return Err(toolchain_error(
+            &project.to_string_lossy(),
+            format!(
+                "toolchain pin drift: channel `{channel}` no longer matches the recorded channel `{}`; run `kvist toolchain .`",
+                manifest.channel
+            ),
+        ));
+    }
+    if manifest.toolchain_root != root.to_string_lossy()
+        || manifest.cargo_path != cargo.to_string_lossy()
+        || manifest.cargo_digest != cargo_digest
+    {
+        return Err(toolchain_error(
+            &project.to_string_lossy(),
+            "Rust toolchain drift: the on-disk toolchain no longer matches the recorded toolchain manifest; run `kvist toolchain .`".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -308,6 +308,14 @@ strict structural templates:
    point. If that check fails, report the cause without creating an execution
    attempt or contacting the model. Project-wide execution MUST continue
    checking independent components.
+6. **Rust Verification Readiness**: Before dispatching work in a locked Rust
+   workspace, validate the selected Cargo identity, executable Rust tools, and
+   offline dependency readiness. A shared blocker MUST stop dispatch without inference
+   or queue changes, and be diagnosable without installing anything. Recheck
+   on use. If readiness is lost after successful authoring, preserve the
+   effects and allow verification to resume without inference for the same
+   approved inputs and original disposition rules. Loss of the Rust lock file
+   MUST NOT downgrade verification. Verify both the pre-dispatch and mid-attempt paths.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

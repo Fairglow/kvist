@@ -162,19 +162,27 @@ pub struct ProjectInspection {
     pub conversion: Option<crate::conversion_state::ConversionInspection>,
 }
 
-/// The inspected state of the project's Rust toolchain.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The inspected state of the project's Rust verification prerequisites.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ToolchainInspection {
-    /// Whether the project uses Rust (has Cargo.toml).
+    /// Whether the project has a root Cargo.lock.
     pub is_rust_project: bool,
     /// Whether a toolchain manifest exists.
     pub manifest_exists: bool,
     /// The toolchain channel (from manifest or pin).
     pub channel: Option<String>,
-    /// Whether the toolchain is available and matches the manifest.
+    /// Whether the prerequisites are ready. `None` requires offline admission.
     pub available: Option<bool>,
-    /// Diagnostic message when the toolchain is not available.
+    /// Diagnostic message when prerequisites are blocked or need admission.
     pub diagnostic: Option<String>,
+}
+
+impl ToolchainInspection {
+    pub(crate) fn blocker(&self) -> Option<&str> {
+        self.diagnostic
+            .as_deref()
+            .filter(|_| self.available == Some(false))
+    }
 }
 
 /// The inspected state of one discovered component.
@@ -376,7 +384,8 @@ impl fmt::Display for ProjectInspection {
             }
             if !toolchain.manifest_exists {
                 writeln!(formatter, "  manifest: missing")?;
-            } else if let Some(available) = toolchain.available {
+            }
+            if let Some(available) = toolchain.available {
                 if available {
                     writeln!(formatter, "  available: yes")?;
                 } else {
@@ -400,72 +409,44 @@ impl fmt::Display for ProjectInspection {
     }
 }
 
-/// Inspects the project's Rust toolchain state without mutating anything.
-fn inspect_toolchain(project_dir: &Path) -> Option<ToolchainInspection> {
-    // Check if this is a Rust project (has Cargo.toml).
-    let cargo_toml = project_dir.join("Cargo.toml");
-    if !cargo_toml.is_file() {
-        return None;
-    }
+/// Inspect host readiness without launching Cargo or changing project state.
+pub(crate) fn inspect_toolchain(project_dir: &Path) -> Option<ToolchainInspection> {
+    use crate::rust_readiness::Readiness;
 
-    let manifest_path = project_dir.join(".kvist/rust-toolchain.json");
-    let manifest_exists = manifest_path.is_file();
-
-    let channel = if manifest_exists {
-        match crate::toolchain::load_manifest(project_dir) {
-            Ok(Some(manifest)) => Some(manifest.channel),
-            Ok(None) => None,
-            Err(_) => None,
-        }
-    } else {
-        // Check for a pin file.
-        match crate::toolchain::read_toolchain_pin(project_dir) {
-            Ok(pin) => Some(pin.channel),
-            Err(_) => None,
-        }
+    let (available, diagnostic) = match crate::rust_readiness::inspect(project_dir) {
+        Ok(Readiness::NotRequired) => return None,
+        Ok(Readiness::Ready) => (Some(true), None),
+        Ok(Readiness::NeedsOfflineAdmission) => (
+            None,
+            Some(
+                "noncanonical dependencies require offline Cargo admission before task dispatch"
+                    .to_owned(),
+            ),
+        ),
+        Err(error) => (Some(false), Some(error.to_string())),
     };
-
-    // Lightweight availability check: verify the cargo binary is accessible.
-    let available = if manifest_exists {
-        match crate::toolchain::load_manifest(project_dir) {
-            Ok(Some(manifest)) => {
-                let cargo_path = project_dir.join(&manifest.cargo_path);
-                if cargo_path.is_file() {
-                    Some(true)
-                } else {
-                    Some(false)
-                }
-            }
-            Ok(None) => None,
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
-
-    let diagnostic = match (manifest_exists, available) {
-        (false, _) => {
-            Some("no toolchain manifest found; run `kvist toolchain` to provision".to_owned())
-        }
-        (true, Some(false)) => {
-            Some("toolchain manifest exists but cargo binary is not accessible; re-run `kvist toolchain`".to_owned())
-        }
-        (true, Some(true)) => None,
-        _ => None,
-    };
-
     Some(ToolchainInspection {
         is_rust_project: true,
-        manifest_exists,
-        channel,
+        manifest_exists: crate::toolchain::manifest_path(project_dir).is_file(),
+        channel: crate::toolchain::read_toolchain_pin(project_dir)
+            .ok()
+            .map(|pin| pin.channel),
         available,
         diagnostic,
     })
 }
 
-/// Inspects a project without creating, modifying, or following root artifact
-/// symbolic links.
+/// Inspects project artifacts and task readiness without changing anything.
 pub fn inspect(project_dir: &Path) -> Result<ProjectInspection> {
+    let mut inspection = inspect_artifacts(project_dir)?;
+    if inspection.root_diagnostic.is_none() {
+        inspection.toolchain = inspect_toolchain(project_dir);
+    }
+    Ok(inspection)
+}
+
+/// Structural inspection for operations that do not dispatch work.
+pub(crate) fn inspect_artifacts(project_dir: &Path) -> Result<ProjectInspection> {
     let root_exists = match fs::symlink_metadata(project_dir) {
         Ok(metadata) => {
             let file_type = metadata.file_type();
@@ -516,12 +497,10 @@ pub fn inspect(project_dir: &Path) -> Result<ProjectInspection> {
     // is not current. One invalid component artifact must not block discovery
     // of other valid components or prevent selecting them with `cd`.
     let (component_root, components, discovery_error) = inspect_components(project_dir)?;
-    let toolchain = inspect_toolchain(project_dir);
     tracing::debug!(
         project_dir = %project_dir.display(),
         state = state.name(),
         components_count = components.len(),
-        has_toolchain = toolchain.is_some(),
         "inspected project state"
     );
     // Inspect conversion state for existing-project conversions
@@ -549,7 +528,7 @@ pub fn inspect(project_dir: &Path) -> Result<ProjectInspection> {
         artifacts,
         root_diagnostic: None,
         vcs: inspect_vcs(project_dir, state),
-        toolchain,
+        toolchain: None,
         guidance: guidance(state).to_owned(),
         component_root,
         components,

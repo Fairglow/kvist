@@ -1238,6 +1238,32 @@ list` (the supported upgrade/downgrade path; bounded output capture, host
   A pinned channel that is not installed fails closed with an actionable
   message naming `kvist toolchain`.
 
+The protected quality pipeline and its pre-dispatch gate share toolchain
+resolution and offline dependency admission. Status and workspace entry read
+the current Cargo identity and native cache catalogue without installing or
+launching Cargo; a noncanonical catalogue is reported as requiring admission
+in the approved sandbox, not as available. Check known blockers before any
+task transition, then perform any required sandbox admission under the
+approved execution policy. Use the same checks to build the verification
+inputs. Protected task admission uses the signed runner, backend, and policy
+identity, not the standalone vendor authority. Keep the Rust pipeline selected
+for the whole attempt and require the root lock file on use. Explicit
+provisioning can add missing quality components to the selected installation
+without updating an already installed channel.
+
+On a readiness error after successful authoring, retain a host-authenticated
+verification pause in the attempt journal before blocking the task. Bind the
+pause to the project, component, exact task definition, policy, attempt,
+observed changes, original human-finalization requirement, and ordinary
+verification scope digests. After explicit recovery to pending, verify only
+when those inputs and the run mode still match. If the root lock file was lost,
+require a copy matching its pre-authoring digest. Check for an outstanding pause
+under the operation lock before recording any pre-spawn failure for a new
+attempt. A completed human reset clears the handoff. A failed retry does not
+authorize rewriting the retained source or replaying the
+model. Successful verification publishes the normal completion evidence and
+still requires the usual human disposition where applicable.
+
 **Authoring-phase topology.** The authoring phase cannot receive the
 offline Cargo topology under the current shared runner contract: the runner's
 phase-purpose validation permits only `Context`, `Authoring`, `Toolchain`,

@@ -97,9 +97,13 @@ fn render_context(
     if let Some(toolchain) = &inspection.toolchain {
         let _ = write!(
             output,
-            "\n**Toolchain:** {} (available: {:?})\n",
+            "\n**Rust verification:** {} ({})\n",
             literal(toolchain.channel.as_deref().unwrap_or("not pinned")),
-            toolchain.available
+            match toolchain.available {
+                Some(true) => "ready",
+                Some(false) => "blocked",
+                None => "offline admission required",
+            }
         );
         if let Some(diagnostic) = &toolchain.diagnostic {
             let _ = writeln!(

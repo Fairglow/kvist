@@ -474,6 +474,52 @@ fn protected_vendor_does_not_replace_the_approved_runner_identity() {
 }
 
 #[test]
+fn protected_metadata_uses_the_attempts_approved_request_identities() {
+    let mut fixture = Fixture::new();
+    let scratch = fixture._root.path().canonicalize().unwrap();
+    let project = fixture.project.canonicalize().unwrap();
+    let home = scratch.join("cargo-home");
+    let capture = scratch.join("request.json");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(project.join("src")).unwrap();
+    fs::write(project.join("src/lib.rs"), "pub fn fixture() {}\n").unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname = 'metadata-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .unwrap();
+    fs::write(project.join("Cargo.lock"), "version = 4\n").unwrap();
+    fs::write(
+        &fixture.sandbox.runner,
+        format!("#!/bin/sh\n/usr/bin/cat > '{}'\n", capture.display()),
+    )
+    .unwrap();
+    fixture.runner =
+        crate::sandbox::runner_identity(&fixture.sandbox, &project, VcsSelection::Git).unwrap();
+    let backend =
+        crate::sandbox::backend_identity(&fixture.sandbox, &project, VcsSelection::Git).unwrap();
+    let result = run_native_cargo_metadata(
+        &project,
+        &fixture.sandbox,
+        &home,
+        &sav::CancellationToken::new(),
+        None,
+        Some(ProtectedCargoAdmission {
+            vcs: VcsSelection::Git,
+            runner: &fixture.runner,
+            backend: &backend,
+            policy_identity: &fixture.policy,
+        }),
+    )
+    .unwrap();
+    assert!(result.output.status.success());
+    let request: serde_json::Value = serde_json::from_slice(&fs::read(capture).unwrap()).unwrap();
+    assert_eq!(request["identities"]["policy"], fixture.policy);
+    assert_eq!(request["identities"]["runner"], fixture.runner.digest);
+    assert_eq!(request["identities"]["backend"]["digest"], backend.digest);
+}
+
+#[test]
 fn native_configured_metadata_admits_cached_git_without_building_or_host_fallback() {
     let mut fixture = Fixture::new();
     let runner = native_runner();

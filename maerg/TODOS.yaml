@@ -6002,6 +6002,105 @@ tasks:
       completed_at: "2026-09-26T17:00:00Z"
     blocked_reason: null
     recovery_state: null
+  - id: "rust-readiness-implement-code"
+    item: "rust-verification-readiness"
+    title: "Gate protected tasks on Rust verification readiness"
+    description: "Share pinned toolchain and offline dependency readiness between project inspection, dispatch and verification. Retain authenticated verification-only recovery after a prerequisite changes during authoring."
+    context: "Verification previously rejected Cargo identity drift only after authoring had run."
+    purpose: "Stop shared environment failures before inference and keep completed authoring available for verification."
+    expected_outcome: "White-box and supervised fixture tests cover exact retained-input recovery and successful verification without model replay."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "task_commands::tests::verification_pause_requires_recovery_and_the_same_inputs"
+      - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
+    timestamps:
+      created_at: "2026-12-03T16:48:26Z"
+      updated_at: "2026-12-03T17:08:01Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "rust-readiness-contract-tests"
+    item: "rust-verification-readiness"
+    title: "Public contract: shared Rust verification readiness"
+    description: "Exercise the documented CLI with same-path Cargo replacement, read-only diagnostics and explicit repair."
+    context: "Inspection must agree with dispatch on known verification blockers."
+    purpose: "Independently verify that shared drift does not start tasks or modify queues."
+    expected_outcome: "The external CLI suite reports drift across status, doctor and task run, records no model calls and observes readiness again after provisioning."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "rust-readiness-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "protected_authoring::contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch"
+    timestamps:
+      created_at: "2026-12-03T16:48:26Z"
+      updated_at: "2026-12-03T17:08:01Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "rust-readiness-source-review"
+    item: "rust-verification-readiness"
+    title: "Review Rust readiness and recovery sources"
+    description: "Review dispatch ordering, read-only diagnostics, test fixture fidelity and verification-only publication."
+    context: "Shared readiness and recovery cross the initial dispatch and verification boundaries."
+    purpose: "Identify defects and maintainability risks independently of implementation."
+    expected_outcome: "Attributed findings or an explicit absence of findings."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "rust-readiness-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-03T16:48:26Z"
+      updated_at: "2026-12-03T17:08:01Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "rust-readiness-security-audit"
+    item: "rust-verification-readiness"
+    title: "Audit Rust readiness and verification-only authority"
+    description: "Check that admission stays offline and that toolchain provisioning, retained input binding, evidence, and human disposition preserve the existing authority boundaries."
+    context: "A recovery may skip an authoring phase, but cannot provide new effect authority or acceptance."
+    purpose: "Independently audit the readiness and recovery trust boundaries."
+    expected_outcome: "Attributed audit observations and any required remediation."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "rust-readiness-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-03T16:48:26Z"
+      updated_at: "2026-12-03T17:08:01Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "rust-readiness-compliance-review"
+    item: "rust-verification-readiness"
+    title: "Compare Rust readiness intent and independent evidence"
+    description: "Compare requirements, contract and design against independently observed implementation and test evidence."
+    context: "The fix must remain diagnosable and must not accept retained authoring automatically."
+    purpose: "Identify contract discrepancies for human arbitration rather than self-certifying."
+    expected_outcome: "A source-blind comparison with explicit uncertainty and discrepancies."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "rust-readiness-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-03T16:48:26Z"
+      updated_at: "2026-12-03T17:08:01Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "go-e2e-write-tests"
     title: "Define the Go offline e2e test"
     description: "Write a self-skipping end-to-end test in maerg/tests/language_offline_e2e.rs that provisions a small real Go module on the host (go mod tidy plus kvist vendor dispatch) and runs its real go test -mod=vendor ./... offline inside the Bubblewrap sandbox with the network denied, in the shape of offline_cargo_verification_e2e."

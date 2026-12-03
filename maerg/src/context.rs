@@ -155,7 +155,7 @@ impl ProjectContext {
                     project_dir: self.project_dir.clone(),
                 })?
         };
-        let inspection = project_state::inspect(&self.project_dir)?;
+        let inspection = project_state::inspect_artifacts(&self.project_dir)?;
         let mut best: Option<&Path> = None;
         for component in &inspection.components {
             let path = &component.path;

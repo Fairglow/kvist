@@ -142,6 +142,157 @@ fn contract_protected_rust_projection_fences_before_inference() {
 }
 
 #[test]
+fn contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = Project::with_setup(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        65_535,
+        |project| {
+            fs::write(
+                project.root.join("Cargo.toml"),
+                "[workspace]\nresolver = \"3\"\nmembers = [\"src\"]\n",
+            )
+            .unwrap();
+            write_rust_crate(&project.root.join("src"));
+            fs::write(
+                project.root.join("Cargo.lock"),
+                "version = 4\n\n[[package]]\nname = \"src\"\nversion = \"0.1.0\"\n",
+            )
+            .unwrap();
+            fs::write(
+                project.root.join("rust-toolchain.toml"),
+                "[toolchain]\nchannel = \"1.95.0\"\n",
+            )
+            .unwrap();
+            project.populate_queue("src");
+        },
+    );
+    let installation = project.scratch.path().join("fixture-rust");
+    let bin = installation.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(installation.join("lib/rustlib")).unwrap();
+    write_executable(
+        &bin.join("rustup"),
+        r#"#!/bin/sh
+case "$*" in
+    'which cargo --toolchain 1.95.0'|'which rustc --toolchain 1.95.0')
+        printf '%s\n' "${0%/*}/$2" ;;
+    'component list --installed --toolchain 1.95.0'|'component list --toolchain 1.95.0 --installed')
+        printf '%s\n' 'clippy-x86_64-unknown-linux-gnu' 'rustfmt-x86_64-unknown-linux-gnu' ;;
+    *)
+        printf 'unexpected fixture rustup arguments: %s\n' "$*" >&2
+        exit 1 ;;
+esac
+"#,
+    );
+    for tool in [
+        "rustc",
+        "rustdoc",
+        "cargo-fmt",
+        "rustfmt",
+        "cargo-clippy",
+        "clippy-driver",
+    ] {
+        write_executable(
+            &bin.join(tool),
+            &format!("#!/bin/sh\nprintf '%s\\n' '{tool} 1.95.0 (fixture)'\n"),
+        );
+    }
+    let cargo = bin.join("cargo");
+    let cargo_script = "#!/bin/sh\nprintf '%s\\n' 'cargo 1.95.0 (fixture)'\n# original\n";
+    write_executable(&cargo, cargo_script);
+    let host_path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&host_path)))
+            .unwrap();
+    let kvist = |args: &[&str]| {
+        project
+            .command(env!("CARGO_BIN_EXE_kvist"))
+            .args(args)
+            .env("PATH", &path)
+            .env("RUSTUP_HOME", project.scratch.path().join("rustup-home"))
+            .output()
+            .unwrap()
+    };
+
+    let queue = project.root.join("src/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+    let assert_not_started = || {
+        assert_eq!(fs::read(&queue).unwrap(), before, "queue bytes changed");
+        assert!(
+            !project.root.join("src/.kvist-attempts").exists(),
+            "unexpected execution attempt"
+        );
+    };
+    let assert_drift = |diagnostic: &str| {
+        assert!(
+            diagnostic.to_ascii_lowercase().contains("drift")
+                && diagnostic.contains("kvist toolchain"),
+            "{diagnostic}"
+        );
+    };
+    let inspect = |blocker: Option<&str>| {
+        for args in [
+            &["status", "--format", "json"][..],
+            &["--json", "doctor"][..],
+        ] {
+            let output = kvist(args);
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|error| panic!("kvist {args:?}: {error}: {output:?}"));
+            let inspection = report.get("inspection").unwrap_or(&report);
+            let toolchain = &inspection["toolchain"];
+            assert_eq!(
+                toolchain["available"].as_bool(),
+                Some(blocker.is_none()),
+                "kvist {args:?}: {report}"
+            );
+            if let Some(blocker) = blocker {
+                assert!(toolchain.to_string().contains(blocker), "{toolchain}");
+            }
+        }
+    };
+    let refresh = || {
+        let output = kvist(&["toolchain", "."]);
+        assert!(output.status.success(), "kvist toolchain .: {output:?}");
+    };
+    let (stop, provider) = observe_model(listener, true);
+
+    refresh();
+    inspect(None);
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o644)).unwrap();
+    inspect(Some("missing executable `cargo`"));
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    let rustc = bin.join("rustc");
+    fs::rename(&rustc, bin.join("rustc.absent")).unwrap();
+    inspect(Some("missing executable `rustc`"));
+    fs::rename(bin.join("rustc.absent"), &rustc).unwrap();
+    // Keep the path, size, mode, and reported version unchanged.
+    fs::write(&cargo, cargo_script.replace("original", "modified")).unwrap();
+    inspect(Some("toolchain drift"));
+    for args in [&["task", "run"][..], &["task", "run", "src"][..]] {
+        let output = kvist(args);
+        let diagnostic = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.status.success(), "kvist {args:?}: {diagnostic}");
+        assert_drift(&diagnostic);
+        assert_not_started();
+    }
+
+    refresh();
+    inspect(None);
+    assert_not_started();
+    drop(stop);
+    let requests = provider.join().unwrap();
+    assert!(
+        requests.is_empty(),
+        "unexpected model contacts: {requests:?}"
+    );
+}
+
+#[test]
 fn contract_unavailable_suite_fences_only_its_component_before_start() {
     let missing_target = "src/alder";
     let missing_entry = "src/birch";
@@ -249,6 +400,11 @@ fn write_rust_crate(directory: &Path) {
     )
     .unwrap();
     fs::write(directory.join("src/lib.rs"), "").unwrap();
+}
+
+fn write_executable(path: &Path, contents: &str) {
+    fs::write(path, contents).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn observe_model(

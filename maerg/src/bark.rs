@@ -1924,6 +1924,11 @@ pub fn run_shell(project_dir: &Path) -> Result<()> {
         initial_branch.as_deref(),
         shell.current_component().as_deref(),
     );
+    if let Some(diagnostic) = crate::project_state::inspect_toolchain(project_dir)
+        .and_then(|toolchain| toolchain.diagnostic)
+    {
+        eprintln!("{}", crate::presentation::sanitize(&diagnostic));
+    }
 
     let mut consecutive_read_failures = 0_u32;
     let mut reset_prefill = true;

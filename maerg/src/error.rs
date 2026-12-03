@@ -787,6 +787,12 @@ pub enum KvistError {
         /// Human-readable, non-secret reason the toolchain cannot proceed.
         reason: String,
     },
+    /// A shared prerequisite for the protected Rust quality pipeline failed.
+    #[error("Rust verification is not ready: {source}")]
+    RustVerificationNotReady {
+        /// The underlying provisioning or offline admission error.
+        source: Box<Self>,
+    },
 }
 
 impl From<roetter::Error> for KvistError {

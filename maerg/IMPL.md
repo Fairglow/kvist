@@ -109,3 +109,22 @@ source and test observation, not independent test execution or acceptance.
 A separate source-blind comparison found no blocking discrepancy in the
 supplied evidence. It noted that the observations and targeted regressions do
 not separately exercise every comparison field and filesystem variant.
+
+### Source-only observation: Rust verification readiness and handoff
+
+The independent source observer found that `src/rust_readiness.rs` selects
+readiness using a root `Cargo.lock`, checks the quality toolchain, and inspects
+the native cache catalogue. Noncanonical sources may require offline admission.
+The protected path carries the approved execution identities into native
+metadata and rechecks the lockfile digest before preparing dependency mounts
+(`src/language_vendoring.rs`, `src/vendor_command.rs`, `src/sandbox.rs`).
+
+`src/task_commands/verification_pause.rs` authenticates a paused attempt's task
+definition, policy, verification scopes, retained changes, and finalization
+requirement. Resume requires pending status, matching inputs, and a present
+lockfile. The mid-attempt fixtures cover toolchain drift and lockfile loss,
+verify the retained journal and files, and check that authoring executes only
+once (`tests/dogfood_boundary/workflow.rs`). The public Rust readiness fixture
+checks drift and missing executable prerequisites
+(`../tests/maerg/protected_authoring.rs`). These are scoped observations, not
+acceptance or exhaustive coverage of interrupted evidence publication.

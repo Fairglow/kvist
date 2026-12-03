@@ -210,6 +210,7 @@ fn run_inner(
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
+    crate::rust_readiness::inspect(project_dir)?;
     check_policy_approved(project_dir, &config)?;
     let (approval, secret) = load_authenticated_execution_approval(project_dir, &config)?;
     let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;

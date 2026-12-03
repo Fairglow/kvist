@@ -41,6 +41,7 @@ pub mod project_state;
 pub mod prompt_input;
 pub mod repair;
 pub mod reverse_discovery;
+mod rust_readiness;
 pub mod sandbox;
 pub mod skott_embedded;
 pub mod status;

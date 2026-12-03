@@ -484,10 +484,11 @@ workflow is:
    `rust-toolchain` to the project root to specify the desired toolchain
    channel. Without a pin, the host's default rustup toolchain is used.
 2. **Provision the toolchain:** Run `kvist toolchain .` from the project root.
-   This resolves the pinned channel (or host default), ensures the toolchain
-   is installed on the host, and records a manifest in `.kvist/rust-toolchain.json`.
-3. **Verify the toolchain:** Run `kvist doctor` to verify the toolchain
-   manifest is current and the toolchain is available.
+   This ensures the selected toolchain, rustfmt, and Clippy are installed and
+   refreshes `.kvist/rust-toolchain.json`. It does not update an installed
+   channel to its latest release.
+3. **Check readiness:** Run `kvist doctor` to inspect the installed identity
+   and offline dependency readiness without installing anything.
 
 **To upgrade or downgrade the toolchain:**
 
@@ -498,25 +499,20 @@ workflow is:
 
 ## Inspecting Toolchain State
 
-Use `kvist doctor` to inspect the project's toolchain state:
+`kvist status`, `kvist doctor`, and workspace startup show known Rust
+verification blockers. A locked Rust project with a failed prerequisite
+cannot dispatch tasks, but inspection and explicit provisioning still work.
+Noncanonical dependencies may need an additional offline metadata check in
+the approved sandbox at task dispatch.
 
-```
-$ kvist doctor
-...
-[Rust Toolchain]
-  channel: stable
-  available: yes
-...
-```
-
-If the toolchain manifest is missing or stale, the doctor will report:
-
-```
-[Rust Toolchain]
-  channel: stable
-  manifest: missing
-  diagnostic: no toolchain manifest found; run `kvist toolchain` to provision
-```
+If the recorded toolchain drifts, run `kvist toolchain .` and then `kvist
+doctor`. If this was detected after successful authoring, review the kept
+files and follow the reported recovery and task run commands. Where Kvist
+recorded a verification pause, unchanged approved inputs can resume in the
+original run mode at verification without contacting the model again. If the
+root `Cargo.lock` disappeared during authoring, restore the original lockfile
+before resuming. Use an explicit `reset` disposition only if you intend to
+discard the verification-only handoff and allow authoring to run again.
 
 ## Testing Toolchain Availability
 

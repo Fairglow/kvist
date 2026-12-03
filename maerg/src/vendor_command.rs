@@ -503,7 +503,39 @@ fn native_metadata(
     cancellation: &sav::CancellationToken,
     remaining: Option<std::time::Duration>,
 ) -> roetter::Result<Vec<u8>> {
-    let result = run_native_cargo_metadata(project, sandbox, home, cancellation, remaining)
+    native_metadata_with_scope(project, home, sandbox, cancellation, remaining, None)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ProtectedCargoAdmission<'a> {
+    pub vcs: crate::config::VcsSelection,
+    pub runner: &'a crate::sandbox::RunnerIdentity,
+    pub backend: &'a crate::sandbox::BackendIdentity,
+    pub policy_identity: &'a str,
+}
+
+pub(crate) fn protected_cargo_admission(
+    project: &Path,
+    home: &Path,
+    sandbox: &crate::config::SandboxConfig,
+    scope: ProtectedCargoAdmission<'_>,
+    cancellation: &sav::CancellationToken,
+) -> Result<roetter::rust::cache::CacheView> {
+    roetter::rust::cache::admit_with(project, home, cancellation, |home| {
+        native_metadata_with_scope(project, home, sandbox, cancellation, None, Some(scope))
+    })
+    .map_err(Into::into)
+}
+
+fn native_metadata_with_scope(
+    project: &Path,
+    home: &Path,
+    sandbox: &crate::config::SandboxConfig,
+    cancellation: &sav::CancellationToken,
+    remaining: Option<std::time::Duration>,
+    scope: Option<ProtectedCargoAdmission<'_>>,
+) -> roetter::Result<Vec<u8>> {
+    let result = run_native_cargo_metadata(project, sandbox, home, cancellation, remaining, scope)
         .map_err(|error| roetter::Error::VendoringUnavailable {
             path: project.to_string_lossy().into_owned(),
             reason: format!("{error}; configured native admission stopped; no host fallback"),
@@ -571,30 +603,40 @@ fn run_native_cargo_metadata(
     cargo_home: &Path,
     cancellation: &sav::CancellationToken,
     remaining: Option<std::time::Duration>,
+    scope: Option<ProtectedCargoAdmission<'_>>,
 ) -> Result<crate::sandbox::ExecutionResult> {
     use crate::config::VcsSelection;
-    use crate::sandbox::{SandboxProbe, backend_identity, ensure_available, runner_identity};
+    use crate::sandbox::{backend_identity, ensure_available, runner_identity};
     let started = std::time::Instant::now();
     if cancellation.is_cancelled() {
         return Err(KvistError::Sav(sav::Error::Cancelled));
     }
     let limits = roetter::VendorLimits::load(project_dir)?;
 
-    // Explicit standalone paths may not have project configuration.
-    let vcs = match crate::config::load(project_dir) {
-        Ok(config) => config.vcs,
-        Err(KvistError::ProjectConfigurationMissing { .. }) => VcsSelection::Git,
-        Err(error) => return Err(error),
-    };
-
     // Resolve the pinned toolchain (immutable root + exact cargo beneath it).
     let toolchain =
         crate::toolchain::resolve_pinned_toolchain(project_dir, "offline metadata sandbox")?;
 
-    let expected_runner = runner_identity(sandbox_config, project_dir, vcs)?;
-    let backend = backend_identity(sandbox_config, project_dir, vcs)?;
-    let probe: SandboxProbe =
-        ensure_available(sandbox_config, project_dir, vcs, &expected_runner, &backend)?;
+    let (runner, probe, identity);
+    let scope = if let Some(scope) = scope {
+        scope
+    } else {
+        let vcs = match crate::config::load(project_dir) {
+            Ok(config) => config.vcs,
+            Err(KvistError::ProjectConfigurationMissing { .. }) => VcsSelection::Git,
+            Err(error) => return Err(error),
+        };
+        runner = runner_identity(sandbox_config, project_dir, vcs)?;
+        let backend = backend_identity(sandbox_config, project_dir, vcs)?;
+        probe = ensure_available(sandbox_config, project_dir, vcs, &runner, &backend)?;
+        identity = crate::vendoring::lockfile_digest(runner.digest.as_bytes());
+        ProtectedCargoAdmission {
+            vcs,
+            runner: &runner,
+            backend: &probe.backend,
+            policy_identity: &identity,
+        }
+    };
 
     let runtime_bin = crate::sandbox::provision_toolchain_bin(project_dir, &sandbox_config.runner)?;
     // Inputs live inside this transaction's private staging, never a reusable
@@ -618,11 +660,6 @@ fn run_native_cargo_metadata(
             &lockfile_workspace,
         )?;
 
-        // A valid-format policy identity: this pass is a host-authorized,
-        // non-interactive provisioning step, so the identity is derived from the
-        // runner digest it ran under.
-        let policy_identity = crate::vendoring::lockfile_digest(expected_runner.digest.as_bytes());
-
         let timeout = std::time::Duration::from_secs(limits.timeout_secs)
             .min(std::time::Duration::from_secs(30))
             .min(remaining.unwrap_or(std::time::Duration::from_secs(30)))
@@ -643,7 +680,7 @@ fn run_native_cargo_metadata(
             sandbox_config,
             &crate::sandbox::OfflineCargoVerification {
                 project_root: project_dir,
-                vcs_selection: vcs,
+                vcs_selection: scope.vcs,
                 toolchain_root: &toolchain.root,
                 cargo_path: &toolchain.cargo,
                 sources: crate::sandbox::CargoSources::Native {
@@ -654,10 +691,10 @@ fn run_native_cargo_metadata(
                 scratch_host_dir: &scratch,
                 component_dir: &lockfile_workspace,
                 lockfile_digest: lockfile_before_identity.clone(),
-                policy_identity: &policy_identity,
-                backend: &probe.backend,
+                policy_identity: scope.policy_identity,
+                backend: scope.backend,
                 config: sandbox_config,
-                expected_runner: &expected_runner,
+                expected_runner: scope.runner,
             },
             options,
             cancellation,

@@ -81,7 +81,20 @@ all capitals.
 - **`kvist task transition [COMPONENT_DIR] <TASK_ID> <STATUS>`**: Records a verified
   state transition with append-only attempt evidence.
 - **`kvist task run [COMPONENT_DIR [TASK_ID]]`**: Executes ready tasks under
-  Bubblewrap sandbox supervision via `galla`.
+  Bubblewrap sandbox supervision via `galla`. In a locked Rust project, a
+  verification prerequisite failure stops the workspace run before model
+  dispatch or queue transitions. Status, doctor, and workspace entry display
+  known blockers without preventing inspection or repair. A noncanonical
+  Cargo source may require a separate offline check under the approved policy
+  at dispatch.
+- **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
+  selected Rust installation and its quality components. Refreshes the local
+  Cargo identity record; does not update an installed channel implicitly.
+  After fixing a mid-attempt readiness blocker, use the displayed recovery
+  and task run commands. Unchanged, retained authoring resumes at
+  verification in the original run mode and remains subject to ordinary
+  completion and approval gates. Explicitly finalizing the paused attempt
+  with `reset` discards the verification-only handoff, not its retained files.
 - **`kvist task approve-policy [PROJECT_DIR]`**: Computes and signs HMAC-SHA256
   attestation over effective sandbox, test, and role execution policies.
 - **`kvist prompt [PROMPT]`**: Runs supervised single- or multi-turn agent interactions.

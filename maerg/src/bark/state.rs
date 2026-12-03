@@ -270,7 +270,7 @@ impl DynamicState {
     }
 
     fn load_components_and_scopes(&mut self, project_dir: &Path) {
-        let Ok(inspection) = project_state::inspect(project_dir) else {
+        let Ok(inspection) = project_state::inspect_artifacts(project_dir) else {
             // Component discovery could not run; the component set is empty
             // but not trustworthy, so the inbox must read as incomplete.
             self.complete = false;

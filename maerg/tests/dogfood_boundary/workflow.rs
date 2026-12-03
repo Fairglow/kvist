@@ -1,15 +1,186 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 use serde_json::json;
 
 use crate::support::{
     ATTEMPT_ID, ScriptedProposal, TASK_ID, add_independent_ready_implementation_task,
     assert_success, create_scripted_target_project, create_target_project, git, output_text,
-    run_kvist, sha256_file, task_block, write_ambiguous_attempt, write_finalizable_attempt,
+    run_kvist, run_kvist_with_path, sha256_file, task_block, write_ambiguous_attempt,
+    write_finalizable_attempt,
 };
 
 fn attempt_journal(project: &std::path::Path) -> std::path::PathBuf {
     project.join(format!("maerg/.kvist-attempts/{TASK_ID}.jsonl"))
+}
+
+#[test]
+fn mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification() {
+    assert_rust_verification_resumes(false);
+}
+
+#[test]
+fn mid_attempt_lockfile_loss_does_not_downgrade_rust_verification() {
+    assert_rust_verification_resumes(true);
+}
+
+fn assert_rust_verification_resumes(remove_lockfile: bool) {
+    let project = create_target_project("pending");
+    let root = project.path();
+    let settings = root.join("kvist.toml");
+    let config = fs::read_to_string(&settings).unwrap();
+    fs::write(
+        &settings,
+        format!("{config}\n[task_run]\ncommit = \"manual\"\n"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"maerg\", \"maerg/sav\", \"maerg/galla\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("maerg/Cargo.toml"),
+        "[package]\nname = \"dogfood-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    let lockfile = root.join("Cargo.lock");
+    let original_lock =
+        "version = 4\n\n[[package]]\nname = \"dogfood-fixture\"\nversion = \"0.1.0\"\n";
+    fs::write(&lockfile, original_lock).unwrap();
+    fs::write(root.join("rust-toolchain"), "1.95.0\n").unwrap();
+
+    let tools = project.external_tools_path();
+    let installation = tools.join("selected");
+    let bin = installation.join("bin");
+    fs::create_dir_all(installation.join("lib/rustlib")).unwrap();
+    fs::create_dir(&bin).unwrap();
+    let cargo = bin.join("cargo");
+    for tool in [
+        "cargo",
+        "rustc",
+        "rustdoc",
+        "cargo-fmt",
+        "rustfmt",
+        "cargo-clippy",
+        "clippy-driver",
+    ] {
+        let path = bin.join(tool);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let rustup = bin.join("rustup");
+    fs::write(
+        &rustup,
+        format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", cargo.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&rustup, fs::Permissions::from_mode(0o755)).unwrap();
+    let runner = maerg::config::load(root).unwrap().sandbox.unwrap().runner;
+    let original = fs::read_to_string(&runner).unwrap();
+    let before_write = "cat > ";
+    let disturbance = if remove_lockfile {
+        format!(
+            "mv '{}' '{}'",
+            lockfile.display(),
+            tools.join("held-Cargo.lock").display()
+        )
+    } else {
+        format!(
+            "printf '# replaced during authoring\\n' >> '{}'",
+            cargo.display()
+        )
+    };
+    let replaced = original.replace(
+        before_write,
+        &format!("content=$(cat)\nif printf '%s' \"$content\" | grep -q 'authoring-apply'; then\n    {disturbance}\nelse\n    exit 0\nfi\nprintf '%s' \"$content\" > "),
+    );
+    assert_ne!(original, replaced);
+    fs::write(&runner, replaced).unwrap();
+
+    let host_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&host_path)))
+        .unwrap();
+    let kvist = |args: &[&str]| run_kvist_with_path(root, args, std::path::Path::new(&path));
+    assert_success(&git(root, &["add", "."]), "stage Rust fixture");
+    assert_success(
+        &git(root, &["commit", "-m", "locked Rust fixture"]),
+        "commit Rust fixture",
+    );
+    assert_success(&kvist(&["toolchain", "."]), "provision fixture");
+    assert_success(&kvist(&["task", "approve-policy"]), "approve fixture");
+
+    let run = || kvist(&["task", "run", ".", TASK_ID]);
+    let first = run();
+    let diagnostic = output_text(&first);
+    assert!(!first.status.success(), "{diagnostic}");
+    let expected_error = if remove_lockfile {
+        "Cargo.lock is missing"
+    } else {
+        "toolchain drift"
+    };
+    assert!(
+        diagnostic.contains(expected_error) && diagnostic.contains("Authoring was retained"),
+        "{diagnostic}"
+    );
+    let file = root.join("maerg/tests/generated.rs");
+    let original = fs::read(&file).unwrap();
+    let journal = attempt_journal(root);
+    let paused = fs::read_to_string(&journal).unwrap();
+    assert!(
+        paused.contains("\"phase\":\"verification-paused\""),
+        "{paused}"
+    );
+
+    if !remove_lockfile {
+        assert_success(&kvist(&["toolchain", "."]), "refresh fixture toolchain");
+    }
+    assert_success(
+        &kvist(&["task", "transition", ".", TASK_ID, "pending"]),
+        "explicitly reopen verification",
+    );
+    let before_retries = fs::read_to_string(&journal).unwrap();
+    if remove_lockfile {
+        let retry = run();
+        assert!(!retry.status.success() && output_text(&retry).contains(expected_error));
+        fs::write(&lockfile, format!("{original_lock}\n# different lock\n")).unwrap();
+        let retry = run();
+        assert!(!retry.status.success() && output_text(&retry).contains("build inputs"));
+        fs::rename(tools.join("held-Cargo.lock"), &lockfile).unwrap();
+    } else {
+        let offline_runner = tools.join("offline-runner");
+        fs::rename(&runner, &offline_runner).unwrap();
+        let retry = run();
+        assert!(!retry.status.success() && output_text(&retry).contains("runner"));
+        fs::rename(&offline_runner, &runner).unwrap();
+
+        let wrong_mode = kvist(&["task", "run", "."]);
+        let diagnostic = output_text(&wrong_mode);
+        assert!(
+            !wrong_mode.status.success() && diagnostic.contains("original run mode"),
+            "{diagnostic}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&journal).unwrap(), before_retries);
+    let resumed = run();
+    assert_success(&resumed, "resume verification only");
+    assert!(output_text(&resumed).contains("without replaying authoring"));
+    let verified = fs::read_to_string(journal).unwrap();
+    assert_eq!(verified.matches("\"phase\":\"agent-execution\"").count(), 1);
+    assert!(verified.contains("\"phase\":\"pending-human-disposition\""));
+    assert!(verified.contains("cargo test --offline --locked"));
+    assert_eq!(fs::read(file).unwrap(), original);
+    if !remove_lockfile {
+        let queue_path = root.join("maerg/TODOS.yaml");
+        let queue = fs::read_to_string(&queue_path).unwrap();
+        assert!(task_block(&queue, TASK_ID).contains("status: in-progress"));
+        assert_success(
+            &kvist(&["task", "finalize", ".", TASK_ID, ATTEMPT_ID, "accept"]),
+            "accept the resumed standalone attempt",
+        );
+        let queue = fs::read_to_string(queue_path).unwrap();
+        assert!(task_block(&queue, TASK_ID).contains("status: completed"));
+    }
 }
 
 fn assert_attempt_is_fenced_and_unfinalized(project: &std::path::Path) {

@@ -29,6 +29,7 @@ jobs:
     # offline cargo verification e2e test to execute it, so build there.
     env:
       CARGO_TARGET_DIR: /home/runner/kvist-target
+      RUSTUP_TOOLCHAIN: stable
 
     steps:
       - name: Checkout repository
@@ -64,7 +65,7 @@ jobs:
           # Provision on the CI host, never from a sandbox or test body.
           # rust-docs is required so the inventory trial's `rustup run <t> rustdoc --version`
           # comparison succeeds for every enumerated toolchain, matching a full host install.
-          rustup toolchain install 1.95.0 --profile minimal --component rust-docs --no-self-update
+          rustup toolchain install 1.95.0 --profile minimal --component rust-docs --component rustfmt --component clippy --no-self-update
           rustup toolchain install 1.94.0 --profile minimal --component rust-docs --no-self-update
           rustup target add wasm32-unknown-unknown --toolchain stable
 
@@ -283,6 +284,8 @@ jobs:
   vcs:
     name: VCS tracking (Ubuntu)
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
 
     steps:
       - name: Checkout repository
@@ -304,6 +307,8 @@ jobs:
     name: Release build (Ubuntu 22.04)
     # Use ubuntu-22.04 for the oldest supported glibc baseline (glibc 2.35)
     runs-on: ubuntu-22.04
+    env:
+      RUSTUP_TOOLCHAIN: stable
 
     steps:
       - name: Checkout repository
