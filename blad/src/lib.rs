@@ -101,6 +101,7 @@ mod search;
 #[cfg(feature = "sessions")]
 mod session_display;
 mod stream_input;
+mod syntax;
 mod table;
 mod table_spans;
 mod terminal_text;

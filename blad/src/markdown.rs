@@ -24,10 +24,9 @@ pub(crate) use crate::terminal_text::inert_source;
 use crate::theme::{ColorDepth, RenderOptions, Theme};
 
 fn syntax_assets() -> (&'static SyntaxSet, &'static ThemeSet) {
-    static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
     static THEMES: OnceLock<ThemeSet> = OnceLock::new();
     (
-        SYNTAXES.get_or_init(SyntaxSet::load_defaults_newlines),
+        crate::syntax::syntax_set(),
         THEMES.get_or_init(ThemeSet::load_defaults),
     )
 }
@@ -1182,52 +1181,11 @@ fn cell_padding(cell: &str, width: usize, alignment: Alignment) -> (usize, usize
     (leading, spare - leading)
 }
 
+/// Resolve a fenced-code tag to a syntax. Fenced-code tags have no file path,
+/// so the selector sees the supplied tag alone (an empty path contributes no
+/// extension fallback).
 fn find_syntax<'a>(ss: &'a SyntaxSet, lang: &str) -> Option<&'a syntect::parsing::SyntaxReference> {
-    let lang = lang.trim();
-    if lang.is_empty() {
-        return ss
-            .find_syntax_by_name("Plain Text")
-            .or_else(|| ss.syntaxes().first());
-    }
-
-    let aliases = [
-        ("rs", "Rust"),
-        ("rust", "Rust"),
-        ("py", "Python"),
-        ("python", "Python"),
-        ("js", "JavaScript"),
-        ("javascript", "JavaScript"),
-        ("ts", "TypeScript"),
-        ("typescript", "TypeScript"),
-        ("sh", "Bash"),
-        ("bash", "Bash"),
-        ("zsh", "Bash"),
-        ("hemlock", "Hemlock"),
-    ];
-
-    for (alias, name) in &aliases {
-        if lang == *alias
-            && let Some(s) = ss.find_syntax_by_name(name)
-        {
-            return Some(s);
-        }
-    }
-
-    if let Some(s) = ss.find_syntax_by_name(lang) {
-        return Some(s);
-    }
-
-    if let Some(s) = ss.find_syntax_by_extension(lang) {
-        return Some(s);
-    }
-
-    let upper = lang.to_uppercase();
-    if let Some(s) = ss.find_syntax_by_name(&upper) {
-        return Some(s);
-    }
-
-    ss.find_syntax_by_name("Plain Text")
-        .or_else(|| ss.syntaxes().first())
+    crate::syntax::select_syntax(ss, lang, "")
 }
 
 /// Choose the rule glyph and strength from the delimiter used in the source.
