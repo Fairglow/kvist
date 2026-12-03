@@ -860,6 +860,40 @@ impl Shell {
             return;
         }
 
+        if !parsed.json
+            && cli::can_prompt_for_run_policy()
+            && let cli::Command::Task {
+                command:
+                    cli::TaskCommand::Run {
+                        component_dir,
+                        task_id,
+                        ..
+                    },
+            } = &cmd
+        {
+            let approval = crate::context::ProjectContext::resolve(Some(&self.project_dir))
+                .and_then(|project| {
+                    cli::confirm_run_policy(&project, component_dir.as_deref(), task_id.as_deref())
+                });
+            match approval {
+                Ok(true) => {}
+                Ok(false) => {
+                    let message = KvistError::TaskRunApprovalDeclined.to_string();
+                    println!("{message}");
+                    self.journal.append(journal_entry(journal_line, &message));
+                    self.note(false);
+                    return;
+                }
+                Err(error) => {
+                    let _ = error.print();
+                    self.journal
+                        .append(journal_entry(journal_line, &error.to_string()));
+                    self.note(true);
+                    return;
+                }
+            }
+        }
+
         let streaming = is_streaming_command(&cmd);
         let interactive = is_interactive_command(&cmd);
         // Capture the run's task before moving the command, for feedback

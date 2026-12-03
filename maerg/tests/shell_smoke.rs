@@ -4,7 +4,7 @@
 //! with its actionable hint. `shell_on_a_pty_shows_the_banner_and_exits_cleanly`
 //! drives the shell over a real pseudo-terminal through the full line-editor
 //! stack: help, selected-component insertion, task completion, deletion,
-//! paste, history, policy refusal without confirmation, and a clean exit. The
+//! paste, history, declining policy approval, and a clean exit. The
 //! test answers the line editor's terminal queries (cursor position reports)
 //! like a minimal terminal emulator, since a bare pty has no emulator behind
 //! it.
@@ -493,6 +493,7 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
     let mut consumed = 0usize;
     let mut buffer = [0u8; 8192];
     let mut phase = 0;
+    let mut declined_phase = None;
     let mut phase_start = 0;
     let mut phase_time = Instant::now();
 
@@ -546,10 +547,21 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                 .and_then(|entry| entry["result"].as_str())
                 .expect("submitted command has a journal result");
             assert!(
-                result.contains("approval record") && result.contains("is missing"),
-                "{command} did not reach the missing-approval gate: {result}"
+                result.contains("execution policy was not approved"),
+                "{command} did not stop after declining policy approval: {result}"
             );
         };
+        if matches!(phase, 6 | 22 | 24 | 25)
+            && declined_phase != Some(phase)
+            && fresh.contains("Approve and run? [y/N]")
+        {
+            assert!(
+                fresh.contains("execution policy has no local approval record"),
+                "{fresh}"
+            );
+            write(master.as_fd(), b"n\r").expect("decline execution approval");
+            declined_phase = Some(phase);
+        }
         let next: Option<&[u8]> = match phase {
             0 if output.contains("Kvist Interactive Workspace Shell") => {
                 assert!(output.contains("Branch:"), "banner: {output}");
@@ -636,17 +648,9 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                 assert_policy_refusal(&absolute_command);
                 Some(b"task run\r")
             }
-            25 if commands.contains(&"task run .")
-                && (fresh.to_ascii_lowercase().contains("error")
-                    || fresh.to_ascii_lowercase().contains("failed")) =>
-            {
+            25 if commands.contains(&"task run .") => {
                 assert!(!fresh.contains("Run suggested"), "{fresh}");
-                assert!(!fresh.contains("[Y/n]"), "{fresh}");
-                let diagnostic = fresh.to_ascii_lowercase();
-                assert!(
-                    diagnostic.contains("error") || diagnostic.contains("failed"),
-                    "{fresh}"
-                );
+                assert_policy_refusal("task run .");
                 assert_eq!(
                     std::fs::read_to_string(&queues.root_path).unwrap(),
                     queues.root_before

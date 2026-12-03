@@ -240,8 +240,8 @@ profile default, then `xhigh`. A model declared not to support thinking defaults
 to `none`. Use a value your provider/model accepts; Kvist does not silently
 downgrade it. Standalone Skott sessions that do not select a Kvist role keep their
 own configuration. If an upgrade or setting change makes a protected task's
-execution approval stale, review the effective settings and run
-`kvist task approve-policy` before resuming.
+execution approval stale, the next interactive task run asks you to review
+and renew it before starting.
 
 When Skott shows a protected Kvist task, its header reports the effort sent
 with that model request, not the free-form Skott setting. It shows `unknown`
@@ -448,9 +448,16 @@ Kvist never executes unconstrained coding agents directly on your host. Agent ex
 +--------------------------------------------------------------------------+
 ```
 
-### 5.1 Approving Test Policies
+### 5.1 Approving Execution Policies
 
-Before executing implementation tasks, the human operator must explicitly approve the test policy:
+When you start an interactive task run, Kvist asks once if the project's
+execution policy is new or has changed. Review the project, runner, backend,
+and effective settings before approving. If you decline, the run does not
+start. Approval is saved for that project and worktree; it is not requested
+again while the policy is unchanged.
+
+Non-interactive runs (including `--json`) do not prompt. To prepare them,
+review the policy and explicitly approve it:
 
 ```bash
 kvist task approve-policy .
@@ -476,12 +483,13 @@ An exact public `TASK` runs that task's remaining phases serially until it
 finishes or cannot advance. Phase IDs are internal and cannot be scheduled.
 A bare positive integer `N` runs the Nth ready task (1-based, the same
 ordering the `tasks` listing numbers), so `kvist task run . 1` runs the next
-ready task without typing its ID. Omit the target for continuous execution
-without confirmation. Omit the component as well to visit components with
-current intent and ready tasks in path order. Decisions, confirmed task-local
-verification failures, and stalled independent reviews leave only the affected
-task and its dependents waiting. Independent work continues in the same or
-another component. A stalled review gets one fresh generation with focused
+ready task without typing its ID. With the execution policy approved, omit the
+target for continuous execution without confirmation. Omit the component as
+well to visit components with current intent and ready tasks in path order.
+Decisions, confirmed task-local verification failures, unsupported dependency
+requests, and stalled independent reviews leave only the affected task and its
+dependents waiting. Independent work continues in the same or another component.
+A stalled review gets one fresh generation with focused
 guidance when the existing limits allow it. If that still stalls, the task
 is blocked as a failed review, not queued as a decision.
 
@@ -550,7 +558,8 @@ For future intent changes, `kvist component accept COMPONENT_DIR --commit`
 can record and commit the reviewed intent and its queue bindings together.
 Fix a reported signing/Git failure, then run `kvist task run COMPONENT_DIR` to retry the
 checkpoint without rerunning completed tasks.
-Changing commit policy requires `kvist task approve-policy`.
+Changing commit policy requires renewed approval at the next interactive run,
+or `kvist task approve-policy` before a headless run.
 The final pending-approval record and independent review reports are included
 in the last checkpoint. `component accept` still accepts intent only.
 There is not yet a dedicated component implementation-approval command.

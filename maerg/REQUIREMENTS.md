@@ -294,10 +294,14 @@ strict structural templates:
    Bubblewrap namespaces, denying network access and mounting host filesystems
    read-only.
 3. **Policy Approval Attestation**: Before sandboxed task execution, the
-   operator MUST run `kvist task approve-policy`. The system MUST verify the
-   HMAC-SHA256 signature over the effective runner, backend, root contract, and
-   command templates before launching any sandbox process. Tampering MUST fail
-   closed.
+   operator MUST explicitly approve the effective project execution policy.
+   Interactive task runs MUST offer approval for a missing or changed policy
+   once before dispatching work, never for a current policy. Declining or
+   changing the previewed policy before confirmation MUST NOT start the run.
+   Headless runs MUST NOT prompt or grant approval. The system MUST verify
+   the HMAC-SHA256 signature over the effective runner, backend, root contract,
+   and command templates before launching any sandbox process. Tampering MUST
+   fail closed, not trigger an offer to replace untrusted approval state.
 4. **Authoring Readiness**: Before inference for protected implementation or
    test authoring in a Rust component, validate the complete sandbox request an
    edit would require, including its Cargo projection. Report preparation or
@@ -316,6 +320,8 @@ strict structural templates:
    effects and allow verification to resume without inference for the same
    approved inputs and original disposition rules. Loss of the Rust lock file
    MUST NOT downgrade verification. Verify both the pre-dispatch and mid-attempt paths.
+7. **Verification Policy Readiness**: An unsupported verification working
+   directory MUST be reported before a task attempt starts, not after authoring.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 
@@ -330,6 +336,11 @@ strict structural templates:
    - JavaScript: project-native pnpm/yarn/npm stores.
 3. **Lockfile Enforcement**: Verification commands MUST execute against frozen,
    locked dependency manifests.
+4. **Task-local dependency refusals**: If a model asks for a dependency that
+   protected execution cannot provision, retain the requested identity and
+   report the required human action. If the task is safely reconciled as
+   blocked, continue independent ready work without changing manifests,
+   provisioning on the host, or overriding shared readiness failures.
 
 ## Quality requirements and constraints
 

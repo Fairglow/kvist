@@ -124,17 +124,14 @@ pub fn vendor_project_protected(
     if options.cancellation.is_cancelled() {
         return Err(KvistError::Sav(sav::Error::Cancelled));
     }
-    let reason = if options.remaining_budget.is_zero() {
-        "the remaining task wall-time budget is exhausted"
-    } else {
-        "the model-requested dependency identity is not bound to the existing lock/manifest; \
-         protected request fulfillment is unsupported even when existing vendoring is ready"
-    };
-    Err(KvistError::VendoringUnavailable {
-        path: project_dir.to_string_lossy().into_owned(),
-        reason: format!(
-            "protected dependency provisioning refused: {reason}; host fallback is disabled"
-        ),
+    if options.remaining_budget.is_zero() {
+        return Err(KvistError::VendoringUnavailable {
+            path: project_dir.to_string_lossy().into_owned(),
+            reason: "protected dependency provisioning refused: the remaining task wall-time budget is exhausted; host fallback is disabled".into(),
+        });
+    }
+    Err(KvistError::ProtectedDependencyUnsupported {
+        reason: "the model-requested dependency identity is not bound to the existing lock/manifest; protected request fulfillment is unsupported even when existing vendoring is ready".into(),
     })
 }
 

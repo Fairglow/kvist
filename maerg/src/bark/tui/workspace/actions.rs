@@ -417,27 +417,57 @@ impl Workspace {
                 },
         } = &command
         {
+            self.ensure_can_start_command()?;
             let progress = super::RunProgress::new(
                 &self.project,
                 component_dir.as_deref(),
                 task_id.as_deref(),
             )
             .map_err(io::Error::other)?;
-            self.commit_frequency = Some(
-                crate::config::load(&self.project)
-                    .map_err(io::Error::other)?
-                    .task_run
-                    .commit,
-            );
-            let feed = crate::workspace_feed::Reader::new()?;
-            self.start_command(arguments, Some(feed.path()))?;
-            self.task_skott = super::TaskView::default();
-            self.task_skott.feed = Some(feed);
-            self.task_skott.shown = true;
-            self.task_progress = Some(progress);
-            return Ok(());
+            if !json {
+                let project = crate::context::ProjectContext::resolve(Some(&self.project))
+                    .map_err(io::Error::other)?;
+                if let Some(approval) = crate::task_commands::prepare_run_policy_approval(
+                    &project,
+                    component_dir.as_deref(),
+                    task_id.as_deref(),
+                )
+                .map_err(io::Error::other)?
+                {
+                    let prompt = presentation::fence(&approval.prompt(), "text");
+                    self.overlay = Some(Overlay::RunPolicy {
+                        prompt,
+                        approval: Box::new(approval),
+                        arguments,
+                        progress,
+                        scroll: 0,
+                    });
+                    return Ok(());
+                }
+            }
+            return self.start_task_run(arguments, progress);
         }
         self.start(arguments)
+    }
+
+    pub(super) fn start_task_run(
+        &mut self,
+        arguments: Vec<String>,
+        progress: super::RunProgress,
+    ) -> io::Result<()> {
+        self.commit_frequency = Some(
+            crate::config::load(&self.project)
+                .map_err(io::Error::other)?
+                .task_run
+                .commit,
+        );
+        let feed = crate::workspace_feed::Reader::new()?;
+        self.start_command(arguments, Some(feed.path()))?;
+        self.task_skott = super::TaskView::default();
+        self.task_skott.feed = Some(feed);
+        self.task_skott.shown = true;
+        self.task_progress = Some(progress);
+        Ok(())
     }
 
     fn edit_prompt(
@@ -471,7 +501,7 @@ impl Workspace {
         self.start_command(arguments, None)
     }
 
-    fn start_command(&mut self, arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
+    pub(super) fn ensure_can_start_command(&self) -> io::Result<()> {
         if self.running.is_some() {
             return Err(io::Error::other(
                 "wait for the running command before starting another command",
@@ -482,6 +512,11 @@ impl Workspace {
                 "wait for the active free-form Skott turn or cancel it before starting a Kvist command",
             ));
         }
+        Ok(())
+    }
+
+    fn start_command(&mut self, arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
+        self.ensure_can_start_command()?;
         self.capture_failed = false;
         self.follow = true;
         self.streams = std::array::from_fn(|_| {

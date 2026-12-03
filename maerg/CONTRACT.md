@@ -86,7 +86,14 @@ all capitals.
   dispatch or queue transitions. Status, doctor, and workspace entry display
   known blockers without preventing inspection or repair. A noncanonical
   Cargo source may require a separate offline check under the approved policy
-  at dispatch.
+  at dispatch. In Krona, Bark, or a terminal invocation with terminal input
+  and output, a run with work to dispatch offers one explicit, default-no
+  confirmation for a missing or stale execution approval. Consent persists
+  only the displayed project/worktree policy revision and resumes the same
+  run. Invalid approval records, non-interactive/JSON runs, and changes
+  detected after dispatch never trigger interactive renewal. A dependency
+  proposal that cannot be provisioned blocks the requesting task with guidance
+  while continuous runs continue independent work after safe reconciliation.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

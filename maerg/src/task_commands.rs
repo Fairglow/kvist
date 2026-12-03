@@ -5382,11 +5382,7 @@ fn execute_task_under_lock(
             reason: "sandbox configuration is absent".to_owned(),
         });
     }
-    if config.test_policy.is_none() {
-        return Err(KvistError::UnapprovedExecutionPolicy {
-            reason: "test policy is absent".to_owned(),
-        });
-    }
+    task_verification_policy(&config)?;
 
     let (approved_runner, approved_backend, policy_identity, secret) =
         match task_run_approval(project_dir, &config)? {
@@ -6506,7 +6502,7 @@ fn execute_task_under_lock(
                 )
             } else if run_result.output_limit_exceeded {
                 format!(
-                    "agent execution exceeded a response/capture byte limit, not a generated-token limit. Role `agent.roles.{}` has max_output_bytes = {}; model HTTP responses include protocol overhead and reasoning. Review that setting (maximum 16777216) and the cause below; independent protocol-record bounds still apply. After changing limits, review and run `kvist task approve-policy` before a deliberate retry. Bounded redacted logs are written to: {}",
+                    "agent execution exceeded a response/capture byte limit, not a generated-token limit. Role `agent.roles.{}` has max_output_bytes = {}; model HTTP responses include protocol overhead and reasoning. Review that setting (maximum 16777216) and the cause below; independent protocol-record bounds still apply. After changing limits, review the new policy at the next interactive task run, or use `kvist task approve-policy` before a headless retry. Bounded redacted logs are written to: {}",
                     role.as_str(),
                     agent_profile.max_output_bytes,
                     run_result.log_path.display()
@@ -6736,12 +6732,7 @@ pub(crate) fn run_selection(
             };
             let deferred_tasks = deferred.entry(context.component_path.clone()).or_default();
             if !skipped.contains(&context.component_path)
-                && (crate::task_queue::current_phases(&queue.tasks)
-                    .into_iter()
-                    .any(|task| {
-                        task_is_ready(task, &queue.tasks) && !deferred_tasks.contains(&task.id)
-                    })
-                    || continuous::needs_finalization(context, &queue)?)
+                && has_workspace_work(context, &queue, deferred_tasks)?
             {
                 match continuous::run_workspace_component(
                     context,
@@ -6788,6 +6779,57 @@ pub(crate) fn run_selection(
     }
     reports.push(summary);
     Ok((None, reports.join("\n\n")))
+}
+
+fn has_workspace_work(
+    context: &TaskContext,
+    queue: &TaskQueue,
+    deferred: &BTreeSet<String>,
+) -> Result<bool> {
+    Ok(crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
+        .any(|task| task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id))
+        || continuous::needs_finalization(context, queue)?)
+}
+
+fn selection_needs_execution_policy(
+    project: &context::ProjectContext,
+    component: Option<&Path>,
+    task_spec: Option<&str>,
+) -> Result<bool> {
+    if component.is_some() || task_spec.is_some() {
+        let component = project.resolve_component(component)?;
+        let context = validate_continuous_context(&project.project_dir, &component)?;
+        let queue = read_queue(&context.component_dir)?;
+        if let Some(spec) = task_spec {
+            let id =
+                resolve_task_spec(&queue.tasks, spec).ok_or_else(|| KvistError::TaskNotFound {
+                    component,
+                    task_id: spec.to_owned(),
+                })?;
+            return Ok(
+                crate::task_queue::current_phase(&queue.tasks, &id).is_some_and(|task| {
+                    if task.item.is_some() {
+                        task_is_ready(task, &queue.tasks)
+                    } else {
+                        is_runnable_task(task, &queue.tasks)
+                    }
+                }),
+            );
+        }
+        return has_workspace_work(&context, &queue, &BTreeSet::new());
+    }
+
+    let deferred = BTreeSet::new();
+    for context in workspace_run_components(&project.project_dir)? {
+        // The workspace scheduler reports unreadable queues and tries the other components.
+        if let Ok(queue) = read_queue(&context.component_dir)
+            && has_workspace_work(&context, &queue, &deferred)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn report_workspace_skip(
@@ -7217,9 +7259,20 @@ pub fn approve_policy(project_path: &Path) -> Result<String> {
 
     let config = crate::config::load(&project_dir)?;
     reject_project_approval_record(&project_dir)?;
-    let (mut approval, _) = build_execution_approval(&project_dir, &config)?;
+    let (approval, _) = build_execution_approval(&project_dir, &config)?;
+    let hash = persist_execution_approval(&project_dir, &config, approval)?;
+    Ok(format!(
+        "Successfully approved execution policy with hash: {hash}\nNext Step: Run 'kvist task run [COMPONENT_DIR] [TASK_ID]' to execute a task."
+    ))
+}
+
+fn persist_execution_approval(
+    project_dir: &Path,
+    config: &crate::config::ProjectConfig,
+    mut approval: ExecutionApproval,
+) -> Result<String> {
     let (state_root, approved_path) = approval_state_paths(
-        &project_dir,
+        project_dir,
         config.vcs,
         &approval.canonical_project,
         &approval.canonical_worktree,
@@ -7238,10 +7291,81 @@ pub fn approve_policy(project_path: &Path) -> Result<String> {
         }
     })?;
     replace_file_atomically(&approved_path, &encoded)?;
-    Ok(format!(
-        "Successfully approved execution policy with hash: {}\nNext Step: Run 'kvist task run [COMPONENT_DIR] [TASK_ID]' to execute a task.",
-        approval.approval_digest
-    ))
+    Ok(approval.approval_digest)
+}
+
+/// Exact, non-persisted approval offered by an interactive task run.
+pub(crate) struct RunPolicyApproval {
+    preview: ExecutionApproval,
+    reason: String,
+}
+
+impl RunPolicyApproval {
+    pub(crate) fn prompt(&self) -> String {
+        let approval = &self.preview;
+        let material = &approval.material;
+        crate::presentation::sanitize(&format!(
+            "Approve this execution policy and start the requested run?\n\
+             Reason: {}\n\
+             Project: {:?}\n\
+             Worktree: {:?}\n\
+             Galla runner: {:?} ({})\n\
+             Bubblewrap backend: {:?} ({})\n\
+             Local checkpoint mode: {}\n\
+             Policy revision: {}\n\
+             Approval persists for this project/worktree until the policy changes. \
+             Only approve if you trust these executables and have reviewed the effective \
+             sandbox, role and test settings and ROOT_CONTRACT.md.",
+            self.reason,
+            approval.canonical_project,
+            approval.canonical_worktree,
+            material.runner_path,
+            material.runner_digest,
+            material.backend_path,
+            material.backend_digest,
+            material.task_run.commit.as_str(),
+            approval.approval_digest,
+        ))
+    }
+
+    pub(crate) fn approve(self, project_dir: &Path) -> Result<()> {
+        let config = crate::config::load(project_dir)?;
+        task_verification_policy(&config)?;
+        let stored = inspect_execution_approval(project_dir, &config)?;
+        let (current, _) = build_execution_approval(project_dir, &config)?;
+        if current != self.preview {
+            return Err(KvistError::TaskRunApprovalChanged);
+        }
+        if stored
+            .authenticated
+            .is_none_or(|(approved, _)| approved.material != current.material)
+        {
+            persist_execution_approval(project_dir, &config, current)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn prepare_run_policy_approval(
+    project: &context::ProjectContext,
+    component: Option<&Path>,
+    task_spec: Option<&str>,
+) -> Result<Option<RunPolicyApproval>> {
+    if !selection_needs_execution_policy(project, component, task_spec)? {
+        return Ok(None);
+    }
+    let project_dir = &project.project_dir;
+    let config = crate::config::load(project_dir)?;
+    task_verification_policy(&config)?;
+    let stored = inspect_execution_approval(project_dir, &config)?;
+    let (preview, _) = build_execution_approval(project_dir, &config)?;
+    let reason = match stored.authenticated {
+        Some((approved, _)) if approved.material == preview.material => return Ok(None),
+        Some((approved, _)) => execution_approval_difference(&approved.material, &preview.material),
+        None => "execution policy has no local approval record".to_owned(),
+    };
+    crate::rust_readiness::inspect(project_dir)?;
+    Ok(Some(RunPolicyApproval { preview, reason }))
 }
 
 fn build_execution_approval(
@@ -7828,6 +7952,23 @@ fn load_authenticated_execution_approval(
     project_dir: &Path,
     config: &crate::config::ProjectConfig,
 ) -> Result<(ExecutionApproval, Vec<u8>)> {
+    let stored = inspect_execution_approval(project_dir, config)?;
+    stored
+        .authenticated
+        .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
+            reason: format!("approval record `{}` is missing", stored.path.display()),
+        })
+}
+
+struct StoredExecutionApproval {
+    path: PathBuf,
+    authenticated: Option<(ExecutionApproval, Vec<u8>)>,
+}
+
+fn inspect_execution_approval(
+    project_dir: &Path,
+    config: &crate::config::ProjectConfig,
+) -> Result<StoredExecutionApproval> {
     reject_project_approval_record(project_dir)?;
     let (canonical_project, canonical_worktree) =
         project_worktree_identity(project_dir, config.vcs)?;
@@ -7837,18 +7978,23 @@ fn load_authenticated_execution_approval(
         &canonical_project,
         &canonical_worktree,
     )?;
-    let metadata = fs::symlink_metadata(&approved_path).map_err(|error| {
-        KvistError::UnapprovedExecutionPolicy {
-            reason: if error.kind() == io::ErrorKind::NotFound {
-                format!("approval record `{}` is missing", approved_path.display())
-            } else {
-                format!(
+    let metadata = match fs::symlink_metadata(&approved_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(StoredExecutionApproval {
+                path: approved_path,
+                authenticated: None,
+            });
+        }
+        Err(error) => {
+            return Err(KvistError::UnapprovedExecutionPolicy {
+                reason: format!(
                     "cannot inspect approval record `{}`: {error}",
                     approved_path.display()
-                )
-            },
+                ),
+            });
         }
-    })?;
+    };
     if is_link_like(&metadata) || !metadata.file_type().is_file() {
         return Err(KvistError::UnapprovedExecutionPolicy {
             reason: format!(
@@ -7899,7 +8045,10 @@ fn load_authenticated_execution_approval(
                     .to_owned(),
         });
     }
-    Ok((approved, secret))
+    Ok(StoredExecutionApproval {
+        path: approved_path,
+        authenticated: Some((approved, secret)),
+    })
 }
 
 fn ensure_approval_matches(
@@ -8060,6 +8209,25 @@ pub fn verify_task(
     )
 }
 
+fn task_verification_policy(
+    config: &crate::config::ProjectConfig,
+) -> Result<&crate::config::TestPolicy> {
+    let policy =
+        config
+            .test_policy
+            .as_ref()
+            .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
+                reason: "test policy is absent; configure [test_policy] first".to_owned(),
+            })?;
+    if policy.working_directory != "component" {
+        return Err(KvistError::SandboxUnavailable {
+            runner: config.sandbox.as_ref().map_or_else(|| "<unconfigured>".to_owned(), |value| value.runner.clone()),
+            reason: "the component-only sandbox mount cannot run a project working-directory test policy; set `test_policy.working_directory` to `component`".to_owned(),
+        });
+    }
+    Ok(policy)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn verify_task_controlled(
     component_path: &Path,
@@ -8084,19 +8252,7 @@ fn verify_task_controlled(
             reason: "verification approval or sandbox identity changed after dispatch".into(),
         });
     }
-    let policy =
-        config
-            .test_policy
-            .as_ref()
-            .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
-                reason: "test policy is absent".to_owned(),
-            })?;
-    if policy.working_directory != "component" {
-        return Err(KvistError::SandboxUnavailable {
-            runner: config.sandbox.as_ref().map_or_else(|| "<unconfigured>".to_owned(), |value| value.runner.clone()),
-            reason: "the component-only sandbox mount cannot run a project working-directory test policy".to_owned(),
-        });
-    }
+    let policy = task_verification_policy(config)?;
     let sandbox_config = config
         .sandbox
         .as_ref()

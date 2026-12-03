@@ -8,9 +8,9 @@
 //!   ready task (1-based, the same ordering the `tasks` listing numbers), so
 //!   the CLI surface is `[TASK_ID|N]`;
 //! - without a target the command executes ready tasks continuously, without
-//!   confirmation;
-//! - a protected run requires the complete effective execution policy to have
-//!   been approved with `kvist task approve-policy`.
+//!   per-task confirmation;
+//! - a protected run requires approval of the complete effective execution
+//!   policy; `kvist task approve-policy` prepares a non-interactive run.
 //!
 //! These tests fail while the README CLI table or the GUIDE task-run examples
 //! contradict those contracted surfaces, and pass once they agree. They read
@@ -90,22 +90,20 @@ fn continuous_task_run_needs_no_confirmation() {
     );
 }
 
-/// Both user-facing documents tie task execution to the approved execution
-/// policy recorded by `kvist task approve-policy`.
+/// Both user-facing documents describe the explicit headless approval path.
 #[test]
 fn task_run_requires_approved_policy() {
     let readme =
         fs::read_to_string(component_dir().join("README.md")).expect("read the component README");
     assert!(
         readme.contains("kvist task approve-policy"),
-        "README must document the `kvist task approve-policy` requirement for task execution"
+        "README must document `kvist task approve-policy` for headless task execution"
     );
 
     let guide =
         fs::read_to_string(workspace_root().join("GUIDE.md")).expect("read the project GUIDE");
     assert!(
         guide.contains("approve-policy"),
-        "GUIDE must require the execution policy to be approved with \
-         `kvist task approve-policy` before task execution"
+        "GUIDE must document `kvist task approve-policy` for headless task execution"
     );
 }

@@ -2,6 +2,30 @@
 
 # Kvist Maerg Design
 
+## Task-run approval and prerequisite handling
+
+Offer execution approval at the interactive run boundary, not on workspace
+open or between phases. Consult the selected queue or initial workspace
+selection to avoid prompts for empty runs. Preview the canonical project and
+worktree, runner/backend identities, the approval digest, and the reason for
+renewal without rendering command arguments, environment values or secrets.
+Only missing records and stale authenticated records are eligible. Resolve
+the current effective configuration again on confirmation, compare the exact
+previewed record, and reuse the existing user-owned signing and persistence
+path. Dispatch and verification retain their own live policy checks. Decline,
+unsafe state, or an input change between preview and confirmation starts no
+work. Do not fetch dependencies or install a toolchain while preparing consent.
+Reject a test-policy working directory that cannot be mounted by the
+component-only sandbox before creating a task attempt.
+
+An unbound protected dependency request produces a typed refusal, distinct
+from project-wide vendoring failures, cancellation, and an exhausted budget.
+Retain the requested identity and route that refusal through the task's
+durable blocked disposition. Continue only after the existing scheduler has
+verified reconciliation; never grant a dependency or apply other proposed
+effects from the refused turn. Existing read-only readiness and contract-suite
+preflights still own their respective checks.
+
 ## Native resolver admission
 
 Separate metadata-only snapshot purpose from authoring resource discovery and

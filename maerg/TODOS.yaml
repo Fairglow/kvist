@@ -9457,3 +9457,90 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "maerg-run-preflight-implementation"
+    item: "task-run-preflight"
+    title: "Offer run-time policy approval and contain unsupported dependency requests"
+    description: "Preview and revalidate the exact execution policy before an interactive run; preserve the non-interactive gate and route an unsupported protected dependency request through the task-local blocked disposition."
+    context: "Runner updates can unexpectedly stop a batch; an unrelated dependency refusal can also stop the scheduler today."
+    purpose: "Ask only for necessary authority and keep local blockers local."
+    expected_outcome: "One bound approval resumes the run; safely blocked dependency requests do not stop independent work."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+    timestamps:
+      created_at: "2026-12-03T20:53:37Z"
+      updated_at: "2026-12-03T20:53:37Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-run-preflight-contract-tests"
+    item: "task-run-preflight"
+    title: "Verify run-time approval and local dependency refusal from the public interface"
+    description: "Independently verify approve, decline, stale preview and headless behavior, plus continuation after a safely blocked dependency request."
+    context: "The behavior spans interactive terminals and batch execution."
+    purpose: "Verify operator-visible semantics without reading the implementation."
+    expected_outcome: "The independent suite covers authority, refusal and continuation."
+    kind: contract-test
+    status: pending
+    depends_on: ["maerg-run-preflight-implementation"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    timestamps:
+      created_at: "2026-12-03T20:53:37Z"
+      updated_at: "2026-12-03T20:53:37Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-run-preflight-source-review"
+    item: "task-run-preflight"
+    title: "Independently review run preflight and dependency refusal"
+    description: "Inspect implementation and named tests for correctness, failure handling and maintainability."
+    context: "The change crosses frontend dispatch, execution approval and task disposition."
+    purpose: "Identify code and test defects before security and compliance review."
+    expected_outcome: "Record actionable findings or explicitly record that none were found."
+    kind: source-review
+    status: pending
+    depends_on: ["maerg-run-preflight-contract-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    timestamps:
+      created_at: "2026-12-03T20:53:37Z"
+      updated_at: "2026-12-03T20:53:37Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-run-preflight-security-audit"
+    item: "task-run-preflight"
+    title: "Audit approval binding and protected dependency authority"
+    description: "Independently verify the persisted approval is explicitly authorized, untrusted state fails closed, and dependency refusal never permits host fallback."
+    context: "The run boundary can update user-owned approval state."
+    purpose: "Check that the interactive path grants no implicit or expanded authority."
+    expected_outcome: "Record evidence for unchanged execution boundaries and report discrepancies."
+    kind: security-audit
+    status: pending
+    depends_on: ["maerg-run-preflight-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    timestamps:
+      created_at: "2026-12-03T20:53:37Z"
+      updated_at: "2026-12-03T20:53:37Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-run-preflight-compliance-review"
+    item: "task-run-preflight"
+    title: "Compare observed task-run preflight with approved intent"
+    description: "Derive source-only observations in a clean context and check them against the local intent and test evidence in a separate source-blind context."
+    context: "The implementation and its tests are not compliance attestations."
+    purpose: "Preserve independent evidence and human arbitration."
+    expected_outcome: "Record the observed behavior and its agreement or disagreement with accepted intent."
+    kind: compliance-review
+    status: pending
+    depends_on: ["maerg-run-preflight-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    timestamps:
+      created_at: "2026-12-03T20:53:37Z"
+      updated_at: "2026-12-03T20:53:37Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

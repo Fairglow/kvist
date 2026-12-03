@@ -268,8 +268,11 @@ checks the other components rather than treating the refusal as a failed task.
   mounted read-only. For authoring, the component's `src/` and `tests/` are
   mounted read-write; the component root and project root are strictly read-only.
 - **Cryptographic Policy Approval**: Before running any sandboxed task, the
-  operator must execute `kvist task approve-policy`. This calculates an HMAC-SHA256
-  attestation over the effective runner digest, backend digest, root contract,
-  test policy, and role commands, stored securely in `$XDG_STATE_HOME/kvist/`.
+  operator must approve its execution policy. An interactive run offers
+  approval once if it is missing or stale, then continues on consent.
+  Use `kvist task approve-policy` to prepare a non-interactive run. Approval
+  produces an HMAC-SHA256 attestation over the effective runner digest, backend
+  digest, root contract, test policy, and role commands, stored securely in
+  `$XDG_STATE_HOME/kvist/`.
   Any tampering with files, scripts, or binaries invalidates the signature and
   fails closed.

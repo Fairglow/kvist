@@ -1,7 +1,7 @@
 //! Command-line contract and dispatch for Kvist.
 
 use std::{
-    io::IsTerminal,
+    io::{self, BufRead, IsTerminal, Write},
     path::{Path, PathBuf},
 };
 
@@ -2157,6 +2157,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
+                if can_prompt_for_run_policy()
+                    && !confirm_run_policy(&project, component_dir.as_deref(), task_id.as_deref())?
+                {
+                    return Err(KvistError::TaskRunApprovalDeclined);
+                }
                 task_commands::run_selection(
                     &project,
                     component_dir.as_deref(),
@@ -2405,6 +2410,44 @@ fn disposition_argument_from(value: String) -> Result<FinalizeDispositionArgumen
             "invalid disposition `{value}`; expected accept, block or reset"
         ))
     })
+}
+
+pub(crate) fn can_prompt_for_run_policy() -> bool {
+    io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal()
+}
+
+pub(crate) fn confirm_run_policy(
+    project: &context::ProjectContext,
+    component: Option<&Path>,
+    task_spec: Option<&str>,
+) -> Result<bool> {
+    let Some(approval) = task_commands::prepare_run_policy_approval(project, component, task_spec)?
+    else {
+        return Ok(true);
+    };
+    sav::install_handler();
+    let terminal_error = |operation, source| KvistError::Io {
+        operation,
+        path: project.project_dir.clone(),
+        source,
+    };
+    {
+        let mut stderr = io::stderr().lock();
+        write!(stderr, "{}\n\nApprove and run? [y/N] ", approval.prompt())
+            .and_then(|()| stderr.flush())
+            .map_err(|source| terminal_error("display execution approval prompt for", source))?;
+    }
+    let mut answer = String::new();
+    crate::interruptible_stdin::interruptible_reader()
+        .read_line(&mut answer)
+        .map_err(|source| terminal_error("read execution approval confirmation for", source))?;
+    if !answer.ends_with('\n')
+        || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    {
+        return Ok(false);
+    }
+    approval.approve(&project.project_dir)?;
+    Ok(true)
 }
 
 /// Task subcommands that mix an optional COMPONENT_DIR with required trailing

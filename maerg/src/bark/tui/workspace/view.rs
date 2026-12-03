@@ -306,7 +306,8 @@ impl Workspace {
                         );
                     }
                 }
-                Overlay::Confirm { prompt, scroll, .. } => {
+                Overlay::Confirm { prompt, scroll, .. }
+                | Overlay::RunPolicy { prompt, scroll, .. } => {
                     *scroll = document(
                         frame,
                         popup,

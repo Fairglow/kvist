@@ -204,7 +204,10 @@ impl AgentAttempt<'_> {
             Err(ref error) => Err(self.block_with_disposition(
                 &reason,
                 log_path,
-                can_defer && !cancelled && crate::agent::isolated_model_failure(error),
+                can_defer
+                    && !cancelled
+                    && (matches!(error, KvistError::ProtectedDependencyUnsupported { .. })
+                        || crate::agent::isolated_model_failure(error)),
             )?),
         }
     }

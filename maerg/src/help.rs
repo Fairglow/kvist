@@ -192,8 +192,8 @@ How to achieve them
                               kvist task transition [DIR] TASK awaiting-decision --reason \"...\"
   blocked -> pending          fix the blocker (read blocked_reason in `kvist status`
                               or the shell `tasks` builtin; e.g. add [[test_policy.commands]]
-                              to kvist.toml and run `kvist task approve-policy`), then
-                              kvist task transition [DIR] TASK pending
+                              to kvist.toml), then kvist task transition [DIR] TASK pending
+                              Review any changed policy at the next interactive task run.
                               A blocked task is a decision point, not a dead end:
                               analyze the blocker and options for dealing with it via
                               kvist decision [DIR] show TASK (options / discuss / plan)

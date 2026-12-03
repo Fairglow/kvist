@@ -15,6 +15,186 @@ fn attempt_journal(project: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn terminal_run_approves_only_the_displayed_execution_policy() {
+    use std::io::Write;
+    use std::os::fd::AsFd;
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+    use nix::pty::openpty;
+    use nix::unistd::{read, write};
+
+    struct ChildGuard(Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            if self.0.try_wait().is_ok_and(|status| status.is_none()) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+
+    let project = create_target_project("pending");
+    let root = project.path();
+    let state = tempfile::tempdir().unwrap();
+    add_independent_ready_implementation_task(root);
+    let runner = maerg::config::load(root).unwrap().sandbox.unwrap().runner;
+    let queue_path = root.join("maerg/TODOS.yaml");
+    let before = fs::read(&queue_path).unwrap();
+    let terminal_run = |json, task, answer: Option<(&[u8], &dyn Fn())>| {
+        let pty = openpty(None, None).unwrap();
+        fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kvist"));
+        if json {
+            command.arg("--json");
+        }
+        let mut child = ChildGuard(
+            command
+                .args(["task", "run", ".", task])
+                .current_dir(root)
+                .env("XDG_STATE_HOME", state.path())
+                .env("XDG_CONFIG_HOME", state.path().join("config"))
+                .env_remove("KVIST_CONFIG_PATH")
+                .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
+                .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
+                .stderr(Stdio::from(pty.slave))
+                .spawn()
+                .unwrap(),
+        );
+        let prompt = "Approve and run? [y/N]";
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut output = Vec::new();
+        let mut answer = answer;
+        loop {
+            let mut chunk = [0; 4096];
+            match read(pty.master.as_fd(), &mut chunk) {
+                Ok(n) if n > 0 => output.extend_from_slice(&chunk[..n]),
+                Ok(_) | Err(nix::errno::Errno::EAGAIN | nix::errno::Errno::EIO) => {
+                    if let Some(status) = child.0.try_wait().unwrap() {
+                        break (status, String::from_utf8_lossy(&output).into_owned());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("read terminal: {error}"),
+            }
+            if String::from_utf8_lossy(&output).contains(prompt)
+                && let Some((reply, before_reply)) = answer.take()
+            {
+                before_reply();
+                write(pty.master.as_fd(), reply).unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{}",
+                String::from_utf8_lossy(&output)
+            );
+        }
+    };
+
+    let (status, output) = terminal_run(true, TASK_ID, None);
+    assert!(
+        !status.success() && output.contains("approval record"),
+        "{output}"
+    );
+    assert!(!output.contains("Approve and run?"), "{output}");
+
+    let (status, output) = terminal_run(false, TASK_ID, Some((b"n\n", &|| {})));
+    assert!(
+        !status.success() && output.contains("execution policy was not approved"),
+        "{output}"
+    );
+
+    let (status, output) = terminal_run(
+        false,
+        TASK_ID,
+        Some((b"yes\n", &|| {
+            writeln!(
+                fs::OpenOptions::new().append(true).open(&runner).unwrap(),
+                "# runner changed"
+            )
+            .unwrap();
+        })),
+    );
+    assert!(
+        !status.success() && output.contains("changed while awaiting confirmation"),
+        "{output}"
+    );
+    assert!(!state.path().join("kvist/approval-v1/records").exists());
+    assert_eq!(fs::read(&queue_path).unwrap(), before);
+    assert!(!attempt_journal(root).exists());
+
+    let (status, output) = terminal_run(false, TASK_ID, Some((b"y\n", &|| {})));
+    assert!(status.success(), "{output}");
+    assert_eq!(
+        output.matches("Approve and run? [y/N]").count(),
+        1,
+        "{output}"
+    );
+    assert!(output.contains("Running protected task"), "{output}");
+    let mut records = fs::read_dir(state.path().join("kvist/approval-v1/records")).unwrap();
+    let record = records.next().unwrap().unwrap().path();
+    assert!(records.next().is_none());
+    let persisted = fs::read(&record).unwrap();
+    let (_, output) = terminal_run(false, TASK_ID, None);
+    assert!(!output.contains("Approve and run?"), "{output}");
+    assert_eq!(fs::read(&record).unwrap(), persisted);
+
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&runner).unwrap(),
+        "# runner changed after approval"
+    )
+    .unwrap();
+    let before_renewal = fs::read(&queue_path).unwrap();
+    let (status, output) =
+        terminal_run(false, "independent-implementation", Some((b"n\n", &|| {})));
+    assert!(
+        !status.success() && output.contains("runner identity or content has changed"),
+        "{output}"
+    );
+    assert_eq!(fs::read(&record).unwrap(), persisted);
+    assert_eq!(fs::read(&queue_path).unwrap(), before_renewal);
+
+    fs::write(&record, "not a valid approval record").unwrap();
+    let (status, output) = terminal_run(false, "independent-implementation", None);
+    assert!(
+        !status.success() && output.contains("approval record is malformed"),
+        "{output}"
+    );
+    assert!(!output.contains("Approve and run?"), "{output}");
+    assert_eq!(fs::read(&queue_path).unwrap(), before_renewal);
+}
+
+#[test]
+fn unsupported_test_working_directory_is_reported_before_an_attempt() {
+    let project = create_target_project("pending");
+    let root = project.path();
+    let settings = root.join("kvist.toml");
+    let config = fs::read_to_string(&settings).unwrap();
+    let modified = config.replace(
+        "working_directory = \"component\"",
+        "working_directory = \"project\"",
+    );
+    assert_ne!(modified, config);
+    fs::write(&settings, modified).unwrap();
+    assert_success(
+        &run_kvist(root, &["task", "approve-policy"]),
+        "approve fixture",
+    );
+
+    let queue = root.join("maerg/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+    let run = run_kvist(root, &["task", "run", ".", TASK_ID]);
+    let output = output_text(&run);
+    assert!(
+        !run.status.success() && output.contains("test_policy.working_directory"),
+        "{output}"
+    );
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    assert!(!attempt_journal(root).exists());
+}
+
+#[test]
 fn mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification() {
     assert_rust_verification_resumes(false);
 }
@@ -1429,13 +1609,9 @@ fn propose_decision_pauses_the_run_in_awaiting_decision_and_records_the_proposal
     );
 }
 
-/// An in-policy `request_dependency` (an exact, pinned revision) is recorded
-/// as durable evidence and the run continues past the broker classification
-/// without pausing in awaiting-decision. The acquisition phase then fails
-/// because the dependency is not bound to the existing lock/manifest, so the
-/// run is blocked rather than paused in awaiting-decision.
+/// An unsupported pinned request blocks its task, not independent work.
 #[test]
-fn in_policy_dependency_request_continues_without_awaiting_decision() {
+fn in_policy_dependency_request_blocks_only_its_task() {
     let project = create_scripted_target_project(
         "pending",
         ScriptedProposal::Dependency {
@@ -1444,23 +1620,33 @@ fn in_policy_dependency_request_continues_without_awaiting_decision() {
         },
     );
 
+    add_independent_ready_implementation_task(project.path());
+    let settings = project.path().join("kvist.toml");
+    let config = fs::read_to_string(&settings).unwrap();
+    fs::write(
+        &settings,
+        format!("{config}\n[task_run]\ncommit = \"manual\"\n"),
+    )
+    .unwrap();
     assert_success(
         &run_kvist(project.path(), &["task", "approve-policy"]),
         "approve fixture policy",
     );
-    let _execution = run_kvist(project.path(), &["task", "run", ".", TASK_ID]);
+    let execution = run_kvist(project.path(), &["task", "run"]);
+    assert_success(&execution, "continue after a task-local dependency refusal");
+    let output = output_text(&execution);
+    assert!(
+        output.contains("Continuing with independent ready work."),
+        "{output}"
+    );
+    assert!(output.contains("`independent-implementation`"), "{output}");
 
     let queue =
         fs::read_to_string(project.path().join("maerg/TODOS.yaml")).expect("read post-run queue");
     let task = task_block(&queue, TASK_ID);
     assert!(
-        !task.contains("status: awaiting-decision"),
-        "an in-policy dependency request must not pause the run in awaiting-decision: {}",
-        task
-    );
-    assert!(
-        !task.contains("status: completed"),
-        "an in-policy dependency request must not complete the task"
+        task.contains("status: blocked") && task.contains("serde") && task.contains("1.0.200"),
+        "the task must be blocked with the requested identity: {task}"
     );
 
     // The in-policy request is recorded as durable evidence under the

@@ -57,6 +57,13 @@ enum Overlay {
         arguments: Vec<String>,
         scroll: usize,
     },
+    RunPolicy {
+        prompt: String,
+        approval: Box<crate::task_commands::RunPolicyApproval>,
+        arguments: Vec<String>,
+        progress: RunProgress,
+        scroll: usize,
+    },
     Details {
         title: String,
         markdown: String,

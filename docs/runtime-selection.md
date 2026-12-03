@@ -78,9 +78,9 @@ tool proposal is executed.
 Requests and backoff consume the same approved role `timeout_seconds`; retries
 never extend it, reset cumulative token charges or change authority. A request
 can exhaust the remaining budget before all permitted attempts run. Increasing
-role limits or changing the registry requires reviewing the effective policy
-and running `kvist task approve-policy` again. Cancellation, malformed responses,
-invalid configuration and recording failures stop
+role limits or changing the registry requires renewing the policy at the next
+interactive run, or using `kvist task approve-policy` before a headless run.
+Cancellation, malformed responses, invalid configuration and recording failures stop
 without retry. Tool effects, verification commands and entire tasks are never
 automatically replayed: an interrupted operation may already have changed files.
 
@@ -220,7 +220,8 @@ Leave `response_reserve` unchanged unless generation is actually truncated.
 The cadence watchdog remains independent (default 30 seconds between meaningful
 generation progress); change it only with evidence of a cadence failure.
 
-Review the effective policy, then run `kvist task approve-policy`. Inspect
+Review the effective policy; the next interactive run offers renewal. For a
+headless run, approve it with `kvist task approve-policy`. Inspect
 `kvist task log maerg shared-runtime-compliance-review` and retained effects.
 If the attempt is resolved and the component is current, deliberately reopen
 and retry with `kvist task transition maerg shared-runtime-compliance-review pending`

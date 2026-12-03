@@ -402,7 +402,10 @@ impl Workspace {
 
     pub(super) fn overlay_key(&mut self, key: KeyEvent) -> io::Result<()> {
         if key.code == KeyCode::F(2) {
-            let cancel = matches!(self.overlay, Some(Overlay::Confirm { .. }));
+            let cancel = matches!(
+                self.overlay,
+                Some(Overlay::Confirm { .. } | Overlay::RunPolicy { .. })
+            );
             self.open_menu(Page::Root)?;
             self.quit_return = None;
             if cancel {
@@ -484,6 +487,35 @@ impl Workspace {
                         arguments,
                         scroll: document_scroll(scroll, key.code, self.viewport),
                     })
+                }
+            },
+            Overlay::RunPolicy {
+                prompt,
+                approval,
+                arguments,
+                progress,
+                scroll,
+            } => match key.code {
+                KeyCode::Char('y' | 'Y')
+                    if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+                {
+                    self.ensure_can_start_command()?;
+                    approval.approve(&self.project).map_err(io::Error::other)?;
+                    self.append("\n\nExecution policy approved for this project/worktree.\n")?;
+                    self.start_task_run(arguments, progress)?;
+                }
+                KeyCode::Esc | KeyCode::Char('n' | 'N') => {
+                    self.back();
+                    self.append("\n\nTask run cancelled; execution policy was not approved.\n")?;
+                }
+                _ => {
+                    self.overlay = Some(Overlay::RunPolicy {
+                        prompt,
+                        approval,
+                        arguments,
+                        progress,
+                        scroll: document_scroll(scroll, key.code, self.viewport),
+                    });
                 }
             },
             Overlay::Menu(mut menu) => {

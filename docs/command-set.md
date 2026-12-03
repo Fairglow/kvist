@@ -422,9 +422,10 @@ delivery task, waiting for all its phases. Phase records share an explicit
 `"component"` checkpoints once at the end; `"manual"` leaves commits to the
 operator. In the TUI, press Esc and open **Auto-commit** to see or change the
 setting. The header shows the setting, executing component, task ID and queue
-position, and component completion. Policy changes require `kvist task approve-policy`;
-the menu never approves the change. A retained nonterminal run keeps its
-original checkpoint frequency.
+position, and component completion. The menu never approves the change. Review
+and confirm the new policy at the next interactive run, or use
+`kvist task approve-policy` before a headless run. A retained nonterminal run
+keeps its original checkpoint frequency.
 If independent work continues past an unfinished item or task, automatic
 checkpoints in that component are deferred until all its work completes.
 Automatic commits require an attached Git branch, existing HEAD, configured

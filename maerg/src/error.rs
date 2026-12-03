@@ -673,6 +673,14 @@ pub enum KvistError {
         /// Specific missing, malformed, or changed execution input.
         reason: String,
     },
+    /// The interactive operator did not approve the current execution policy.
+    #[error("task run cancelled; execution policy was not approved")]
+    TaskRunApprovalDeclined,
+    /// The displayed policy is no longer the effective policy.
+    #[error(
+        "execution policy changed while awaiting confirmation; start `kvist task run` again to review the new policy"
+    )]
+    TaskRunApprovalChanged,
     /// A test command is missing for a component requiring verification.
     #[error(
         "missing test-command policy for component `{component}`. Please define a command for it in `kvist.toml` under `[test_policy]` and approve it"
@@ -737,6 +745,12 @@ pub enum KvistError {
         /// Turn-local call identity of the failed effect.
         call_id: String,
         /// Human-readable, non-secret reason the effect was not applied.
+        reason: String,
+    },
+    /// A model-proposed dependency cannot be fulfilled with protected task authority.
+    #[error("protected dependency provisioning refused: {reason}; host fallback is disabled")]
+    ProtectedDependencyUnsupported {
+        /// Explanation and the requested identities, when available.
         reason: String,
     },
     /// Vendored dependency material is not provisioned or cannot be used to

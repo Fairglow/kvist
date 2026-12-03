@@ -2709,9 +2709,7 @@ fn execute_agent_inner(
                 continue;
             }
 
-            // 2b. In-policy dependency requests are recorded as durable evidence and
-            //     immediately trigger the acquisition phase. The agent continues
-            //     without interruption after the new dependency is available.
+            // 2b. Record in-policy requests before checking protected fulfillment.
             let decision_revision = plan
                 .reads
                 .iter()
@@ -2728,18 +2726,17 @@ fn execute_agent_inner(
                     task_id = %request.task_id,
                     path = %path.display(),
                     dependency = %dep_request.name,
-                    "accepted an in-policy dependency request for acquisition"
+                    "recorded an in-policy dependency request"
                 );
                 accepted_requests.push(dep_request.clone());
                 current.accepted_requests.push(dep_request.clone());
             }
 
-            // Trigger the acquisition phase if there were accepted dependency requests.
             if !accepted_requests.is_empty() {
                 tracing::info!(
                     task_id = %request.task_id,
                     dependency_count = accepted_requests.len(),
-                    "triggering dependency acquisition phase"
+                    "checking protected dependency request fulfillment"
                 );
                 let expected_runner = expected_runner.ok_or_else(|| {
                     KvistError::SandboxUnavailable {
@@ -2764,6 +2761,24 @@ fn execute_agent_inner(
                             ready = report.ready(),
                             "dependency acquisition phase completed"
                         );
+                    }
+                    Err(KvistError::ProtectedDependencyUnsupported { reason }) => {
+                        let requested = accepted_requests
+                            .iter()
+                            .map(|request| {
+                                format!(
+                                    "{:?} ({:?})",
+                                    redact(&request.name, &redactions),
+                                    redact(&request.origin, &redactions)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(KvistError::ProtectedDependencyUnsupported {
+                            reason: format!(
+                                "requested {requested}. {reason}. Review the request and, if approved, update the manifest and lockfile, prepare the offline cache, then explicitly recover the task"
+                            ),
+                        });
                     }
                     Err(source) => return Err(source),
                 }
