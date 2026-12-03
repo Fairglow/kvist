@@ -3146,7 +3146,7 @@ tasks:
       - "src/markdown.rs"
     timestamps:
       created_at: "2026-12-03T06:13:02Z"
-      updated_at: "2026-12-03T17:22:30Z"
+      updated_at: "2026-12-03T19:49:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3388,10 +3388,11 @@ tasks:
       - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-03T06:13:02Z"
+      updated_at: "2026-12-03T20:19:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-viewport-location-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: report viewport position in the footer"
@@ -3734,10 +3735,11 @@ tasks:
       - "src/theme_file.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T22:34:42Z"
+      updated_at: "2026-12-03T19:16:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-xdg-config-contract-tests"
     item: "standalone-xdg-config"
     title: "Public contract: standalone XDG configuration loading"

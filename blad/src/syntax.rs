@@ -35,7 +35,8 @@ pub(crate) fn select_syntax<'a>(
         .rsplit('/')
         .next()
         .and_then(|name| name.rsplit_once('.'))
-        .map(|(_, extension)| extension);
+        .map(|(_, extension)| extension)
+        .filter(|extension| !extension.is_empty());
     if let Some(extension) = extension
         && let Some(syntax) = find_by_tag(ss, extension)
     {
@@ -104,6 +105,13 @@ mod tests {
         // The same path with an explicit Python selection stays Python.
         let explicit = select_syntax(ss, "python", "sample.rs").unwrap();
         assert_eq!(explicit.name, "Python");
+
+        // The explicit selection must override the automatic one for the
+        // same path, not merely both resolve.
+        assert_ne!(
+            explicit.name, automatic.name,
+            "explicit Python selection must override the automatic Rust selection"
+        );
     }
 
     #[test]

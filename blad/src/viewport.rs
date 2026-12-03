@@ -202,21 +202,6 @@ fn compose(document: &Document, frame: &Frame<'_>) -> Vec<String> {
     for row in &mut rows {
         pad(row, usize::from(frame.columns));
     }
-    if height > 0 && document.lines.len() > height {
-        let thumb = (height * height / document.lines.len()).max(1).min(height);
-        let y = frame.y.min(document.lines.len() - height);
-        let top = y * (height - thumb) / (document.lines.len() - height);
-        for index in 0..height {
-            let row = &mut rows[index + 1];
-            // The final column was reserved for the scrollbar.
-            row.pop();
-            row.push(if (top..top + thumb).contains(&index) {
-                '█'
-            } else {
-                '░'
-            });
-        }
-    }
     rows
 }
 
@@ -243,6 +228,60 @@ mod tests {
 
     fn paint(w: &mut impl Write, document: &Document, frame: Frame<'_>) -> io::Result<()> {
         Painter::default().paint(w, document, frame)
+    }
+
+    #[test]
+    fn scrolling_keeps_the_rightmost_body_cell_blank() {
+        let source: String = (0..20)
+            .map(|i| format!("row {i:02} body text"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let document = Document::render(&source, 30, false, None).unwrap();
+        assert_eq!(document.lines.len(), 39, "body overflows the viewport");
+        for y in [0usize, 10] {
+            let rows = compose(
+                &document,
+                &Frame {
+                    columns: 30,
+                    rows: 10,
+                    y,
+                    x: 0,
+                    header: "title",
+                    footer: "footer",
+                    matches: &[],
+                    active: &[],
+                },
+            );
+            let height = usize::from(10u16.saturating_sub(2));
+            assert_eq!(rows.len(), 10);
+            for row in &rows[1..=height] {
+                let line = TerminalLine::new(row);
+                let plain = line.plain().to_owned();
+                assert_eq!(line.width(), 30, "row width must fill the frame: {plain:?}");
+                assert!(
+                    plain.ends_with(' '),
+                    "rightmost body cell must stay blank: {plain:?}"
+                );
+                assert!(
+                    !plain.contains('█') && !plain.contains('░') && !plain.contains('│'),
+                    "no scrollbar glyphs: {plain:?}"
+                );
+            }
+            // The preceding visible text cell stays visible after scrolling.
+            // Each paragraph renders as a text line plus a blank separator,
+            // so the first visible text line at offset y is row y / 2.
+            let expected = format!("row {:02} body text", y / 2);
+            assert!(
+                rows[1].contains(&expected),
+                "text cell before the blank edge is preserved at y={y}: {rows:?}"
+            );
+            let footer_line = TerminalLine::new(&rows[rows.len() - 1]);
+            let footer = footer_line.plain();
+            assert!(
+                footer.contains("footer"),
+                "footer must be preserved: {footer:?}"
+            );
+        }
     }
 
     #[test]

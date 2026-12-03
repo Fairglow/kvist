@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -269,14 +269,19 @@ impl Viewer {
         )
         .unwrap();
         fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
-        // Crossterm prefers /dev/tty over stdin for terminal state and size.
-        let mut command = Command::new("setsid");
+        // Crossterm uses /dev/tty; set it up before redirecting streaming stdin.
+        // System tools are available by absolute path in protected verification.
+        let mut command = Command::new("/usr/bin/setsid");
         command.args(["--ctty", "--wait"]);
         let pipe = stream.then(|| nix::unistd::pipe2(OFlag::O_CLOEXEC).unwrap());
         if let Some((reader, _)) = &pipe {
-            use std::os::fd::AsRawFd;
             command
-                .args(["sh", "-c", "exec \"$@\" < \"$BLAD_TEST_STDIN\"", "blad-pty"])
+                .args([
+                    "/bin/sh",
+                    "-c",
+                    "exec \"$@\" < \"$BLAD_TEST_STDIN\"",
+                    "blad-pty",
+                ])
                 .env(
                     "BLAD_TEST_STDIN",
                     format!("/proc/{}/fd/{}", std::process::id(), reader.as_raw_fd()),
@@ -285,7 +290,7 @@ impl Viewer {
         if let Some(source) = substitution {
             command
                 .args([
-                    "bash",
+                    "/usr/bin/bash",
                     "-c",
                     "exec \"$1\" <(printf '%s' \"$BLAD_TEST_SOURCE\") \"${@:2}\"",
                     "blad-pty",
@@ -402,7 +407,7 @@ impl Viewer {
 
     fn resize(&mut self, columns: u16, rows: u16) {
         assert!(
-            Command::new("stty")
+            Command::new("/usr/bin/stty")
                 .args(["cols", &columns.to_string(), "rows", &rows.to_string()])
                 .stdin(Stdio::from(self.slave.try_clone().unwrap()))
                 .status()
@@ -1770,7 +1775,11 @@ fn editor_rereads_reject_special_oversized_and_substituted_symlink_inputs() {
     let other = temp.path().join("other.md");
     let editor = temp.path().join("replace-editor");
     std::fs::write(&other, "# Not the edited file").unwrap();
-    std::fs::write(&editor, "#!/bin/sh\nmv -- \"$1.replacement\" \"$1\"\n").unwrap();
+    std::fs::write(
+        &editor,
+        "#!/bin/sh\n/usr/bin/mv -- \"$1.replacement\" \"$1\"\n",
+    )
+    .unwrap();
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
     for kind in ["fifo", "oversized", "symlink"] {
         std::fs::write(&path, "# Original").unwrap();
@@ -2057,7 +2066,7 @@ fn browser_timeout_retains_the_document_diagnostics_and_live_input() {
     std::fs::write(&path, "# Document\n\n[web](https://example.test)").unwrap();
     std::fs::write(
         &launcher,
-        "#!/bin/sh\nprintf 'launch hint\\n' >&2\nexec sleep 60\n",
+        "#!/bin/sh\nprintf 'launch hint\\n' >&2\nexec /usr/bin/sleep 60\n",
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2326,7 +2335,7 @@ fn editing_reenters_without_losing_projection_or_appearance_options() {
     let path = temp.path().join("edit.md");
     std::fs::write(&path, "# Initial\n\n$x^2$").unwrap();
     let editor = temp.path().join("editor");
-    std::fs::write(&editor, "#!/bin/sh\ncat > \"$1\" <<'EOF'\n# Edited H~2~O\n\n$x^2$\n\n```rust\nlet x = 1;\n```\n\n```mermaid\nflowchart LR\nA --> B\n```\nEOF\n").unwrap();
+    std::fs::write(&editor, "#!/bin/sh\n/usr/bin/cat > \"$1\" <<'EOF'\n# Edited H~2~O\n\n$x^2$\n\n```rust\nlet x = 1;\n```\n\n```mermaid\nflowchart LR\nA --> B\n```\nEOF\n").unwrap();
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut viewer = Viewer::start_with(
         &path,
@@ -2370,7 +2379,11 @@ fn editor_failures_propagate_and_restore_terminal_state() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let moving_editor = temp.path().join("move-editor");
-    std::fs::write(&moving_editor, "#!/bin/sh\nmv \"$1\" \"$1.moved\"\n").unwrap();
+    std::fs::write(
+        &moving_editor,
+        "#!/bin/sh\n/usr/bin/mv -- \"$1\" \"$1.moved\"\n",
+    )
+    .unwrap();
     std::fs::set_permissions(&moving_editor, std::fs::Permissions::from_mode(0o700)).unwrap();
     for editor in [
         "/does-not-exist-blad-editor",

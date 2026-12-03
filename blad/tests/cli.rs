@@ -4,10 +4,13 @@ fn blad() -> Command {
     Command::new(env!("CARGO_BIN_EXE_blad"))
 }
 
+// Protected Cargo verification leaves system tools off PATH.
+const BASH: &str = "/usr/bin/bash";
+
 #[test]
 fn bash_process_substitution_is_a_bounded_ordered_descriptor_snapshot() {
     let output = output_before_deadline(
-        Command::new("bash")
+        Command::new(BASH)
             .args([
                 "-c",
                 "exec \"$1\" --dump <(printf '# First\\n') <(printf '# Second\\n')",
@@ -37,12 +40,12 @@ fn descriptor_aliases_reuse_one_snapshot_and_do_not_canonicalize_regular_files()
 fn descriptor_errors_are_explicit_and_never_output_a_valid_prefix() {
     for script in [
         "exec \"$1\" --dump <(printf '# Valid\\n') <(printf '\\377')",
-        "exec \"$1\" --dump <(head -c 16777217 /dev/zero)",
+        "exec \"$1\" --dump <(/usr/bin/head -c 16777217 /dev/zero)",
         "exec \"$1\" --dump /dev/fd/999999",
         "exec \"$1\" --dump /dev/fd/1",
     ] {
         let output = output_before_deadline(
-            Command::new("bash")
+            Command::new(BASH)
                 .args(["-c", script, "blad-test"])
                 .arg(env!("CARGO_BIN_EXE_blad")),
         );
@@ -374,7 +377,7 @@ fn redirected_file_output_is_plain_by_default_and_head_closes_quietly() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut head = Command::new("head")
+    let mut head = Command::new("/usr/bin/head")
         .args(["-n", "30"])
         .stdin(Stdio::from(producer.stdout.take().unwrap()))
         .stdout(Stdio::piped())
@@ -413,7 +416,7 @@ fn real_stdin_pipe_and_inclusive_limit_finish_as_finite_snapshots() {
     let temp = tempfile::tempdir().unwrap();
     let input = temp.path().join("input");
     std::fs::write(&input, "# From a pipe\n\n**bold**").unwrap();
-    let mut cat = Command::new("cat")
+    let mut cat = Command::new("/usr/bin/cat")
         .arg(&input)
         .stdout(Stdio::piped())
         .spawn()
@@ -535,7 +538,7 @@ fn piped_stdin_with_terminal_output_requires_a_controlling_terminal_unless_dumpi
     std::fs::write(&path, "# Still unread").unwrap();
     let mut input = std::fs::File::open(&path).unwrap();
     let pty = nix::pty::openpty(None, None).unwrap();
-    let output = Command::new("setsid")
+    let output = Command::new("/usr/bin/setsid")
         .args(["--wait", env!("CARGO_BIN_EXE_blad")])
         .stdin(input.try_clone().unwrap())
         .stdout(pty.slave)
@@ -549,7 +552,7 @@ fn piped_stdin_with_terminal_output_requires_a_controlling_terminal_unless_dumpi
     input.read_to_string(&mut unread).unwrap();
     assert_eq!(unread, "# Still unread");
     let pty = nix::pty::openpty(None, None).unwrap();
-    let output = Command::new("setsid")
+    let output = Command::new("/usr/bin/setsid")
         .args(["--wait", env!("CARGO_BIN_EXE_blad"), "--dump"])
         .stdin(std::fs::File::open(&path).unwrap())
         .stdout(pty.slave)

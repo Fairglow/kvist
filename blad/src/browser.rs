@@ -181,15 +181,12 @@ mod tests {
     #[test]
     fn launcher_timeout_is_typed_bounded_and_reaps_the_owned_child() {
         let (mut launcher, mut reader, _held_writer) =
-            test_launcher("printf 'launch hint\\n'; exec sleep 60");
+            test_launcher("printf 'launch hint\\n'; exec /usr/bin/sleep 60");
         let pid = nix::unistd::Pid::from_raw(launcher.child.id().try_into().unwrap());
         let mut output = Vec::new();
         let mut truncated = false;
-        // The launcher is a child that prints a hint and then execs a long
-        // sleep. The timeout must be long enough that the child reliably
-        // writes its hint before the deadline under heavy parallel load (the
-        // full workspace runs 16 threads), yet short enough to stay far below
-        // the 2-second bound. 500ms satisfies both.
+        // Use an absolute path because protected verification leaves system
+        // tools off PATH. Allow 500ms for the child to write under load.
         let timeout = Duration::from_millis(500);
         let start = std::time::Instant::now();
         let error = wait_for_exit(
