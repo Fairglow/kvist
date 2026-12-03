@@ -1,27 +1,28 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:2f5a8dd91591bc8d052cfa3cc454247bf2197e388ac553eb068bd9272cb99af8"
-  contract_revision: "sha256:aa47f74d9069dae64d107d6ccdef4491ba9da145d84798f231966b50a1810f76"
-  design_revision: "sha256:e71056318fc7cabdd12a3872015f3fa91a0cd2ec3e5f21b92d05bec20a8689d1"
+  requirements_revision: "sha256:a78f52dd05cccf0ad9427951f615cf6fad9d1060e4575273f6a1a6bf08140b73"
+  contract_revision: "sha256:5ad59ac8fee67b6b95da2e7f68f8911678f4f452423a4124bd04aa44a974b026"
+  design_revision: "sha256:447d23672da94c8089ff8fbb5a52bfc73bf2fc9eeef5806b3591f9fb5368c066"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-03T08:28:51Z"
+    checked_at: "2026-12-03T16:00:57Z"
     stale_since: null
     causes: []
 tasks:
   - id: "task-planning-implement-code"
     item: "task-planning"
     title: "Stage and schedule new component work"
-    description: "Connect typed work-item planning to existing transaction and numbered approval facilities. White-box verification: Exercise a manual idea draft, exact approval, reference validation, stale inputs, and preserved prior state using a temporary component."
-    context: "Reuse native literal document edits, attempt fences and the exact approval boundary."
+    description: "Start at src/task_commands/decisions/planning.rs. Connect typed work-item planning to the existing transaction and numbered approval facilities. In a temporary component, exercise a manual idea draft, exact approval, reference validation, stale inputs, and preservation of prior state."
+    context: "The existing decision transaction already supports literal intent edits and exact numbered approval. Use that transaction for durable task insertion."
     purpose: "Let operators move from an idea to bounded and traceable pending tasks."
     expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+      - "DESIGN.md#standalone-task-planning"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
       updated_at: "2026-12-02T23:17:47Z"
@@ -32,16 +33,17 @@ tasks:
   - id: "task-planning-write-tests"
     item: "task-planning"
     title: "Public contract: task planning"
-    description: "Add a case named contract_task_planning to the external test suite. Using only the public interface and deterministic fixtures, verify that an exact approved plan schedules an implementation followed by public contract tests without running either. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_task_planning runs and passes with the approved component suite."
+    description: "Add contract_task_planning in tests/contract.rs. Verify that an exact approved plan schedules an implementation followed by public contract tests without running either."
+    context: "Use a disposable component and a manual plan containing a local clause and ordered delivery phases."
+    purpose: "Independently verify exact approval of a new task plan through its public interface."
+    expected_outcome: "The public fixture verifies plan staging, numbered approval, and ordered queue insertion."
     kind: contract-test
     status: pending
     depends_on:
       - "task-planning-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+      - "DESIGN.md#standalone-task-planning"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_task_planning"
     timestamps:
@@ -54,16 +56,17 @@ tasks:
   - id: "task-planning-source-review"
     item: "task-planning"
     title: "Independent source review: task-planning"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review exact approval of a new task plan and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check revision matching, plan rendering, and preservation of existing queue state."
+    purpose: "Find correctness and maintainability issues in exact approval of a new task plan."
+    expected_outcome: "A source review records findings on revision matching, plan rendering, and preservation of existing queue state and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "task-planning-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+      - "DESIGN.md#standalone-task-planning"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -74,7 +77,7 @@ tasks:
     item: "task-planning"
     title: "Audit new-work scheduling boundaries"
     description: "Review the local plan, reference scope, approval, concurrent drift and interrupted application boundaries independently."
-    context: "Planning output and imported drafts are untrusted; only the host owns durable scheduling."
+    context: "Focus the independent audit on authority to apply the exact plan, imported draft validation, and interrupted writes."
     purpose: "Find authority or evidence gaps without certifying the implementation."
     expected_outcome: "Retain scoped findings and evidence gaps for human arbitration."
     kind: security-audit
@@ -83,7 +86,8 @@ tasks:
       - "task-planning-source-review"
       - "task-planning-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+      - "DESIGN.md#standalone-task-planning"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
       updated_at: "2026-11-23T13:03:00Z"
@@ -94,7 +98,7 @@ tasks:
     item: "task-planning"
     title: "Compare standalone planning with approved intent"
     description: "Compare independently observed scheduling behavior and tests with the approved planning clauses."
-    context: "The implementer does not derive the record or certify the new workflow."
+    context: "Compare plan staging, numbered approval, and ordered queue insertion using a clean-slate implementation record and attributed verification."
     purpose: "Separate task execution evidence from independent review and human acceptance."
     expected_outcome: "Record clause-level matches, discrepancies and limitations using source-blind comparison."
     kind: compliance-review
@@ -102,7 +106,8 @@ tasks:
     depends_on:
       - "task-planning-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-PLANNING"
+      - "DESIGN.md#standalone-task-planning"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
       updated_at: "2026-11-23T13:03:00Z"
@@ -7001,15 +7006,15 @@ tasks:
     item: "task-run-quality"
     title: "implement_code: unify task execution and enforce Rust quality"
     description: "Use the supervised task executor in the TUI, expose checkpoint policy and live progress, and gate Rust authoring completion on all four checks. White-box verification: Cover per-task checkpoints, persisted menu selection, active component and queue progress, and mandatory ordered Rust verification."
-    context: "Human-requested change; explicit advisory exception while receipts are unavailable."
+    context: "The TUI and CLI need to use the same supervised task executor so checkpointing and the ordered Rust verification results have one owner."
     purpose: "Keep interactive and non-interactive behavior consistent."
     expected_outcome: "Only verified task work completes; operators can see progress and choose checkpoints. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
-      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7020,16 +7025,16 @@ tasks:
   - id: "task-run-quality-write-tests"
     item: "task-run-quality"
     title: "Public contract: task run quality"
-    description: "Add a case named contract_task_run_quality to the external test suite. Using only the public interface and deterministic fixtures, verify that a nonzero approved test result cannot complete the selected task. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_task_run_quality runs and passes with the approved component suite."
+    description: "Add contract_task_run_quality in tests/contract.rs. Verify that a nonzero approved test result cannot complete the selected task."
+    context: "Use the task CLI with a fixture whose approved verification exits unsuccessfully and inspect status and recorded diagnostics."
+    purpose: "Independently verify supervised execution and the Rust quality gate through its public interface."
+    expected_outcome: "The public fixture verifies checkpoint policy, progress reporting, and completion after approved checks."
     kind: contract-test
     status: pending
     depends_on:
       - "task-run-quality-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "contract_task_run_quality"
     timestamps:
@@ -7042,17 +7047,17 @@ tasks:
   - id: "task-run-quality-source-review"
     item: "task-run-quality"
     title: "Independent source review: task-run-quality"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review supervised execution and the Rust quality gate and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check checkpoint policy, progress attribution, and ordered Rust verification results."
+    purpose: "Find correctness and maintainability issues in supervised execution and the Rust quality gate."
+    expected_outcome: "A source review records findings on checkpoint policy, progress attribution, and ordered Rust verification results and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "task-run-quality-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
-      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -7063,7 +7068,7 @@ tasks:
     item: "task-run-quality"
     title: "security_audit: inspect task quality and checkpoint authority"
     description: "Review Git scope, approval binding, sandbox input projection, and fail-closed task completion."
-    context: "Independent gate; no implementer certification."
+    context: "Focus the independent audit on checkpoint inclusion scope and authority to mark a task complete."
     purpose: "Identify any unintended change to task authority."
     expected_outcome: "Audit findings and limits are retained."
     kind: security-audit
@@ -7072,7 +7077,7 @@ tasks:
       - "task-run-quality-source-review"
       - "task-run-quality-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
       updated_at: "2026-11-22T20:37:40Z"
@@ -7083,7 +7088,7 @@ tasks:
     item: "task-run-quality"
     title: "compliance_review: compare task quality with protected evidence"
     description: "Derive clean-slate observations and separately compare them with the task-run intent and test evidence."
-    context: "Separate source-only observation from source-blind comparison."
+    context: "Compare checkpoint policy, progress reporting, and completion after approved checks using a clean-slate implementation record and attributed verification."
     purpose: "Keep implementation evidence independent."
     expected_outcome: "Discrepancies are retained for human arbitration."
     kind: compliance-review
@@ -7091,7 +7096,7 @@ tasks:
     depends_on:
       - "task-run-quality-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-RUN-FEEDBACK-AND-QUALITY"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
       updated_at: "2026-11-22T20:37:40Z"
@@ -7247,7 +7252,7 @@ tasks:
     item: "verification-process-recovery"
     title: "implement_code: recover protected verification from process-limit interruptions"
     description: "Use the protocol ceiling, retain interruption evidence and retry the native Cargo stage with bounded parallelism. White-box verification: Script an interrupted Clippy stage and verify the host retries it at lower parallelism before advancing."
-    context: "The host owns the deadline, throttling and verification disposition. No model can adjust sandbox policy."
+    context: "A scripted process-limit interruption in Clippy should retain its diagnostics and retry the same stage under a smaller host-selected parallelism budget."
     purpose: "Preserve the task and approved checks when a verifier is killed for concurrency."
     expected_outcome: "Verification uses 4096 tasks, keeps the exact commands and independently bounds resource recovery. All approved component tests pass."
     kind: implementation
@@ -7265,10 +7270,10 @@ tasks:
   - id: "verification-process-recovery-write-tests"
     item: "verification-process-recovery"
     title: "Public contract: verification process recovery"
-    description: "Add a case named contract_verification_process_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a bounded process-limit failure is reported separately from an assertion failure. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_verification_process_recovery runs and passes with the approved component suite."
+    description: "Add contract_verification_process_recovery in tests/contract.rs. Verify that a bounded process-limit failure is reported separately from an assertion failure."
+    context: "Compare a scripted process-limit interruption with an ordinary assertion failure in the public run result."
+    purpose: "Independently verify bounded recovery of an interrupted Rust verification process through its public interface."
+    expected_outcome: "The public fixture verifies retry classification, reduced parallelism, and observed completion evidence."
     kind: contract-test
     status: pending
     depends_on:
@@ -7287,10 +7292,10 @@ tasks:
   - id: "verification-process-recovery-source-review"
     item: "verification-process-recovery"
     title: "Independent source review: verification-process-recovery"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review bounded recovery of an interrupted Rust verification process and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check retry classification, budget accounting, and preservation of the interrupted stage record."
+    purpose: "Find correctness and maintainability issues in bounded recovery of an interrupted Rust verification process."
+    expected_outcome: "A source review records findings on retry classification, budget accounting, and preservation of the interrupted stage record and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -7307,7 +7312,7 @@ tasks:
     item: "verification-process-recovery"
     title: "security_audit: inspect protected verification retry authority"
     description: "Check that recovery cannot broaden argv, mounts, network, deadlines or model permissions."
-    context: "The stderr signal can suggest a narrower retry but cannot establish test success."
+    context: "Focus the independent audit on host ownership of retry parameters and the distinction between resource diagnostics and verification results."
     purpose: "Preserve the approved execution boundary during recovery."
     expected_outcome: "Findings identify whether cancellation and resource enforcement still fail closed."
     kind: security-audit
@@ -7327,7 +7332,7 @@ tasks:
     item: "verification-process-recovery"
     title: "compliance_review: compare recovery evidence with protected task intent"
     description: "Compare source-blind observations and targeted tests with the verification recovery requirements and contract."
-    context: "An independent source observer supplies the implementation record."
+    context: "Compare retry classification, reduced parallelism, and observed completion evidence using a clean-slate implementation record and attributed verification."
     purpose: "Surface differences without claiming human acceptance."
     expected_outcome: "Record correspondence and limits for the ceiling, retry, evidence and final disposition."
     kind: compliance-review
@@ -7346,7 +7351,7 @@ tasks:
     item: "verification-nesting"
     title: "implement_code: steer verification toward the correct test lane"
     description: "Teach authoring about nesting and keep failed Rust test diagnostics actionable within approved bounds. White-box verification: Script a Rust test-stage nesting diagnostic, including a repeated failure and a repaired outcome."
-    context: "Protected execution cannot request host commands or add mounts, flags, or environment."
+    context: "The approved Rust test command can surface a nested-runner refusal. Retain the verifier's original authority and use the refusal as a focused diagnostic."
     purpose: "Continue productively without weakening coverage or authority."
     expected_outcome: "Record one focused recovery; if it fails again, lead with the host prerequisite and retain evidence. All approved component tests pass."
     kind: implementation
@@ -7364,10 +7369,10 @@ tasks:
   - id: "verification-nesting-write-tests"
     item: "verification-nesting"
     title: "Public contract: verification nesting"
-    description: "Add a case named contract_verification_nesting to the external test suite. Using only the public interface and deterministic fixtures, verify that a nested verification refusal remains a failure rather than a passing test result. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_verification_nesting runs and passes with the approved component suite."
+    description: "Add contract_verification_nesting in tests/contract.rs. Verify that a nested verification refusal remains a failure rather than a passing test result."
+    context: "Give an approved verifier a deterministic nested-runner refusal and inspect its public outcome."
+    purpose: "Independently verify actionable reporting of nested verification refusal through its public interface."
+    expected_outcome: "The public fixture verifies nested-runner diagnostics and the distinction between refusal and passing verification."
     kind: contract-test
     status: pending
     depends_on:
@@ -7386,10 +7391,10 @@ tasks:
   - id: "verification-nesting-source-review"
     item: "verification-nesting"
     title: "Independent source review: verification-nesting"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review actionable reporting of nested verification refusal and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check nested diagnostic detection, repeated failures, and reporting of a verified repair."
+    purpose: "Find correctness and maintainability issues in actionable reporting of nested verification refusal."
+    expected_outcome: "A source review records findings on nested diagnostic detection, repeated failures, and reporting of a verified repair and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -7406,7 +7411,7 @@ tasks:
     item: "verification-nesting"
     title: "security_audit: inspect nesting recovery authority"
     description: "Check that untrusted diagnostics cannot authorize host work, bypass limits, or attest success."
-    context: "Only the existing approved verifier may run automatically."
+    context: "Focus the independent audit on continued use of the approved verifier and preservation of the original launch authority."
     purpose: "Preserve the protected execution boundary during recovery."
     expected_outcome: "Record findings for output spoofing, interruptions, and verification acceptance."
     kind: security-audit
@@ -7426,7 +7431,7 @@ tasks:
     item: "verification-nesting"
     title: "compliance_review: compare nesting recovery evidence with intent"
     description: "Compare independent observations and repair evidence with requirements, contract, and design without reading source."
-    context: "Focused recovery is not approval of a new test lane or acceptance."
+    context: "Compare nested-runner diagnostics and the distinction between refusal and passing verification using a clean-slate implementation record and attributed verification."
     purpose: "Expose disagreements about continuation and evidence."
     expected_outcome: "Report whether the first refusal steers and the repeated refusal identifies a prerequisite."
     kind: compliance-review
@@ -7445,14 +7450,14 @@ tasks:
     item: "atomic-edit-batches"
     title: "implement_code: commit ordered edits once per file"
     description: "Bind one starting revision and approved result to a staged file batch; steer on confirmed no-write rejection. White-box verification: Exercise ordered and dependent replacements, invalid matches, stale revisions and per-call results."
-    context: "The protected authoring loop in DESIGN.md distinguishes pre-write rejection from uncertain dispatch."
+    context: "The protected authoring loop distinguishes a rejected staged batch from a dispatched write with uncertain effects. Check the starting file revision before publication."
     purpose: "Preserve atomic effects and model context without unsafe retries."
-    expected_outcome: "No intermediate hash or file write; unknown dispatch outcomes remain fenced. All approved component tests pass."
+    expected_outcome: "A successful batch publishes one final revision. Rejection preserves the original bytes, and uncertain dispatch retains its recovery fence."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7463,16 +7468,16 @@ tasks:
   - id: "atomic-edit-batches-write-tests"
     item: "atomic-edit-batches"
     title: "Public contract: atomic edit batches"
-    description: "Add a case named contract_atomic_edit_batches to the external test suite. Using only the public interface and deterministic fixtures, verify that a rejected batch leaves the approved file unchanged. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_atomic_edit_batches runs and passes with the approved component suite."
+    description: "Add contract_atomic_edit_batches in tests/contract.rs. Verify that a rejected batch leaves the approved file unchanged."
+    context: "Submit an ordered replacement batch against one file revision, then compare the retained bytes after a later replacement fails."
+    purpose: "Independently verify atomic staging of ordered file edits through its public interface."
+    expected_outcome: "The public fixture verifies ordered edits, unchanged bytes after rejection, and explicit effect outcomes."
     kind: contract-test
     status: pending
     depends_on:
       - "atomic-edit-batches-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "contract_atomic_edit_batches"
     timestamps:
@@ -7485,16 +7490,16 @@ tasks:
   - id: "atomic-edit-batches-source-review"
     item: "atomic-edit-batches"
     title: "Independent source review: atomic-edit-batches"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review atomic staging of ordered file edits and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check exact matching, revision checks, and per-call outcomes during staging."
+    purpose: "Find correctness and maintainability issues in atomic staging of ordered file edits."
+    expected_outcome: "A source review records findings on exact matching, revision checks, and per-call outcomes during staging and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "atomic-edit-batches-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -7505,7 +7510,7 @@ tasks:
     item: "atomic-edit-batches"
     title: "security_audit: inspect batch authority and failure certainty"
     description: "Review path and byte bounds, starting and final identity checks, and trusted rejection handling."
-    context: "The sandbox remains the only writer of brokered source and test effects."
+    context: "Focus the independent audit on path authority, atomic publication, and effect certainty on failed dispatch."
     purpose: "Ensure recovery cannot widen grants or replay a write with unknown outcome."
     expected_outcome: "Report any scope expansion, integrity bypass, or incorrect retry of uncertain effects."
     kind: security-audit
@@ -7514,7 +7519,7 @@ tasks:
       - "atomic-edit-batches-source-review"
       - "atomic-edit-batches-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
       updated_at: "2026-11-23T21:27:13Z"
@@ -7525,7 +7530,7 @@ tasks:
     item: "atomic-edit-batches"
     title: "compliance_review: compare edit batch evidence with intent"
     description: "Compare independent observations and targeted tests with the per-file atomicity and continuation contract."
-    context: "The source-blind review uses IMPL.md and test evidence, not implementation text."
+    context: "Compare ordered edits, unchanged bytes after rejection, and explicit effect outcomes using a clean-slate implementation record and attributed verification."
     purpose: "Identify any differences between observed behavior and approved intent."
     expected_outcome: "Report discrepancies and evidence limits without claiming human acceptance."
     kind: compliance-review
@@ -7533,7 +7538,7 @@ tasks:
     depends_on:
       - "atomic-edit-batches-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
       updated_at: "2026-11-23T21:27:13Z"
@@ -7544,15 +7549,15 @@ tasks:
     item: "verification-syntax-recovery"
     title: "implement_code: defer syntax to verification and change recovery context"
     description: "Remove the brace heuristic, clarify exact-match failures, and use the existing context handoff at correction two. White-box verification: Apply valid delimiter-containing Rust and exercise the second generation correction through the model loop."
-    context: "The broker still owns file scope, identity and bounds; verification owns syntax."
+    context: "The broker checks file authority and exact matches; the approved Rust verifier supplies syntax diagnostics."
     purpose: "Give the model actionable feedback without repeatedly presenting the same stalled context."
-    expected_outcome: "No brace-only refusal or automatic replay; shared correction and resource budgets are unchanged. All approved component tests pass."
+    expected_outcome: "Rust delimiters reach normal verification and the second correction uses the existing handoff with the original correction and resource budgets."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7563,17 +7568,17 @@ tasks:
   - id: "verification-syntax-recovery-write-tests"
     item: "verification-syntax-recovery"
     title: "Public contract: verification syntax recovery"
-    description: "Add a case named contract_verification_syntax_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that successful repair is followed by a fresh passing approved verification result. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_verification_syntax_recovery runs and passes with the approved component suite."
+    description: "Add contract_verification_syntax_recovery in tests/contract.rs. Verify that successful repair is followed by a fresh passing approved verification result."
+    context: "Use a scripted edit followed by a verifier diagnostic and a correction; inspect the approved result after the corrected edit."
+    purpose: "Independently verify verified recovery from rejected Rust syntax through its public interface."
+    expected_outcome: "The public fixture verifies syntax repair, same-attempt continuation, and fresh verification after correction."
     kind: contract-test
     status: pending
     depends_on:
       - "verification-syntax-recovery-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "contract_verification_syntax_recovery"
     timestamps:
@@ -7586,17 +7591,17 @@ tasks:
   - id: "verification-syntax-recovery-source-review"
     item: "verification-syntax-recovery"
     title: "Independent source review: verification-syntax-recovery"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review verified recovery from rejected Rust syntax and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check delimiter handling, exact-match errors, and the second correction handoff."
+    purpose: "Find correctness and maintainability issues in verified recovery from rejected Rust syntax."
+    expected_outcome: "A source review records findings on delimiter handling, exact-match errors, and the second correction handoff and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "verification-syntax-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -7607,7 +7612,7 @@ tasks:
     item: "verification-syntax-recovery"
     title: "security_audit: review unchanged execution authority"
     description: "Review the write-scope and verification boundaries, handoff provenance, and treatment of discarded proposals."
-    context: "No fresh attempt, grant, or tool execution follows from generation recovery."
+    context: "Focus the independent audit on fixed broker authority and completed-effect accounting during generation recovery."
     purpose: "Preserve the existing authorization and uncertainty boundaries."
     expected_outcome: "Report any privilege or effect-dispatch changes outside the approved contract."
     kind: security-audit
@@ -7616,7 +7621,7 @@ tasks:
       - "verification-syntax-recovery-source-review"
       - "verification-syntax-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
       updated_at: "2026-11-23T22:24:00Z"
@@ -7627,7 +7632,7 @@ tasks:
     item: "verification-syntax-recovery"
     title: "compliance_review: compare syntax and recovery evidence"
     description: "Compare independent observations and focused tests with the writing scope and protected resilience contract."
-    context: "A successful scripted run is evidence, not human acceptance."
+    context: "Compare syntax repair, same-attempt continuation, and fresh verification after correction using a clean-slate implementation record and attributed verification."
     purpose: "Expose mismatches in continuation, stopping, and verification behavior."
     expected_outcome: "Report discrepancies or limits without claiming broader coverage."
     kind: compliance-review
@@ -7635,8 +7640,8 @@ tasks:
     depends_on:
       - "verification-syntax-recovery-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-AGENT-RESILIENCE"
-      - "REQUIREMENTS.md#REQ-COMPONENT-WRITING-SCOPE"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
       updated_at: "2026-11-23T22:24:00Z"
@@ -7647,14 +7652,14 @@ tasks:
     item: "actionable-decision-gate"
     title: "implement_code: validate actionable authoring decisions"
     description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch. White-box verification: Script the Galla status proposal and a corrected real choice in the protected authoring loop."
-    context: "Keep the existing proposal evidence envelope and host-generated policy escalations."
+    context: "The existing proposal envelope carries the selected task evidence. Use the same envelope for valid choices and keep host policy escalations distinct."
     purpose: "Require enough information to make a choice without treating free-form status as a decision."
     expected_outcome: "Only a qualifying choice pauses; incomplete calls get corrective feedback without writes, acquisitions or completion. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7665,16 +7670,16 @@ tasks:
   - id: "actionable-decision-gate-write-tests"
     item: "actionable-decision-gate"
     title: "Public contract: actionable decision gate"
-    description: "Add a case named contract_actionable_decision_gate to the external test suite. Using only the public interface and deterministic fixtures, verify that a decision pauses only its dependent work and shows the supported resolution actions. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_actionable_decision_gate runs and passes with the approved component suite."
+    description: "Add contract_actionable_decision_gate in tests/contract.rs. Verify that a decision pauses only its dependent work and shows the supported resolution actions."
+    context: "Use two independent dependency chains and a deterministic decision proposal on just one chain."
+    purpose: "Independently verify actionable pauses and scoped scheduling through its public interface."
+    expected_outcome: "The public fixture verifies decision validation, scope of a pause, and availability of resolution actions."
     kind: contract-test
     status: pending
     depends_on:
       - "actionable-decision-gate-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     regression_tests:
       - "contract_actionable_decision_gate"
     timestamps:
@@ -7687,16 +7692,16 @@ tasks:
   - id: "actionable-decision-gate-source-review"
     item: "actionable-decision-gate"
     title: "Independent source review: actionable-decision-gate"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review actionable pauses and scoped scheduling and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check proposal validation, dependency gating, and operator-facing resolution choices."
+    purpose: "Find correctness and maintainability issues in actionable pauses and scoped scheduling."
+    expected_outcome: "A source review records findings on proposal validation, dependency gating, and operator-facing resolution choices and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "actionable-decision-gate-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -7707,7 +7712,7 @@ tasks:
     item: "actionable-decision-gate"
     title: "security_audit: inspect decision and effect authority"
     description: "Check bounds, proposal redaction, mutation ordering and separate manifest/dependency policy gates."
-    context: "Model proposals and the decision brief are advisory and do not confer authority."
+    context: "Focus the independent audit on untrusted alternatives, local intent scope, and host authorization of dispositions."
     purpose: "Preserve the no-effect boundary for proposals requiring correction or arbitration."
     expected_outcome: "Report any unauthorized dispatch or leak of model-provided evidence."
     kind: security-audit
@@ -7716,7 +7721,7 @@ tasks:
       - "actionable-decision-gate-source-review"
       - "actionable-decision-gate-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
       updated_at: "2026-11-24T06:59:40Z"
@@ -7727,7 +7732,7 @@ tasks:
     item: "actionable-decision-gate"
     title: "compliance_review: compare decision gate evidence"
     description: "Compare independent observed behavior and tests with local intent."
-    context: "Use the scoped advisory exception while review receipts are unavailable; it is not acceptance."
+    context: "Compare decision validation, scope of a pause, and availability of resolution actions using a clean-slate implementation record and attributed verification."
     purpose: "Expose differences between the intended pause and continuation boundaries and the observed behavior."
     expected_outcome: "Report mismatches or limits without certifying implementation acceptance."
     kind: compliance-review
@@ -7735,7 +7740,7 @@ tasks:
     depends_on:
       - "actionable-decision-gate-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
       updated_at: "2026-11-24T06:59:40Z"
@@ -7746,14 +7751,15 @@ tasks:
     item: "run-recovery"
     title: "Implement exact continuous-run recovery and guidance"
     description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery. White-box verification: Exercise stale ledgers and exact retry. Start at tests/task_commands.rs for bulk_retry_resets_unfinished_tasks_without_rolling_back_files; use the recovery unit fixture for interrupted batch resumption. Verify no partial batch begins when a task is fenced; no source rollback or task execution."
-    context: "A run ledger is distinct from a task attempt or an advisory decision."
+    context: "A retained run ledger identifies the batch and checkpoints. Inspect per-task attempt fences before proposing a reconciliation of that batch."
     purpose: "Let the operator move forward without hand-editing or destroying evidence."
     expected_outcome: "A stale run can be reconciled without invoking the runner; an exactly approved bulk retry is resumable and resets only unfinished tasks. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7764,16 +7770,17 @@ tasks:
   - id: "run-recovery-write-tests"
     item: "run-recovery"
     title: "Public contract: run recovery"
-    description: "Add a case named contract_run_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a retained ambiguous execution remains fenced until explicit recovery. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_run_recovery runs and passes with the approved component suite."
+    description: "Add contract_run_recovery in tests/contract.rs. Verify that a retained ambiguous execution remains fenced until explicit recovery."
+    context: "Retain a run with ambiguous execution evidence in a disposable project and inspect diagnosis before confirmation."
+    purpose: "Independently verify exact reconciliation of retained runs through its public interface."
+    expected_outcome: "The public fixture verifies fencing, read-only diagnosis, and operator-approved retry."
     kind: contract-test
     status: pending
     depends_on:
       - "run-recovery-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_run_recovery"
     timestamps:
@@ -7786,16 +7793,17 @@ tasks:
   - id: "run-recovery-source-review"
     item: "run-recovery"
     title: "Independent source review: run-recovery"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review exact reconciliation of retained runs and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check run identity, stale-ledger handling, and all-or-nothing batch setup."
+    purpose: "Find correctness and maintainability issues in exact reconciliation of retained runs."
+    expected_outcome: "A source review records findings on run identity, stale-ledger handling, and all-or-nothing batch setup and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "run-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -7806,7 +7814,7 @@ tasks:
     item: "run-recovery"
     title: "Audit recovery authority and evidence handling"
     description: "Independently inspect lock ownership, exact input binding, protected paths and interrupted application."
-    context: "Recovery must not allow replay or write through untrusted retained state."
+    context: "Focus the independent audit on untrusted retained state, effect certainty, and exact approval before reconciliation."
     purpose: "Identify conflicts or gaps for human review."
     expected_outcome: "Retain scoped findings and cite evidence."
     kind: security-audit
@@ -7815,7 +7823,8 @@ tasks:
       - "run-recovery-source-review"
       - "run-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
       updated_at: "2026-11-26T11:37:44Z"
@@ -7826,7 +7835,7 @@ tasks:
     item: "run-recovery"
     title: "Compare observed recovery behavior to approved intent"
     description: "Derive source-only observations and separately compare them and tests against the exact recovery contract."
-    context: "Successful tests do not constitute human or compliance acceptance."
+    context: "Compare fencing, read-only diagnosis, and operator-approved retry using a clean-slate implementation record and attributed verification."
     purpose: "Preserve independent evidence for arbitration."
     expected_outcome: "Report supported clauses, discrepancies and limits without certifying the implementer's work."
     kind: compliance-review
@@ -7834,7 +7843,8 @@ tasks:
     depends_on:
       - "run-recovery-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
       updated_at: "2026-11-26T11:37:44Z"
@@ -7845,14 +7855,15 @@ tasks:
     item: "baseline-recovery"
     title: "Implement index-only baseline recovery"
     description: "Expose an exact approval flow and direct dirty-baseline guidance. White-box verification: Exercise the legacy acceptance index mismatch, stale approval and preservation of unrelated staging."
-    context: "A checkpoint baseline is independent of a retained run."
+    context: "The baseline belongs to the checkpoint and may differ from both the current index and a retained run. Use a disposable Git fixture with unrelated staged changes."
     purpose: "Recover verified stale staging without touching genuine edits."
     expected_outcome: "A verified stale queue index entry can be repaired without committing or rewriting work. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7863,16 +7874,17 @@ tasks:
   - id: "baseline-recovery-write-tests"
     item: "baseline-recovery"
     title: "Public contract: baseline recovery"
-    description: "Add a case named contract_baseline_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that worktree changes outside an approved checkpoint are not absorbed by recovery. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_baseline_recovery runs and passes with the approved component suite."
+    description: "Add contract_baseline_recovery in tests/contract.rs. Verify that worktree changes outside an approved checkpoint are not absorbed by recovery."
+    context: "Use a disposable repository with separate staged, unstaged, and checkpoint paths; inspect the index before and after confirmation."
+    purpose: "Independently verify checkpoint baseline recovery through its public interface."
+    expected_outcome: "The public fixture verifies baseline diagnosis, confirmation binding, and preservation of unrelated staging."
     kind: contract-test
     status: pending
     depends_on:
       - "baseline-recovery-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_baseline_recovery"
     timestamps:
@@ -7885,16 +7897,17 @@ tasks:
   - id: "baseline-recovery-source-review"
     item: "baseline-recovery"
     title: "Independent source review: baseline-recovery"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review checkpoint baseline recovery and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check baseline computation, stale approvals, and preservation of unrelated index entries."
+    purpose: "Find correctness and maintainability issues in checkpoint baseline recovery."
+    expected_outcome: "A source review records findings on baseline computation, stale approvals, and preservation of unrelated index entries and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "baseline-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -7905,7 +7918,7 @@ tasks:
     item: "baseline-recovery"
     title: "Audit baseline recovery authority"
     description: "Independently inspect accepted-path identity, approval and lock boundaries."
-    context: "Recovery changes the real Git index under explicit approval."
+    context: "Focus the independent audit on the exact paths authorized for Git index changes and preservation of unrelated work."
     purpose: "Find preservation or authority defects before acceptance."
     expected_outcome: "Report evidence and any preservation or authority gaps."
     kind: security-audit
@@ -7914,7 +7927,8 @@ tasks:
       - "baseline-recovery-source-review"
       - "baseline-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
       updated_at: "2026-11-26T13:40:41Z"
@@ -7925,7 +7939,7 @@ tasks:
     item: "baseline-recovery"
     title: "Compare baseline recovery with intent"
     description: "Compare independent observations and test evidence against the baseline recovery contract."
-    context: "Execution evidence does not establish compliance."
+    context: "Compare baseline diagnosis, confirmation binding, and preservation of unrelated staging using a clean-slate implementation record and attributed verification."
     purpose: "Leave comparison and acceptance independent of implementation."
     expected_outcome: "Report discrepancies without inferring acceptance."
     kind: compliance-review
@@ -7933,7 +7947,8 @@ tasks:
     depends_on:
       - "baseline-recovery-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-BASELINE-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
       updated_at: "2026-11-26T13:40:41Z"
@@ -7944,15 +7959,15 @@ tasks:
     item: "read-argument-recovery"
     title: "Correct read arguments in place and display tool details"
     description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott. White-box verification: Exercise corrected and repeated malformed reads, withheld siblings, independent work, and redacted Skott summaries."
-    context: "Reuse the protected broker, sequence budgets, and workspace feed."
+    context: "A malformed read is a broker argument error within the current sequence. Preserve progress and evidence for the next corrected call."
     purpose: "Continue safe work without a human reset and show what the model is trying to do."
     expected_outcome: "Safe corrections preserve authority and the task view shows bounded redacted summaries. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
-      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -7963,17 +7978,17 @@ tasks:
   - id: "read-argument-recovery-write-tests"
     item: "read-argument-recovery"
     title: "Public contract: read argument recovery"
-    description: "Add a case named contract_read_argument_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that a malformed file read is reported and cannot authorize a same-turn write. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_read_argument_recovery runs and passes with the approved component suite."
+    description: "Add contract_read_argument_recovery in tests/contract.rs. Verify that a malformed file read is reported and cannot authorize a same-turn write."
+    context: "Script a malformed read and a sibling write in one turn, then observe the paired results and subsequent correction."
+    purpose: "Independently verify same-attempt correction of malformed reads through its public interface."
+    expected_outcome: "The public fixture verifies read correction, paired results, and surviving authorized work."
     kind: contract-test
     status: pending
     depends_on:
       - "read-argument-recovery-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
-      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
       - "contract_read_argument_recovery"
     timestamps:
@@ -7986,17 +8001,17 @@ tasks:
   - id: "read-argument-recovery-source-review"
     item: "read-argument-recovery"
     title: "Independent source review: read-argument-recovery"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review same-attempt correction of malformed reads and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check classification of malformed paths, bounded correction, and safe progress summaries."
+    purpose: "Find correctness and maintainability issues in same-attempt correction of malformed reads."
+    expected_outcome: "A source review records findings on classification of malformed paths, bounded correction, and safe progress summaries and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "read-argument-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
-      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -8007,7 +8022,7 @@ tasks:
     item: "read-argument-recovery"
     title: "Audit correction authority and summary redaction"
     description: "Independently inspect scope denials, effect withholding, accounting, and redaction boundaries."
-    context: "Tool proposals remain untrusted and may contain private payloads."
+    context: "Focus the independent audit on untrusted read arguments, withheld sibling effects, and diagnostic redaction."
     purpose: "Find any authority expansion or disclosure in the correction and presentation paths."
     expected_outcome: "Retain scoped findings without certifying compliance."
     kind: security-audit
@@ -8016,8 +8031,8 @@ tasks:
       - "read-argument-recovery-source-review"
       - "read-argument-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
-      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
       updated_at: "2026-11-26T18:11:48Z"
@@ -8028,7 +8043,7 @@ tasks:
     item: "read-argument-recovery"
     title: "Compare read correction and tool details against intent"
     description: "Compare independently observed behavior and test evidence against the approved contract."
-    context: "Implementation evidence alone does not establish compliance."
+    context: "Compare read correction, paired results, and surviving authorized work using a clean-slate implementation record and attributed verification."
     purpose: "Separate execution evidence from acceptance."
     expected_outcome: "Record discrepancies and evidence limits for human arbitration."
     kind: compliance-review
@@ -8036,8 +8051,8 @@ tasks:
     depends_on:
       - "read-argument-recovery-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-READ-ARGUMENT-RECOVERY"
-      - "REQUIREMENTS.md#REQ-SETTINGS-MENU"
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
       updated_at: "2026-11-26T18:11:48Z"
@@ -8048,15 +8063,15 @@ tasks:
     item: "authoring-outcomes"
     title: "Recover protected tasks and verify structured reports"
     description: "Require changed-file evidence, persist timestamped independent reports, correct recoverable proposals, and defer exhausted transient model failures. White-box verification: Exercise oversized proposals, same-attempt handoff, safe deferral, and rejection of result reports without a confirmed file change."
-    context: "The broker and checkpoint authority must remain unchanged."
+    context: "The host broker owns effect and checkpoint evidence. Correlate final authoring reports with that evidence before starting verification."
     purpose: "Keep ready work running within the approved limits."
     expected_outcome: "Verified outcomes advance normally; context-limited tasks remain pending. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -8067,17 +8082,17 @@ tasks:
   - id: "authoring-outcomes-write-tests"
     item: "authoring-outcomes"
     title: "Public contract: authoring outcomes"
-    description: "Add a case named contract_authoring_outcomes to the external test suite. Using only the public interface and deterministic fixtures, verify that failed or stopped authoring is distinguishable from verified task completion. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_authoring_outcomes runs and passes with the approved component suite."
+    description: "Add contract_authoring_outcomes in tests/contract.rs. Verify that failed or stopped authoring is distinguishable from verified task completion."
+    context: "Script both a result with a confirmed change and a failed or deferred attempt; compare their public dispositions."
+    purpose: "Independently verify evidence-backed authoring outcomes through its public interface."
+    expected_outcome: "The public fixture verifies change evidence, verification, failure, and deferral outcomes."
     kind: contract-test
     status: pending
     depends_on:
       - "authoring-outcomes-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_authoring_outcomes"
     timestamps:
@@ -8090,17 +8105,17 @@ tasks:
   - id: "authoring-outcomes-source-review"
     item: "authoring-outcomes"
     title: "Independent source review: authoring-outcomes"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review evidence-backed authoring outcomes and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check changed-file evidence, oversized proposals, and bounded deferral."
+    purpose: "Find correctness and maintainability issues in evidence-backed authoring outcomes."
+    expected_outcome: "A source review records findings on changed-file evidence, oversized proposals, and bounded deferral and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "authoring-outcomes-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -8111,7 +8126,7 @@ tasks:
     item: "authoring-outcomes"
     title: "Audit recovery fences and result evidence"
     description: "Independently check effect certainty, budget enforcement, and reported evidence scope."
-    context: "The model may propose but never authorize effects or certify completion."
+    context: "Focus the independent audit on independent report attribution and the distinction between a model claim and a confirmed change."
     purpose: "Identify unsafe continuation or disclosure."
     expected_outcome: "Retain scoped findings for explicit arbitration."
     kind: security-audit
@@ -8120,7 +8135,7 @@ tasks:
       - "authoring-outcomes-source-review"
       - "authoring-outcomes-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
       updated_at: "2026-11-27T06:47:19Z"
@@ -8131,7 +8146,7 @@ tasks:
     item: "authoring-outcomes"
     title: "Compare observed authoring outcomes to intent"
     description: "Compare independent observations and test evidence to the exact recovery and report clauses."
-    context: "Successful tests do not imply acceptance."
+    context: "Compare change evidence, verification, failure, and deferral outcomes using a clean-slate implementation record and attributed verification."
     purpose: "Separate implementation from compliance and human approval."
     expected_outcome: "Report discrepancies and evidence limits."
     kind: compliance-review
@@ -8139,7 +8154,7 @@ tasks:
     depends_on:
       - "authoring-outcomes-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
       updated_at: "2026-11-27T06:47:19Z"
@@ -8149,7 +8164,7 @@ tasks:
   - id: "focused-task-context-implement-code"
     item: "focused-task-context"
     title: "implement_code: use an authored brief and report measured phases"
-    description: "Materialize only the selected brief and linked previews; report provider and local compaction timings separately. White-box verification: Start at tests/model_startup.rs with one fake-provider request and a large local artifact. Assert the exact final clause is absent from startup but readable through the approved snapshot. Do not inspect live server logs, use a real model, or change capacity probing."
+    description: "Start at src/task_commands/task_brief.rs. Materialize the selected brief and linked previews; report provider and local compaction timings separately. In tests/model_startup.rs, use a fake-provider request and a large local artifact to assert that the bounded startup preview leaves the exact final clause available through the approved snapshot."
     context: "Use the existing task context and requirements locators; preserve exact selected text through brokered reads."
     purpose: "Reduce startup latency and make model performance attributable."
     expected_outcome: "Bounded authoring messages retain role, evidence, and scope; completed measurements are visible without server management. All approved component tests pass."
@@ -8157,7 +8172,7 @@ tasks:
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
       updated_at: "2026-11-30T19:47:07Z"
@@ -8168,16 +8183,16 @@ tasks:
   - id: "focused-task-context-write-tests"
     item: "focused-task-context"
     title: "Public contract: focused task context"
-    description: "Add a case named contract_focused_task_context to the external test suite. Using only the public interface and deterministic fixtures, verify that a protected run starts from the selected task and resolves approved artifact locators on demand. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_focused_task_context runs and passes with the approved component suite."
+    description: "Add contract_focused_task_context in tests/contract.rs. Verify that a protected run starts from the selected task and resolves approved artifact locators on demand."
+    context: "Use a selected task with a linked clause beyond the initial preview and inspect startup and a later artifact read."
+    purpose: "Independently verify focused task startup and on-demand clauses through its public interface."
+    expected_outcome: "The public fixture verifies selected-task startup, on-demand clauses, and separately attributed timings."
     kind: contract-test
     status: pending
     depends_on:
       - "focused-task-context-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
       - "contract_focused_task_context"
     timestamps:
@@ -8190,16 +8205,16 @@ tasks:
   - id: "focused-task-context-source-review"
     item: "focused-task-context"
     title: "Independent source review: focused-task-context"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review focused task startup and on-demand clauses and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check locator accuracy, initial context bounds, and separate provider and compaction timing."
+    purpose: "Find correctness and maintainability issues in focused task startup and on-demand clauses."
+    expected_outcome: "A source review records findings on locator accuracy, initial context bounds, and separate provider and compaction timing and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "focused-task-context-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -8210,7 +8225,7 @@ tasks:
     item: "focused-task-context"
     title: "security_audit: inspect protected context authority"
     description: "Check snapshots, path scope, telemetry bounds, and the unchanged review inputs."
-    context: "Virtual read aliases must not grant listing, redirection or effects."
+    context: "Focus the independent audit on read-only snapshot aliases, selected artifact scope, and isolation from filesystem effects."
     purpose: "Preserve approved execution and evidence boundaries."
     expected_outcome: "Independent findings or explicit evidence gaps are retained."
     kind: security-audit
@@ -8219,7 +8234,7 @@ tasks:
       - "focused-task-context-source-review"
       - "focused-task-context-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
       updated_at: "2026-11-27T10:59:04Z"
@@ -8230,7 +8245,7 @@ tasks:
     item: "focused-task-context"
     title: "compliance_review: compare the focused context and diagnostics"
     description: "Compare requirements with source-derived observations and execution evidence."
-    context: "The comparison must not read the implementation."
+    context: "Compare selected-task startup, on-demand clauses, and separately attributed timings using a clean-slate implementation record and attributed verification."
     purpose: "Keep implementation and certification separate."
     expected_outcome: "A separate comparison records any discrepancy for human disposition."
     kind: compliance-review
@@ -8238,7 +8253,7 @@ tasks:
     depends_on:
       - "focused-task-context-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
       updated_at: "2026-11-27T10:59:04Z"
@@ -8248,15 +8263,15 @@ tasks:
   - id: "scoped-review-choice-implement-code"
     item: "scoped-review-choice"
     title: "Gate escalation on the final scoped review"
-    description: "Start at src/agent/review.rs. Pass the selected task brief only to audits and comparisons, and accept a pause only from a final scoped decision. Do not add a review phase, model call, or tools. White-box verification: Start at tests/task_commands.rs. Pin continuous_review_only_pauses_for_a_scoped_final_choice with the existing gateway fixture. Exercise an intermediate proposal, an unrelated final proposal, and a final proposal citing the selected task. No live model, authoring tool changes, or queue recovery."
-    context: "The audit and comparison can use the task assignment; the source-only compliance observer cannot."
+    description: "Start at src/agent/review.rs. Pass the selected task brief to audits and comparisons and let the existing decision gate pause on a final choice attributable to that task. In tests/task_commands.rs, extend continuous_review_only_pauses_for_a_scoped_final_choice with intermediate, unrelated final, and attributable final proposals using the existing gateway fixture."
+    context: "Audits and comparisons use the selected task assignment. The independent clean-slate observer derives its record from source and test evidence alone."
     purpose: "Retain findings while avoiding false decision pauses."
     expected_outcome: "continuous_review_only_pauses_for_a_scoped_final_choice passes without weakening phase isolation. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-28T10:51:56Z"
       updated_at: "2026-11-28T10:51:56Z"
@@ -8266,16 +8281,16 @@ tasks:
   - id: "scoped-review-choice-write-tests"
     item: "scoped-review-choice"
     title: "Public contract: scoped review choice"
-    description: "Add a case named contract_scoped_review_choice to the external test suite. Using only the public interface and deterministic fixtures, verify that the continuous runner pauses only for a valid scoped final review choice. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_scoped_review_choice runs and passes with the approved component suite."
+    description: "Add contract_scoped_review_choice in tests/contract.rs. Verify that the continuous runner pauses only for a valid scoped final review choice."
+    context: "Script an intermediate proposal, an unrelated final proposal, and a final proposal attributable to the selected task."
+    purpose: "Independently verify selected-task decisions from independent review through its public interface."
+    expected_outcome: "The public fixture verifies selected review context and disposition of attributable final choices."
     kind: contract-test
     status: pending
     depends_on:
       - "scoped-review-choice-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     regression_tests:
       - "contract_scoped_review_choice"
     timestamps:
@@ -8287,16 +8302,16 @@ tasks:
   - id: "scoped-review-choice-source-review"
     item: "scoped-review-choice"
     title: "Independent source review: scoped-review-choice"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review selected-task decisions from independent review and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check stage-specific inputs and validation of final review proposals."
+    purpose: "Find correctness and maintainability issues in selected-task decisions from independent review."
+    expected_outcome: "A source review records findings on stage-specific inputs and validation of final review proposals and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "scoped-review-choice-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -8306,8 +8321,8 @@ tasks:
   - id: "scoped-review-choice-security-audit"
     item: "scoped-review-choice"
     title: "Check review proposal authority and isolation"
-    description: "Start at src/agent/review.rs. Trace decision eligibility from a model response to a task pause and check what each request can see. Do not change authoring or recovery."
-    context: "Models may return unsolicited proposals even when the response schema omits them."
+    description: "Start at src/agent/review.rs. Trace decision eligibility from the final review response to a task pause, and compare the selected-task evidence exposed to each review stage."
+    context: "Focus the independent audit on continued isolation of the clean-slate observer and authority to pause only the selected task."
     purpose: "Verify the host, not the prompt, controls escalation."
     expected_outcome: "Record concrete phase, scope, redaction, or bounds findings and identify missing evidence."
     kind: security-audit
@@ -8316,7 +8331,7 @@ tasks:
       - "scoped-review-choice-source-review"
       - "scoped-review-choice-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-28T10:51:56Z"
       updated_at: "2026-11-28T10:51:56Z"
@@ -8327,7 +8342,7 @@ tasks:
     item: "scoped-review-choice"
     title: "Compare final review choice evidence with intent"
     description: "Start at IMPL.md and the named integration result. Compare scope, final-only escalation, and advisory retention with local intent without reading raw source."
-    context: "Review evidence is not acceptance, and the fixture cannot prove model judgment."
+    context: "Compare selected review context and disposition of attributable final choices using a clean-slate implementation record and attributed verification."
     purpose: "Identify any mismatch in the intended escalation boundary."
     expected_outcome: "Record concrete discrepancies and limits for human disposition."
     kind: compliance-review
@@ -8335,7 +8350,7 @@ tasks:
     depends_on:
       - "scoped-review-choice-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-DECISION-SURFACING"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-28T10:51:56Z"
       updated_at: "2026-11-28T10:51:56Z"
@@ -8353,7 +8368,7 @@ tasks:
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "cancelled_review_returns_to_pending_and_stops_scheduling"
       - "continuous_review_only_pauses_for_a_scoped_final_choice"
@@ -8366,16 +8381,16 @@ tasks:
   - id: "lean-review-context-write-tests"
     item: "lean-review-context"
     title: "Public contract: lean review context"
-    description: "Add a case named contract_lean_review_context to the external test suite. Using only the public interface and deterministic fixtures, verify that a cancelled independent review leaves the task pending and stops scheduling. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_lean_review_context runs and passes with the approved component suite."
+    description: "Add contract_lean_review_context in tests/contract.rs. Verify that a cancelled independent review leaves the task pending and stops scheduling."
+    context: "Use large recorded evidence and cancel a scripted read-only review after one follow-up page."
+    purpose: "Independently verify bounded review evidence and clean cancellation through its public interface."
+    expected_outcome: "The public fixture verifies bounded evidence access and pending state after review cancellation."
     kind: contract-test
     status: pending
     depends_on:
       - "lean-review-context-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_lean_review_context"
     timestamps:
@@ -8387,16 +8402,16 @@ tasks:
   - id: "lean-review-context-source-review"
     item: "lean-review-context"
     title: "Independent source review: lean-review-context"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review bounded review evidence and clean cancellation and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check page boundaries, phase isolation, and cancellation transitions."
+    purpose: "Find correctness and maintainability issues in bounded review evidence and clean cancellation."
+    expected_outcome: "A source review records findings on page boundaries, phase isolation, and cancellation transitions and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "lean-review-context-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -8407,7 +8422,7 @@ tasks:
     item: "lean-review-context"
     title: "Inspect review evidence and cancellation boundaries"
     description: "Independently inspect read selection, phase separation, bounds and whether a partial outcome can bypass recovery."
-    context: "Use only source and test observations."
+    context: "Focus the independent audit on separation of source-only observation from source-blind evidence and read scope."
     purpose: "Ensure evidence requests and cancellation grant no new authority."
     expected_outcome: "Record concrete findings and unverified cases."
     kind: security-audit
@@ -8416,7 +8431,7 @@ tasks:
       - "lean-review-context-source-review"
       - "lean-review-context-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-28T12:32:23Z"
       updated_at: "2026-11-28T12:32:23Z"
@@ -8427,7 +8442,7 @@ tasks:
     item: "lean-review-context"
     title: "Compare lean review evidence with intent"
     description: "Compare source-only observations with the stated review-input and cancellation behavior separately and without source access."
-    context: "Review evidence is not acceptance."
+    context: "Compare bounded evidence access and pending state after review cancellation using a clean-slate implementation record and attributed verification."
     purpose: "Identify any differences in prompt scope and interruption handling."
     expected_outcome: "Retain findings and their evidence limits for human disposition."
     kind: compliance-review
@@ -8435,7 +8450,7 @@ tasks:
     depends_on:
       - "lean-review-context-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-CONTINUOUS-EXECUTION"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-28T12:32:23Z"
       updated_at: "2026-11-28T12:32:23Z"
@@ -8446,14 +8461,15 @@ tasks:
     item: "retained-checkpoint-recovery"
     title: "Reconcile exact checkpoint baselines and page recovery previews"
     description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory. White-box verification: Use disposable Git fixtures to cover a large paginated keep-work preview, exact approval, and clean versus overlapping Git changes."
-    context: "Do not bypass publication or acceptance boundaries."
+    context: "A retained checkpoint can conflict with operator staging before the next model call. Bind the keep-work preview to the exact affected inventory."
     purpose: "Continue independent work and let operators recover without editing Git internals."
     expected_outcome: "Verified nonconflicting deltas resume automatically; other cases have a visible in-Kvist recovery path. All approved component tests pass."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "checkpoint_reanchors_exact_published_paths_without_absorbing_overlap"
       - "checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit"
@@ -8469,16 +8485,17 @@ tasks:
   - id: "retained-checkpoint-recovery-write-tests"
     item: "retained-checkpoint-recovery"
     title: "Public contract: retained checkpoint recovery"
-    description: "Add a case named contract_retained_checkpoint_recovery to the external test suite. Using only the public interface and deterministic fixtures, verify that recovering a retained checkpoint preserves unrelated staged and worktree changes. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_retained_checkpoint_recovery runs and passes with the approved component suite."
+    description: "Add contract_retained_checkpoint_recovery in tests/contract.rs. Verify that recovering a retained checkpoint preserves unrelated staged and worktree changes."
+    context: "Use a disposable repository with an interrupted checkpoint and unrelated staged and unstaged paths."
+    purpose: "Independently verify checkpoint reconciliation with unrelated Git changes through its public interface."
+    expected_outcome: "The public fixture verifies readiness checks, exact keep-work approval, and unchanged unrelated work."
     kind: contract-test
     status: pending
     depends_on:
       - "retained-checkpoint-recovery-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_retained_checkpoint_recovery"
     timestamps:
@@ -8490,16 +8507,17 @@ tasks:
   - id: "retained-checkpoint-recovery-source-review"
     item: "retained-checkpoint-recovery"
     title: "Independent source review: retained-checkpoint-recovery"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review checkpoint reconciliation with unrelated Git changes and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check baseline checks before inference, complete preview inventory, and conflict classification."
+    purpose: "Find correctness and maintainability issues in checkpoint reconciliation with unrelated Git changes."
+    expected_outcome: "A source review records findings on baseline checks before inference, complete preview inventory, and conflict classification and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "retained-checkpoint-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -8510,7 +8528,7 @@ tasks:
     item: "retained-checkpoint-recovery"
     title: "Inspect checkpoint recovery authority"
     description: "Observe how baseline inputs, approval scope and publication are separated."
-    context: "Keep operator files and journals read-only."
+    context: "Focus the independent audit on exact bindings between the approved inventory, retained journal, and affected paths."
     purpose: "Check that recovery cannot claim ambiguous work."
     expected_outcome: "Record concrete authority findings and limitations."
     kind: security-audit
@@ -8519,7 +8537,8 @@ tasks:
       - "retained-checkpoint-recovery-source-review"
       - "retained-checkpoint-recovery-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-28T20:46:08Z"
       updated_at: "2026-11-28T20:46:08Z"
@@ -8530,7 +8549,7 @@ tasks:
     item: "retained-checkpoint-recovery"
     title: "Compare checkpoint recovery with approved intent"
     description: "Compare source-only observations and test evidence without reading source."
-    context: "Keep human acceptance separate."
+    context: "Compare readiness checks, exact keep-work approval, and unchanged unrelated work using a clean-slate implementation record and attributed verification."
     purpose: "Identify discrepancies in recovery, status and scheduling."
     expected_outcome: "Retain the comparison and its limits."
     kind: compliance-review
@@ -8538,7 +8557,8 @@ tasks:
     depends_on:
       - "retained-checkpoint-recovery-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-RUN-RECOVERY"
+      - "DESIGN.md#continuous-run-recovery"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-28T20:46:08Z"
       updated_at: "2026-11-28T20:46:08Z"
@@ -8549,7 +8569,7 @@ tasks:
     item: "protected-authoring-context-recovery"
     title: "Enforce role capacity and refocus on evidence"
     description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Give authoring a phase-specific starting point and completion cue. Resolve numbered requirement links and carry bounded excerpts and the next useful action when refocusing. Validate the complete protected Rust effect request and check external suite registration before starting their respective model phases."
-    context: "Two Blad tasks stalled in read-only investigation. The later task-planning run compacted repeatedly under a command-profile default of 8192 tokens. Preserve prior attempts and enforce the approved broker scope."
+    context: "Serving capacity, protected effect readiness, and external suite readiness are separate startup checks. Refocus carries the selected phase's relevant excerpts and next action."
     purpose: "Keep capacity and incomplete task input failures separate from model behavior."
     expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. The handoff identifies where to start and what to produce. A denied lookup stays in operator diagnostics; refocus carries the selected task, useful observations, and a focused next action. An unavailable suite preserves task state and skips only its component."
     kind: implementation
@@ -8559,14 +8579,14 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
-      - "authoring_prompts_name_the_phase_work_and_evidence"
       - "independent_review_refuses_a_small_window_discovered_after_model_load"
       - "large_read_preview_carries_a_cursor_without_shortening_the_trajectory"
-      - "persistent_read_loop_refocuses_with_recent_locators_without_replaying_results"
-      - "subminimum_capacity_stops_before_authoring_dispatch"
-      - "unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history"
-      - "authoring_preflight_validates_the_complete_request_without_launching"
+      - "progress::persistent_read_loop_refocuses_with_recent_locators_without_replaying_results"
       - "rust_task_checks_effect_staging_before_model_startup"
+      - "sandbox::tests::authoring_preflight_validates_the_complete_request_without_launching"
+      - "subminimum_capacity_stops_before_authoring_dispatch"
+      - "task_commands::tests::authoring_prompts_name_the_phase_work_and_evidence"
+      - "unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
       updated_at: "2026-12-02T22:44:14Z"
@@ -8577,8 +8597,8 @@ tasks:
   - id: "protected-authoring-context-recovery-write-tests"
     item: "protected-authoring-context-recovery"
     title: "Public contract: protected authoring context recovery"
-    description: "Use a deterministic loopback provider and public diagnostics to verify capacity startup and a component-local refusal for a missing contract-suite registration or entry point."
-    context: "Exercise the public task commands in a project with an unconfigured contract phase and a later independent component."
+    description: "Add contract_protected_authoring_context_recovery in tests/contract.rs. Use a deterministic loopback provider and public diagnostics to verify capacity startup and a component-local refusal for a missing contract-suite registration or entry point."
+    context: "Use a scripted provider plus a project with an unconfigured contract suite and a later independent component."
     purpose: "Verify the operator-visible behavior independently."
     expected_outcome: "The capacity cases report the selected budget. Missing suite input leaves the queue unchanged and allows the workspace pass to reach the independent component."
     kind: contract-test
@@ -8601,7 +8621,7 @@ tasks:
     item: "protected-authoring-context-recovery"
     title: "Independent source review: protected authoring context recovery"
     description: "Review startup, read pagination, refocus and regression coverage for correctness and maintainability."
-    context: "Read-only; retain evidence and refer material findings for disposition."
+    context: "Use the implementation diff and named fixtures to check capacity precedence, startup fences, and refocus evidence bounds."
     purpose: "Check production quality separately from implementation."
     expected_outcome: "Record concrete findings and limitations."
     kind: source-review
@@ -8620,7 +8640,7 @@ tasks:
     item: "protected-authoring-context-recovery"
     title: "Independently observe protected context bounds"
     description: "Check metadata deadlines, read scope, locator redaction and no effect replay."
-    context: "Read-only; do not contact a real provider or change operator configuration."
+    context: "Focus the independent audit on live effect request validation, preserved attempt evidence, and grants across refocus."
     purpose: "Retain scoped authority and privacy observations."
     expected_outcome: "Record evidence and limitations without claiming acceptance."
     kind: security-audit
@@ -8639,7 +8659,7 @@ tasks:
     item: "protected-authoring-context-recovery"
     title: "Compare protected context recovery with intent"
     description: "Compare the scoped intent with independent observations and test evidence without component source."
-    context: "No implementer self-certification or automatic acceptance."
+    context: "Compare effective capacity, focused context, effect readiness, and external-suite preflight using a clean-slate implementation record and attributed verification."
     purpose: "Expose discrepancies for human arbitration."
     expected_outcome: "Record a source-blind comparison and its limits."
     kind: compliance-review
@@ -8658,14 +8678,14 @@ tasks:
     item: "authoring-information"
     title: "Implement structured information blockers and read preflight"
     description: "Broker an exclusive request_information call, preflight declared task files, and separate absolute read path corrections from unauthorized proposals. Retain the task-local cause and prompt for concrete progress before refocus exhaustion."
-    context: "An earlier session spent its corrections on read path mistakes and did not ask for a missing prerequisite."
+    context: "A missing prerequisite is a task-local outcome. Carry the concrete request separately from read-path corrections and effect proposals."
     purpose: "Make task stalls actionable without widening execution authority."
     expected_outcome: "White-box regressions cover request validation, mixed-turn withholding, preflight and blocked execution."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
       updated_at: "2026-11-29T22:49:15Z"
@@ -8675,8 +8695,8 @@ tasks:
   - id: "authoring-information-write-tests"
     item: "authoring-information"
     title: "Independently verify information blockers"
-    description: "Use a scripted model and public task execution to verify missing inputs prevent inference and an exclusive information request pauses only its task without granting work or verification."
-    context: "Use public contracts only; do not inspect implementation."
+    description: "Add contract_authoring_information in tests/contract.rs. Use a scripted model and public task execution to verify missing inputs prevent inference and an exclusive information request pauses only its task without granting work or verification."
+    context: "Use one task with a missing declared input and another with a scripted request for a specific prerequisite."
     purpose: "Verify externally visible failure and retry semantics."
     expected_outcome: "The named public regression passes with the approved suite."
     kind: contract-test
@@ -8684,7 +8704,7 @@ tasks:
     depends_on:
       - "authoring-information-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
       - "contract_authoring_information"
     timestamps:
@@ -8697,7 +8717,7 @@ tasks:
     item: "authoring-information"
     title: "Independently observe information blocker implementation"
     description: "Derive source and test observations without reading intent."
-    context: "Independent, source-only observation."
+    context: "Use the implementation diff and named fixtures to check exclusive information requests, preflight order, and preservation of actionable diagnostic text."
     purpose: "Retain observed evidence."
     expected_outcome: "A bounded record of the implementation and its limitations."
     kind: source-review
@@ -8705,7 +8725,7 @@ tasks:
     depends_on:
       - "authoring-information-write-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
       updated_at: "2026-11-29T22:49:15Z"
@@ -8716,7 +8736,7 @@ tasks:
     item: "authoring-information"
     title: "Independently audit information blocker authority"
     description: "Check redaction, read boundaries, sibling suppression and preservation of effect fences."
-    context: "Read-only; do not contact providers or widen authority."
+    context: "Focus the independent audit on authority of mixed tool calls, task-local inputs, and unchanged workflow approval."
     purpose: "Verify that diagnostics grant no filesystem or dependency authority."
     expected_outcome: "Record scoped observations and limitations."
     kind: security-audit
@@ -8724,7 +8744,7 @@ tasks:
     depends_on:
       - "authoring-information-source-review"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
       updated_at: "2026-11-29T22:49:15Z"
@@ -8735,7 +8755,7 @@ tasks:
     item: "authoring-information"
     title: "Compare information blocker behavior to intent"
     description: "Compare intent with independent observations and test evidence without component source."
-    context: "No implementer certification or automatic acceptance."
+    context: "Compare missing-input preflight, scoped information pauses, and the next safe action using a clean-slate implementation record and attributed verification."
     purpose: "Surface discrepancies for human arbitration."
     expected_outcome: "Record an independent source-blind comparison."
     kind: compliance-review
@@ -8743,7 +8763,7 @@ tasks:
     depends_on:
       - "authoring-information-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-AUTHORING-OUTCOMES"
+      - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
       updated_at: "2026-11-29T22:49:15Z"
@@ -8753,10 +8773,10 @@ tasks:
   - id: "maerg-mcp-stdio-implement-code"
     item: "maerg-mcp-stdio-adapter"
     title: "implement_code: implement non-blocking stdio MCP server adapter"
-    description: "In src/mcp/, implement JSON-RPC stdio server exposing kvist.*, sovra.*, and forma.* tools with non-blocking snapshot reads and standard error codes."
-    context: "Krona in Skott communicates with Maerg via private stdio MCP connection."
+    description: "Start at the public commands in src/cli.rs and queue read model in src/task_queue.rs. Add a bounded JSON-RPC stdio adapter for kvist.*, sovra.*, and forma.* using typed request and result dispatch. Test request correlation, snapshot reads, and malformed envelopes with an in-memory stdio fixture."
+    context: "Krona consumes typed Maerg tools over a private stdio connection. Reuse the engine's read model and staging operations for dispatch."
     purpose: "Provide typed workspace and decision projections over MCP without holding exclusive locks."
-    expected_outcome: "Stdio MCP server handles status, task_get, run_get, and document_resolve requests."
+    expected_outcome: "A stdio client lists tool schemas, reads a component snapshot, and gets a correlated standard error for malformed requests while approved effects remain host-owned."
     kind: implementation
     status: pending
     depends_on: []
@@ -8773,9 +8793,9 @@ tasks:
   - id: "maerg-mcp-stdio-contract-tests"
     item: "maerg-mcp-stdio-adapter"
     title: "Public contract: Maerg stdio MCP server protocol"
-    description: "Assert that Maerg MCP server protocol responds to schema-validated tool calls over stdio."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of maerg-mcp-stdio-adapter under contract."
+    description: "Add test_maerg_stdio_mcp_server_protocol in tests/contract.rs. Assert that Maerg MCP server protocol responds to schema-validated tool calls over stdio."
+    context: "Use a scripted stdio client to list tools, read a component snapshot, and send an invalid request."
+    purpose: "Independently verify Maerg JSON-RPC stdio tool dispatch through its public interface."
     expected_outcome: "MCP protocol integration fixtures pass with non-blocking read concurrency."
     kind: contract-test
     status: pending
@@ -8794,10 +8814,10 @@ tasks:
   - id: "maerg-mcp-stdio-source-review"
     item: "maerg-mcp-stdio-adapter"
     title: "Independent source review: maerg-mcp-stdio-adapter"
-    description: "Review source and test implementations for maerg-mcp-stdio-adapter against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for maerg-mcp-stdio-adapter is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Maerg JSON-RPC stdio tool dispatch and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check request correlation, tool routing, bounded processing, and standard errors."
+    purpose: "Find correctness and maintainability issues in Maerg JSON-RPC stdio tool dispatch."
+    expected_outcome: "A source review records findings on request correlation, tool routing, bounded processing, and standard errors and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -8813,10 +8833,10 @@ tasks:
   - id: "maerg-mcp-stdio-security-audit"
     item: "maerg-mcp-stdio-adapter"
     title: "security_audit: verify maerg-mcp-stdio-adapter security invariants"
-    description: "Audit maerg-mcp-stdio-adapter for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for maerg-mcp-stdio-adapter passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Maerg JSON-RPC stdio tool dispatch for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on schema admission and the separation between staged descriptors and real effects."
+    purpose: "Assess the applicable security boundaries for Maerg JSON-RPC stdio tool dispatch."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Maerg JSON-RPC stdio tool dispatch."
     kind: security-audit
     status: pending
     depends_on:
@@ -8832,10 +8852,10 @@ tasks:
   - id: "maerg-mcp-stdio-compliance-review"
     item: "maerg-mcp-stdio-adapter"
     title: "compliance_review: verify maerg-mcp-stdio-adapter specification conformance"
-    description: "Verify clean-slate conformance of maerg-mcp-stdio-adapter against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for maerg-mcp-stdio-adapter confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Maerg JSON-RPC stdio tool dispatch in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare tool discovery, read responses, typed staging, and standard protocol errors using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Maerg JSON-RPC stdio tool dispatch corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces tool discovery, read responses, typed staging, and standard protocol errors and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -8851,10 +8871,10 @@ tasks:
   - id: "sovra-decision-implement-code"
     item: "sovra-decision-subsystem"
     title: "implement_code: implement Sovra decision engine and ActionDescriptor staging"
-    description: "In src/task_commands/decisions/, implement sovra.list, sovra.get, sovra.compare, sovra.prepare_resolution, and sovra.preview_dismissal returning ActionDescriptors, with Forma linkage and queued approvals."
-    context: "Sovra is Maerg's decision engine subsystem managing paused tasks awaiting human input."
+    description: "Start at src/task_commands/decisions.rs. Reuse decision inspection and revision-locked approval to expose sovra.list, sovra.get, sovra.compare, sovra.prepare_resolution, and sovra.preview_dismissal. Test a paused task with two choices, including stale resolution and Forma linkage."
+    context: "Sovra projects paused tasks and candidate actions. Use the existing numbered approval boundary for effects."
     purpose: "Provide decision discovery, trade-off comparisons, and exact plan staging for Krona."
-    expected_outcome: "Sovra tools return structured ActionDescriptors and coordinate with Forma proposals."
+    expected_outcome: "A paused task exposes comparable choices and exact staged descriptors. Applying the operator-approved current descriptor advances only its affected chain."
     kind: implementation
     status: pending
     depends_on: []
@@ -8871,9 +8891,9 @@ tasks:
   - id: "sovra-decision-contract-tests"
     item: "sovra-decision-subsystem"
     title: "Public contract: Sovra decision engine and ActionDescriptor staging"
-    description: "Assert that sovra.* tools project open decisions, compare options, and stage resolution plans."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of sovra-decision-subsystem under contract."
+    description: "Add test_sovra_inbox_and_resolution_staging in tests/contract.rs. Assert that sovra.* tools project open decisions, compare options, and stage resolution plans."
+    context: "Use a paused task with two choices; compare them and preview a resolution and dismissal."
+    purpose: "Independently verify Sovra decision inspection and revision-locked staging through its public interface."
     expected_outcome: "Decision staging fixtures verify ActionDescriptor payloads and CLI execution mapping."
     kind: contract-test
     status: pending
@@ -8892,10 +8912,10 @@ tasks:
   - id: "sovra-decision-source-review"
     item: "sovra-decision-subsystem"
     title: "Independent source review: sovra-decision-subsystem"
-    description: "Review source and test implementations for sovra-decision-subsystem against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for sovra-decision-subsystem is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Sovra decision inspection and revision-locked staging and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check stable decision identity, option projection, and reuse of the approval mechanism."
+    purpose: "Find correctness and maintainability issues in Sovra decision inspection and revision-locked staging."
+    expected_outcome: "A source review records findings on stable decision identity, option projection, and reuse of the approval mechanism and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -8911,10 +8931,10 @@ tasks:
   - id: "sovra-decision-security-audit"
     item: "sovra-decision-subsystem"
     title: "security_audit: verify sovra-decision-subsystem security invariants"
-    description: "Audit sovra-decision-subsystem for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for sovra-decision-subsystem passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Sovra decision inspection and revision-locked staging for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on exact revision binding and operator authority over resolution."
+    purpose: "Assess the applicable security boundaries for Sovra decision inspection and revision-locked staging."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sovra decision inspection and revision-locked staging."
     kind: security-audit
     status: pending
     depends_on:
@@ -8930,10 +8950,10 @@ tasks:
   - id: "sovra-decision-compliance-review"
     item: "sovra-decision-subsystem"
     title: "compliance_review: verify sovra-decision-subsystem specification conformance"
-    description: "Verify clean-slate conformance of sovra-decision-subsystem against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for sovra-decision-subsystem confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Sovra decision inspection and revision-locked staging in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare decision visibility, comparisons, staged descriptors, and explicit application using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Sovra decision inspection and revision-locked staging corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces decision visibility, comparisons, staged descriptors, and explicit application and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -8949,10 +8969,10 @@ tasks:
   - id: "forma-proposal-implement-code"
     item: "forma-proposal-subsystem"
     title: "implement_code: implement Forma proposal lifecycle and delivery slicing"
-    description: "In src/proposals/, implement forma.list, forma.get, forma.prepare_draft, and forma.preview_delivery under .kvist/proposals/<id>/, mapping delivery slices to NewWorkPlans."
-    context: "Forma governs architectural direction and new-work intake."
+    description: "Start at src/task_commands/decisions/planning.rs. Add durable proposal lifecycle handling for forma.list, forma.get, forma.prepare_draft, and forma.preview_delivery; adapt an accepted delivery slice to a NewWorkPlan. Test a round trip, an invalid transition, and a stale preview in a temporary project."
+    context: "A Forma proposal records a reviewed revision and staged delivery slices. New-work planning can materialize the approved slice as ordered queue operations."
     purpose: "Track proposal lifecycle and materialize exact delivery slices with 5-phase quality gates."
-    expected_outcome: "Forma tools manage proposal drafts, metadata schemas, and delivery slice plans."
+    expected_outcome: "A proposal is found by stable ID, retains its lifecycle state, and produces an exact delivery preview tied to the accepted revision."
     kind: implementation
     status: pending
     depends_on: []
@@ -8969,9 +8989,9 @@ tasks:
   - id: "forma-proposal-contract-tests"
     item: "forma-proposal-subsystem"
     title: "Public contract: Forma proposal store and delivery slicing"
-    description: "Assert that Forma stores proposals under .kvist/proposals/ and materializes valid NewWorkPlans."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of forma-proposal-subsystem under contract."
+    description: "Add test_forma_proposal_store_and_delivery_slicing in tests/contract.rs. Assert that Forma stores proposals under .kvist/proposals/ and materializes valid NewWorkPlans."
+    context: "Use a proposal with one delivery slice; inspect its persisted lifecycle and preview the scheduled work."
+    purpose: "Independently verify Forma proposal persistence and delivery previews through its public interface."
     expected_outcome: "Proposal lifecycle fixtures pass with verified revision hashing and delivery slicing."
     kind: contract-test
     status: pending
@@ -8990,10 +9010,10 @@ tasks:
   - id: "forma-proposal-source-review"
     item: "forma-proposal-subsystem"
     title: "Independent source review: forma-proposal-subsystem"
-    description: "Review source and test implementations for forma-proposal-subsystem against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for forma-proposal-subsystem is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Forma proposal persistence and delivery previews and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check strict lifecycle transitions, stable proposal identity, and deterministic plan generation."
+    purpose: "Find correctness and maintainability issues in Forma proposal persistence and delivery previews."
+    expected_outcome: "A source review records findings on strict lifecycle transitions, stable proposal identity, and deterministic plan generation and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -9009,10 +9029,10 @@ tasks:
   - id: "forma-proposal-security-audit"
     item: "forma-proposal-subsystem"
     title: "security_audit: verify forma-proposal-subsystem security invariants"
-    description: "Audit forma-proposal-subsystem for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for forma-proposal-subsystem passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Forma proposal persistence and delivery previews for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on path confinement and approval binding between proposal revision and delivery."
+    purpose: "Assess the applicable security boundaries for Forma proposal persistence and delivery previews."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Forma proposal persistence and delivery previews."
     kind: security-audit
     status: pending
     depends_on:
@@ -9028,10 +9048,10 @@ tasks:
   - id: "forma-proposal-compliance-review"
     item: "forma-proposal-subsystem"
     title: "compliance_review: verify forma-proposal-subsystem specification conformance"
-    description: "Verify clean-slate conformance of forma-proposal-subsystem against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for forma-proposal-subsystem confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Forma proposal persistence and delivery previews in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare proposal staging, durable state, and exact delivery previews using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Forma proposal persistence and delivery previews corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces proposal staging, durable state, and exact delivery previews and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -9047,10 +9067,10 @@ tasks:
   - id: "bark-shell-implement-code"
     item: "bark-deterministic-shell"
     title: "implement_code: consolidate Bark deterministic CLI shell and completions"
-    description: "In src/bark/, maintain Reedline command completion, history, status, and run controls without embedded TUI Split views."
-    context: "Bark provides the headless and deterministic CLI shell for automation and scripts."
+    description: "Start at src/bark/state.rs and src/bark/completion.rs. Wire Reedline history, command completion, inspection, and run controls to the deterministic Bark command path. Test completion order and status dispatch with an isolated project and independent of model configuration."
+    context: "Direct commands and the interactive shell share the task command surface. Keep their command results and approval behavior consistent."
     purpose: "Provide fast, model-independent shell automation."
-    expected_outcome: "Bark shell executes deterministic commands with dynamic tab completion."
+    expected_outcome: "Bark opens without a model profile, completes component locators in stable order, and reports the same status and task controls as direct commands."
     kind: implementation
     status: pending
     depends_on: []
@@ -9067,9 +9087,9 @@ tasks:
   - id: "bark-shell-contract-tests"
     item: "bark-deterministic-shell"
     title: "Public contract: Bark deterministic CLI shell and completions"
-    description: "Assert that Bark executes commands and completions deterministically without model dependencies."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of bark-deterministic-shell under contract."
+    description: "Add test_bark_deterministic_cli_and_completions in tests/contract.rs. Assert that Bark executes commands and completions deterministically without model dependencies."
+    context: "Start with an isolated project and no model profile; use shell help, an inspection command, and completion for a component locator."
+    purpose: "Independently verify Bark command dispatch and completions through its public interface."
     expected_outcome: "CLI command integration tests pass with structured output formatting."
     kind: contract-test
     status: pending
@@ -9088,10 +9108,10 @@ tasks:
   - id: "bark-shell-source-review"
     item: "bark-deterministic-shell"
     title: "Independent source review: bark-deterministic-shell"
-    description: "Review source and test implementations for bark-deterministic-shell against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for bark-deterministic-shell is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Bark command dispatch and completions and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check completion ordering, history persistence, and consistent direct command dispatch."
+    purpose: "Find correctness and maintainability issues in Bark command dispatch and completions."
+    expected_outcome: "A source review records findings on completion ordering, history persistence, and consistent direct command dispatch and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -9107,10 +9127,10 @@ tasks:
   - id: "bark-shell-security-audit"
     item: "bark-deterministic-shell"
     title: "security_audit: verify bark-deterministic-shell security invariants"
-    description: "Audit bark-deterministic-shell for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for bark-deterministic-shell passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Bark command dispatch and completions for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on literal command parsing and explicit approvals for state-changing commands."
+    purpose: "Assess the applicable security boundaries for Bark command dispatch and completions."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Bark command dispatch and completions."
     kind: security-audit
     status: pending
     depends_on:
@@ -9126,10 +9146,10 @@ tasks:
   - id: "bark-shell-compliance-review"
     item: "bark-deterministic-shell"
     title: "compliance_review: verify bark-deterministic-shell specification conformance"
-    description: "Verify clean-slate conformance of bark-deterministic-shell against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for bark-deterministic-shell confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Bark command dispatch and completions in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare offline shell startup, completion, history, and task controls using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Bark command dispatch and completions corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces offline shell startup, completion, history, and task controls and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -9145,10 +9165,10 @@ tasks:
   - id: "maerg-xdg-config-implement-code"
     item: "unified-xdg-config-hierarchy"
     title: "implement_code: implement 5-file XDG configuration resolution hierarchy"
-    description: "In src/config.rs, implement cascading configuration resolution: CLI > Env > .kvist/config.toml > kvist.toml > $XDG_CONFIG_HOME/kvist/ > /etc/kvist/ > defaults."
-    context: "Providers and credentials are decoupled from project repositories."
+    description: "Start at src/config.rs. Resolve XDG configuration layers in the order specified by REQ-XDG-CONFIGURATION-HIERARCHY. Add a fixture with conflicting settings at each layer and an invalid higher-priority file. Bind project roles to profiles from the separate provider registry."
+    context: "Project files bind roles by profile name; provider definitions and credentials belong to the separate registry."
     purpose: "Enable multi-user machine sharing and zero-setup tool runs."
-    expected_outcome: "Maerg resolves providers from user/system files and merges project role bindings."
+    expected_outcome: "The highest applicable value wins with identifiable error provenance, and provider credentials remain in the separate registry."
     kind: implementation
     status: pending
     depends_on: []
@@ -9165,9 +9185,9 @@ tasks:
   - id: "maerg-xdg-config-contract-tests"
     item: "unified-xdg-config-hierarchy"
     title: "Public contract: Maerg XDG configuration cascade"
-    description: "Assert that configuration cascades cleanly across CLI, project, user, and system layers."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of unified-xdg-config-hierarchy under contract."
+    description: "Add test_maerg_xdg_configuration_cascade in tests/contract.rs. Assert that configuration cascades cleanly across CLI, project, user, and system layers."
+    context: "Give the same setting distinct values in isolated system, user, project, private, environment, and CLI layers."
+    purpose: "Independently verify Maerg configuration precedence through its public interface."
     expected_outcome: "Cascading resolution fixtures verify precedence and provider decoupling."
     kind: contract-test
     status: pending
@@ -9186,10 +9206,10 @@ tasks:
   - id: "maerg-xdg-config-source-review"
     item: "unified-xdg-config-hierarchy"
     title: "Independent source review: unified-xdg-config-hierarchy"
-    description: "Review source and test implementations for unified-xdg-config-hierarchy against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for unified-xdg-config-hierarchy is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Maerg configuration precedence and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check layer precedence, error provenance, and configuration ownership."
+    purpose: "Find correctness and maintainability issues in Maerg configuration precedence."
+    expected_outcome: "A source review records findings on layer precedence, error provenance, and configuration ownership and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -9205,10 +9225,10 @@ tasks:
   - id: "maerg-xdg-config-security-audit"
     item: "unified-xdg-config-hierarchy"
     title: "security_audit: verify unified-xdg-config-hierarchy security invariants"
-    description: "Audit unified-xdg-config-hierarchy for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for unified-xdg-config-hierarchy passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Maerg configuration precedence for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on credential separation, trust of configuration paths, and actionable redacted errors."
+    purpose: "Assess the applicable security boundaries for Maerg configuration precedence."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Maerg configuration precedence."
     kind: security-audit
     status: pending
     depends_on:
@@ -9224,10 +9244,10 @@ tasks:
   - id: "maerg-xdg-config-compliance-review"
     item: "unified-xdg-config-hierarchy"
     title: "compliance_review: verify unified-xdg-config-hierarchy specification conformance"
-    description: "Verify clean-slate conformance of unified-xdg-config-hierarchy against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for unified-xdg-config-hierarchy confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Maerg configuration precedence in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare effective values, layer precedence, and decoupled provider settings using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Maerg configuration precedence corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces effective values, layer precedence, and decoupled provider settings and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -9243,10 +9263,10 @@ tasks:
   - id: "maerg-runtime-state-implement-code"
     item: "scope-aware-runtime-routing"
     title: "implement_code: implement scope-aware runtime state and log routing"
-    description: "In src/logging.rs and src/task_queue.rs, route project state to <project>/.kvist/logs|sessions|transcripts and standalone runs to $XDG_STATE_HOME and $XDG_DATA_HOME with 5 MiB rotating logs."
-    context: "Runtime state must never pollute arbitrary directories in standalone mode."
+    description: "Start at src/logging.rs. Resolve logs, sessions, and transcripts according to the identified project scope and configured XDG state/data roots. Use a managed root and an ordinary directory to verify routing, and exercise rotation at the approved bound."
+    context: "Project scope stores logs, sessions, and transcripts under the project .kvist directory. Standalone scope separates diagnostic state from durable session data."
     purpose: "Ensure scope-aware storage and bounded rotating logs."
-    expected_outcome: "Diagnostic logs and session metadata route according to project bounds."
+    expected_outcome: "Project and standalone paths match REQ-SCOPE-AWARE-RUNTIME-ROUTING and rotation preserves the latest bounded diagnostics."
     kind: implementation
     status: pending
     depends_on: []
@@ -9263,9 +9283,9 @@ tasks:
   - id: "maerg-runtime-state-contract-tests"
     item: "scope-aware-runtime-routing"
     title: "Public contract: Maerg scope-aware log and session routing"
-    description: "Assert that project runs keep state in .kvist/ while standalone runs route to XDG directories."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of scope-aware-runtime-routing under contract."
+    description: "Add test_maerg_scope_aware_log_and_session_routing in tests/contract.rs. Assert that project runs keep state in .kvist/ while standalone runs route to XDG directories."
+    context: "Use a managed project and a standalone directory with independent state and data roots."
+    purpose: "Independently verify Maerg runtime paths by project scope through its public interface."
     expected_outcome: "Zero pollution test passes for standalone runs and project logs rotate at 5 MiB."
     kind: contract-test
     status: pending
@@ -9284,10 +9304,10 @@ tasks:
   - id: "maerg-runtime-state-source-review"
     item: "scope-aware-runtime-routing"
     title: "Independent source review: scope-aware-runtime-routing"
-    description: "Review source and test implementations for scope-aware-runtime-routing against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for scope-aware-runtime-routing is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Maerg runtime paths by project scope and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check scope detection, state paths, and bounded log rotation."
+    purpose: "Find correctness and maintainability issues in Maerg runtime paths by project scope."
+    expected_outcome: "A source review records findings on scope detection, state paths, and bounded log rotation and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -9303,10 +9323,10 @@ tasks:
   - id: "maerg-runtime-state-security-audit"
     item: "scope-aware-runtime-routing"
     title: "security_audit: verify scope-aware-runtime-routing security invariants"
-    description: "Audit scope-aware-runtime-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for scope-aware-runtime-routing passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Maerg runtime paths by project scope for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on destination and ownership checks, secret hygiene, and separation of project and user state."
+    purpose: "Assess the applicable security boundaries for Maerg runtime paths by project scope."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Maerg runtime paths by project scope."
     kind: security-audit
     status: pending
     depends_on:
@@ -9322,10 +9342,10 @@ tasks:
   - id: "maerg-runtime-state-compliance-review"
     item: "scope-aware-runtime-routing"
     title: "compliance_review: verify scope-aware-runtime-routing specification conformance"
-    description: "Verify clean-slate conformance of scope-aware-runtime-routing against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for scope-aware-runtime-routing confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Maerg runtime paths by project scope in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare project-local paths, standalone XDG paths, and bounded logs using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Maerg runtime paths by project scope corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces project-local paths, standalone XDG paths, and bounded logs and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:

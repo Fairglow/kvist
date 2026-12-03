@@ -3130,8 +3130,8 @@ tasks:
   - id: "blad-polyglot-source-syntax-precedence"
     item: "polyglot-source-viewing"
     title: "implement_code: select explicit syntax before a file extension"
-    description: "Start at src/markdown.rs::find_syntax. Create and register src/syntax.rs with a small internal selector. In that file's test module, add explicit_syntax_overrides_file_extension: sample.rs selects Rust by extension and Python when explicitly selected. Route existing fenced-code tags through the selector using the supplied tag alone."
-    context: "Reuse the shared syntect assets and preserve the language lookup, aliases, and plain-text fallback for fenced-code tags."
+    description: "Start at src/markdown.rs::find_syntax. Create and register src/syntax.rs with a small internal selector. Add explicit_syntax_overrides_file_extension in its tests module: sample.rs selects Rust by extension and Python when explicitly selected. Route existing fenced-code tags through the selector using the supplied tag alone."
+    context: "Fenced-code tags already use shared syntect assets, including language aliases and a plain-text fallback. Reuse those assets for the selector."
     purpose: "Establish syntax precedence before connecting it to document rendering."
     expected_outcome: "The local regression distinguishes an explicit Python selection from automatic Rust selection for the same path."
     kind: implementation
@@ -3140,21 +3140,22 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#R-006"
     regression_tests:
-      - "explicit_syntax_overrides_file_extension"
+      - "syntax::tests::explicit_syntax_overrides_file_extension"
     required_read_paths:
       - "src/lib.rs"
       - "src/markdown.rs"
     timestamps:
       created_at: "2026-12-03T06:13:02Z"
-      updated_at: "2026-12-03T06:13:02Z"
+      updated_at: "2026-12-03T16:01:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-polyglot-source-implement-code"
     item: "polyglot-source-viewing"
     title: "implement_code: support source code viewing with syntect autodetection"
-    description: "Start with the selector in src/syntax.rs. Add source_selection_handles_shebang_and_plain_text there, using an extensionless Python script and an unrecognized file. Extend the selector to pass those cases, then use it for source documents in src/display.rs. Preserve the existing Markdown route, wrapping, and optional left-margin line numbers."
-    context: "Reuse the selector's syntect assets. Try explicit syntax and recognized extensions before the first-line match."
+    description: "Start with the selector in src/syntax.rs. Add source_selection_handles_shebang_and_plain_text in its tests module, using an extensionless Python script and an unrecognized file. Extend the selector to pass those cases, then use it for source documents in src/display.rs. Preserve the existing Markdown route, wrapping, and optional left-margin line numbers."
+    context: "The preceding phase creates src/syntax.rs. Extend its selector for a source document's first line after checking the explicit tag and extension."
     purpose: "Provide native syntax highlighting across Rust, Python, Go, TypeScript, TOML, and JSON files."
     expected_outcome: "A Rust file is styled by extension, an extensionless Python script by shebang, and an unknown file as inert plain text. Explicit syntax wins; wrapping and optional left-margin line numbers remain available."
     kind: implementation
@@ -3166,7 +3167,7 @@ tasks:
       - "REQUIREMENTS.md#R-005"
       - "REQUIREMENTS.md#R-006"
     regression_tests:
-      - "source_selection_handles_shebang_and_plain_text"
+      - "syntax::tests::source_selection_handles_shebang_and_plain_text"
     required_read_paths:
       - "src/display.rs"
       - "src/syntax.rs"
@@ -3180,8 +3181,8 @@ tasks:
     item: "polyglot-source-viewing"
     title: "Public contract: polyglot source code detection and rendering"
     description: "Add test_polyglot_source_detection_and_highlighting in tests/contract.rs. Open a Rust file, an extensionless Python script, and an unknown file in a terminal and assert the rendered styles and visible text. Exercise --syntax on the Rust path with Python content to check explicit precedence."
-    context: "Use the documented blad CLI in a terminal view; redirected output defaults to plain text."
-    purpose: "Verify public behavior of polyglot-source-viewing under contract."
+    context: "Use Rust, an extensionless Python script, and unknown text in a terminal fixture; vary the explicit syntax on the Rust path."
+    purpose: "Independently verify source syntax selection and highlighting through its public interface."
     expected_outcome: "Integration tests confirm syntax highlighting across languages without escape corruption."
     kind: contract-test
     status: pending
@@ -3202,10 +3203,10 @@ tasks:
   - id: "blad-polyglot-source-source-review"
     item: "polyglot-source-viewing"
     title: "Independent source review: polyglot-source-viewing"
-    description: "Review source and test implementations for polyglot-source-viewing against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for polyglot-source-viewing is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review source syntax selection and highlighting and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check selection precedence, shared syntax assets, and Markdown routing."
+    purpose: "Find correctness and maintainability issues in source syntax selection and highlighting."
+    expected_outcome: "A source review records findings on selection precedence, shared syntax assets, and Markdown routing and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3223,10 +3224,10 @@ tasks:
   - id: "blad-polyglot-source-security-audit"
     item: "polyglot-source-viewing"
     title: "security_audit: verify polyglot-source-viewing security invariants"
-    description: "Audit polyglot-source-viewing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for polyglot-source-viewing passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect source syntax selection and highlighting for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on untrusted source text, syntax tags, and terminal escape handling."
+    purpose: "Assess the applicable security boundaries for source syntax selection and highlighting."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for source syntax selection and highlighting."
     kind: security-audit
     status: pending
     depends_on:
@@ -3244,10 +3245,10 @@ tasks:
   - id: "blad-polyglot-source-compliance-review"
     item: "polyglot-source-viewing"
     title: "compliance_review: verify polyglot-source-viewing specification conformance"
-    description: "Verify clean-slate conformance of polyglot-source-viewing against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for polyglot-source-viewing confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for source syntax selection and highlighting in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare explicit tag, extension, shebang, and plain-text precedence using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed source syntax selection and highlighting corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces explicit tag, extension, shebang, and plain-text precedence and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3265,7 +3266,7 @@ tasks:
   - id: "blad-diff-log-implement-code"
     item: "diff-and-log-viewing"
     title: "implement_code: support unified diffs and structured log files"
-    description: "Start at the document classification in src/syntax.rs from polyglot source viewing. Add one fixture containing a unified-diff header, hunk, addition, and deletion; then extend the same renderer for log levels and ISO timestamps. Keep plain and Markdown routing intact."
+    description: "Start with classification in src/syntax.rs. Add focused tests in its tests module for a diff header, hunk, addition and deletion, and for a log line with a timestamp and severity. Extend the shared renderer for both formats while preserving plain and Markdown routing."
     context: "Consume the shared highlighter after its implementation creates src/syntax.rs."
     purpose: "Present diffs and logs with dedicated, high-signal highlighting."
     expected_outcome: "A diff hunk and its added and deleted lines have distinct styles; a timestamped WARN log line dims the timestamp and styles the severity without changing the source text."
@@ -3277,8 +3278,8 @@ tasks:
       - "REQUIREMENTS.md#R-003"
       - "REQUIREMENTS.md#R-004"
     regression_tests:
-      - "diff_hunk_and_changes_get_distinct_styles"
-      - "log_timestamp_and_severity_get_distinct_styles"
+      - "syntax::tests::diff_hunk_and_changes_get_distinct_styles"
+      - "syntax::tests::log_timestamp_and_severity_get_distinct_styles"
     required_read_paths:
       - "src/syntax.rs"
     timestamps:
@@ -3290,9 +3291,9 @@ tasks:
   - id: "blad-diff-log-contract-tests"
     item: "diff-and-log-viewing"
     title: "Public contract: unified diff and log rendering"
-    description: "Assert that unified diffs and log lines are correctly tokenized and highlighted."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of diff-and-log-viewing under contract."
+    description: "Add test_diff_and_log_highlighting in tests/contract.rs. Assert that unified diffs and log lines are correctly tokenized and highlighted."
+    context: "Render a patch and a severity-tagged log in a terminal fixture; compare visible text and styles by line."
+    purpose: "Independently verify unified diff and structured log rendering through its public interface."
     expected_outcome: "Diff and log fixtures pass with expected ANSI styling."
     kind: contract-test
     status: pending
@@ -3312,10 +3313,10 @@ tasks:
   - id: "blad-diff-log-source-review"
     item: "diff-and-log-viewing"
     title: "Independent source review: diff-and-log-viewing"
-    description: "Review source and test implementations for diff-and-log-viewing against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for diff-and-log-viewing is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review unified diff and structured log rendering and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check classification, hunk and severity styling, and shared rendering."
+    purpose: "Find correctness and maintainability issues in unified diff and structured log rendering."
+    expected_outcome: "A source review records findings on classification, hunk and severity styling, and shared rendering and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3332,10 +3333,10 @@ tasks:
   - id: "blad-diff-log-security-audit"
     item: "diff-and-log-viewing"
     title: "security_audit: verify diff-and-log-viewing security invariants"
-    description: "Audit diff-and-log-viewing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for diff-and-log-viewing passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect unified diff and structured log rendering for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on terminal controls in patch lines and log messages."
+    purpose: "Assess the applicable security boundaries for unified diff and structured log rendering."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for unified diff and structured log rendering."
     kind: security-audit
     status: pending
     depends_on:
@@ -3352,10 +3353,10 @@ tasks:
   - id: "blad-diff-log-compliance-review"
     item: "diff-and-log-viewing"
     title: "compliance_review: verify diff-and-log-viewing specification conformance"
-    description: "Verify clean-slate conformance of diff-and-log-viewing against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for diff-and-log-viewing confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for unified diff and structured log rendering in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare diff headers, hunks, additions, deletions, severity levels, and timestamp styling using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed unified diff and structured log rendering corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces diff headers, hunks, additions, deletions, severity levels, and timestamp styling and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3382,7 +3383,7 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#R-007"
     regression_tests:
-      - "scrolling_keeps_the_rightmost_body_cell_blank"
+      - "viewport::tests::scrolling_keeps_the_rightmost_body_cell_blank"
     required_read_paths:
       - "src/viewport.rs"
     timestamps:
@@ -3394,7 +3395,7 @@ tasks:
   - id: "blad-viewport-location-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: report viewport position in the footer"
-    description: "Start at src/display.rs::viewer_session where the footer is computed before constructing the frame. Add footer_displays_top_middle_and_bottom_locations beside the footer logic, using a multi-page document. Format the location according to the Window location indicator in CONTRACT.md and preserve search and stream notices."
+    description: "Start at src/display.rs::viewer_session where the footer is computed before constructing the frame. Add footer_displays_top_middle_and_bottom_locations in display's tests module using a multi-page document. Format the location according to the Window location indicator in CONTRACT.md and preserve search and stream notices."
     context: "Derive the visible range from the body's line bounds."
     purpose: "Keep viewing coordinates visible without a scrollbar."
     expected_outcome: "A multi-page document shows the bracketed percentage, 1-based visible range and TOP, SCROLL or BOTTOM as applicable."
@@ -3405,7 +3406,7 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#R-008"
     regression_tests:
-      - "footer_displays_top_middle_and_bottom_locations"
+      - "display::tests::footer_displays_top_middle_and_bottom_locations"
     required_read_paths:
       - "src/display.rs"
     timestamps:
@@ -3418,8 +3419,8 @@ tasks:
     item: "clean-viewport-location"
     title: "Public contract: clean viewport copy-paste and status location"
     description: "Add test_clean_viewport_selection_and_location in tests/contract.rs. Open a document taller than the terminal viewport, navigate through top, middle and bottom, and assert right-edge whitespace in the body and the exact location format in the footer."
-    context: "Use a fixed viewport height and known document length so the visible line bounds are predictable."
-    purpose: "Verify public behavior of clean-viewport-location under contract."
+    context: "Use a fixed viewport height and known document length so top, middle, and bottom line bounds are predictable."
+    purpose: "Independently verify clean viewport edges and precise location through its public interface."
     expected_outcome: "Viewport buffers contain whitespace margins and correct location formatting."
     kind: contract-test
     status: pending
@@ -3439,10 +3440,10 @@ tasks:
   - id: "blad-clean-viewport-source-review"
     item: "clean-viewport-location"
     title: "Independent source review: clean-viewport-location"
-    description: "Review source and test implementations for clean-viewport-location against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for clean-viewport-location is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review clean viewport edges and precise location and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check terminal cell width, whitespace at the right edge, and footer range calculations."
+    purpose: "Find correctness and maintainability issues in clean viewport edges and precise location."
+    expected_outcome: "A source review records findings on terminal cell width, whitespace at the right edge, and footer range calculations and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3459,10 +3460,10 @@ tasks:
   - id: "blad-clean-viewport-security-audit"
     item: "clean-viewport-location"
     title: "security_audit: verify clean-viewport-location security invariants"
-    description: "Audit clean-viewport-location for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for clean-viewport-location passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect clean viewport edges and precise location for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on control characters and bounded rendering in body rows and footer text."
+    purpose: "Assess the applicable security boundaries for clean viewport edges and precise location."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for clean viewport edges and precise location."
     kind: security-audit
     status: pending
     depends_on:
@@ -3479,10 +3480,10 @@ tasks:
   - id: "blad-clean-viewport-compliance-review"
     item: "clean-viewport-location"
     title: "compliance_review: verify clean-viewport-location specification conformance"
-    description: "Verify clean-slate conformance of clean-viewport-location against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for clean-viewport-location confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for clean viewport edges and precise location in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare right-edge whitespace and the exact location format across scroll positions using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed clean viewport edges and precise location corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces right-edge whitespace and the exact location format across scroll positions and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3499,8 +3500,8 @@ tasks:
   - id: "blad-tool-inspection-implement-code"
     item: "tool-call-inspection"
     title: "implement_code: format agent tool calls and deterministic CLI headers"
-    description: "Start in src/display.rs with known_tool_record_renders_canonical_cli_and_payloads and a fixture for one structured tool call. Use src/syntax.rs for the JSON and patch rendering and label stdout and stderr separately. Render the canonical CLI equivalent as header text from the approved tool record or mapping."
-    context: "Use the approved mapping for the fixture's operation. If that mapping is missing, request the exact mapping needed for the header."
+    description: "Start in src/display.rs; add known_tool_record_renders_canonical_cli_and_payloads in its tests module with a fixture for one structured tool call. Use src/syntax.rs for JSON and patch rendering, label stdout and stderr separately, and render the canonical CLI equivalent as header text from the approved mapping."
+    context: "Start with an operation that has a documented CLI equivalent. Use distinct stdout and stderr plus a file patch in its fixture."
     purpose: "Provide transparent tool execution inspection with CLI command mapping."
     expected_outcome: "A known Kvist tool record renders the exact CLI header, indented JSON, a styled file patch, and distinct stdout and stderr sections."
     kind: implementation
@@ -3511,7 +3512,7 @@ tasks:
       - "REQUIREMENTS.md#R-009"
       - "REQUIREMENTS.md#R-010"
     regression_tests:
-      - "known_tool_record_renders_canonical_cli_and_payloads"
+      - "display::tests::known_tool_record_renders_canonical_cli_and_payloads"
     required_read_paths:
       - "src/display.rs"
       - "src/syntax.rs"
@@ -3524,9 +3525,9 @@ tasks:
   - id: "blad-tool-inspection-contract-tests"
     item: "tool-call-inspection"
     title: "Public contract: tool call formatting and CLI mapping"
-    description: "Assert that MCP tool records render with JSON highlighting and equivalent CLI command lines."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of tool-call-inspection under contract."
+    description: "Add test_tool_call_inspection_and_cli_mapping in tests/contract.rs. Assert that MCP tool records render with JSON highlighting and equivalent CLI command lines."
+    context: "Use a documented tool record with distinct stdout and stderr plus a file patch; compare the exact CLI header and rendered payload."
+    purpose: "Independently verify structured tool inspection and CLI equivalency through its public interface."
     expected_outcome: "Tool inspection fixtures verify formatting and command headers."
     kind: contract-test
     status: pending
@@ -3546,10 +3547,10 @@ tasks:
   - id: "blad-tool-inspection-source-review"
     item: "tool-call-inspection"
     title: "Independent source review: tool-call-inspection"
-    description: "Review source and test implementations for tool-call-inspection against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for tool-call-inspection is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review structured tool inspection and CLI equivalency and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check JSON and patch rendering, stream labels, and mapping determinism."
+    purpose: "Find correctness and maintainability issues in structured tool inspection and CLI equivalency."
+    expected_outcome: "A source review records findings on JSON and patch rendering, stream labels, and mapping determinism and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3566,10 +3567,10 @@ tasks:
   - id: "blad-tool-inspection-security-audit"
     item: "tool-call-inspection"
     title: "security_audit: verify tool-call-inspection security invariants"
-    description: "Audit tool-call-inspection for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for tool-call-inspection passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect structured tool inspection and CLI equivalency for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on untrusted tool arguments, terminal controls, and quoting of displayed CLI equivalents."
+    purpose: "Assess the applicable security boundaries for structured tool inspection and CLI equivalency."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for structured tool inspection and CLI equivalency."
     kind: security-audit
     status: pending
     depends_on:
@@ -3586,10 +3587,10 @@ tasks:
   - id: "blad-tool-inspection-compliance-review"
     item: "tool-call-inspection"
     title: "compliance_review: verify tool-call-inspection specification conformance"
-    description: "Verify clean-slate conformance of tool-call-inspection against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for tool-call-inspection confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for structured tool inspection and CLI equivalency in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare structured payloads, separated streams, and exact CLI-equivalency headers using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed structured tool inspection and CLI equivalency corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces structured payloads, separated streams, and exact CLI-equivalency headers and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3606,7 +3607,7 @@ tasks:
   - id: "blad-library-v1-implement-code"
     item: "document-viewer-library"
     title: "implement_code: export DocumentViewer library API for Ratatui embedding"
-    description: "Start at src/lib.rs and the exact blad.library/v1 signatures in CONTRACT.md. Create src/viewer.rs and put the render regression in its #[cfg(test)] module: sentinel cells outside a nonzero-origin Ratatui sub-viewport must be unchanged. Export the approved API and test one forwarded scroll event and one ignored F-key."
+    description: "Start at src/lib.rs and the blad.library/v1 signatures in CONTRACT.md. Create src/viewer.rs and put the regressions in its tests module. Preserve sentinel cells outside a nonzero-origin Ratatui sub-viewport, then test a forwarded scroll event and a host function key."
     context: "Reuse local rendering helpers. Render directly into the caller's Ratatui buffer and consume only the events described by the library contract."
     purpose: "Provide zero-overhead library embedding into terminal host viewports."
     expected_outcome: "Rendering updates only the supplied Ratatui rectangle; scrolling changes the location and a host F-key is ignored."
@@ -3619,8 +3620,8 @@ tasks:
       - "REQUIREMENTS.md#R-019"
       - "REQUIREMENTS.md#R-020"
     regression_tests:
-      - "viewer_renders_inside_an_offset_rectangle"
-      - "viewer_scrolls_but_ignores_host_function_keys"
+      - "viewer::tests::viewer_renders_inside_an_offset_rectangle"
+      - "viewer::tests::viewer_scrolls_but_ignores_host_function_keys"
     required_read_paths:
       - "src/lib.rs"
       - "src/viewport.rs"
@@ -3634,8 +3635,8 @@ tasks:
     item: "document-viewer-library"
     title: "Public contract: DocumentViewer library embedding contract"
     description: "Add test_document_viewer_library_embedding in tests/contract.rs using the exported DocumentViewer API. Render into an offset Viewport and check the surrounding sentinel cells, then forward a scroll event and a function key and assert their outcomes and the viewer location."
-    context: "Use a document taller than the fixture viewport so a forwarded scroll changes the location."
-    purpose: "Verify public behavior of document-viewer-library under contract."
+    context: "Use a nonzero-origin viewport with surrounding sentinel cells, a scroll event, and a host function key."
+    purpose: "Independently verify embedded document rendering and event routing through its public interface."
     expected_outcome: "Library embedding fixtures pass with correct sub-viewport clipping and event propagation."
     kind: contract-test
     status: pending
@@ -3655,10 +3656,10 @@ tasks:
   - id: "blad-library-v1-source-review"
     item: "document-viewer-library"
     title: "Independent source review: document-viewer-library"
-    description: "Review source and test implementations for document-viewer-library against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for document-viewer-library is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review embedded document rendering and event routing and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check buffer coordinates, clipping, location updates, and event outcomes."
+    purpose: "Find correctness and maintainability issues in embedded document rendering and event routing."
+    expected_outcome: "A source review records findings on buffer coordinates, clipping, location updates, and event outcomes and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3675,10 +3676,10 @@ tasks:
   - id: "blad-library-v1-security-audit"
     item: "document-viewer-library"
     title: "security_audit: verify document-viewer-library security invariants"
-    description: "Audit document-viewer-library for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for document-viewer-library passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect embedded document rendering and event routing for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on writes constrained to the granted viewport and ownership of host shortcuts."
+    purpose: "Assess the applicable security boundaries for embedded document rendering and event routing."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for embedded document rendering and event routing."
     kind: security-audit
     status: pending
     depends_on:
@@ -3695,10 +3696,10 @@ tasks:
   - id: "blad-library-v1-compliance-review"
     item: "document-viewer-library"
     title: "compliance_review: verify document-viewer-library specification conformance"
-    description: "Verify clean-slate conformance of document-viewer-library against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for document-viewer-library confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for embedded document rendering and event routing in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare viewport-bounded rendering, position updates, and forwarded event ownership using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed embedded document rendering and event routing corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces viewport-bounded rendering, position updates, and forwarded event ownership and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3715,7 +3716,7 @@ tasks:
   - id: "blad-xdg-config-implement-code"
     item: "standalone-xdg-config"
     title: "implement_code: load XDG configuration and themes in standalone mode"
-    description: "Start at src/main.rs::render_options. Add a resolver test beside it using isolated user and system fixture roots, then wire TOML config and named themes into render options. Check that absent config preserves defaults and that an explicit CLI theme still takes precedence."
+    description: "Start at src/main.rs::render_options. Add a resolver test in the binary's tests module using isolated user and system roots, then wire TOML config and named themes into render options. Check that absent config preserves defaults and an explicit CLI theme takes precedence."
     context: "Use the user and system paths in R-022/R-023. Preserve explicit JSON theme files handled by src/theme_file.rs."
     purpose: "Support user XDG themes and zero-setup execution."
     expected_outcome: "A standalone invocation in a temporary directory honors a valid XDG theme. With no config it succeeds using existing defaults; neither invocation creates .kvist or writes config files."
@@ -3727,7 +3728,7 @@ tasks:
       - "REQUIREMENTS.md#R-022"
       - "REQUIREMENTS.md#R-023"
     regression_tests:
-      - "xdg_theme_resolution_preserves_defaults_and_explicit_override"
+      - "tests::xdg_theme_resolution_preserves_defaults_and_explicit_override"
     required_read_paths:
       - "src/main.rs"
       - "src/theme_file.rs"
@@ -3740,9 +3741,9 @@ tasks:
   - id: "blad-xdg-config-contract-tests"
     item: "standalone-xdg-config"
     title: "Public contract: standalone XDG configuration loading"
-    description: "Assert that standalone Blad resolves themes from XDG directories and creates no local artifacts."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of standalone-xdg-config under contract."
+    description: "Add test_standalone_xdg_configuration_loading in tests/contract.rs. Assert that standalone Blad resolves themes from XDG directories and creates no local artifacts."
+    context: "Run Blad in a temporary directory with isolated XDG configuration and compare defaults, a named user theme, and an explicit override."
+    purpose: "Independently verify standalone Blad preferences and themes through its public interface."
     expected_outcome: "Zero pollution test passes and XDG theme values are honored."
     kind: contract-test
     status: pending
@@ -3763,10 +3764,10 @@ tasks:
   - id: "blad-xdg-config-source-review"
     item: "standalone-xdg-config"
     title: "Independent source review: standalone-xdg-config"
-    description: "Review source and test implementations for standalone-xdg-config against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for standalone-xdg-config is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review standalone Blad preferences and themes and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check configuration precedence, theme lookup, and initialization errors."
+    purpose: "Find correctness and maintainability issues in standalone Blad preferences and themes."
+    expected_outcome: "A source review records findings on configuration precedence, theme lookup, and initialization errors and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3784,10 +3785,10 @@ tasks:
   - id: "blad-xdg-config-security-audit"
     item: "standalone-xdg-config"
     title: "security_audit: verify standalone-xdg-config security invariants"
-    description: "Audit standalone-xdg-config for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for standalone-xdg-config passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect standalone Blad preferences and themes for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on configuration path selection, theme parsing, and read-only startup."
+    purpose: "Assess the applicable security boundaries for standalone Blad preferences and themes."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for standalone Blad preferences and themes."
     kind: security-audit
     status: pending
     depends_on:
@@ -3805,10 +3806,10 @@ tasks:
   - id: "blad-xdg-config-compliance-review"
     item: "standalone-xdg-config"
     title: "compliance_review: verify standalone-xdg-config specification conformance"
-    description: "Verify clean-slate conformance of standalone-xdg-config against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for standalone-xdg-config confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for standalone Blad preferences and themes in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare zero-setup viewing, XDG theme selection, and explicit overrides using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed standalone Blad preferences and themes corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces zero-setup viewing, XDG theme selection, and explicit overrides and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:

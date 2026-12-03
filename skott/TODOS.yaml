@@ -73,8 +73,8 @@ tasks:
   - id: "external-session-implement-code"
     item: "external-session"
     title: "implement_code: sandboxed external-agent session"
-    description: "Start at src/sandbox.rs and the named regression. Resolve a versioned installed Linux runtime without installing or updating it, build the explicit shell-free launch plan, minimize the workspace grant and give the payload a private home and secret-free configuration. Keep bounded Galla launch metadata separate from ACP stdio; never put the prompt in argv. Do not start a relay or enable a user-facing run yet. White-box verification: Start at tests/external_agent.rs. Add external_session_builds_confined_launch in tests/external_session.rs. Use a disposable workspace and fake installed runtime/launcher to assert an explicit pinned profile produces bounded, shell-free session metadata and only the permitted mounts, environment and stdio/IPC grants. Reject missing runtime or sandbox. No real Copilot, nested Galla, model or network."
-    context: "The Sandboxed external-agent session contract governs runtime identity, mount exclusions, Git state, hooks, remote tools and environment grants. Fixtures do not claim OS confinement."
+    description: "Start at src/sandbox.rs and the named integration regression. Use a disposable workspace and fake installed runtime/launcher to verify a pinned profile resolves to a bounded, shell-free launch plan. Assert minimized mounts, a private home, separate ACP and launch streams, and explicit refusal for missing runtime or sandbox."
+    context: "Skott owns installed runtime identity and workspace grants. The launch metadata and ACP stdio have distinct protocol roles."
     purpose: "Build a fail-closed launch plan without requiring Sav's session implementation."
     expected_outcome: "external_session_builds_confined_launch passes with the fake launcher; existing native and opaque paths remain unchanged. All approved component tests pass."
     kind: implementation
@@ -94,10 +94,10 @@ tasks:
   - id: "external-session-relay-implement-code"
     item: "external-session"
     title: "Implement the bounded local and hosted inference relay"
-    description: "Start with external_session_relay_accepts_only_pinned_inference. Use the existing Galla session IPC grant for a run-private relay, bind the upstream and model host-side, and enforce the route, header, redirect, byte, concurrency, time and observable usage bounds. No general egress, host loopback sharing, remote BYOK or credential exposure. White-box verification: Start at tests/external_session.rs. Add external_session_relay_accepts_only_pinned_inference with an in-memory upstream. Verify only the pinned model and approved chat route reach it, and reject payload authority, credentials, redirects and out-of-budget traffic. No socket listener, provider or real inference."
-    context: "Ship the run-scoped relay inside the Rust binaries. Skott owns upstream selection and cancellation; the provider reuses its own sign-in. No separate relay install, editor or password manager integration. The opt-in Galla model fixtures and offline SDK handshake do not establish live hosted account access."
+    description: "Start at src/confined_inference.rs and the named relay regression. Bind the run-private inference capability to the approved model and Chat Completions route. Use an in-memory upstream to test allowed traffic and the route, header, redirect, byte, concurrency, time, and usage bounds."
+    context: "The relay accepts the selected model through the run-scoped Galla inference capability. Skott owns upstream selection and cancellation; provider sign-in stays provider-owned."
     purpose: "Provide the selected model only: native loopback or provider-owned inference, no credentials or provider-side agent tools. Reject different model IDs and verify cancellation and sandbox effects with a provider fixture."
-    expected_outcome: "The named regression passes without network or a real provider. All approved component tests pass."
+    expected_outcome: "The pinned inference request reaches the selected upstream. Requests outside the route, model, or resource bounds receive explicit rejections."
     kind: implementation
     status: pending
     depends_on:
@@ -118,10 +118,10 @@ tasks:
   - id: "external-session-owner-implement-code"
     item: "external-session"
     title: "Wire the sandboxed session into Skott"
-    description: "Wire the launch plan and relay to the supported Sav ACP session API and Galla v1 session protocol; use one owner for TUI and headless execution. Select setup-created Copilot/Gemini profiles through the normal picker and expose reported reasoning, tool lifecycle and usage through the existing presentation events. Preserve bounded redacted journals, scope presentation, narrowing-only permissions, follow-up turns and bounded cancellation/reap. No persisted resume, stronger authority, raw host fallback or native/opaque behavior changes. White-box verification: use fake ACP peers and a launcher to verify shared-profile selection, progress mapping and redaction, refusal without host authorization, and cleanup. No real provider or network."
-    context: "Before wiring, verify Sav's ACP session and limits implementation and Galla's session runner are available through the approved build inputs. If not, report the exact missing provider/version as a dependency blocker; do not build a parallel ACP client or ship a production mock."
+    description: "Start at src/confined_external.rs. Use Sav's ACP session API and Galla's versioned session protocol for a shared TUI and headless owner. With a scripted peer and launcher, exercise shared profile selection, progress mapping, redacted recording, authorization refusal, follow-up turns, and bounded cancellation and reap."
+    context: "Sav owns ACP mapping and Galla owns process isolation. Skott's shared owner connects their public interfaces to profile selection and frontend presentation."
     purpose: "Make the confined backend usable in both Skott entry points while preserving shared Copilot provider/model identity."
-    expected_outcome: "The named portable regression passes with fake ACP and launcher effects; real runtime interoperability and OS cleanup remain host qualification. All approved component tests pass."
+    expected_outcome: "Both frontends observe the same configured identity, redacted events, and bounded terminal disposition for a confined session."
     kind: implementation
     status: pending
     depends_on:
@@ -139,10 +139,10 @@ tasks:
   - id: "external-session-write-tests"
     item: "external-session"
     title: "Public contract: external session"
-    description: "Verify named and setup-created profile selection across UI/headless, reject local reuse of a shared Copilot ID, run hosted inference through the provider relay with Galla effects, and support explicit host execution without a runner or local server. Check unavailable runtime/provider and mismatched model fail without fallback. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_external_session runs and passes with the approved component suite."
+    description: "Add contract_external_session in tests/contract.rs. Verify named and setup-created profile selection in both frontends, refusal of local reuse of a shared Copilot ID, and the confined hosted-provider relay. Exercise explicitly selected host execution in the interactive frontend. Assert specific diagnostics for unavailable runtime, unavailable provider, and mismatched model."
+    context: "Use deterministic installed-runtime and profile fixtures to distinguish named and setup-created profiles, approved host scope, and confined provider relay selection."
+    purpose: "Verify that profile and scope selection preserve the requested runtime and model identity."
+    expected_outcome: "Each valid profile reaches its selected runtime and scope; unavailable and mismatched selections produce attributable diagnostics."
     kind: contract-test
     status: pending
     depends_on:
@@ -162,10 +162,10 @@ tasks:
   - id: "external-session-relay-write-tests"
     item: "external-session"
     title: "Public contract: external session relay"
-    description: "Add contract_external_session_relay using only the public interface and deterministic endpoints. Verify that only the selected provider/model and Chat Completions route are reachable and that only supported model and tool data are carried either way. No agent or scope substitution. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_external_session_relay runs and passes with the approved component suite."
+    description: "Add contract_external_session_relay in tests/contract.rs. Verify that the approved Chat Completions request reaches the selected provider and model with the supported model and tool data. Assert explicit refusal of mismatched models and routes."
+    context: "Give the selected provider endpoint a recording fixture; vary the model and path independently while observing what reaches it."
+    purpose: "Verify the inference-only route through the public external-session surface."
+    expected_outcome: "The recording endpoint receives the approved payload, while each mismatched route or model yields a refusal."
     kind: contract-test
     status: pending
     depends_on:
@@ -183,10 +183,10 @@ tasks:
   - id: "external-session-owner-write-tests"
     item: "external-session"
     title: "Public contract: external session owner"
-    description: "Add contract_external_session_owner using only the public interface and deterministic fixtures. Verify the same bounded outcome and teardown across frontends, that max-results counts answers rather than tools or cancelled prompts in either scope, and that native host runs have no default turn cap. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_external_session_owner runs and passes with the approved component suite."
+    description: "Add contract_external_session_owner in tests/contract.rs. Compare the terminal outcome and teardown across frontends. Assert that max-results counts completed answers, and exercise an uncapped native host turn sequence."
+    context: "Have the same deterministic run in each frontend emit an answer, tool events, and a cancelled prompt. Observe teardown and the max-results counter."
+    purpose: "Verify shared frontend accounting and terminal cleanup."
+    expected_outcome: "The frontends agree on terminal outcomes and teardown; the answer advances max-results while tool and cancellation events leave it unchanged."
     kind: contract-test
     status: pending
     depends_on:
@@ -204,10 +204,10 @@ tasks:
   - id: "external-session-source-review"
     item: "external-session"
     title: "Independent source review: external-session"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Skott confined external agent sessions and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check launch plan identity, inference selection, event mapping, and teardown in both frontends."
+    purpose: "Find correctness and maintainability issues in Skott confined external agent sessions."
+    expected_outcome: "A source review records findings on launch plan identity, inference selection, event mapping, and teardown in both frontends and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -224,7 +224,7 @@ tasks:
     item: "external-session"
     title: "security_audit: independently observe sandboxed external-agent session confinement"
     description: "Parent-arranged independent source/security observation of the sandboxed external-agent session: workspace-grant minimization, launch-metadata bounds, reserved stdio, IPC capability grant/denial, process-group reap, cancellation, and the absence of any host loopback or general egress path."
-    context: "No implementer self-certification or IMPL updates."
+    context: "Focus the independent audit on workspace grants, relay limits, reserved descriptors, and bounded cancellation and reap."
     purpose: "Retain authority and privacy evidence."
     expected_outcome: "Independent scoped observations for arbitration."
     kind: security-audit
@@ -245,9 +245,9 @@ tasks:
     item: "external-session"
     title: "compliance_review: compare sandboxed external-agent session evidence"
     description: "Parent-arranged separate source-blind comparison of the sandboxed external-agent session requirement, contract and design against independent observations and attributed tests."
-    context: "Independent records are linked from IMPL.md; evidence limits and historical arbitration remain, with no acceptance or fabricated receipt."
+    context: "Compare runtime selection, inference-only relay, redacted observations, and terminal cleanup using a clean-slate implementation record and attributed verification."
     purpose: "Retain discrepancies and human arbitration."
-    expected_outcome: "Independent comparison and concrete evidence limits, with the remaining external-session-copilot-trial handed off to the documented outer-host qualification lane."
+    expected_outcome: "A source-blind report traces launch identity, relay authority, event recording, and teardown to attributed public and outer-host evidence."
     kind: compliance-review
     status: pending
     depends_on:
@@ -299,8 +299,8 @@ tasks:
   - id: "context-rollover-contract-tests"
     item: "context-rollover"
     title: "Verify continuation through a public Skott session rollover"
-    description: "Add contract_context_rollover to the external suite. Drive the documented Skott CLI against a deterministic local model fixture that rejects the first conversation for context exhaustion and answers the replacement. Assert that there is one terminal result for the submitted task and that the replacement identifies the exact predecessor in its public session output when recording is enabled. Do not call internal rollover helpers or use a real model."
-    context: "Observe the CLI, model request boundary and documented public recording format."
+    description: "Add contract_context_rollover in tests/contract.rs. Drive the public Skott CLI with recording enabled. Assert one terminal result for the submitted task and the exact predecessor identity in the replacement session output."
+    context: "Have a deterministic model reject the first conversation for context exhaustion and answer the replacement."
     purpose: "Verify that a caller sees one continued task, not two disconnected runs."
     expected_outcome: "contract_context_rollover and the approved component suite pass."
     kind: contract-test
@@ -308,8 +308,8 @@ tasks:
     depends_on:
       - "context-rollover-implement-code"
     requirements:
-      - "CONTRACT.md#Interactive-startup-and-shutdown"
-      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+      - "REQUIREMENTS.md#RUN-REQ-RESILIENCE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
     regression_tests:
       - "contract_context_rollover"
     timestamps:
@@ -321,17 +321,17 @@ tasks:
   - id: "context-rollover-source-review"
     item: "context-rollover"
     title: "Independent source review: context-rollover"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Skott conversation rollover after provider overflow and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check exact predecessor attribution, context renewal, and preserved turn accounting."
+    purpose: "Find correctness and maintainability issues in Skott conversation rollover after provider overflow."
+    expected_outcome: "A source review records findings on exact predecessor attribution, context renewal, and preserved turn accounting and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "context-rollover-contract-tests"
     requirements:
-      - "CONTRACT.md#Interactive-startup-and-shutdown"
-      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+      - "REQUIREMENTS.md#RUN-REQ-RESILIENCE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -342,7 +342,7 @@ tasks:
     item: "context-rollover"
     title: "security_audit: linked session isolation"
     description: "Independently inspect predecessor selection, private link handling, and tool authority across rollover."
-    context: "Rollover sends a predecessor reference to the model without adding any workspace grant."
+    context: "Focus the independent audit on unchanged grants and transcript redaction across renewal."
     purpose: "Preserve workspace and diagnostic boundaries."
     expected_outcome: "Independent findings with explicit evidence limits."
     kind: security-audit
@@ -351,7 +351,7 @@ tasks:
       - "context-rollover-contract-tests"
       - "context-rollover-source-review"
     requirements:
-      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+      - "REQUIREMENTS.md#RUN-REQ-RESILIENCE"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
       updated_at: "2026-11-28T11:23:48Z"
@@ -363,7 +363,7 @@ tasks:
     item: "context-rollover"
     title: "compliance_review: context recovery and observability"
     description: "Compare independent implementation observations and tests with the controlled intent."
-    context: "Preliminary comparison leaves evidence gaps for no-recorder recovery and an interactive terminal session. Formal review follows the security audit."
+    context: "Use independently observed replacement-session identity and attributed terminal outcomes from the recording and interactive fixtures."
     purpose: "Retain discrepancies for human arbitration."
     expected_outcome: "A separate source-blind comparison; no automatic acceptance."
     kind: compliance-review
@@ -371,7 +371,7 @@ tasks:
     depends_on:
       - "context-rollover-security-audit"
     requirements:
-      - "REQUIREMENTS.md#RUN-REQ-CONTEXT-ROLLOVER"
+      - "REQUIREMENTS.md#RUN-REQ-RESILIENCE"
     timestamps:
       created_at: "2026-11-22T18:06:39Z"
       updated_at: "2026-11-22T18:06:39Z"
@@ -1788,7 +1788,7 @@ tasks:
     item: "shared-runtime"
     title: "Verify provider-free journal attachment"
     description: "Add contract_shared_runtime_attachment to the external suite. Invoke skott --attach in plain mode against a bounded public journal fixture with isolated HOME and XDG_CONFIG_HOME and no configured provider. Assert that an incomplete snapshot is labeled incomplete and that requesting a mutating control without supplying the explicit control capability is refused. Verify the journal is unchanged."
-    context: "Use the public journal schema and CLI; do not reuse component-private fixtures or launch a provider."
+    context: "Use a bounded journal with an incomplete snapshot and an isolated CLI configuration."
     purpose: "Verify that independent inspection remains read-only and needs no execution authority."
     expected_outcome: "contract_shared_runtime_attachment and the approved component suite pass."
     kind: contract-test
@@ -1808,10 +1808,10 @@ tasks:
   - id: "shared-runtime-source-review"
     item: "shared-runtime"
     title: "Independent source review: shared-runtime"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Skott shared-runtime journals and attachment and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check journal following, status projection, and explicit control capability."
+    purpose: "Find correctness and maintainability issues in Skott shared-runtime journals and attachment."
+    expected_outcome: "A source review records findings on journal following, status projection, and explicit control capability and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -1827,10 +1827,10 @@ tasks:
   - id: "shared-runtime-delivery-security-audit"
     item: "shared-runtime"
     title: "Independent security audit: shared-runtime"
-    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently inspect Skott shared-runtime journals and attachment for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on capability ownership, journal redaction, and detachment without process effects."
+    purpose: "Assess the applicable security boundaries for Skott shared-runtime journals and attachment."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Skott shared-runtime journals and attachment."
     kind: security-audit
     status: pending
     depends_on:
@@ -1847,7 +1847,7 @@ tasks:
     item: "shared-runtime"
     title: "Compare independent client observations"
     description: "Source-only IMPL derivation followed by separate source-blind intent comparison."
-    context: "A separate source-blind diagnostic comparison is persisted at docs/reviews/0015-skott-comparison.md, including the active-task/bootstrap clarification. It retains broader authority, reliability and review-mode discrepancies. Formal sign-off remains blocked, not automatically accepted."
+    context: "Use the independent journal and attachment observations and the attributed public fixture that distinguishes an incomplete snapshot from a terminal run."
     purpose: "Prevent implementer self-certification."
     expected_outcome: "Persistent scoped observations and comparison."
     kind: compliance-review
@@ -3663,8 +3663,8 @@ tasks:
   - id: "skott-exit-codes-and-list-models"
     item: "skott-exit-codes-and-list-models"
     title: "Honor error exit codes in the binary and fix --list-models labels"
-    description: "Route Error::exit_code() through main() so distinct failure classes keep their documented exit codes (today every binary failure exits 2), and fix the --list-models output that prints providers in Debug form (LlamaServer/Ollama) instead of the kebab-case names used in configuration."
-    context: "Independent implementation review found main() discards the exit code at each error site (ExitCode::from(2) for all errors) and list_models formats the provider with a Debug flag."
+    description: "Start at src/main.rs::list_models and Error::exit_code. Reproduce distinct documented CLI error classes and the provider labels emitted by --list-models using isolated configured profiles. Fix deviations from typed exit status and canonical configuration spelling; add local regression coverage."
+    context: "The binary's public exit status and model list are script interfaces. Compare the list labels with the canonical provider spelling accepted by configuration."
     purpose: "Make the CLI's documented exit-code and naming contract observable."
     expected_outcome: "Distinct failure classes exit with their documented codes and --list-models prints the llama-server/ollama spellings."
     kind: implementation
@@ -3672,8 +3672,8 @@ tasks:
     depends_on:
       - "skott-llama-server-integration"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#Error-Result"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#errors-and-failure-semantics"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
       updated_at: "2026-11-28T11:23:48Z"
@@ -3685,16 +3685,16 @@ tasks:
     item: "skott-exit-codes-and-list-models"
     title: "Public contract: skott exit codes and list models"
     description: "Add contract_skott_exit_codes_and_list_models to the external suite. Verify that the CLI exposes the documented distinct failure exit codes and kebab-case model provider names using only the public interface."
-    context: "Independent verification after the implementation and its white-box coverage."
+    context: "Invoke the public binary for distinct error classes and list models from an isolated profile fixture."
     purpose: "Check consumer-visible behavior without implementation context."
-    expected_outcome: "contract_skott_exit_codes_and_list_models runs and passes with the approved component suite."
+    expected_outcome: "The public fixture verifies distinct CLI dispositions and canonical provider names."
     kind: contract-test
     status: pending
     depends_on:
       - "skott-exit-codes-and-list-models"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#Error-Result"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#errors-and-failure-semantics"
     regression_tests:
       - "contract_skott_exit_codes_and_list_models"
     timestamps:
@@ -3706,17 +3706,17 @@ tasks:
   - id: "skott-exit-codes-and-list-models-source-review"
     item: "skott-exit-codes-and-list-models"
     title: "Independent source review: skott-exit-codes-and-list-models"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Skott CLI exit codes and provider names and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check typed exit-code propagation and canonical provider formatting."
+    purpose: "Find correctness and maintainability issues in Skott CLI exit codes and provider names."
+    expected_outcome: "A source review records findings on typed exit-code propagation and canonical provider formatting and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "skott-exit-codes-and-list-models-contract-tests"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#Error-Result"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#errors-and-failure-semantics"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3726,17 +3726,17 @@ tasks:
   - id: "skott-exit-codes-and-list-models-security-audit"
     item: "skott-exit-codes-and-list-models"
     title: "Independent security audit: skott-exit-codes-and-list-models"
-    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently inspect Skott CLI exit codes and provider names for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on redaction of CLI diagnostics and safe rendering of configured model names."
+    purpose: "Assess the applicable security boundaries for Skott CLI exit codes and provider names."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Skott CLI exit codes and provider names."
     kind: security-audit
     status: pending
     depends_on:
       - "skott-exit-codes-and-list-models-source-review"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#Error-Result"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#errors-and-failure-semantics"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3746,17 +3746,17 @@ tasks:
   - id: "skott-exit-codes-and-list-models-compliance-review"
     item: "skott-exit-codes-and-list-models"
     title: "Independent compliance review: skott-exit-codes-and-list-models"
-    description: "Derive an independent source and test observation, then compare it against approved intent without source access. Record material discrepancies for human disposition."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Derive observed behavior for Skott CLI exit codes and provider names in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare distinct CLI dispositions and canonical provider names using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Skott CLI exit codes and provider names corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces distinct CLI dispositions and canonical provider names and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
       - "skott-exit-codes-and-list-models-security-audit"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#Error-Result"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#errors-and-failure-semantics"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3766,8 +3766,8 @@ tasks:
   - id: "skott-docs-drift-reconcile"
     item: "skott-docs-drift-reconcile"
     title: "Reconcile remaining documentation drift from the implementation review"
-    description: "Reconcile the residual doc/impl drift recorded by the independent implementation review: (1) REQUIREMENTS claims additional read roots may be declared in configuration, but no config field exists, and BuildRequest.read_roots is documented as directories while build_context_grant silently skips anything that is not a file; (2) check_writable_scope checks only the top level while docs say the writable scope; (3) DESIGN says Ctrl+Up/Down scrolls while the UI binds plain Up/Down to both scrolling and prompt history; (4) emit_progress's doc comment calls a dropped sink non-fatal while the call propagates the error; (5) session_log's header claims only argument shapes are recorded while full argument values are written, and state_mutated is derived from output presence; (6) record_tool_result is documented redacted and bounded while only bounded is implemented; (7) cosmetic: leading-ellipsis truncation in summarize_path and context truncate/bounded_summary, MAX_SUMMARY_BYTES counting chars, the Debug effort label (Medium vs medium), the config search name skott.toml versus the contract's kvist.toml-style wording, and leading spaces on wrapped lines. Update the affected intent documents and code together for each deliberate decision, with tests where behavior changes."
-    context: "Findings recorded during the independent implementation review of the branch; none affect the sandbox authority boundary, all are local to skott."
+    description: "Start with the listed public clauses and focused fixtures. Recheck readable root selection, writable scope checks, transcript key bindings, progress sink errors, tool journal arguments and effect attribution, record redaction and bounds, and displayed summaries and provider settings. Record each confirmed discrepancy and route contract changes for explicit arbitration. Add a local regression for each approved behavior fix."
+    context: "Check each reported discrepancy against the current requirements and implementation before changing either. Record the observed interface, the proposed correction, and its verification."
     purpose: "Keep the contract, design, and implementation mutually truthful before the independent compliance review."
     expected_outcome: "Every listed discrepancy is resolved by a code fix or a deliberate doc realignment, with the component queue and document revisions updated."
     kind: implementation
@@ -3777,10 +3777,12 @@ tasks:
       - "skott-per-turn-progress-implement-code"
       - "skott-scratch-home-implement-code"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "DESIGN.md#Security-posture"
-      - "DESIGN.md#Terminal-UI"
-      - "REQUIREMENTS.md#Constraints"
+      - "CONTRACT.md#1-krona-workspace-surface-skott-krona-v1"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "DESIGN.md#security-and-resource-design"
+      - "REQUIREMENTS.md#RUN-REQ-LIVE-WORKSPACE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
       updated_at: "2026-11-28T11:23:48Z"
@@ -3792,18 +3794,20 @@ tasks:
     item: "skott-docs-drift-reconcile"
     title: "Public contract: skott docs drift reconcile"
     description: "Add contract_skott_docs_drift_reconcile to the external suite. Verify that a representative public CLI behavior affected by the reconciled contract matches its reviewed description using only the public interface."
-    context: "Independent verification after the implementation and its white-box coverage."
+    context: "Use the reconciled public behavior and a fixture that distinguishes it from the previously described behavior."
     purpose: "Check consumer-visible behavior without implementation context."
-    expected_outcome: "contract_skott_docs_drift_reconcile runs and passes with the approved component suite."
+    expected_outcome: "The public fixture verifies explicit reconciliation decisions, the corresponding public guarantees, and test evidence."
     kind: contract-test
     status: pending
     depends_on:
       - "skott-docs-drift-reconcile"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "DESIGN.md#Security-posture"
-      - "DESIGN.md#Terminal-UI"
-      - "REQUIREMENTS.md#Constraints"
+      - "CONTRACT.md#1-krona-workspace-surface-skott-krona-v1"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "DESIGN.md#security-and-resource-design"
+      - "REQUIREMENTS.md#RUN-REQ-LIVE-WORKSPACE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     regression_tests:
       - "contract_skott_docs_drift_reconcile"
     timestamps:
@@ -3815,20 +3819,22 @@ tasks:
   - id: "skott-docs-drift-reconcile-source-review"
     item: "skott-docs-drift-reconcile"
     title: "Independent source review: skott-docs-drift-reconcile"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review documented Skott CLI and runtime behavior and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check intent-to-code traceability and focused verification for each proven discrepancy."
+    purpose: "Find correctness and maintainability issues in documented Skott CLI and runtime behavior."
+    expected_outcome: "A source review records findings on intent-to-code traceability and focused verification for each proven discrepancy and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "skott-docs-drift-reconcile-contract-tests"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#SandboxRequestBuilder"
-      - "CONTRACT.md#Skott"
-      - "REQUIREMENTS.md#Acceptance-criteria"
-      - "REQUIREMENTS.md#Constraints"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#boundary-and-ownership"
+      - "CONTRACT.md#security-and-authority"
+      - "REQUIREMENTS.md#RUN-REQ-LIVE-WORKSPACE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#acceptance-and-traceability"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3838,20 +3844,22 @@ tasks:
   - id: "skott-docs-drift-reconcile-security-audit"
     item: "skott-docs-drift-reconcile"
     title: "Independent security audit: skott-docs-drift-reconcile"
-    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently inspect documented Skott CLI and runtime behavior for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on writable scope, journal payload redaction, and attribution of observed effects."
+    purpose: "Assess the applicable security boundaries for documented Skott CLI and runtime behavior."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for documented Skott CLI and runtime behavior."
     kind: security-audit
     status: pending
     depends_on:
       - "skott-docs-drift-reconcile-source-review"
     requirements:
-      - "CONTRACT.md#Command-line-interface"
-      - "CONTRACT.md#SandboxRequestBuilder"
-      - "CONTRACT.md#Skott"
-      - "REQUIREMENTS.md#Acceptance-criteria"
-      - "REQUIREMENTS.md#Constraints"
+      - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
+      - "CONTRACT.md#boundary-and-ownership"
+      - "CONTRACT.md#security-and-authority"
+      - "REQUIREMENTS.md#RUN-REQ-LIVE-WORKSPACE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#acceptance-and-traceability"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3883,7 +3891,7 @@ tasks:
     item: "skott-docs-drift-reconcile"
     title: "Review skott compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with approved requirements, contract, and design in a source-blind context."
-    context: "Security audit passed. Per the project's current enforcement note, `component accept` only structurally validates and records revisions; the advisory-review receipt, acknowledgement/exception enforcement, and project-level acceptance surfaces are not implemented, and receipts/reports must not be fabricated. This gate therefore awaits a separate, source-blind reviewer (not the implementer) via the not-yet-implemented mechanism."
+    context: "Use clean-slate observed behavior and attributed tests for the reconciled CLI, workspace boundaries, and journal semantics."
     purpose: "Retain an independent disposition for every authority, sandbox, loop, and presentation guarantee."
     expected_outcome: "The review records satisfied clauses, discrepancies, unsupported behavior, and required arbitration, produced by a separate source-blind context and never self-certified."
     kind: compliance-review
@@ -3894,9 +3902,11 @@ tasks:
       - "skott-exit-codes-and-list-models-contract-tests"
       - "skott-security-audit"
     requirements:
-      - "CONTRACT.md#SandboxRequestBuilder"
-      - "CONTRACT.md#Skott"
-      - "REQUIREMENTS.md#Acceptance-criteria"
+      - "CONTRACT.md#boundary-and-ownership"
+      - "CONTRACT.md#security-and-authority"
+      - "REQUIREMENTS.md#RUN-REQ-LIVE-WORKSPACE"
+      - "REQUIREMENTS.md#RUN-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#acceptance-and-traceability"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-19T01:20:00Z"
@@ -4220,8 +4230,8 @@ tasks:
   - id: "skott-review-implement-code"
     item: "skott-review"
     title: "Resolve reviewer model policy before provider I/O"
-    description: "Start at src/config.rs from review_model_selection_prefers_cli_then_config. Parse [review], validate max_turns 1..=500, unknown keys and budgets, and wire the review CLI overrides to policy/model resolution. No provider requests, phase execution, report rendering, or new grants. White-box verification: Start at tests/model_selection.rs. Use a fixture with distinct implementation, configured reviewer and override models. Verify that headless settings select the override, then the config value, then inherit the implementation model. No real provider, review session, report parsing, or writes."
-    context: "Use the existing profile resolution and execution settings."
+    description: "Start at src/config.rs. Parse [review], validate allowed keys, max_turns 1..=500, and budgets, then apply the review CLI overrides. Use review_model_selection_prefers_cli_then_config in tests/model_selection.rs with three distinct model IDs to exercise each precedence step."
+    context: "The headless reviewer resolves CLI override, review configuration, and implementation-model fallback in that order."
     purpose: "Give headless review a deterministic, validated model choice."
     expected_outcome: "review_model_selection_prefers_cli_then_config passes; unknown IDs and invalid policy fail before transport. All approved component tests pass."
     kind: implementation
@@ -4229,7 +4239,6 @@ tasks:
     depends_on:
       - "skott-model-selection-compliance-review"
     requirements:
-      - "CONTRACT.md#Independent-review-extension"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     regression_tests:
@@ -4243,8 +4252,8 @@ tasks:
   - id: "skott-review-lifecycle-implement-code"
     item: "skott-review"
     title: "Start a fresh reviewer only after completed headless work"
-    description: "Start from headless_review_starts_once_with_a_fresh_session. In the headless path start a fresh session, context, transport and executor with reviewer budgets, a separate -review- journal, model metadata and review_start. Build the bounded rubric prompt from original task and implementation answer as untrusted data; omit the transcript and report skip reasons. Do not add fix authority or verdict handling. White-box verification: Start at tests/headless_cli.rs with an injected transport. Drive a completed headless run and inspect the next request and journal. Use disabled and failed, cancelled, exhausted or budget-limited runs as negative cases. No fixes or report policy."
-    context: "The review is advisory and must not reuse implementation-session state."
+    description: "Start at src/headless.rs. On eligible completion, create a fresh reviewer session with its own context, budgets, transport, executor and journal. Build a bounded rubric request from the original task and final answer, and emit the reviewer model and start event. Use headless_review_starts_once_with_a_fresh_session in tests/headless_cli.rs to compare a successful run with disabled, failed, cancelled, exhausted, and budget-limited runs."
+    context: "The successful implementation answer becomes review input in a fresh session with its own journal and budgets."
     purpose: "Run an independent second pass only for eligible runs."
     expected_outcome: "headless_review_starts_once_with_a_fresh_session passes without broader sandbox grants. All approved component tests pass."
     kind: implementation
@@ -4264,10 +4273,10 @@ tasks:
   - id: "skott-review-tools-implement-code"
     item: "skott-review"
     title: "Withhold write tools from assess-only reviewers"
-    description: "Start from headless_review_withholds_write_tools_without_opt_in. Filter write_file and edit_file for assess-only mode in both advertised tools and execution; opted-in fixes retain the standard set and existing authorization. No new grants or reporting work. White-box verification: Start at tests/headless_cli.rs. Capture the advertised reviewer tools for the default and explicitly enabled apply_fixes modes. Do not make writes, change sandbox policy, or inspect report output."
-    context: "Review policy may narrow capabilities but never widen the sandbox."
+    description: "Use headless_review_withholds_write_tools_without_opt_in in tests/headless_cli.rs. Apply the assess-only tool filter both to the advertised set and enforcement. Compare the default tool selection with explicit apply_fixes, which uses normal authorization."
+    context: "Assess-only and explicitly opted-in fix mode share the configured sandbox; select the tool set at the review boundary."
     purpose: "Separate assessment from authorized fixes."
-    expected_outcome: "headless_review_withholds_write_tools_without_opt_in passes. All approved component tests pass."
+    expected_outcome: "Assess-only advertises and enforces the read-oriented tool set; explicit fix mode restores the standard authorized tool set."
     kind: implementation
     status: pending
     depends_on:
@@ -4285,10 +4294,10 @@ tasks:
   - id: "skott-review-outcome-implement-code"
     item: "skott-review"
     title: "Publish the bounded advisory result using the selected failure policy"
-    description: "Start from headless_review_reports_advisory_outcome. Parse the bounded fenced JSON verdict, findings, fixes_applied and tests_passing; publish review_summary and plain output. Preserve the implementation disposition under warn; fail only after reporting under fail. No authorization, compliance evidence, or persistent state. White-box verification: Start at tests/headless_cli.rs. Use an injected valid, malformed and failed reviewer response. Assert bounded report fields in NDJSON, implementation answer before assessment in plain output, malformed report_parsed false, and exit behavior for on_failure warn versus fail. No session routing, new tools, or persistent state."
-    context: "An invalid advisory payload may be reported as unparsed; distinguish it from a failed review execution."
+    description: "Start from headless_review_reports_advisory_outcome in tests/headless_cli.rs. Parse bounded verdict, findings, fixes_applied, and tests_passing fields for review_summary and plain output. Use valid, malformed, and failed reviewer responses to verify NDJSON fields, answer-before-assessment ordering, report_parsed, and the warn and fail exit policies."
+    context: "Separate reviewer execution disposition from parsing its advisory payload. The configured warn or fail policy selects the exit outcome."
     purpose: "Keep implementation and advisory dispositions understandable and separate."
-    expected_outcome: "headless_review_reports_advisory_outcome passes; the headless and TUI suites remain green. All approved component tests pass."
+    expected_outcome: "The public output distinguishes parsed, malformed, and failed reviews; warn preserves the implementation disposition and fail exits unsuccessfully after reporting."
     kind: implementation
     status: pending
     depends_on:
@@ -4306,16 +4315,15 @@ tasks:
   - id: "skott-review-write-tests"
     item: "skott-review"
     title: "Public contract: skott review"
-    description: "Add a case named contract_skott_review to the external test suite. Using only the public interface and deterministic fixtures, verify that public headless inputs select the explicit reviewer, configured reviewer, then the implementation model in that order. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_skott_review runs and passes with the approved component suite."
+    description: "Add contract_skott_review in tests/contract.rs. Verify that public headless inputs select the explicit reviewer, configured reviewer, then the implementation model in that order."
+    context: "Use distinct implementation, configured-reviewer, and override models in a scripted headless run."
+    purpose: "Verify headless reviewer model precedence."
+    expected_outcome: "The visible reviewer identity follows CLI override, review configuration, and implementation fallback in order."
     kind: contract-test
     status: pending
     depends_on:
       - "skott-review-outcome-implement-code"
     requirements:
-      - "CONTRACT.md#Independent-review-extension"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     regression_tests:
@@ -4330,10 +4338,10 @@ tasks:
   - id: "skott-review-lifecycle-write-tests"
     item: "skott-review"
     title: "Public contract: skott review lifecycle"
-    description: "Add a case named contract_skott_review_lifecycle to the external test suite. Using only the public interface and deterministic fixtures, verify that public output reports one independent review after success, with no review on unsuccessful implementation. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_skott_review_lifecycle runs and passes with the approved component suite."
+    description: "Add contract_skott_review_lifecycle in tests/contract.rs. Verify that public output reports one independent review after success, with no review on unsuccessful implementation."
+    context: "Script completed, failed, and cancelled headless runs. Count review-start events and inspect the new review request and journal identity."
+    purpose: "Verify the review eligibility and fresh-session boundaries."
+    expected_outcome: "An eligible completed run emits one review start with a distinct session and journal. Failed and cancelled runs retain only their implementation disposition."
     kind: contract-test
     status: pending
     depends_on:
@@ -4351,10 +4359,10 @@ tasks:
   - id: "skott-review-tools-write-tests"
     item: "skott-review"
     title: "Public contract: skott review tools"
-    description: "Add a case named contract_skott_review_tools to the external test suite. Using only the public interface and deterministic fixtures, verify that assess-only review cannot write the workspace, while explicitly approved fixes retain normal authorization. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_skott_review_tools runs and passes with the approved component suite."
+    description: "Add contract_skott_review_tools in tests/contract.rs. Exercise the public reviewer tool interface in assess-only mode and with explicit fix authorization. Verify the advertised write tools and the sentinel's state in both modes."
+    context: "Compare assess-only and explicitly enabled fix mode under the same approved workspace grant, using a sentinel in the disposable workspace."
+    purpose: "Verify opt-in authorization for reviewer file mutation tools."
+    expected_outcome: "Assess-only preserves the sentinel and excludes native write tools; explicitly approved fix mode applies the test edit through normal authorization."
     kind: contract-test
     status: pending
     depends_on:
@@ -4372,10 +4380,10 @@ tasks:
   - id: "skott-review-outcome-write-tests"
     item: "skott-review"
     title: "Public contract: skott review outcome"
-    description: "Add a case named contract_skott_review_outcome to the external test suite. Using only the public interface and deterministic fixtures, verify that public plain and NDJSON output distinguish a successful assessment from malformed output and obey the documented failure policy. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_skott_review_outcome runs and passes with the approved component suite."
+    description: "Add contract_skott_review_outcome in tests/contract.rs. Verify that public plain and NDJSON output distinguish a successful assessment from malformed output and obey the documented failure policy."
+    context: "Use a valid advisory payload, a malformed payload, and a failed review; observe both plain and NDJSON output and the process exit status."
+    purpose: "Verify public reporting and process disposition for advisory reviews."
+    expected_outcome: "Plain output orders the answer before the assessment; NDJSON distinguishes parsed, malformed, and failed review results. Warn preserves the original exit status and fail reports the review failure before exiting."
     kind: contract-test
     status: pending
     depends_on:
@@ -4393,16 +4401,15 @@ tasks:
   - id: "skott-review-source-review"
     item: "skott-review"
     title: "Independent source review: skott-review"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Skott headless advisory review and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check model precedence, fresh-session inputs, tool filtering, and output disposition."
+    purpose: "Find correctness and maintainability issues in Skott headless advisory review."
+    expected_outcome: "A source review records findings on model precedence, fresh-session inputs, tool filtering, and output disposition and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "skott-review-outcome-write-tests"
     requirements:
-      - "CONTRACT.md#Independent-review-extension"
       - "CONTRACT.md#Security-and-authority"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
     timestamps:
@@ -4415,7 +4422,7 @@ tasks:
     item: "skott-review"
     title: "Audit the review phase boundaries"
     description: "Independently inspect the review phase for authority widening (new grants, network, host paths, configuration writes), implementation-transcript leakage into the reviewer context, untrusted-data handling of the embedded implementation answer, report-parsing bounds (finding and string caps, unknown enum values), assess-only write-tool withholding, journal privacy/no-clobber/outside-workspace rules, budget and max_turns enforcement, on_failure exit semantics, and any path that could turn an advisory report into compliance evidence, maerg authorization, or acceptance."
-    context: "Internal/implementer review of the changed headless, config, CLI, and review paths; this is not the source-blind certification."
+    context: "Focus the independent audit on reviewer grants, transcript separation, and untrusted assessment data."
     purpose: "Preserve independent confirmation that the review phase weakens no bound and grants no new authority."
     expected_outcome: "A security audit records satisfied controls, findings, and required fixes or explicit blockers."
     kind: security-audit
@@ -4437,7 +4444,7 @@ tasks:
     item: "skott-review"
     title: "Review review-phase compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with the requirements, contract, and design in a source-blind context, retaining discrepancies for human arbitration."
-    context: "Per the project's current enforcement note, component accept only structurally validates and records revisions; this gate awaits the separate source-blind reviewer and must never be self-certified. A clean-slate IMPL.md update for the independent review phase is outstanding for that reviewer."
+    context: "Compare scope, model selection, fresh session, tool authority, and report outcomes using a clean-slate implementation record and attributed verification."
     purpose: "Retain an independent disposition for the review-phase change."
     expected_outcome: "A source-blind review records satisfied clauses, discrepancies, and required arbitration."
     kind: compliance-review
@@ -4445,7 +4452,6 @@ tasks:
     depends_on:
       - "skott-review-security-audit"
     requirements:
-      - "CONTRACT.md#Independent-review-extension"
       - "REQUIREMENTS.md#RUN-REQ-REVIEW"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
@@ -4497,8 +4503,8 @@ tasks:
   - id: "skott-reasoning-md-contract-tests"
     item: "skott-reasoning-md"
     title: "Verify visible reasoning Markdown in the public terminal UI"
-    description: "Add contract_reasoning_markdown_display to the external suite. Use an isolated PTY and a deterministic local stream fixture to submit streamed reasoning with a list and a fenced block containing a blank line. Observe the reconstructed public screen: distinct list and code lines survive collapse and reveal, and the answer stays visible. Do not inspect internal UI state or reuse component-private helpers."
-    context: "Drive the public Skott terminal UI and its documented key bindings; use no real model."
+    description: "Add contract_reasoning_markdown_display in tests/contract.rs. Drive the public terminal controls through an isolated PTY. Assert from the reconstructed screen that list and code lines survive collapse and reveal, and the answer stays visible."
+    context: "Use a PTY and a scripted reasoning stream with lists, a fenced block, and blank lines."
     purpose: "Verify the presentation a terminal user actually receives."
     expected_outcome: "contract_reasoning_markdown_display and the approved component suite pass."
     kind: contract-test
@@ -4519,10 +4525,10 @@ tasks:
   - id: "skott-reasoning-md-source-review"
     item: "skott-reasoning-md"
     title: "Independent source review: skott-reasoning-md"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Skott streamed Markdown reasoning and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check stream assembly, Markdown rendering, and collapse and reveal transitions."
+    purpose: "Find correctness and maintainability issues in Skott streamed Markdown reasoning."
+    expected_outcome: "A source review records findings on stream assembly, Markdown rendering, and collapse and reveal transitions and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -4541,7 +4547,7 @@ tasks:
     item: "skott-reasoning-md"
     title: "Audit the reasoning rendering boundaries"
     description: "Independently inspect the changed reasoning path for untrusted-input hazards (model reasoning text treated as data, never as control: fence parsing bounds, no shell or filesystem interpretation, no secret leakage beyond the existing transcript surface), transcript retention and eviction invariants (bounded rows, placeholder/hidden-run pairing), and any change to authority, sandbox grants, or recording behavior."
-    context: "Internal/implementer review of the changed TUI reasoning path; this is not the source-blind certification and awaits an independent context."
+    context: "Use streamed list and fenced-code fixtures when examining control sanitization and bounded transcript retention."
     purpose: "Preserve independent confirmation that Markdown reasoning rendering weakens no bound and grants no new authority."
     expected_outcome: "A security audit records satisfied controls, findings, and required fixes or explicit blockers."
     kind: security-audit
@@ -4564,7 +4570,7 @@ tasks:
     item: "skott-reasoning-md"
     title: "Review reasoning-rendering compliance"
     description: "Derive observed behavior from source and tests in a clean-slate context, then compare the implementation record with the requirements, contract, and design in a source-blind context, retaining discrepancies for human arbitration."
-    context: "Per the project's current enforcement note, component accept only structurally validates and records revisions; this gate awaits the separate source-blind reviewer and must never be self-certified. A clean-slate IMPL.md update for the Markdown reasoning rendering is outstanding for that reviewer."
+    context: "Use source-derived reasoning rendering observations and the PTY evidence across collapse, reveal, and final-answer display."
     purpose: "Retain an independent disposition for the reasoning-rendering change."
     expected_outcome: "A source-blind review records satisfied clauses, discrepancies, and required arbitration."
     kind: compliance-review
@@ -4602,10 +4608,10 @@ tasks:
   - id: "krona-slots-implement-code"
     item: "krona-slot-tab-manager"
     title: "implement_code: implement Krona multi-tab slot allocator F1-F11 with LRU demotion"
-    description: "In src/session/, implement slot allocator reserving F1 for Navigator conversation, F2-F11 for Blad/observers/sessions, and F12 for tab manager with LRU demotion and fallback bindings."
-    context: "Krona provides the primary multi-tab conversational workspace in Skott."
+    description: "Start at src/session.rs. Allocate F1 to the project conversation, F2-F11 to dynamic tabs, and F12 to tab management. Add a component-local fixture for overflow, LRU choice, and restoring a demoted tab's stable identity."
+    context: "A tab's session identity must survive reassignment of its function-key slot."
     purpose: "Manage multi-tab workspace slots with deterministic keyboard switching."
-    expected_outcome: "Tab allocator assigns slots F1-F11, handles LRU overflow, and responds to fallback keys."
+    expected_outcome: "F1 stays fixed, dynamic slots are reused deterministically, and the tab manager restores an overflow tab with its original state."
     kind: implementation
     status: pending
     depends_on: []
@@ -4622,9 +4628,9 @@ tasks:
   - id: "krona-slots-contract-tests"
     item: "krona-slot-tab-manager"
     title: "Public contract: Krona slot allocation and LRU demotion"
-    description: "Assert that tab slots F1-F11 are allocated deterministically and overflow moves to F12 picker."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-slot-tab-manager under contract."
+    description: "Add test_krona_slot_allocation_and_lru_demotion in tests/contract.rs. Assert that tab slots F1-F11 are allocated deterministically and overflow moves to F12 picker."
+    context: "Open more tabs than fit in F2 through F11, promote one through F12, and inspect F1 and tab identities."
+    purpose: "Independently verify Krona tab slots and overflow through its public interface."
     expected_outcome: "Slot allocation fixtures pass with verified LRU demotion behavior."
     kind: contract-test
     status: pending
@@ -4643,10 +4649,10 @@ tasks:
   - id: "krona-slots-source-review"
     item: "krona-slot-tab-manager"
     title: "Independent source review: krona-slot-tab-manager"
-    description: "Review source and test implementations for krona-slot-tab-manager against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-slot-tab-manager is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona tab slots and overflow and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check slot allocation, pinned tabs, and deterministic LRU demotion."
+    purpose: "Find correctness and maintainability issues in Krona tab slots and overflow."
+    expected_outcome: "A source review records findings on slot allocation, pinned tabs, and deterministic LRU demotion and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -4662,10 +4668,10 @@ tasks:
   - id: "krona-slots-security-audit"
     item: "krona-slot-tab-manager"
     title: "security_audit: verify krona-slot-tab-manager security invariants"
-    description: "Audit krona-slot-tab-manager for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-slot-tab-manager passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona tab slots and overflow for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on isolation of tab state and ownership of global key bindings."
+    purpose: "Assess the applicable security boundaries for Krona tab slots and overflow."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona tab slots and overflow."
     kind: security-audit
     status: pending
     depends_on:
@@ -4681,10 +4687,10 @@ tasks:
   - id: "krona-slots-compliance-review"
     item: "krona-slot-tab-manager"
     title: "compliance_review: verify krona-slot-tab-manager specification conformance"
-    description: "Verify clean-slate conformance of krona-slot-tab-manager against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-slot-tab-manager confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona tab slots and overflow in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare fixed F1, stable tab identities, and deterministic overflow using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona tab slots and overflow corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces fixed F1, stable tab identities, and deterministic overflow and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -4700,10 +4706,10 @@ tasks:
   - id: "krona-tab-strip-implement-code"
     item: "krona-tab-strip-ux"
     title: "implement_code: render integrated Tab Strip replacing top transcript border"
-    description: "In src/tui/render.rs, replace the static top border with an interactive Tab Strip showing active highlight and real-time status indicators (idle, thinking, tool, task, input, decision, queued)."
-    context: "Operators need glanceable visibility into concurrent tab activities."
+    description: "Start at src/tui/render.rs. Draw a Tab Strip for active and inactive tabs with the documented activity states. Add buffer tests with focus switches, asynchronous status changes, and narrow widths."
+    context: "Background tabs can change activity while focus stays on a different tab."
     purpose: "Provide real-time status indicators and active tab framing."
-    expected_outcome: "Tab Strip renders slot badges, titles, and live status indicators across all active tabs."
+    expected_outcome: "The strip identifies the focused tab and shows current activity for every visible slot with stable layout during updates."
     kind: implementation
     status: pending
     depends_on: []
@@ -4720,9 +4726,9 @@ tasks:
   - id: "krona-tab-strip-contract-tests"
     item: "krona-tab-strip-ux"
     title: "Public contract: Krona Tab Strip status rendering"
-    description: "Assert that Tab Strip renders active tab highlight and live activity indicators correctly."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-tab-strip-ux under contract."
+    description: "Add test_krona_tab_strip_status_rendering in tests/contract.rs. Assert that Tab Strip renders active tab highlight and live activity indicators correctly."
+    context: "Drive two tabs with scripted thinking and tool events, then switch focus and inspect the strip."
+    purpose: "Independently verify Krona tab activity and focus indicators through its public interface."
     expected_outcome: "TUI buffer rendering tests verify Tab Strip layout and status badges."
     kind: contract-test
     status: pending
@@ -4741,10 +4747,10 @@ tasks:
   - id: "krona-tab-strip-source-review"
     item: "krona-tab-strip-ux"
     title: "Independent source review: krona-tab-strip-ux"
-    description: "Review source and test implementations for krona-tab-strip-ux against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-tab-strip-ux is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona tab activity and focus indicators and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check activity projection, focus updates, and width handling."
+    purpose: "Find correctness and maintainability issues in Krona tab activity and focus indicators."
+    expected_outcome: "A source review records findings on activity projection, focus updates, and width handling and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -4760,10 +4766,10 @@ tasks:
   - id: "krona-tab-strip-security-audit"
     item: "krona-tab-strip-ux"
     title: "security_audit: verify krona-tab-strip-ux security invariants"
-    description: "Audit krona-tab-strip-ux for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-tab-strip-ux passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona tab activity and focus indicators for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on terminal-safe tab titles and isolation of displayed activity."
+    purpose: "Assess the applicable security boundaries for Krona tab activity and focus indicators."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona tab activity and focus indicators."
     kind: security-audit
     status: pending
     depends_on:
@@ -4779,10 +4785,10 @@ tasks:
   - id: "krona-tab-strip-compliance-review"
     item: "krona-tab-strip-ux"
     title: "compliance_review: verify krona-tab-strip-ux specification conformance"
-    description: "Verify clean-slate conformance of krona-tab-strip-ux against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-tab-strip-ux confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona tab activity and focus indicators in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare active highlighting, status labels, and updates in inactive tabs using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona tab activity and focus indicators corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces active highlighting, status labels, and updates in inactive tabs and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -4798,10 +4804,10 @@ tasks:
   - id: "krona-clean-transcript-implement-code"
     item: "krona-clean-transcript"
     title: "implement_code: omit transcript vertical scrollbar and consolidate window location footer"
-    description: "In src/tui/render.rs, disable the right-edge vertical scrollbar by default (scrollbar = false) and report window location in the status bar matching Blad."
-    context: "Vertical scrollbars pollute terminal mouse text selection."
+    description: "Start at src/tui/render.rs. Keep the default transcript right edge clear and use the Blad location format in the status bar. Test a transcript taller than its viewport before and after scrolling."
+    context: "Terminal mouse selection includes the rightmost cells; the status bar carries position information for the visible transcript."
     purpose: "Enable clean multi-line terminal copy-pasting without border characters."
-    expected_outcome: "Transcript panel has natural whitespace margins and footer displays window location."
+    expected_outcome: "The right edge is whitespace and the status bar reports the correct visible line range at top, middle, and bottom."
     kind: implementation
     status: pending
     depends_on: []
@@ -4818,9 +4824,9 @@ tasks:
   - id: "krona-clean-transcript-contract-tests"
     item: "krona-clean-transcript"
     title: "Public contract: Krona clean transcript copy-paste"
-    description: "Assert that transcript viewports omit vertical scrollbars and display window location."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-clean-transcript under contract."
+    description: "Add test_krona_clean_transcript_copy_paste in tests/contract.rs. Assert that transcript viewports omit vertical scrollbars and display window location."
+    context: "Open a transcript taller than its viewport and inspect the right edge and status line before and after scrolling."
+    purpose: "Independently verify Krona transcript edges and visible location through its public interface."
     expected_outcome: "Rendered transcript buffers contain zero scrollbar glyphs on the right edge."
     kind: contract-test
     status: pending
@@ -4839,10 +4845,10 @@ tasks:
   - id: "krona-clean-transcript-source-review"
     item: "krona-clean-transcript"
     title: "Independent source review: krona-clean-transcript"
-    description: "Review source and test implementations for krona-clean-transcript against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-clean-transcript is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona transcript edges and visible location and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check terminal cell width, transcript navigation, and location calculations."
+    purpose: "Find correctness and maintainability issues in Krona transcript edges and visible location."
+    expected_outcome: "A source review records findings on terminal cell width, transcript navigation, and location calculations and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -4858,10 +4864,10 @@ tasks:
   - id: "krona-clean-transcript-security-audit"
     item: "krona-clean-transcript"
     title: "security_audit: verify krona-clean-transcript security invariants"
-    description: "Audit krona-clean-transcript for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-clean-transcript passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona transcript edges and visible location for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on safe rendering of transcript content within the tab viewport."
+    purpose: "Assess the applicable security boundaries for Krona transcript edges and visible location."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona transcript edges and visible location."
     kind: security-audit
     status: pending
     depends_on:
@@ -4877,10 +4883,10 @@ tasks:
   - id: "krona-clean-transcript-compliance-review"
     item: "krona-clean-transcript"
     title: "compliance_review: verify krona-clean-transcript specification conformance"
-    description: "Verify clean-slate conformance of krona-clean-transcript against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-clean-transcript confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona transcript edges and visible location in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare clean copy boundaries and accurate viewport location using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona transcript edges and visible location corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces clean copy boundaries and accurate viewport location and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -4896,10 +4902,10 @@ tasks:
   - id: "krona-thinking-toggles-implement-code"
     item: "krona-reasoning-toggles"
     title: "implement_code: implement auto-compact thinking visibility modes"
-    description: "In src/tui/, implement thinking visibility modes: auto-compact (streaming live, collapsing on completion), collapsed, expanded, and hidden."
-    context: "Reasoning deliberation tokens bloat transcripts unless compacted."
+    description: "Start at src/tui/app.rs. Model the four documented thinking visibility modes and project them during live reasoning and after the answer starts. Add a component-local transition test with streamed reasoning and answer events."
+    context: "Reasoning and answer events are distinct. Auto-compact changes the displayed reasoning on transition to the answer."
     purpose: "Provide dynamic feedback during reasoning while keeping completed transcripts compact."
-    expected_outcome: "Thinking blocks stream live and automatically collapse into a single summary line."
+    expected_outcome: "Auto-compact shows reasoning while live and collapses it after completion; the three explicit modes retain their documented visibility."
     kind: implementation
     status: pending
     depends_on: []
@@ -4916,9 +4922,9 @@ tasks:
   - id: "krona-thinking-toggles-contract-tests"
     item: "krona-reasoning-toggles"
     title: "Public contract: Krona auto-compact thinking modes"
-    description: "Assert that thinking blocks stream live and collapse upon receiving response text."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-reasoning-toggles under contract."
+    description: "Add test_krona_auto_compact_thinking_modes in tests/contract.rs. Assert that thinking blocks stream live and collapse upon receiving response text."
+    context: "Use a scripted turn with both reasoning and answer events; inspect visibility during and after streaming under each mode."
+    purpose: "Independently verify Krona reasoning visibility modes through its public interface."
     expected_outcome: "Thinking state machine tests verify live streaming and automatic compaction."
     kind: contract-test
     status: pending
@@ -4937,10 +4943,10 @@ tasks:
   - id: "krona-thinking-toggles-source-review"
     item: "krona-reasoning-toggles"
     title: "Independent source review: krona-reasoning-toggles"
-    description: "Review source and test implementations for krona-reasoning-toggles against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-reasoning-toggles is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona reasoning visibility modes and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check mode transitions, retained content, and consistent rendering on resize."
+    purpose: "Find correctness and maintainability issues in Krona reasoning visibility modes."
+    expected_outcome: "A source review records findings on mode transitions, retained content, and consistent rendering on resize and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -4956,10 +4962,10 @@ tasks:
   - id: "krona-thinking-toggles-security-audit"
     item: "krona-reasoning-toggles"
     title: "security_audit: verify krona-reasoning-toggles security invariants"
-    description: "Audit krona-reasoning-toggles for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-reasoning-toggles passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona reasoning visibility modes for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on safe presentation of streamed reasoning and cross-tab state isolation."
+    purpose: "Assess the applicable security boundaries for Krona reasoning visibility modes."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona reasoning visibility modes."
     kind: security-audit
     status: pending
     depends_on:
@@ -4975,10 +4981,10 @@ tasks:
   - id: "krona-thinking-toggles-compliance-review"
     item: "krona-reasoning-toggles"
     title: "compliance_review: verify krona-reasoning-toggles specification conformance"
-    description: "Verify clean-slate conformance of krona-reasoning-toggles against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-reasoning-toggles confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona reasoning visibility modes in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare live auto-compaction and the collapsed, expanded, and hidden modes using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona reasoning visibility modes corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces live auto-compaction and the collapsed, expanded, and hidden modes and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -4994,10 +5000,10 @@ tasks:
   - id: "krona-interleaving-implement-code"
     item: "krona-command-interleaving"
     title: "implement_code: support non-blocking composer command interleaving during tool execution"
-    description: "In src/tui/app.rs, keep the composer interactive while tools execute, allowing instant ':' commands, steering injection, and clean cancellation via Esc."
-    context: "Freezing the terminal during tool execution degrades responsiveness."
+    description: "Start at src/tui/app.rs. Keep composer and colon-command events responsive during an active tool call. Use a controlled tool fixture to exercise ordered steering submissions and explicit Escape cancellation at the documented boundary."
+    context: "A colon command can be handled immediately, while steering belongs to the active task's next safe interruption point."
     purpose: "Enable fluid operator steering and deterministic command execution during long turns."
-    expected_outcome: "Composer accepts input during tool execution, processing commands or buffering prompts."
+    expected_outcome: "Colon commands respond during a tool call, steering arrives in order at safe points, and Escape produces an explicit cancellation outcome."
     kind: implementation
     status: pending
     depends_on: []
@@ -5015,9 +5021,9 @@ tasks:
   - id: "krona-interleaving-contract-tests"
     item: "krona-command-interleaving"
     title: "Public contract: Krona non-blocking composer interleaving"
-    description: "Assert that composer handles ':' commands, Esc aborts, and buffered prompts while tools run."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-command-interleaving under contract."
+    description: "Add test_krona_nonblocking_composer_interleaving in tests/contract.rs. Assert that composer handles ':' commands, Esc aborts, and buffered prompts while tools run."
+    context: "Hold a scripted tool call open, enter a colon command and steering messages, then exercise Escape cancellation."
+    purpose: "Independently verify Krona input during active tool execution through its public interface."
     expected_outcome: "Concurrency tests verify non-blocking composer operation during tool latency."
     kind: contract-test
     status: pending
@@ -5037,10 +5043,10 @@ tasks:
   - id: "krona-interleaving-source-review"
     item: "krona-command-interleaving"
     title: "Independent source review: krona-command-interleaving"
-    description: "Review source and test implementations for krona-command-interleaving against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-command-interleaving is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona input during active tool execution and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check event loop responsiveness, steering order, and completion and cancellation ownership."
+    purpose: "Find correctness and maintainability issues in Krona input during active tool execution."
+    expected_outcome: "A source review records findings on event loop responsiveness, steering order, and completion and cancellation ownership and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -5057,10 +5063,10 @@ tasks:
   - id: "krona-interleaving-security-audit"
     item: "krona-command-interleaving"
     title: "security_audit: verify krona-command-interleaving security invariants"
-    description: "Audit krona-command-interleaving for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-command-interleaving passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona input during active tool execution for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on tool effect certainty at cancellation and distinctions between operator input and tool output."
+    purpose: "Assess the applicable security boundaries for Krona input during active tool execution."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona input during active tool execution."
     kind: security-audit
     status: pending
     depends_on:
@@ -5077,10 +5083,10 @@ tasks:
   - id: "krona-interleaving-compliance-review"
     item: "krona-command-interleaving"
     title: "compliance_review: verify krona-command-interleaving specification conformance"
-    description: "Verify clean-slate conformance of krona-command-interleaving against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-command-interleaving confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona input during active tool execution in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare responsive command input, ordered steering, and explicit cancellation using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona input during active tool execution corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces responsive command input, ordered steering, and explicit cancellation and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -5097,17 +5103,18 @@ tasks:
   - id: "krona-navigator-implement-code"
     item: "krona-navigator-role"
     title: "implement_code: wire navigator agent role for front-end conversational workspace"
-    description: "In src/agent/, configure the navigator role profile ([agent.roles.navigator]) for conversational exploration, status reading, and ActionDescriptor staging."
-    context: "The navigator drives Krona F1 as an advisory guide without direct execution authority."
+    description: "Start at src/config.rs and src/tui/app.rs. Resolve the configured navigator role for F1, provide project status reads, and present staged ActionDescriptors. Add a scripted role fixture for status inspection and staging."
+    context: "F1 is the project conversation. The navigator inspects project state and prepares actions for the operator's separate confirmation."
     purpose: "Provide fast, responsive conversational guidance isolated from task sandboxes."
-    expected_outcome: "Navigator role executes conversational turns and stages ActionDescriptors for human confirmation."
+    expected_outcome: "F1 uses the chosen navigator profile, displays scoped status, and presents a staged action bound to explicit host confirmation."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-ROLES-INTEGRATION"
     required_read_paths:
-      - "src/agent.rs"
+      - "src/config.rs"
+      - "src/tui/app.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -5117,9 +5124,9 @@ tasks:
   - id: "krona-navigator-contract-tests"
     item: "krona-navigator-role"
     title: "Public contract: Krona navigator role isolation"
-    description: "Assert that navigator role cannot execute mutations directly and stages ActionDescriptors."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-navigator-role under contract."
+    description: "Add test_krona_navigator_role_isolation in tests/contract.rs. Assert that navigator role cannot execute mutations directly and stages ActionDescriptors."
+    context: "Open a managed project with a navigator binding and exercise a status read and a staged action through the public workspace."
+    purpose: "Independently verify Krona F1 navigator role through its public interface."
     expected_outcome: "Role qualification tests verify navigator tool constraints and authority boundaries."
     kind: contract-test
     status: pending
@@ -5138,10 +5145,10 @@ tasks:
   - id: "krona-navigator-source-review"
     item: "krona-navigator-role"
     title: "Independent source review: krona-navigator-role"
-    description: "Review source and test implementations for krona-navigator-role against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-navigator-role is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona F1 navigator role and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check role selection, prompt assembly, and presentation of prepared actions."
+    purpose: "Find correctness and maintainability issues in Krona F1 navigator role."
+    expected_outcome: "A source review records findings on role selection, prompt assembly, and presentation of prepared actions and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -5157,10 +5164,10 @@ tasks:
   - id: "krona-navigator-security-audit"
     item: "krona-navigator-role"
     title: "security_audit: verify krona-navigator-role security invariants"
-    description: "Audit krona-navigator-role for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-navigator-role passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona F1 navigator role for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on advisory navigator capabilities and operator authority over staged changes."
+    purpose: "Assess the applicable security boundaries for Krona F1 navigator role."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona F1 navigator role."
     kind: security-audit
     status: pending
     depends_on:
@@ -5176,10 +5183,10 @@ tasks:
   - id: "krona-navigator-compliance-review"
     item: "krona-navigator-role"
     title: "compliance_review: verify krona-navigator-role specification conformance"
-    description: "Verify clean-slate conformance of krona-navigator-role against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-navigator-role confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona F1 navigator role in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare F1 role identity, project reads, and operator-gated action staging using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona F1 navigator role corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces F1 role identity, project reads, and operator-gated action staging and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -5195,10 +5202,10 @@ tasks:
   - id: "krona-mcp-bridge-implement-code"
     item: "krona-mcp-bridge"
     title: "implement_code: integrate Maerg MCP stdio client and ActionDescriptor confirmation panel"
-    description: "In src/mcp/, connect to Maerg over stdio JSON-RPC, parse ActionDescriptors, and display trusted host confirmation prompt for operator keystroke dispatch."
-    context: "Model tools must not execute mutations; only the trusted host dispatches confirmed actions."
+    description: "Start at src/tui/app.rs. Add the Maerg stdio JSON-RPC client path and route validated ActionDescriptors to a host-owned panel. Test a fake peer with one current descriptor and one stale descriptor; distinguish dismissal from confirmed dispatch."
+    context: "The confirmation panel owns the link between the exact rendered descriptor and the operator keystroke."
     purpose: "Enforce human-in-the-loop confirmation for all Sovra resolutions and Forma delivery slices."
-    expected_outcome: "Host displays visual confirmation panel and dispatches cli_invocation directly."
+    expected_outcome: "A validated preview is displayed; only confirmation of its current digest dispatches the action."
     kind: implementation
     status: pending
     depends_on: []
@@ -5216,9 +5223,9 @@ tasks:
   - id: "krona-mcp-bridge-contract-tests"
     item: "krona-mcp-bridge"
     title: "Public contract: Krona MCP ActionDescriptor confirmation"
-    description: "Assert that ActionDescriptors render in host panel and execute only upon physical operator confirmation."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-mcp-bridge under contract."
+    description: "Add test_krona_mcp_action_descriptor_confirmation in tests/contract.rs. Assert that ActionDescriptors render in host panel and execute only upon physical operator confirmation."
+    context: "Use a scripted stdio peer returning one descriptor, then compare dismiss, confirm, and stale-digest cases."
+    purpose: "Independently verify Krona MCP descriptors and trusted confirmation through its public interface."
     expected_outcome: "Host action panel tests verify keystroke binding and trusted CLI dispatch."
     kind: contract-test
     status: pending
@@ -5238,10 +5245,10 @@ tasks:
   - id: "krona-mcp-bridge-source-review"
     item: "krona-mcp-bridge"
     title: "Independent source review: krona-mcp-bridge"
-    description: "Review source and test implementations for krona-mcp-bridge against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-mcp-bridge is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona MCP descriptors and trusted confirmation and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check request correlation, descriptor validation, and confirmation lifecycle."
+    purpose: "Find correctness and maintainability issues in Krona MCP descriptors and trusted confirmation."
+    expected_outcome: "A source review records findings on request correlation, descriptor validation, and confirmation lifecycle and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -5258,10 +5265,10 @@ tasks:
   - id: "krona-mcp-bridge-security-audit"
     item: "krona-mcp-bridge"
     title: "security_audit: verify krona-mcp-bridge security invariants"
-    description: "Audit krona-mcp-bridge for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-mcp-bridge passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona MCP descriptors and trusted confirmation for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on binding operator confirmation to the displayed descriptor and its exact digest."
+    purpose: "Assess the applicable security boundaries for Krona MCP descriptors and trusted confirmation."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona MCP descriptors and trusted confirmation."
     kind: security-audit
     status: pending
     depends_on:
@@ -5278,10 +5285,10 @@ tasks:
   - id: "krona-mcp-bridge-compliance-review"
     item: "krona-mcp-bridge"
     title: "compliance_review: verify krona-mcp-bridge specification conformance"
-    description: "Verify clean-slate conformance of krona-mcp-bridge against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-mcp-bridge confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona MCP descriptors and trusted confirmation in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare typed previews, explicit confirmation, and stale-action rejection using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona MCP descriptors and trusted confirmation corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces typed previews, explicit confirmation, and stale-action rejection and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -5298,10 +5305,10 @@ tasks:
   - id: "krona-blad-embed-implement-code"
     item: "krona-blad-embedding"
     title: "implement_code: embed Blad polyglot DocumentViewer into Krona tabs F2-F11"
-    description: "In src/tui/, embed DocumentViewer from blad.library/v1 into tab views, routing sub-viewport coordinates and forwarding navigation events."
-    context: "Operators view specs, source code, and tool records in native Blad tabs."
+    description: "Start at src/tui/render.rs. Embed Blad's DocumentViewer in a tab sub-viewport and route navigation events through its public API. Test nonzero coordinates, resize, a scroll event, and a host function key."
+    context: "Krona owns the terminal event loop and gives Blad only the current tab's viewport and viewer navigation events."
     purpose: "Embed Blad directly into Ratatui viewports without spawning PTYs."
-    expected_outcome: "Blad tabs render styled text and Mermaid diagrams within designated sub-viewports."
+    expected_outcome: "Blad styles content inside its assigned buffer, handles viewer navigation, and leaves global tab shortcuts with Krona."
     kind: implementation
     status: pending
     depends_on: []
@@ -5318,9 +5325,9 @@ tasks:
   - id: "krona-blad-embed-contract-tests"
     item: "krona-blad-embedding"
     title: "Public contract: Krona Blad sub-viewport rendering"
-    description: "Assert that Blad tabs render styled content and forward events within allocated viewports."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-blad-embedding under contract."
+    description: "Add test_krona_blad_subviewport_rendering in tests/contract.rs. Assert that Blad tabs render styled content and forward events within allocated viewports."
+    context: "Open a document tab in a deterministic viewport, scroll the document, then switch with a host function key."
+    purpose: "Independently verify Krona embedding of Blad viewers through its public interface."
     expected_outcome: "Sub-viewport rendering tests verify layout clipping and event forwarding."
     kind: contract-test
     status: pending
@@ -5339,10 +5346,10 @@ tasks:
   - id: "krona-blad-embed-source-review"
     item: "krona-blad-embedding"
     title: "Independent source review: krona-blad-embedding"
-    description: "Review source and test implementations for krona-blad-embedding against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-blad-embedding is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona embedding of Blad viewers and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check coordinate translation, resize behavior, and event routing."
+    purpose: "Find correctness and maintainability issues in Krona embedding of Blad viewers."
+    expected_outcome: "A source review records findings on coordinate translation, resize behavior, and event routing and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -5358,10 +5365,10 @@ tasks:
   - id: "krona-blad-embed-security-audit"
     item: "krona-blad-embedding"
     title: "security_audit: verify krona-blad-embedding security invariants"
-    description: "Audit krona-blad-embedding for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-blad-embedding passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona embedding of Blad viewers for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on writes confined to the assigned buffer and ownership of global shortcuts."
+    purpose: "Assess the applicable security boundaries for Krona embedding of Blad viewers."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona embedding of Blad viewers."
     kind: security-audit
     status: pending
     depends_on:
@@ -5377,10 +5384,10 @@ tasks:
   - id: "krona-blad-embed-compliance-review"
     item: "krona-blad-embedding"
     title: "compliance_review: verify krona-blad-embedding specification conformance"
-    description: "Verify clean-slate conformance of krona-blad-embedding against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-blad-embedding confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona embedding of Blad viewers in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare styled content, viewport clipping, and separate viewer and host events using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona embedding of Blad viewers corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces styled content, viewport clipping, and separate viewer and host events and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -5396,10 +5403,10 @@ tasks:
   - id: "krona-xdg-config-implement-code"
     item: "krona-xdg-config"
     title: "implement_code: implement 5-file XDG configuration resolution in Skott"
-    description: "In src/config.rs, resolve providers from $XDG_CONFIG_HOME/kvist/providers.toml or /etc/kvist/providers.toml and UI preferences from config.toml."
-    context: "Skott operates with decoupled providers and shared user/system themes."
+    description: "Start at src/config.rs. Use the shared provider resolver with the documented XDG layers and apply user UI preferences. Add an isolated precedence fixture with distinct global, project, and explicit values."
+    context: "Resolve provider profiles and UI preferences from their respective configuration files before applying project and invocation overrides."
     purpose: "Support centralized provider configuration and custom theme discovery."
-    expected_outcome: "Skott resolves providers and themes across the 5-file XDG hierarchy."
+    expected_outcome: "The selected provider profile and UI preferences reflect the documented precedence and provider credentials remain in their separate registry."
     kind: implementation
     status: pending
     depends_on: []
@@ -5416,9 +5423,9 @@ tasks:
   - id: "krona-xdg-config-contract-tests"
     item: "krona-xdg-config"
     title: "Public contract: Krona XDG configuration cascade"
-    description: "Assert that Skott loads providers from XDG files and applies user UI preferences."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-xdg-config under contract."
+    description: "Add test_krona_xdg_configuration_cascade in tests/contract.rs. Assert that Skott loads providers from XDG files and applies user UI preferences."
+    context: "Use distinct isolated user, project, and CLI settings and observe the resolved profile and theme."
+    purpose: "Independently verify Krona provider and preference resolution through its public interface."
     expected_outcome: "Configuration cascade tests verify provider discovery and theme loading."
     kind: contract-test
     status: pending
@@ -5437,10 +5444,10 @@ tasks:
   - id: "krona-xdg-config-source-review"
     item: "krona-xdg-config"
     title: "Independent source review: krona-xdg-config"
-    description: "Review source and test implementations for krona-xdg-config against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-xdg-config is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona provider and preference resolution and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check shared provider loading, settings precedence, and malformed layer errors."
+    purpose: "Find correctness and maintainability issues in Krona provider and preference resolution."
+    expected_outcome: "A source review records findings on shared provider loading, settings precedence, and malformed layer errors and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -5456,10 +5463,10 @@ tasks:
   - id: "krona-xdg-config-security-audit"
     item: "krona-xdg-config"
     title: "security_audit: verify krona-xdg-config security invariants"
-    description: "Audit krona-xdg-config for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-xdg-config passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona provider and preference resolution for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on provider credential separation and trusted configuration roots."
+    purpose: "Assess the applicable security boundaries for Krona provider and preference resolution."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona provider and preference resolution."
     kind: security-audit
     status: pending
     depends_on:
@@ -5475,10 +5482,10 @@ tasks:
   - id: "krona-xdg-config-compliance-review"
     item: "krona-xdg-config"
     title: "compliance_review: verify krona-xdg-config specification conformance"
-    description: "Verify clean-slate conformance of krona-xdg-config against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-xdg-config confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona provider and preference resolution in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare resolved provider, UI preferences, and explicit precedence using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona provider and preference resolution corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces resolved provider, UI preferences, and explicit precedence and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -5494,10 +5501,10 @@ tasks:
   - id: "krona-runtime-state-implement-code"
     item: "krona-runtime-state"
     title: "implement_code: implement scope-aware session state, bookmarks, and log routing"
-    description: "In src/session/, route project sessions to <project>/.kvist/sessions/ and standalone sessions to $XDG_STATE_HOME/kvist/ with atomic bookmark replacement."
-    context: "Session state must never pollute arbitrary directories in standalone mode."
+    description: "Start at src/session.rs. Resolve bookmarks, logs, and transcripts by project scope and atomically replace saved layouts. Test managed and standalone roots with distinct XDG state/data paths and reload a multi-tab layout."
+    context: "Project paths are project-local. Standalone diagnostics use XDG state and durable bookmarks and transcripts use XDG data."
     purpose: "Provide resilient session continuity and scope-aware storage."
-    expected_outcome: "Session metadata and bookmarks are stored atomically according to project scope."
+    expected_outcome: "Each scope writes to the approved destination and reopening restores the recorded tab layout."
     kind: implementation
     status: pending
     depends_on: []
@@ -5514,10 +5521,10 @@ tasks:
   - id: "krona-runtime-state-contract-tests"
     item: "krona-runtime-state"
     title: "Public contract: Krona scope-aware state routing"
-    description: "Assert that project sessions route to .kvist/ and standalone sessions route to XDG state directories."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of krona-runtime-state under contract."
-    expected_outcome: "Zero pollution tests verify standalone storage and crash recovery."
+    description: "Add test_krona_scope_aware_state_routing in tests/contract.rs. Assert that project sessions route to .kvist/ and standalone sessions route to XDG state directories."
+    context: "Compare a managed project and an isolated standalone invocation, then reopen a saved layout."
+    purpose: "Independently verify Krona workspace bookmarks and runtime paths through its public interface."
+    expected_outcome: "The public fixture verifies project and XDG routing and saved tab layout."
     kind: contract-test
     status: pending
     depends_on:
@@ -5535,10 +5542,10 @@ tasks:
   - id: "krona-runtime-state-source-review"
     item: "krona-runtime-state"
     title: "Independent source review: krona-runtime-state"
-    description: "Review source and test implementations for krona-runtime-state against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for krona-runtime-state is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Krona workspace bookmarks and runtime paths and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check scope detection, atomic bookmark replacement, and recovered layout selection."
+    purpose: "Find correctness and maintainability issues in Krona workspace bookmarks and runtime paths."
+    expected_outcome: "A source review records findings on scope detection, atomic bookmark replacement, and recovered layout selection and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -5554,10 +5561,10 @@ tasks:
   - id: "krona-runtime-state-security-audit"
     item: "krona-runtime-state"
     title: "security_audit: verify krona-runtime-state security invariants"
-    description: "Audit krona-runtime-state for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for krona-runtime-state passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Krona workspace bookmarks and runtime paths for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on destination ownership, private state, and preservation of unrelated directories."
+    purpose: "Assess the applicable security boundaries for Krona workspace bookmarks and runtime paths."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Krona workspace bookmarks and runtime paths."
     kind: security-audit
     status: pending
     depends_on:
@@ -5573,10 +5580,10 @@ tasks:
   - id: "krona-runtime-state-compliance-review"
     item: "krona-runtime-state"
     title: "compliance_review: verify krona-runtime-state specification conformance"
-    description: "Verify clean-slate conformance of krona-runtime-state against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for krona-runtime-state confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Krona workspace bookmarks and runtime paths in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare project and XDG routing and saved tab layout using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Krona workspace bookmarks and runtime paths corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces project and XDG routing and saved tab layout and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:

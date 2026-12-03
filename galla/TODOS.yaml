@@ -34,7 +34,7 @@ tasks:
   - id: "deny-egress-contract-test"
     title: "Verify admission of the deny-only network profile"
     description: "Use tests/contract.rs and galla::validation::parse_and_validate to exercise the network profile described in CONTRACT.md under Data and schemas. Start with a valid version-one request and vary only the network declaration."
-    context: "The baseline request uses mode deny and an empty allowed_sources list."
+    context: "Keep a valid request fixed while varying its network mode and allowed source list."
     purpose: "Give operators portable evidence that request admission enforces the published network profile."
     expected_outcome: "contract_deny_egress accepts the baseline and rejects both another mode and deny with a populated source list."
     kind: contract-test
@@ -56,7 +56,7 @@ tasks:
   - id: "deny-egress-security-audit"
     title: "Audit the private network namespace and confined IPC boundary"
     description: "Independently audit launch prerequisites, trusted helper inputs, descriptor lifetime, namespace isolation, pathname scoping, and the ACP relay capability. Report any gaps and unqualified host combinations."
-    context: "Denial through the public runner is necessary but not sufficient; the private namespace and IPC boundary need independent review."
+    context: "Focus the independent audit on private namespaces, pathname socket confinement, descriptor lifetime, and the scoped inference capability."
     purpose: "Catch gaps in the confinement implementation that a contract test cannot express before the deny-egress work is considered trustworthy."
     expected_outcome: "An independent audit of the namespace and IPC boundary with any gaps or unqualified host combinations reported."
     kind: security-audit
@@ -74,7 +74,7 @@ tasks:
   - id: "deny-egress-compliance-review"
     title: "Compare isolated execution evidence with current Galla intent"
     description: "Use an independently derived implementation record and matching test evidence to compare the accepted Galla intent with behavior; preserve discrepancies for human arbitration."
-    context: "The contract test and security audit evidence must be reconciled against the accepted intent before the deny-egress work is finalized."
+    context: "Compare deny-only admission, independent namespace evidence, and separate inference IPC grants using a clean-slate implementation record and attributed verification."
     purpose: "Close the delivery chain for the network-deny default with an independent compliance comparison."
     expected_outcome: "An independent compliance comparison of the execution evidence with the accepted Galla intent, with discrepancies preserved for human arbitration."
     kind: compliance-review
@@ -2325,15 +2325,16 @@ tasks:
   - id: "galla-runtime-routing-implement-code"
     item: "galla-runtime-state-routing"
     title: "implement_code: implement scope-aware runner log routing and zero directory pollution"
-    description: "In src/main.rs, route sandbox execution logs to <project>/.kvist/logs/galla.log in projects and $XDG_STATE_HOME/kvist/logs/ in standalone execution."
-    context: "Runner logs must never create .kvist/ in random working directories."
+    description: "Start at src/main.rs. Resolve the runner log destination from project scope and the XDG state root before initializing diagnostics. Add a component-local test with a managed root and an isolated standalone state root; assert that protocol output stays on its existing streams."
+    context: "Project runner logs belong under .kvist/logs/; standalone logs belong under the user's XDG state directory."
     purpose: "Ensure scope-aware log storage and non-polluting standalone execution."
-    expected_outcome: "Runner logs route according to workspace scope."
+    expected_outcome: "The same diagnostic reaches the scoped log destination in both fixtures, with unchanged protocol stdout and stderr."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "CONTRACT.md#scope-aware-runtime-state-routing"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     required_read_paths:
       - "src/main.rs"
     timestamps:
@@ -2346,16 +2347,17 @@ tasks:
   - id: "galla-runtime-routing-contract-tests"
     item: "galla-runtime-state-routing"
     title: "Public contract: Galla scope-aware log routing"
-    description: "Assert that standalone galla runs write logs to XDG state directories and never create .kvist/."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of galla-runtime-state-routing under contract."
-    expected_outcome: "Zero pollution tests verify log destination for standalone runner execution."
+    description: "Add test_galla_scope_aware_log_routing in tests/contract.rs. Assert that standalone galla runs write logs to XDG state directories and never create .kvist/."
+    context: "Use a bounded invalid request in a managed project and a standalone working directory with isolated state roots."
+    purpose: "Independently verify scope-aware runner log routing through its public interface."
+    expected_outcome: "The public fixture verifies project and standalone log destinations and preserved runner protocol output."
     kind: contract-test
     status: pending
     depends_on:
       - "galla-runtime-routing-implement-code"
     requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "CONTRACT.md#scope-aware-runtime-state-routing"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     regression_tests:
       - "test_galla_scope_aware_log_routing"
     timestamps:
@@ -2367,16 +2369,17 @@ tasks:
   - id: "galla-runtime-routing-source-review"
     item: "galla-runtime-state-routing"
     title: "Independent source review: galla-runtime-state-routing"
-    description: "Review source and test implementations for galla-runtime-state-routing against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for galla-runtime-state-routing is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review scope-aware runner log routing and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check scope detection, log destination selection, and unchanged protocol streams."
+    purpose: "Find correctness and maintainability issues in scope-aware runner log routing."
+    expected_outcome: "A source review records findings on scope detection, log destination selection, and unchanged protocol streams and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "galla-runtime-routing-contract-tests"
     requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "CONTRACT.md#scope-aware-runtime-state-routing"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -2386,16 +2389,17 @@ tasks:
   - id: "galla-runtime-routing-security-audit"
     item: "galla-runtime-state-routing"
     title: "security_audit: verify galla-runtime-state-routing security invariants"
-    description: "Audit galla-runtime-state-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for galla-runtime-state-routing passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect scope-aware runner log routing for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on log destination ownership, private file creation, and diagnostic redaction."
+    purpose: "Assess the applicable security boundaries for scope-aware runner log routing."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for scope-aware runner log routing."
     kind: security-audit
     status: pending
     depends_on:
       - "galla-runtime-routing-source-review"
     requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "CONTRACT.md#scope-aware-runtime-state-routing"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -2405,16 +2409,17 @@ tasks:
   - id: "galla-runtime-routing-compliance-review"
     item: "galla-runtime-state-routing"
     title: "compliance_review: verify galla-runtime-state-routing specification conformance"
-    description: "Verify clean-slate conformance of galla-runtime-state-routing against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for galla-runtime-state-routing confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for scope-aware runner log routing in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare project and standalone log destinations and preserved runner protocol output using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed scope-aware runner log routing corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces project and standalone log destinations and preserved runner protocol output and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
       - "galla-runtime-routing-security-audit"
     requirements:
-      - "REQUIREMENTS.md#SR-REQ-SESSION-MODE"
+      - "CONTRACT.md#scope-aware-runtime-state-routing"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"

@@ -150,22 +150,21 @@ tasks:
   - id: "acp-session-write-tests"
     item: "acp-session"
     title: "Public contract: acp session"
-    description: "Add contract_acp_session to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use the public Rust declarations and write an independent peer script to verify negotiation, sandbox cwd, denied client capabilities, suppression of startup text, and ordered observations including reasoning, context capacity and optional token usage. Do not read implementation files or reuse white-box fixtures. No subprocess, provider or network is needed."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_acp_session runs and passes with the approved component suite."
+    description: "Add contract_acp_session in tests/contract.rs. Drive the public sav::acp session API with an independently scripted in-memory peer. Assert v1 negotiation, selected cwd, capability declarations, and ordered prompt observations including reasoning, context capacity, and optional usage."
+    context: "Send a correlated startup text notification before the session opens, then distinct text during the first prompt. Only prompt text belongs to the answer."
+    purpose: "Verify ACP negotiation and the ordering and attribution of prompt observations."
+    expected_outcome: "Negotiation uses the selected cwd and documented capabilities; the observed answer contains only the prompt text and its ordered progress events."
     kind: contract-test
     status: pending
     depends_on:
       - "acp-session-diagnostics-implement-code"
     requirements:
-      - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     regression_tests:
       - "contract_acp_session"
     required_read_paths:
-      - "CONTRACT.md"
+      - "REQUIREMENTS.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
       updated_at: "2026-11-30T19:46:28Z"
@@ -176,21 +175,20 @@ tasks:
   - id: "acp-session-limits-write-tests"
     item: "acp-session"
     title: "Public contract: acp session limits"
-    description: "Add contract_acp_session_limits to the external suite. Start at the ACP v1 session API section of CONTRACT.md. Use public error types, callbacks, and your own in-memory peer input to verify invalid or oversized input, cancellation, mandatory recorder failure, and exactly-once cleanup without replay. Do not read implementation files or reuse the white-box fixture. No subprocess, provider or network is needed."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_acp_session_limits runs and passes with the approved component suite."
+    description: "Add contract_acp_session_limits in tests/contract.rs. Use a scripted peer and the public sav::acp errors and callbacks to exercise malformed and oversized input, cancellation, and mandatory recorder failure."
+    context: "Give each input a fresh in-memory session and count cleanup invocations alongside the recorded events."
+    purpose: "Verify the public session failure and cleanup lifecycle."
+    expected_outcome: "Each failure has its documented disposition and triggers cleanup exactly once. Cases that reach prompt dispatch send it once."
     kind: contract-test
     status: pending
     depends_on:
       - "acp-session-write-tests"
     requirements:
-      - "CONTRACT.md#acp-v1-session-api"
       - "REQUIREMENTS.md#AR-REQ-ACP-SESSION"
     regression_tests:
       - "contract_acp_session_limits"
     required_read_paths:
-      - "CONTRACT.md"
+      - "REQUIREMENTS.md"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-29T14:53:22Z"
@@ -200,10 +198,10 @@ tasks:
   - id: "acp-session-source-review"
     item: "acp-session"
     title: "Independent source review: acp-session"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Sav ACP v1 sessions and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check correlation, framing bounds, lifecycle callbacks, and observation mapping."
+    purpose: "Find correctness and maintainability issues in Sav ACP v1 sessions."
+    expected_outcome: "A source review records findings on correlation, framing bounds, lifecycle callbacks, and observation mapping and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -219,8 +217,8 @@ tasks:
   - id: "acp-session-security-audit"
     item: "acp-session"
     title: "security_audit: independently observe ACP session-backend bounds"
-    description: "Parent-arranged independent source/security observation of ACP session-backend framing bounds, numeric ID correlation, provider-to-client rejection, event mapping, and process-group cleanup on every outcome."
-    context: "No implementer self-certification or IMPL updates."
+    description: "Independently assess ACP frame bounds, numeric response correlation, bounded denial replies, redaction of mapped events, and the host-owned lifecycle handoff."
+    context: "Focus the independent audit on peer trust, least-authority callback replies, redaction, and exactly-once lifecycle handoff."
     purpose: "Retain authority and privacy evidence."
     expected_outcome: "Independent scoped observations for arbitration."
     kind: security-audit
@@ -241,7 +239,7 @@ tasks:
     item: "acp-session"
     title: "compliance_review: compare ACP session-backend evidence"
     description: "Parent-arranged separate source-blind comparison of the ACP session-backend requirement, contract and design against independent observations and attributed tests."
-    context: "Independent records are linked from IMPL.md; evidence limits and historical arbitration remain, with no acceptance or fabricated receipt."
+    context: "Compare valid startup, correlated observations, failure bounds, and teardown ownership using a clean-slate implementation record and attributed verification."
     purpose: "Retain discrepancies and human arbitration."
     expected_outcome: "Independent comparison and concrete evidence limits."
     kind: compliance-review
@@ -2245,10 +2243,10 @@ tasks:
   - id: "sa-10-write-tests"
     item: "sa-10"
     title: "Public contract: sa 10"
-    description: "Add a case named contract_sa_10 to the external test suite. Using only the public interface and deterministic fixtures, verify that the native runtime exposes bounded events and does not apply an effect without host approval. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_sa_10 runs and passes with the approved component suite."
+    description: "Add contract_sa_10 in tests/contract.rs. Verify that the native runtime exposes bounded events and does not apply an effect without host approval."
+    context: "Use a deterministic native turn that proposes an effect and a host broker that records its decisions."
+    purpose: "Independently verify native runtime effect mediation through its public interface."
+    expected_outcome: "The public fixture verifies native turn events and host-owned effect authorization."
     kind: contract-test
     status: pending
     depends_on:
@@ -2268,10 +2266,10 @@ tasks:
   - id: "sa-10-source-review"
     item: "sa-10"
     title: "Independent source review: sa-10"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review native runtime effect mediation and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check event bounds, correlation, and the host broker's effect interface."
+    purpose: "Find correctness and maintainability issues in native runtime effect mediation."
+    expected_outcome: "A source review records findings on event bounds, correlation, and the host broker's effect interface and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -2290,7 +2288,7 @@ tasks:
     item: "sa-10"
     title: "Audit native agent loop"
     description: "Independently review prompt and result trust, tool intent validation, policy sequencing, retries, uncertain effects, context poisoning, checkpoint integrity, capability downgrade, cancellation, and denial-of-service bounds."
-    context: "A native loop becomes an authority-routing component even though it must never possess execution authority itself."
+    context: "Focus the independent audit on authorization routing, resource bounds, and evidence attribution."
     purpose: "Find paths by which model output, provider extensions, or replay state could bypass the broker or corrupt durable evidence."
     expected_outcome: "No unresolved high-confidence finding permits unapproved effects, hidden capability escalation, unsafe replay, or false success."
     kind: security-audit
@@ -2311,7 +2309,7 @@ tasks:
     item: "sa-10"
     title: "Review native agent compliance"
     description: "Derive native loop behavior and evidence from code and tests without intended component documents, then compare it with the model, capability, broker, policy, execution, and journal contracts."
-    context: "The implementer cannot certify that agent parity was achieved without weakening the authority boundaries."
+    context: "Compare native turn events and host-owned effect authorization using a clean-slate implementation record and attributed verification."
     purpose: "Provide independent evidence that native model mode satisfies the layered architecture."
     expected_outcome: "The review classifies every native-loop guarantee and records discrepancies or unsupported provider/model combinations for arbitration."
     kind: compliance-review
@@ -2353,10 +2351,10 @@ tasks:
   - id: "sa-11-write-tests"
     item: "sa-11"
     title: "Public contract: sa 11"
-    description: "Add a case named contract_sa_11 to the external test suite. Using only the public interface and deterministic fixtures, verify that the selected external-agent tier fails closed when enforcement is unavailable and records bounded launch evidence. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_sa_11 runs and passes with the approved component suite."
+    description: "Add contract_sa_11 in tests/contract.rs. Verify that the selected external-agent tier fails closed when enforcement is unavailable and records bounded launch evidence."
+    context: "Use a fixture with a named external runtime and a backend that reports unavailable enforcement."
+    purpose: "Independently verify explicit selection of supervised external runtimes through its public interface."
+    expected_outcome: "The public fixture verifies classification, capability refusal, cancellation, and launch evidence."
     kind: contract-test
     status: pending
     depends_on:
@@ -2375,10 +2373,10 @@ tasks:
   - id: "sa-11-source-review"
     item: "sa-11"
     title: "Independent source review: sa-11"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review explicit selection of supervised external runtimes and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check runtime classification, capability admission, and lifecycle evidence."
+    purpose: "Find correctness and maintainability issues in explicit selection of supervised external runtimes."
+    expected_outcome: "A source review records findings on runtime classification, capability admission, and lifecycle evidence and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -2396,7 +2394,7 @@ tasks:
     item: "sa-11"
     title: "Audit opaque external-agent mode"
     description: "Independently review sandbox enforcement, inherited descriptors and credentials, network scope, provider permission flags, executable identity, structured event parsing, artifact attribution, cancellation, and escape behavior."
-    context: "An opaque agent can invoke internal shell, filesystem, browser, Git, or MCP tools outside Kvist's typed broker."
+    context: "Focus the independent audit on whole-process grant scope, credentials, explicit approvals, and event provenance."
     purpose: "Ensure process-level containment claims match the actual Linux execution backend and do not rely on cooperative provider behavior."
     expected_outcome: "No unresolved high-confidence issue permits an external agent to exceed its declared outer boundary or forge completion evidence."
     kind: security-audit
@@ -2417,7 +2415,7 @@ tasks:
     item: "sa-11"
     title: "Review external-agent compliance"
     description: "Derive external-agent launch, containment, event, and artifact behavior without intended component documents, then compare it with the opaque-backend contract and declared assurance tiers."
-    context: "Provider-specific functionality must not be described as fine-grained Kvist mediation when only process-level enforcement exists."
+    context: "Compare classification, capability refusal, cancellation, and launch evidence using a clean-slate implementation record and attributed verification."
     purpose: "Provide independent evidence for each supported external-agent adapter and execution tier."
     expected_outcome: "The review approves or rejects each agent/backend combination and records every non-equivalent capability or containment guarantee."
     kind: compliance-review
@@ -2458,10 +2456,10 @@ tasks:
   - id: "sa-13-write-tests"
     item: "sa-13"
     title: "Public contract: sa 13"
-    description: "Add a case named contract_sa_13 to the external test suite. Using only the public interface and deterministic fixtures, verify that a configured public MCP route rejects calls lacking an exact authorization without contacting a real server. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_sa_13 runs and passes with the approved component suite."
+    description: "Add contract_sa_13 in tests/contract.rs. Verify that a configured public MCP route rejects calls lacking an exact authorization without contacting a real server."
+    context: "Use a deterministic MCP endpoint description with a recording transport for admitted calls."
+    purpose: "Independently verify brokered MCP tool and resource transport through its public interface."
+    expected_outcome: "The public fixture verifies MCP discovery, exact authorization, transport bounds, and evidence."
     kind: contract-test
     status: pending
     depends_on:
@@ -2480,10 +2478,10 @@ tasks:
   - id: "sa-13-source-review"
     item: "sa-13"
     title: "Independent source review: sa-13"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review brokered MCP tool and resource transport and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check schema identity, broker sequencing, cancellation, and bounded resource reads."
+    purpose: "Find correctness and maintainability issues in brokered MCP tool and resource transport."
+    expected_outcome: "A source review records findings on schema identity, broker sequencing, cancellation, and bounded resource reads and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -2502,7 +2500,7 @@ tasks:
     item: "sa-13"
     title: "Audit brokered MCP host"
     description: "Independently review server identity and launch, schema changes, transport parsing, resource and URI canonicalization, credentials, network scope, cancellation, output bounds, confused-deputy paths, and event redaction."
-    context: "An imported MCP server is untrusted executable or networked code with a model-facing schema."
+    context: "Focus the independent audit on per-call authorization, server identity, credentials, and redacted events."
     purpose: "Find paths by which MCP can broaden authority, exfiltrate data, forge tool identity, or bypass execution controls."
     expected_outcome: "No unresolved high-confidence issue permits an unapproved server, destination, resource, credential, or effect."
     kind: security-audit
@@ -2523,7 +2521,7 @@ tasks:
     item: "sa-13"
     title: "Review MCP host compliance"
     description: "Derive MCP server, schema, call, resource, authorization, transport, and event behavior without intended component documents, then compare it with the brokered protocol contract."
-    context: "Protocol compatibility cannot certify policy mediation or containment."
+    context: "Compare MCP discovery, exact authorization, transport bounds, and evidence using a clean-slate implementation record and attributed verification."
     purpose: "Provide independent evidence for every approved MCP server and execution tier."
     expected_outcome: "The review approves exact combinations, records semantic gaps, and rejects every nominally compatible server that cannot preserve the authority boundary."
     kind: compliance-review
@@ -2562,10 +2560,10 @@ tasks:
   - id: "sa-15-write-tests"
     item: "sa-15"
     title: "Public contract: sa 15"
-    description: "Add a case named contract_sa_15 to the external test suite. Using only the public interface and deterministic fixtures, verify that the public stream preserves turn event order and bounded cancellation with a deterministic fake transport. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_sa_15 runs and passes with the approved component suite."
+    description: "Add contract_sa_15 in tests/contract.rs. Verify that the public stream preserves turn event order and bounded cancellation with a deterministic fake transport."
+    context: "Use a fake model transport and a controlled consumer that reads slowly and cancels midway."
+    purpose: "Independently verify bounded Sav stream consumption through its public interface."
+    expected_outcome: "The public fixture verifies ordered events, bounded buffering, cancellation, and clean shutdown."
     kind: contract-test
     status: pending
     depends_on:
@@ -2584,10 +2582,10 @@ tasks:
   - id: "sa-15-source-review"
     item: "sa-15"
     title: "Independent source review: sa-15"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review bounded Sav stream consumption and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check ordered assembly, backpressure, consumer errors, and shutdown ownership."
+    purpose: "Find correctness and maintainability issues in bounded Sav stream consumption."
+    expected_outcome: "A source review records findings on ordered assembly, backpressure, consumer errors, and shutdown ownership and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -2604,7 +2602,7 @@ tasks:
     item: "sa-15"
     title: "Audit isolated stream delivery"
     description: "Independently review queue bounds, wakeups, cancellation races, deadline ownership, consumer abandonment, thread and task lifetime, error redaction, event ordering, and cleanup for every stream transport."
-    context: "Concurrency introduced to isolate caller work can create denial-of-service, detached-work, stale-borrow, ordering, or evidence-integrity failures."
+    context: "Focus the independent audit on queue bounds, cancellation, worker lifetime, and terminal event integrity."
     purpose: "Challenge the new concurrency boundary before hosts rely on preemptive stream supervision."
     expected_outcome: "No slow or failed consumer can escape bounds, retain sensitive events indefinitely, outlive the call, or falsify terminal stream state."
     kind: security-audit
@@ -2625,7 +2623,7 @@ tasks:
     item: "sa-15"
     title: "Review isolated stream compliance"
     description: "Derive stream production, buffering, delivery, timeout, cancellation, failure, cleanup, and terminal assembly behavior from code without intended component documents, then compare it with the approved callback-free contract."
-    context: "The implementation author cannot certify that concurrency preserves ordering, bounds, ownership, and deterministic shutdown."
+    context: "Compare ordered events, bounded buffering, cancellation, and clean shutdown using a clean-slate implementation record and attributed verification."
     purpose: "Record independent evidence that stream delivery no longer depends on synchronous callback cooperation."
     expected_outcome: "The review confirms every stream invariant or blocks adoption with precise discrepancies and reproducible evidence."
     kind: compliance-review
@@ -2682,8 +2680,8 @@ tasks:
   - id: "sa-16-contract-tests"
     item: "sa-16"
     title: "Verify Sav registry selection through the public CLI"
-    description: "Add contract_sa_16_registry_selection to the external suite. Invoke the documented sav registry inspection command with isolated HOME and XDG_CONFIG_HOME. Give the same named profile different valid values in explicit, project and user registries; check the documented precedence and that a missing explicit file is reported rather than silently falling back. Do not start a provider or rely on retired configuration paths."
-    context: "The current shared registry contract governs this follow-up, not the historical migration behavior."
+    description: "Add contract_sa_16_registry_selection in tests/contract.rs. Invoke the public Sav registry command with different valid definitions for one profile across explicit, project and user registries. Check precedence and the diagnostic for a missing explicit file."
+    context: "Give one profile different values in explicit, project, and user registries with isolated environment roots."
     purpose: "Verify the configuration-selection behavior visible to a standalone consumer."
     expected_outcome: "contract_sa_16_registry_selection and the approved component suite pass."
     kind: contract-test
@@ -2691,8 +2689,8 @@ tasks:
     depends_on:
       - "sa-16-implement-code"
     requirements:
-      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
     regression_tests:
       - "contract_sa_16_registry_selection"
     timestamps:
@@ -2704,19 +2702,19 @@ tasks:
   - id: "sa-16-source-review"
     item: "sa-16"
     title: "Independent source review: sa-16"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review public Sav registry selection and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check registry precedence, error propagation, and canonical command naming."
+    purpose: "Find correctness and maintainability issues in public Sav registry selection."
+    expected_outcome: "A source review records findings on registry precedence, error propagation, and canonical command naming and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "sa-16-contract-tests"
     requirements:
       - "CONTRACT.md#Provided-interfaces"
-      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#AR-REQ-SHARED-RUNTIME"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -2727,7 +2725,7 @@ tasks:
     item: "sa-16"
     title: "Audit agent runtime rename"
     description: "Independently review profile-path fallback, link handling, canonical-path precedence, Cargo feature containment, executable selection, and stale identifier paths that could load unintended configuration or bypass existing boundaries."
-    context: "Configuration migration and executable renaming can accidentally select untrusted state or produce divergent security behavior."
+    context: "Focus the independent audit on config origin, credential-safe diagnostics, and explicit file selection."
     purpose: "Ensure the rename changes identity only and does not weaken profile, process, transport, or authority controls."
     expected_outcome: "No legacy fallback overrides canonical configuration, follows an unsafe path, broadens execution, or changes transport authority."
     kind: security-audit
@@ -2747,8 +2745,8 @@ tasks:
   - id: "sa-16-compliance-review"
     item: "sa-16"
     title: "Review agent runtime rename compliance"
-    description: "Derive package, crate, executable, component path, profile resolution, and documentation behavior from source without intended component documents, then compare it with the accepted rename contract."
-    context: "The implementation author cannot certify that a repository-wide rename is complete or compatibility-safe."
+    description: "Derive current Sav command identity and profile resolution from source and tests in a clean-slate context. Compare the resulting record with the configuration and CLI intent in a separate source-blind context."
+    context: "Compare public command identity, precedence, and diagnostics for an absent explicit registry using a clean-slate implementation record and attributed verification."
     purpose: "Record independent evidence that technical names and migration behavior match the approved public contract."
     expected_outcome: "The review identifies every stale non-migration identifier or behavioral discrepancy before the rename is declared complete."
     kind: compliance-review
@@ -2807,8 +2805,8 @@ tasks:
   - id: "sa-17-contract-tests"
     item: "sa-17"
     title: "Verify llama-server discovery through the public CLI"
-    description: "Add contract_sa_17_llama_catalog to the external suite. Point sav models at a deterministic numeric-loopback fixture serving documented llama-server catalog responses and assert that the public result retains the first occurrence of each valid model in provider order. A wholly invalid list must give an explicit error. Do not use a real provider, ambient registry, or internal discovery helper."
-    context: "Use the documented sav models CLI and public catalog behavior."
+    description: "Add contract_sa_17_llama_catalog in tests/contract.rs. Point sav models at an isolated numeric-loopback fixture serving documented llama-server catalog responses. Assert that valid models keep their first occurrence in provider order and a wholly invalid list produces a specific diagnostic."
+    context: "Serve duplicate entries and then an invalid catalogue through a numeric-loopback fixture."
     purpose: "Verify that a discovery consumer can distinguish an ordered usable catalog from an invalid one."
     expected_outcome: "contract_sa_17_llama_catalog and the approved component suite pass."
     kind: contract-test
@@ -2829,10 +2827,10 @@ tasks:
   - id: "sa-17-source-review"
     item: "sa-17"
     title: "Independent source review: sa-17"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Sav llama-server model catalogue selection and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check provider ordering, deduplication, and validation of returned identifiers."
+    purpose: "Find correctness and maintainability issues in Sav llama-server model catalogue selection."
+    expected_outcome: "A source review records findings on provider ordering, deduplication, and validation of returned identifiers and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -2851,7 +2849,7 @@ tasks:
     item: "sa-17"
     title: "Audit llama-server setup discovery"
     description: "Independently review URL construction, curl configuration isolation, subprocess bounds, JSON and model-ID validation, terminal output, selection parsing, command quoting, provider-response handling, and configuration persistence."
-    context: "Model discovery consumes untrusted network JSON and reflects selected identifiers into terminal output and a persisted executable command."
+    context: "Focus the independent audit on untrusted catalogue values, response bounds, and safe persisted selections."
     purpose: "Prevent option injection, terminal control injection, unbounded output, model confusion, and unintended endpoint selection."
     expected_outcome: "No discovered or manually entered value can escape its argument/JSON boundary, exceed declared bounds, override the endpoint, or silently select another model."
     kind: security-audit
@@ -2872,7 +2870,7 @@ tasks:
     item: "sa-17"
     title: "Review llama-server setup compliance"
     description: "Derive probe, discovery, selection, qualification, and persisted-command behavior from source without intended component documents, then compare it with the accepted setup contract."
-    context: "A successful request alone does not establish bounded discovery, deterministic selection, or configuration safety."
+    context: "Compare ordered unique models, rejected invalid catalogues, and selected provider identity using a clean-slate implementation record and attributed verification."
     purpose: "Record independent evidence that setup behavior matches the provider-neutral profile contract."
     expected_outcome: "The review confirms the advertised model path and all failure behavior or blocks completion with precise discrepancies."
     kind: compliance-review
@@ -3056,7 +3054,7 @@ tasks:
     item: "sa-01-reverification"
     title: "Verify Sav's public host-execution consent boundary"
     description: "Add contract_sa_01_host_consent to the external suite. Pass sav run a deterministic local command that writes a sentinel. Verify the CLI refuses to run it without explicit host-execution acknowledgement and produces no sentinel, then verify the acknowledged invocation can run the same command. Use only a temporary fixture and the public CLI."
-    context: "This follow-up checks a consumer-visible guarantee of the already implemented supervisor. No provider, network or nested sandbox is needed."
+    context: "Use a temporary local command with a sentinel output and compare the public CLI with and without acknowledgement."
     purpose: "Check that explicit consent distinguishes refusal from actual host execution."
     expected_outcome: "contract_sa_01_host_consent and the approved component suite pass."
     kind: contract-test
@@ -3077,10 +3075,10 @@ tasks:
   - id: "sa-01-reverification-source-review"
     item: "sa-01-reverification"
     title: "Independent source review: sa-01-reverification"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Sav explicit host execution consent and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check approval handling, subprocess dispatch, and observable refusal."
+    purpose: "Find correctness and maintainability issues in Sav explicit host execution consent."
+    expected_outcome: "A source review records findings on approval handling, subprocess dispatch, and observable refusal and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3098,7 +3096,7 @@ tasks:
     item: "sa-01-reverification"
     title: "Re-run standalone supervision security audit"
     description: "Independently re-run the extracted host execution security audit in a genuine agent context, covering process-group termination, stream handling, prompt files, command parsing, retry classification, and unsupported-platform gates."
-    context: "The branch review found the placeholder-era attempt logs for the completed sa-01 security audit contain only echo-placeholder agent output, so the recorded completion is not valid independent evidence."
+    context: "Use fresh process and supervision evidence for consent, bounded streams, and termination in this audit."
     purpose: "Replace the placeholder-era security receipts with genuine independent findings."
     expected_outcome: "A genuine independent audit records or remediates every high-confidence finding, and its disposition is retained for human arbitration against the placeholder-era receipts."
     kind: security-audit
@@ -3119,7 +3117,7 @@ tasks:
     item: "sa-01-reverification"
     title: "Re-run standalone supervision compliance review"
     description: "Re-derive the implementation record from source and test evidence in a clean-slate context, then compare it with the agent runtime requirements, contract, and design in a separate source-blind context."
-    context: "The placeholder-era compliance receipts for the completed sa-01 review contain only echo-placeholder agent output, so the recorded completion is not valid independent evidence."
+    context: "Use the fresh supervision audit and attributed CLI consent tests as the evidence for the comparison."
     purpose: "Preserve independent evidence that the extracted runtime matches its declared behavior."
     expected_outcome: "A clean-slate record and source-blind comparison classify every clause, retaining discrepancies for explicit human arbitration."
     kind: compliance-review
@@ -3127,8 +3125,6 @@ tasks:
     depends_on:
       - "sa-01-reverification-security-audit"
     requirements:
-      - "REVIEW_RUNBOOK.md#Clean-slate-implementation-record-pass"
-      - "REVIEW_RUNBOOK.md#Source-blind-compliance-pass"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
@@ -3139,15 +3135,16 @@ tasks:
   - id: "msrv-195-docs-align"
     item: "msrv-195-docs-align"
     title: "Align MSRV statements with the 1.95 manifest floor"
-    description: "Update the root TODO.md AGN-09 acceptance criteria, the sav quality constraints, and the Rig evaluation notes that still state Rust 1.94 as the supported MSRV to the 1.95 floor declared by the workspace manifests, retaining the historical 1.94 Rig rationale as history. White-box verification: Write tests that the MSRV declared by every workspace package manifest matches the toolchain pinned by the CI MSRV job and the just msrv recipe, and that intent documents stating the supported MSRV cite the same floor."
-    context: "The reedline 0.51 shell integration raised the manifest MSRV to 1.95, but intent and evaluation documents still cite 1.94, which a compliance review would flag as drift."
+    description: "Compare Sav's supported compiler floor in REQUIREMENTS.md and CONTRACT.md with Cargo.toml. Reconcile any local documentation drift and verify the crate in the exact workspace Rust 1.95.0 lane. Keep historical evaluation notes distinguishable from the supported floor."
+    context: "The workspace manifests and Sav requirements specify Rust 1.95. Use the dedicated MSRV lane to verify the supported consumer build."
     purpose: "Keep binding intent documents consistent with the declared toolchain floor."
-    expected_outcome: "Every MSRV statement in the root backlog, sav requirements, and evaluation docs matches the 1.95 manifest floor. All approved component tests pass."
+    expected_outcome: "Sav's local documentation and package metadata agree on Rust 1.95, with an attributed build in the exact minimum-version lane."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
@@ -3159,7 +3156,7 @@ tasks:
     item: "msrv-195-docs-align"
     title: "Verify a Sav consumer builds and runs at the supported Rust floor"
     description: "Add contract_msrv_195_consumer to the external suite. Write a small downstream-style example that uses Sav's public Registry parser and named-profile resolution to load and select a valid in-memory profile, then asserts an observable selection result. Use the existing exact Rust 1.95.0 CI or just msrv lane to confirm the public example builds and passes at the advertised floor; a run on newer stable alone is not MSRV evidence."
-    context: "The implementation task checks workspace manifest, CI and documentation alignment. This phase checks downstream use without reading those private inputs or invoking Cargo from the test."
+    context: "Build the downstream Registry example in the exact Rust 1.95.0 lane."
     purpose: "Catch public API or build compatibility drift at Sav's documented minimum compiler."
     expected_outcome: "contract_msrv_195_consumer and the approved component suite pass, with a separate Rust 1.95.0 run recorded."
     kind: contract-test
@@ -3167,8 +3164,8 @@ tasks:
     depends_on:
       - "msrv-195-docs-align"
     requirements:
-      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     regression_tests:
       - "contract_msrv_195_consumer"
@@ -3181,17 +3178,17 @@ tasks:
   - id: "msrv-195-docs-align-source-review"
     item: "msrv-195-docs-align"
     title: "Independent source review: msrv-195-docs-align"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review Sav's documented Rust 1.95 minimum and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check manifest, CI and documentation agreement and the downstream fixture."
+    purpose: "Find correctness and maintainability issues in Sav's documented Rust 1.95 minimum."
+    expected_outcome: "A source review records findings on manifest, CI and documentation agreement and the downstream fixture and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
       - "msrv-195-docs-align-write-tests"
     requirements:
-      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3201,17 +3198,17 @@ tasks:
   - id: "msrv-195-docs-align-security-audit"
     item: "msrv-195-docs-align"
     title: "Independent security audit: msrv-195-docs-align"
-    description: "Review the changed source and test evidence for relevant security boundaries, authority and failure handling. Record material findings for human disposition."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently inspect Sav's documented Rust 1.95 minimum for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on dependency and toolchain authority in the MSRV lane."
+    purpose: "Assess the applicable security boundaries for Sav's documented Rust 1.95 minimum."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav's documented Rust 1.95 minimum."
     kind: security-audit
     status: pending
     depends_on:
       - "msrv-195-docs-align-source-review"
     requirements:
-      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3221,17 +3218,17 @@ tasks:
   - id: "msrv-195-docs-align-compliance-review"
     item: "msrv-195-docs-align"
     title: "Independent compliance review: msrv-195-docs-align"
-    description: "Derive an independent source and test observation, then compare it against approved intent without source access. Record material discrepancies for human disposition."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Derive observed behavior for Sav's documented Rust 1.95 minimum in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare documented Rust floor and the attributed downstream build result using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Sav's documented Rust 1.95 minimum corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces documented Rust floor and the attributed downstream build result and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
       - "msrv-195-docs-align-security-audit"
     requirements:
-      - "CONTRACT.md#Shared-registry-configuration-ADR-0015"
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
       updated_at: "2026-11-29T16:21:52Z"
@@ -3242,7 +3239,7 @@ tasks:
     item: "provider-timings"
     title: "implement_code: expose optional provider phase counts"
     description: "Normalize measured llama-server prompt and generation counts in terminal results. White-box verification: Exercise phase timings independently of usage, including partial streaming and missing fields."
-    context: "Reuse existing optional ModelTimings; do not make a new provider request."
+    context: "ModelTimings is already optional on the normalized result. Use it to carry measured prompt and generation timing from the existing provider response."
     purpose: "Permit accurate phase-specific observations."
     expected_outcome: "Optional counts survive streaming merges without affecting usage or transport limits. All approved component tests pass."
     kind: implementation
@@ -3259,10 +3256,10 @@ tasks:
   - id: "provider-timings-write-tests"
     item: "provider-timings"
     title: "Public contract: provider timings"
-    description: "Add a case named contract_provider_timings to the external test suite. Using only the public interface and deterministic fixtures, verify that a public transport result distinguishes optional phase timings from token usage. Do not inspect or edit component internals."
-    context: "Independent public-contract verification after implementation and white-box tests. Use the linked public clauses and the documented public API or CLI."
-    purpose: "Check the promised behavior independently of implementation choices."
-    expected_outcome: "contract_provider_timings runs and passes with the approved component suite."
+    description: "Add contract_provider_timings in tests/contract.rs. Verify that a public transport result distinguishes optional phase timings from token usage."
+    context: "Use usage and timing values that are deliberately distinct in a scripted streaming response."
+    purpose: "Independently verify measured provider phase timings through its public interface."
+    expected_outcome: "The public fixture verifies provider-measured prompt and generation timing, distinct from token usage."
     kind: contract-test
     status: pending
     depends_on:
@@ -3280,10 +3277,10 @@ tasks:
   - id: "provider-timings-source-review"
     item: "provider-timings"
     title: "Independent source review: provider-timings"
-    description: "Review the change and its tests for correctness, structure, idiomatic code, maintainability, justified efficiency, robustness, logging and error handling. Cite concrete evidence; route material findings to a human decision."
-    context: "Independent review of the selected delivery task after its preceding phase passes."
-    purpose: "Find material defects before the task can advance."
-    expected_outcome: "The report records review evidence; unresolved material findings hold progression."
+    description: "Independently review measured provider phase timings and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check optional timing projection, missing fields, and preservation of token usage."
+    purpose: "Find correctness and maintainability issues in measured provider phase timings."
+    expected_outcome: "A source review records findings on optional timing projection, missing fields, and preservation of token usage and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3300,7 +3297,7 @@ tasks:
     item: "provider-timings"
     title: "security_audit: inspect optional timing parsing"
     description: "Check malformed fields, bounded parsing, and unchanged transport authority."
-    context: "Timing fields remain advisory data from an untrusted provider."
+    context: "Focus the independent audit on validation of untrusted provider timing and count fields."
     purpose: "Keep measurements out of enforcement decisions."
     expected_outcome: "Independent findings or evidence gaps are recorded."
     kind: security-audit
@@ -3320,7 +3317,7 @@ tasks:
     item: "provider-timings"
     title: "compliance_review: compare phase-count observations"
     description: "Compare the contract with source-derived observations and transport evidence without source."
-    context: "Receipt-independent comparison does not imply acceptance."
+    context: "Compare provider-measured prompt and generation timing, distinct from token usage using a clean-slate implementation record and attributed verification."
     purpose: "Retain independent evidence for the runtime contract."
     expected_outcome: "Any discrepancy is reported for human disposition."
     kind: compliance-review
@@ -3338,10 +3335,10 @@ tasks:
   - id: "sav-xdg-providers-implement-code"
     item: "sav-xdg-providers"
     title: "implement_code: load decoupled providers from XDG and system providers.toml"
-    description: "In src/registry.rs and src/registry_toml.rs, load provider definitions from $XDG_CONFIG_HOME/kvist/providers.toml and /etc/kvist/providers.toml."
-    context: "Providers are decoupled from project repositories and shared across projects."
+    description: "Start at src/registry.rs and src/registry_toml.rs. Resolve user and system providers.toml using the documented ordering and whole-profile replacement. Add isolated root tests for overlapping profiles and malformed configuration."
+    context: "The user and system registries are shared across projects. A higher-priority profile replaces the lower-priority definition as a whole."
     purpose: "Enable centralized provider configuration and multi-user machine sharing."
-    expected_outcome: "Sav resolves model endpoints from user/system providers.toml without project duplication."
+    expected_outcome: "Profile lookup selects the documented definition and reports malformed selected files without leaking provider credentials."
     kind: implementation
     status: pending
     depends_on: []
@@ -3358,9 +3355,9 @@ tasks:
   - id: "sav-xdg-providers-contract-tests"
     item: "sav-xdg-providers"
     title: "Public contract: Sav decoupled XDG providers loading"
-    description: "Assert that Sav loads provider endpoints from user and system XDG locations."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of sav-xdg-providers under contract."
+    description: "Add test_sav_decoupled_xdg_providers_loading in tests/contract.rs. Assert that Sav loads provider endpoints from user and system XDG locations."
+    context: "Use distinct definitions of the same provider/profile in isolated user and system registries."
+    purpose: "Independently verify Sav provider registry resolution through its public interface."
     expected_outcome: "Registry loading tests verify provider resolution and fallback precedence."
     kind: contract-test
     status: pending
@@ -3379,10 +3376,10 @@ tasks:
   - id: "sav-xdg-providers-source-review"
     item: "sav-xdg-providers"
     title: "Independent source review: sav-xdg-providers"
-    description: "Review source and test implementations for sav-xdg-providers against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for sav-xdg-providers is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Sav provider registry resolution and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check resolver precedence, whole-profile replacement, and invalid-file errors."
+    purpose: "Find correctness and maintainability issues in Sav provider registry resolution."
+    expected_outcome: "A source review records findings on resolver precedence, whole-profile replacement, and invalid-file errors and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3398,10 +3395,10 @@ tasks:
   - id: "sav-xdg-providers-security-audit"
     item: "sav-xdg-providers"
     title: "security_audit: verify sav-xdg-providers security invariants"
-    description: "Audit sav-xdg-providers for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for sav-xdg-providers passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Sav provider registry resolution for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on registry path trust and credential redaction."
+    purpose: "Assess the applicable security boundaries for Sav provider registry resolution."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav provider registry resolution."
     kind: security-audit
     status: pending
     depends_on:
@@ -3417,10 +3414,10 @@ tasks:
   - id: "sav-xdg-providers-compliance-review"
     item: "sav-xdg-providers"
     title: "compliance_review: verify sav-xdg-providers specification conformance"
-    description: "Verify clean-slate conformance of sav-xdg-providers against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for sav-xdg-providers confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Sav provider registry resolution in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare user and system provider selection and deterministic error behavior using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Sav provider registry resolution corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces user and system provider selection and deterministic error behavior and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3436,10 +3433,10 @@ tasks:
   - id: "sav-concurrency-implement-code"
     item: "sav-concurrency-budget"
     title: "implement_code: implement provider concurrency tracking and FIFO request queueing"
-    description: "In src/direct_transport.rs, track active requests per provider against max_concurrent_requests and queue excess requests in FIFO order with status reporting."
-    context: "Multiple Krona tabs issuing concurrent requests must not exceed provider rate limits."
+    description: "Start at src/direct_transport.rs. Admit requests per provider against max_concurrent_requests and expose queued status while requests wait in FIFO order. Add a deterministic test with one slot covering release after completion and cancellation of a queued request."
+    context: "Concurrent tabs can select the same provider. Apply the cap to that provider identity across all submitting sessions."
     purpose: "Prevent provider saturation and report queue status to tabs."
-    expected_outcome: "Concurrent model requests exceeding provider capacity queue gracefully."
+    expected_outcome: "In-flight requests respect the configured cap; the next eligible waiter starts in order and cancellation releases its queue entry."
     kind: implementation
     status: pending
     depends_on: []
@@ -3456,9 +3453,9 @@ tasks:
   - id: "sav-concurrency-contract-tests"
     item: "sav-concurrency-budget"
     title: "Public contract: Sav provider concurrency queueing"
-    description: "Assert that requests exceeding max_concurrent_requests queue in FIFO order."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of sav-concurrency-budget under contract."
+    description: "Add test_sav_provider_concurrency_queueing in tests/contract.rs. Assert that requests exceeding max_concurrent_requests queue in FIFO order."
+    context: "Use a controlled provider with one slot and three requests; release the first request while recording admission order."
+    purpose: "Independently verify Sav per-provider FIFO request admission through its public interface."
     expected_outcome: "Concurrency stress tests verify request queueing without dropping connections."
     kind: contract-test
     status: pending
@@ -3477,10 +3474,10 @@ tasks:
   - id: "sav-concurrency-source-review"
     item: "sav-concurrency-budget"
     title: "Independent source review: sav-concurrency-budget"
-    description: "Review source and test implementations for sav-concurrency-budget against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for sav-concurrency-budget is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Sav per-provider FIFO request admission and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check FIFO order, queue cancellation, and slot release on every outcome."
+    purpose: "Find correctness and maintainability issues in Sav per-provider FIFO request admission."
+    expected_outcome: "A source review records findings on FIFO order, queue cancellation, and slot release on every outcome and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3496,10 +3493,10 @@ tasks:
   - id: "sav-concurrency-security-audit"
     item: "sav-concurrency-budget"
     title: "security_audit: verify sav-concurrency-budget security invariants"
-    description: "Audit sav-concurrency-budget for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for sav-concurrency-budget passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Sav per-provider FIFO request admission for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on bounded per-provider bookkeeping and isolation between providers."
+    purpose: "Assess the applicable security boundaries for Sav per-provider FIFO request admission."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav per-provider FIFO request admission."
     kind: security-audit
     status: pending
     depends_on:
@@ -3515,10 +3512,10 @@ tasks:
   - id: "sav-concurrency-compliance-review"
     item: "sav-concurrency-budget"
     title: "compliance_review: verify sav-concurrency-budget specification conformance"
-    description: "Verify clean-slate conformance of sav-concurrency-budget against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for sav-concurrency-budget confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Sav per-provider FIFO request admission in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare in-flight cap, queued status, and order of admission using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Sav per-provider FIFO request admission corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces in-flight cap, queued status, and order of admission and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3534,10 +3531,10 @@ tasks:
   - id: "sav-navigator-role-implement-code"
     item: "sav-navigator-role"
     title: "implement_code: support navigator role profile and low-latency thinking effort"
-    description: "In src/catalog.rs and src/profile.rs, support the navigator role profile with conversational reasoning parameters and streaming response reserve."
-    context: "The navigator role requires low turn latency and reliable tool calling."
+    description: "Start at src/profile.rs and src/catalog.rs. Resolve the navigator binding with its configured model, reasoning settings and response reserve. Add a component-local fixture with distinct navigator and developer bindings."
+    context: "The host supplies the role binding and authority. Sav resolves the selected role's profile and response budget."
     purpose: "Provide tuned model parameters for Krona front-end guidance."
-    expected_outcome: "Sav configures and executes model requests for the navigator role."
+    expected_outcome: "The navigator receives its assigned model and budgets, and developer resolution retains its separate settings."
     kind: implementation
     status: pending
     depends_on: []
@@ -3554,9 +3551,9 @@ tasks:
   - id: "sav-navigator-role-contract-tests"
     item: "sav-navigator-role"
     title: "Public contract: Sav navigator role configuration"
-    description: "Assert that navigator role requests apply correct model profile and thinking parameters."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of sav-navigator-role under contract."
+    description: "Add test_sav_navigator_role_configuration in tests/contract.rs. Assert that navigator role requests apply correct model profile and thinking parameters."
+    context: "Resolve a navigator binding with distinct model, reasoning effort, and output reserve values."
+    purpose: "Independently verify Sav navigator profile resolution through its public interface."
     expected_outcome: "Role profile tests verify parameter binding and response streaming."
     kind: contract-test
     status: pending
@@ -3575,10 +3572,10 @@ tasks:
   - id: "sav-navigator-role-source-review"
     item: "sav-navigator-role"
     title: "Independent source review: sav-navigator-role"
-    description: "Review source and test implementations for sav-navigator-role against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for sav-navigator-role is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Sav navigator profile resolution and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check shared profile parsing, role-specific settings, and unchanged role defaults."
+    purpose: "Find correctness and maintainability issues in Sav navigator profile resolution."
+    expected_outcome: "A source review records findings on shared profile parsing, role-specific settings, and unchanged role defaults and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3594,10 +3591,10 @@ tasks:
   - id: "sav-navigator-role-security-audit"
     item: "sav-navigator-role"
     title: "security_audit: verify sav-navigator-role security invariants"
-    description: "Audit sav-navigator-role for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for sav-navigator-role passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Sav navigator profile resolution for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on host-owned tool grants and budget ceilings for the selected role."
+    purpose: "Assess the applicable security boundaries for Sav navigator profile resolution."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav navigator profile resolution."
     kind: security-audit
     status: pending
     depends_on:
@@ -3613,10 +3610,10 @@ tasks:
   - id: "sav-navigator-role-compliance-review"
     item: "sav-navigator-role"
     title: "compliance_review: verify sav-navigator-role specification conformance"
-    description: "Verify clean-slate conformance of sav-navigator-role against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for sav-navigator-role confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Sav navigator profile resolution in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare navigator model selection, reasoning settings, and reserve using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Sav navigator profile resolution corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces navigator model selection, reasoning settings, and reserve and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
@@ -3632,17 +3629,17 @@ tasks:
   - id: "sav-runtime-routing-implement-code"
     item: "sav-runtime-routing"
     title: "implement_code: route standalone model journals and logs to XDG directories"
-    description: "In src/observation/, route standalone diagnostic journals and trajectory logs to $XDG_STATE_HOME/kvist/logs/ with secret sanitization."
-    context: "Standalone tool runs must not create .kvist/ directories in arbitrary paths."
+    description: "Start at src/observation/mod.rs and src/observation/journal.rs. Resolve diagnostic journals from execution scope before opening them. Test both a project and an ordinary directory with isolated XDG roots and a redaction sentinel."
+    context: "Project diagnostics use the project log directory, while standalone diagnostics use XDG state. Apply the existing sanitization at the selected destination."
     purpose: "Ensure scope-aware journal storage and zero directory pollution."
-    expected_outcome: "Standalone journals route to XDG state directories and secrets are sanitized."
+    expected_outcome: "Both scopes write sanitized diagnostic journals at their expected destinations; the standalone working directory stays unchanged."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
     required_read_paths:
-      - "src/observation.rs"
+      - "src/observation/mod.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -3652,10 +3649,10 @@ tasks:
   - id: "sav-runtime-routing-contract-tests"
     item: "sav-runtime-routing"
     title: "Public contract: Sav standalone journal routing"
-    description: "Assert that standalone model runs store journals in XDG directories without local pollution."
-    context: "Independent public contract test outside the component boundary."
-    purpose: "Verify public behavior of sav-runtime-routing under contract."
-    expected_outcome: "Zero pollution tests verify journal storage and credential redaction."
+    description: "Add test_sav_standalone_journal_routing in tests/contract.rs. Assert that standalone model runs store journals in XDG directories without local pollution."
+    context: "Use an isolated working directory and XDG roots; run against a deterministic local provider and observe the resulting journal path."
+    purpose: "Independently verify Sav diagnostic journal destinations through its public interface."
+    expected_outcome: "The public fixture verifies project journal destinations, standalone XDG paths, and clean working directories."
     kind: contract-test
     status: pending
     depends_on:
@@ -3673,10 +3670,10 @@ tasks:
   - id: "sav-runtime-routing-source-review"
     item: "sav-runtime-routing"
     title: "Independent source review: sav-runtime-routing"
-    description: "Review source and test implementations for sav-runtime-routing against engineering quality, style, and memory safety standards."
-    context: "Independent code review phase following passing contract tests."
-    purpose: "Ensure maintainability, clean abstractions, and code health."
-    expected_outcome: "Source code for sav-runtime-routing is approved with zero unhandled diagnostics or style defects."
+    description: "Independently review Sav diagnostic journal destinations and its tests. Cite concrete defects with file and test references."
+    context: "Use the implementation diff and named fixtures to check scope detection, state and data directories, and journal cleanup."
+    purpose: "Find correctness and maintainability issues in Sav diagnostic journal destinations."
+    expected_outcome: "A source review records findings on scope detection, state and data directories, and journal cleanup and identifies any required follow-up."
     kind: source-review
     status: pending
     depends_on:
@@ -3692,10 +3689,10 @@ tasks:
   - id: "sav-runtime-routing-security-audit"
     item: "sav-runtime-routing"
     title: "security_audit: verify sav-runtime-routing security invariants"
-    description: "Audit sav-runtime-routing for secret exposure, resource boundaries, unhandled input bounds, and isolation."
-    context: "Independent security audit phase following source review."
-    purpose: "Verify security invariants and zero credential leakage."
-    expected_outcome: "Security audit for sav-runtime-routing passes with confirmed boundary enforcement and secret sanitization."
+    description: "Independently inspect Sav diagnostic journal destinations for authority and failure-handling defects. Attribute findings to source and test evidence."
+    context: "Focus the independent audit on private journal permissions, destination selection, and secret sanitization."
+    purpose: "Assess the applicable security boundaries for Sav diagnostic journal destinations."
+    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav diagnostic journal destinations."
     kind: security-audit
     status: pending
     depends_on:
@@ -3711,10 +3708,10 @@ tasks:
   - id: "sav-runtime-routing-compliance-review"
     item: "sav-runtime-routing"
     title: "compliance_review: verify sav-runtime-routing specification conformance"
-    description: "Verify clean-slate conformance of sav-runtime-routing against component requirements and parent contract."
-    context: "Final compliance gate before promoting feature slice."
-    purpose: "Attest formal specification compliance."
-    expected_outcome: "Compliance review for sav-runtime-routing confirms exact adherence to requirements with traceable evidence."
+    description: "Derive observed behavior for Sav diagnostic journal destinations in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    context: "Compare project journal destinations, standalone XDG paths, and clean working directories using a clean-slate implementation record and attributed verification."
+    purpose: "Establish how observed Sav diagnostic journal destinations corresponds to local intent."
+    expected_outcome: "A source-blind comparison traces project journal destinations, standalone XDG paths, and clean working directories and records discrepancies for human arbitration."
     kind: compliance-review
     status: pending
     depends_on:
