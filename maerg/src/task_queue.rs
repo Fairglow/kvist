@@ -442,14 +442,16 @@ fn validate_with(
     validate_tasks(&queue.tasks, validate_set_order)
 }
 
-/// Sorts and deduplicates task dependencies, requirement locators and required
-/// read paths for a meaning-preserving repair rewrite.
+/// Sorts and deduplicates task dependencies, requirement locators, regression
+/// tests and required read paths for a meaning-preserving repair rewrite.
 pub fn normalize_set_lists(queue: &mut TaskQueue) {
     for task in &mut queue.tasks {
         task.depends_on.sort();
         task.depends_on.dedup();
         task.requirements.sort();
         task.requirements.dedup();
+        task.regression_tests.sort();
+        task.regression_tests.dedup();
         task.required_read_paths.sort();
         task.required_read_paths.dedup();
     }

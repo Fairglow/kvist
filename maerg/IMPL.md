@@ -86,3 +86,26 @@ proposal rejection reasons, not the rejected JSON payload. A confirmed
 live run journal. Handoff and write confirmation do not stand in for
 verification. These are scoped observations from source and test assertions,
 not independent test execution or component acceptance.
+
+### Source-only observation: task-preserving repair
+
+The independent source observer found that `repair_with_options` plans against
+captured inputs, requires exact approval where applicable, rechecks inputs,
+and creates backups before writing. Its queue guard rejects replacements that
+remove tasks or change their identities or references. Queue recovery normalizes
+set lists and dependency order and can replace invalid component metadata with
+explicitly stale, unaccepted state. Missing dates can be filled without changing
+task status; malformed history can instead produce a blocked task with synthetic
+dates and no inferred completion (`src/repair.rs`, `src/repair/queue.rs`).
+
+AI recovery stages bounded frozen replacements. Queue drafts are blocked and
+stale, with completion and acceptance fields cleared. Storage uses bounded,
+no-follow snapshots, retains originals, and records application progress
+(`src/repair/ai.rs`, `src/repair/storage.rs`). The observer inspected assertions
+for dependency-error refusal, timestamp repair, fenced queues, and applying a
+frozen proposal without inference or fabricated completion. This is scoped
+source and test observation, not independent test execution or acceptance.
+
+A separate source-blind comparison found no blocking discrepancy in the
+supplied evidence. It noted that the observations and targeted regressions do
+not separately exercise every comparison field and filesystem variant.

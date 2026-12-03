@@ -43,7 +43,8 @@ fn live_stale_and_malformed_operation_locks_are_never_silently_removed() {
         .as_bytes(),
     ));
     let lock = directory.join(format!("{identity}.lock"));
-    fs::write(project.path().join("src/TODOS.yaml"), "[broken").expect("broken");
+    let path = project.path().join("src/TODOS.yaml");
+    let original = fs::read(&path).expect("empty queue");
     for contents in [
         format!("schema_version: 1\nstarted_at: 2026-10-29T10:00:00Z\ntask_id: \"old-task\"\npid: {}\nnonce: 0123456789abcdef0123456789abcdef\n", std::process::id()),
         "schema_version: 1\nstarted_at: 2026-10-29T10:00:00Z\ntask_id: \"old-task\"\npid: 4294967295\nnonce: 0123456789abcdef0123456789abcdef\n".to_owned(),
@@ -54,7 +55,7 @@ fn live_stale_and_malformed_operation_locks_are_never_silently_removed() {
         let (ok, report) = run_in_state(project.path(), &["--clean-slate", "--approve", preview["approval"].as_str().expect("token")], state.path());
         assert!(!ok, "{report}");
         assert_eq!(fs::read_to_string(&lock).expect("lock"), contents);
-        assert_eq!(fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue"), "[broken");
+        assert_eq!(fs::read(&path).expect("queue"), original);
         assert!(!project.path().join(".kvist-recovery").exists());
     }
 }
@@ -269,45 +270,166 @@ fn dependency_order_is_repaired_without_removing_tasks() {
 }
 
 #[test]
-fn salvage_preserves_valid_work_and_removes_invalid_dependency_closure() {
+fn repair_normalizes_a_complete_delivery_without_losing_its_phases_or_references() {
     let project = fixture();
+    let phase = |id, dependency, kind, extra: &str| {
+        task(id, dependency)
+            .replace(
+                "kind: test",
+                &format!("item: delivery\n    kind: {kind}\n{extra}"),
+            )
+            .replace("status: completed", "status: pending")
+            .replace("completed_at: 2026-10-29T10:00:00Z", "completed_at: null")
+    };
+    let implementation = phase(
+        "implement",
+        "",
+        "implementation",
+        "    regression_tests: [z_test, a_test, z_test]\n    required_read_paths: null",
+    );
+    let contract = phase(
+        "public-tests",
+        "implement",
+        "contract-test",
+        "    regression_tests: [public_behavior]\n    required_read_paths: [tests/contract.rs]",
+    );
+    let review = phase("review", "public-tests", "source-review", "");
+    let audit = phase("audit", "review", "security-audit", "");
+    let compliance = phase("compare", "audit", "compliance-review", "");
     queue(
         project.path(),
-        &(task("keep", "")
-            + &task("broken", "missing")
-            + &task("affected", "broken")
-            + &task("cycle-one", "cycle-two")
-            + &task("cycle-two", "cycle-one")),
+        &(compliance + &implementation + &audit + &contract + &review),
     );
-    let (_, preview) = run(project.path(), &["--salvage"]);
-    for id in ["broken", "affected", "cycle-one", "cycle-two"] {
-        assert!(preview.to_string().contains(id), "{preview}");
-    }
-    let (ok, applied) = approve(project.path(), &["--salvage"], &preview);
-    assert!(ok, "{applied}");
+
+    let (ok, report) = run(project.path(), &[]);
+    assert!(ok, "{report}");
     let repaired = task_queue::parse(
         &fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue"),
     )
-    .expect("valid");
-    assert_eq!(repaired.tasks.len(), 1);
-    assert_eq!(repaired.tasks[0].id, "keep");
+    .expect("valid complete delivery");
+    assert_eq!(
+        repaired
+            .tasks
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect::<Vec<_>>(),
+        ["implement", "public-tests", "review", "audit", "compare"]
+    );
+    assert!(
+        repaired
+            .tasks
+            .iter()
+            .all(|task| task.item.as_deref() == Some("delivery"))
+    );
+    assert_eq!(repaired.tasks[0].regression_tests, ["a_test", "z_test"]);
+    assert_eq!(repaired.tasks[1].regression_tests, ["public_behavior"]);
+    assert_eq!(repaired.tasks[1].required_read_paths, ["tests/contract.rs"]);
+    assert_eq!(repaired.tasks[1].depends_on, ["implement"]);
+}
+
+#[test]
+fn approved_salvage_repairs_metadata_without_discarding_task_fields() {
+    let project = fixture();
+    let implementation = task("implement", "").replace(
+        "kind: test",
+        "item: delivery\n    kind: implementation\n    regression_tests: [implementation_works]\n    required_read_paths: [src/lib.rs]",
+    );
+    let contract = task("public-tests", "implement").replace(
+        "kind: test",
+        "item: delivery\n    kind: contract-test\n    regression_tests: [public_behavior]",
+    );
+    queue(project.path(), &(implementation + &contract));
+    let path = project.path().join("src/TODOS.yaml");
+    let original = fs::read_to_string(&path).expect("queue");
+    fs::write(
+        &path,
+        original.replace("requirements_revision: ", "requirements_revision: invalid-"),
+    )
+    .expect("corrupt only component revision");
+    let (_, preview) = run(project.path(), &["--salvage"]);
+    let (ok, report) = approve(project.path(), &["--salvage"], &preview);
+    assert!(ok, "{report}");
+    let before = task_queue::parse(&original).expect("original tasks");
+    let repaired = task_queue::parse(&fs::read_to_string(path).expect("queue")).expect("valid");
+    assert_eq!(repaired.tasks, before.tasks);
+    assert_eq!(
+        repaired.component.revalidation.state,
+        task_queue::RevalidationState::Stale
+    );
+}
+
+#[test]
+fn salvage_refuses_missing_dependencies_and_cycles_without_changing_the_queue() {
+    for (defect, message) in [
+        (task("broken", "missing"), "depends on unknown task"),
+        (
+            task("cycle-one", "cycle-two") + &task("cycle-two", "cycle-one"),
+            "dependency cycle",
+        ),
+    ] {
+        let project = fixture();
+        queue(project.path(), &(task("keep", "") + &defect));
+        assert_queue_refused(project.path(), &["--salvage"], message);
+    }
+}
+
+fn assert_queue_refused(project: &Path, options: &[&str], message: &str) {
+    let path = project.join("src/TODOS.yaml");
+    let before = fs::read(&path).expect("original queue");
+    let (ok, report) = run(project, options);
+    assert!(!ok && report["approval"].is_null(), "{report}");
+    assert!(report.to_string().contains(message), "{report}");
+    assert_eq!(fs::read(&path).expect("unchanged"), before);
+    assert!(!project.join(".kvist-recovery").exists());
+}
+
+#[test]
+fn reset_and_clean_slate_cannot_remove_tasks_even_with_a_prior_approval() {
+    for options in [&["--reset", "src/TODOS.yaml"][..], &["--clean-slate"]] {
+        let project = fixture();
+        let (_, empty_plan) = run(project.path(), options);
+        queue(project.path(), &task("keep", ""));
+        assert_queue_refused(project.path(), options, "would remove task `keep`");
+        let token = empty_plan["approval"].as_str().expect("empty plan token");
+        let args = [options, &["--approve", token]].concat();
+        assert_queue_refused(project.path(), &args, "would remove task `keep`");
+    }
+}
+
+#[test]
+fn resets_refuse_queues_without_an_explicit_native_task_list() {
+    let project = fixture();
+    let path = project.path().join("src/TODOS.yaml");
+    for (contents, message) in [
+        ("schema_version: 1\ntasks:\n", "explicit YAML sequence"),
+        (
+            "schema_version: 1\ntasks: []\nother_tasks: []\n",
+            "other_tasks",
+        ),
+        ("[1, {}, []]\n", "YAML mapping"),
+    ] {
+        fs::write(&path, contents).expect("ambiguous queue");
+        assert_queue_refused(project.path(), &["--reset", "src/TODOS.yaml"], message);
+        assert_queue_refused(project.path(), &["--clean-slate"], message);
+    }
 }
 
 #[test]
 fn changed_input_invalidates_approval_without_creating_backup() {
     let project = fixture();
     let path = project.path().join("src/TODOS.yaml");
-    fs::write(&path, "broken YAML [").expect("broken");
+    let content = fs::read_to_string(&path).expect("empty queue");
+    fs::remove_file(&path).expect("missing queue may be reset");
     let (_, preview) = run(project.path(), &["--reset", "src/TODOS.yaml"]);
-    fs::write(&path, "different broken YAML [").expect("changed");
+    fs::write(&path, &content).expect("changed from absent to empty");
     let (ok, report) = approve(project.path(), &["--reset", "src/TODOS.yaml"], &preview);
     assert!(!ok);
-    assert!(report.to_string().contains("approval"), "{report}");
-    assert!(!project.path().join(".kvist-recovery").exists());
-    assert_eq!(
-        fs::read_to_string(&path).expect("retained"),
-        "different broken YAML ["
+    assert!(
+        report.to_string().contains("approval does not match"),
+        "{report}"
     );
+    assert!(!project.path().join(".kvist-recovery").exists());
+    assert_eq!(fs::read_to_string(&path).expect("retained"), content);
 }
 
 #[test]
@@ -332,7 +454,7 @@ fn dry_run_with_approval_still_writes_nothing() {
 fn clean_slate_recovers_broken_configuration_and_nested_artifacts() {
     let project = fixture();
     fs::create_dir(project.path().join("nested")).expect("nested");
-    fs::write(project.path().join("nested/TODOS.yaml"), "[broken").expect("bad queue");
+    fs::write(project.path().join("nested/DESIGN.md"), "broken").expect("bad design");
     fs::write(project.path().join("kvist.toml"), "invalid [").expect("bad config");
     fs::write(project.path().join("src/code.rs"), "preserve source").expect("source");
     fs::create_dir(project.path().join("src/.kvist-attempts")).expect("attempt directory");
@@ -388,13 +510,46 @@ fn missing_artifacts_and_wrong_type_objects_have_approved_reset() {
 }
 
 #[test]
+fn reset_and_clean_slate_do_not_move_a_directory_containing_a_queue() {
+    let project = fixture();
+    for (directory, args) in [
+        ("VISION.md", &["--reset", "VISION.md"][..]),
+        (".kvist-attempts", &["--clean-slate"][..]),
+    ] {
+        let parent = project.path().join(directory);
+        if parent.is_file() {
+            fs::remove_file(&parent).expect("replace test fixture with directory");
+        }
+        fs::create_dir_all(parent.join("nested")).expect("hidden component");
+        let path = parent.join("nested/TODOS.yaml");
+        fs::write(&path, "task data that cannot safely be moved").expect("nested queue");
+        let (ok, report) = run(project.path(), args);
+        assert!(!ok && report["approval"].is_null(), "{report}");
+        assert!(
+            report
+                .to_string()
+                .contains("directory contains a task queue"),
+            "{report}"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).expect("still in place"),
+            "task data that cannot safely be moved"
+        );
+        assert!(!project.path().join(".kvist-recovery").exists());
+        fs::remove_file(path).expect("clear test-specific obstruction");
+    }
+}
+
+#[test]
 fn queue_reset_cannot_orphan_evidence_and_no_source_path_can_be_reset() {
     let project = fixture();
     fs::create_dir(project.path().join("src/.kvist-attempts")).expect("evidence");
-    fs::write(project.path().join("src/TODOS.yaml"), "broken").expect("queue");
     let (ok, report) = run(project.path(), &["--reset", "src/TODOS.yaml"]);
     assert!(!ok);
-    assert!(report.to_string().contains("clean-slate"), "{report}");
+    assert!(
+        report.to_string().contains("execution evidence"),
+        "{report}"
+    );
     for path in ["../VISION.md", "/tmp/VISION.md", "src/main.rs"] {
         let (ok, report) = run(project.path(), &["--reset", path]);
         assert!(!ok, "{path}: {report}");
@@ -428,47 +583,15 @@ fn link_reset_archives_the_link_without_touching_its_target_or_following_parents
 }
 
 #[test]
-fn malformed_individual_tasks_do_not_destroy_valid_siblings() {
-    let project = fixture();
-    let malformed = task("broken", "").replace("kind: test", "kind: unsupported");
-    let unknown = task("unknown-field", "")
-        .replace("    kind:", "    unexpected: retain in backup\n    kind:");
-    let missing_completion = task("no-completion", "")
-        .replace("completed_at: 2026-10-29T10:00:00Z", "completed_at: null");
-    queue(
-        project.path(),
-        &(task("keep", "") + &malformed + &unknown + &missing_completion),
-    );
-    let (_, preview) = run(project.path(), &["--salvage"]);
-    assert!(preview.to_string().contains("unexpected"));
-    let (ok, report) = approve(project.path(), &["--salvage"], &preview);
-    assert!(ok, "{report}");
-    let content = fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue");
-    let repaired = task_queue::parse(&content).expect("valid");
-    assert_eq!(
-        repaired
-            .tasks
-            .iter()
-            .map(|task| task.id.as_str())
-            .collect::<Vec<_>>(),
-        ["keep", "unknown-field", "no-completion"]
-    );
-    assert_eq!(repaired.tasks[2].status, task_queue::TaskStatus::Completed);
-    assert!(repaired.tasks[2].timestamps.recovered);
-}
-
-#[test]
-fn every_semantic_error_family_has_salvage_or_reset_without_weakening_validation() {
-    let project = fixture();
-    let original = fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue");
+fn salvage_refuses_unrecoverable_task_entries_without_dropping_siblings() {
     let corruptions = [
-        ("bad-id", task("bad_id", "")),
+        ("bad_id", task("bad_id", "")),
         (
-            "blank-title",
+            "title",
             task("blank-title", "").replace("title: Test blank-title", "title: ''"),
         ),
         (
-            "bad-text",
+            "context",
             task("bad-text", "").replace("context: Recovery fixture.", "context: ''"),
         ),
         (
@@ -476,8 +599,12 @@ fn every_semantic_error_family_has_salvage_or_reset_without_weakening_validation
             task("requirement", "").replace("REQUIREMENTS.md#Purpose", "no-locator"),
         ),
         (
-            "calendar",
-            task("calendar", "").replace("2026-10-29", "2026-02-31"),
+            "unsupported",
+            task("unknown", "").replace("kind: test", "kind: unsupported"),
+        ),
+        (
+            "unexpected",
+            task("unknown", "").replace("    kind:", "    unexpected: retained\n    kind:"),
         ),
         ("self-edge", task("self-edge", "self-edge")),
         (
@@ -488,34 +615,24 @@ fn every_semantic_error_family_has_salvage_or_reset_without_weakening_validation
             ),
         ),
         ("duplicate", task("duplicate", "") + &task("duplicate", "")),
-        ("metadata", task("metadata", "")),
+        (
+            "duplicate",
+            task("duplicate", "")
+                + &task("duplicate", "").replace("Test duplicate", "Another task"),
+        ),
     ];
-    for (name, broken) in corruptions {
-        fs::write(project.path().join("src/TODOS.yaml"), &original).expect("reset fixture");
-        queue(project.path(), &(task("keep", "") + &broken));
-        if name == "metadata" {
-            let path = project.path().join("src/TODOS.yaml");
-            let content = fs::read_to_string(&path).expect("queue");
-            fs::write(
-                &path,
-                content.replace(
-                    "requirements_revision: sha256:",
-                    "requirements_revision: invalid:",
-                ),
-            )
-            .expect("metadata");
-        }
-        let (_, preview) = run(project.path(), &["--salvage"]);
-        let (ok, report) = approve(project.path(), &["--salvage"], &preview);
-        assert!(ok, "{name}: {report}");
-        let content = fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue");
-        let parsed = task_queue::parse(&content).expect("strict validation still applies");
-        assert!(parsed.tasks.iter().any(|task| task.id == "keep"), "{name}");
+    for (message, broken) in corruptions {
+        let project = fixture();
+        queue(
+            project.path(),
+            &(task("keep", "") + &broken + &task("after", "")),
+        );
+        assert_queue_refused(project.path(), &["--salvage"], message);
     }
 }
 
 #[test]
-fn unsupported_versions_are_not_migrated_and_reset_does_not_inherit_acceptance() {
+fn unsupported_queues_are_not_migrated_or_reset() {
     let project = fixture();
     let path = project.path().join("src/TODOS.yaml");
     let content = fs::read_to_string(&path).expect("queue");
@@ -524,9 +641,19 @@ fn unsupported_versions_are_not_migrated_and_reset_does_not_inherit_acceptance()
         content.replace("schema_version: 1", "schema_version: 999"),
     )
     .expect("unsupported");
-    let (ok, report) = run(project.path(), &["--salvage"]);
-    assert!(!ok);
-    assert!(report["approval"].is_null());
+    assert_queue_refused(project.path(), &["--salvage"], "unsupported");
+    assert_queue_refused(
+        project.path(),
+        &["--reset", "src/TODOS.yaml"],
+        "unsupported",
+    );
+    assert_queue_refused(project.path(), &["--clean-slate"], "unsupported");
+}
+
+#[test]
+fn resetting_an_empty_queue_does_not_inherit_acceptance() {
+    let project = fixture();
+    let path = project.path().join("src/TODOS.yaml");
     let options = ["--reset", "src/TODOS.yaml"];
     let (_, preview) = run(project.path(), &options);
     let (ok, report) = approve(project.path(), &options, &preview);
@@ -540,7 +667,7 @@ fn unsupported_versions_are_not_migrated_and_reset_does_not_inherit_acceptance()
 }
 
 #[test]
-fn all_native_artifact_names_have_reset_fallback() {
+fn non_queue_artifact_names_have_reset_fallback() {
     for name in [
         "kvist.toml",
         "VISION.md",
@@ -549,7 +676,6 @@ fn all_native_artifact_names_have_reset_fallback() {
         "src/REQUIREMENTS.md",
         "src/CONTRACT.md",
         "src/DESIGN.md",
-        "src/TODOS.yaml",
         "src/IMPL.md",
     ] {
         let project = fixture();
@@ -646,16 +772,14 @@ fn aggregate_text_limit_accepts_exactly_64_mib_and_rejects_an_additional_queue()
 fn oversized_artifacts_can_be_backed_up_and_reset_without_parsing() {
     let project = fixture();
     let bytes = vec![b'x'; 1024 * 1024 + 1];
-    fs::write(project.path().join("src/TODOS.yaml"), &bytes).expect("oversized");
-    let options = ["--reset", "src/TODOS.yaml"];
+    fs::write(project.path().join("VISION.md"), &bytes).expect("oversized");
+    let options = ["--reset", "VISION.md"];
     let (_, preview) = run(project.path(), &options);
     let (ok, report) = approve(project.path(), &options, &preview);
     assert!(ok, "{report}");
     assert_eq!(
-        fs::read(
-            Path::new(report["backup"].as_str().expect("backup")).join("originals/src/TODOS.yaml")
-        )
-        .expect("backup"),
+        fs::read(Path::new(report["backup"].as_str().expect("backup")).join("originals/VISION.md"))
+            .expect("backup"),
         bytes
     );
 }
@@ -663,15 +787,15 @@ fn oversized_artifacts_can_be_backed_up_and_reset_without_parsing() {
 #[test]
 fn backup_failure_prevents_all_mutation() {
     let project = fixture();
-    fs::write(project.path().join("src/TODOS.yaml"), "[broken").expect("broken");
+    fs::write(project.path().join("VISION.md"), "[broken").expect("broken");
     fs::write(project.path().join(".kvist-recovery"), "conflict").expect("storage conflict");
-    let options = ["--reset", "src/TODOS.yaml"];
+    let options = ["--reset", "VISION.md"];
     let (_, preview) = run(project.path(), &options);
     let (ok, report) = approve(project.path(), &options, &preview);
     assert!(!ok);
     assert!(report.to_string().contains("private directory"), "{report}");
     assert_eq!(
-        fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("unchanged"),
+        fs::read_to_string(project.path().join("VISION.md")).expect("unchanged"),
         "[broken"
     );
     assert_eq!(
@@ -686,10 +810,10 @@ fn alternate_backup_directory_recovers_without_manually_moving_conflicting_stora
     let external = TempDir::new().expect("external storage");
     let backup_dir = external.path().join("private-backups");
     fs::write(project.path().join(".kvist-recovery"), "retain conflict").expect("conflict");
-    fs::write(project.path().join("src/TODOS.yaml"), "[broken").expect("queue");
+    fs::write(project.path().join("VISION.md"), "[broken").expect("vision");
     let options = [
         "--reset",
-        "src/TODOS.yaml",
+        "VISION.md",
         "--backup-dir",
         backup_dir.to_str().expect("path"),
     ];
@@ -716,10 +840,10 @@ fn in_project_alternative_backups_are_excluded_from_git_and_component_discovery(
             .success()
     );
     fs::write(project.path().join(".kvist-recovery"), "retain conflict").expect("conflict");
-    fs::write(project.path().join("src/TODOS.yaml"), "[broken").expect("queue");
+    fs::write(project.path().join("VISION.md"), "[broken").expect("vision");
     let options = [
         "--reset",
-        "src/TODOS.yaml",
+        "VISION.md",
         "--backup-dir",
         ".kvist-recovery-alternative",
     ];
@@ -752,28 +876,20 @@ fn in_project_alternative_backups_are_excluded_from_git_and_component_discovery(
 }
 
 #[test]
-fn syntactically_broken_task_fragments_can_be_quarantined_without_losing_valid_siblings() {
+fn syntax_errors_refuse_salvage_and_resets_without_dropping_any_fragment() {
     let project = fixture();
     queue(
         project.path(),
         &(task("keep", "") + "  - id: broken\n    title: [unclosed\n" + &task("after", "")),
     );
-    let (_, preview) = run(project.path(), &["--salvage"]);
-    assert!(preview["approval"].is_string(), "{preview}");
-    let (ok, report) = approve(project.path(), &["--salvage"], &preview);
-    assert!(ok, "{report}");
-    let parsed = task_queue::parse(
-        &fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue"),
-    )
-    .expect("valid");
-    assert_eq!(
-        parsed
-            .tasks
-            .iter()
-            .map(|task| task.id.as_str())
-            .collect::<Vec<_>>(),
-        ["keep", "after"]
+    assert_queue_refused(project.path(), &["--salvage"], "queue left untouched");
+    assert_queue_refused(project.path(), &["--dry-run"], "queue left untouched");
+    assert_queue_refused(
+        project.path(),
+        &["--reset", "src/TODOS.yaml"],
+        "cannot safely repair",
     );
+    assert_queue_refused(project.path(), &["--clean-slate"], "cannot safely repair");
 }
 
 #[test]
@@ -909,7 +1025,11 @@ fn configured_components_inside_state_namespaces_are_fully_inventoried() {
             .contains(".kvist/components/child/TODOS.yaml"),
         "{preview}"
     );
-    let (ok, report) = approve(project.path(), &["--clean-slate"], &preview);
+    assert!(preview["approval"].is_null(), "{preview}");
+    fs::remove_file(component.join("child/TODOS.yaml")).expect("remove broken test fixture");
+    fs::write(component.join("child/DESIGN.md"), "broken design").expect("retain child component");
+    let (_, empty_preview) = run(project.path(), &["--clean-slate"]);
+    let (ok, report) = approve(project.path(), &["--clean-slate"], &empty_preview);
     assert!(ok, "{report}");
     // Namespace components must remain visible after configuration resets to ".".
     fs::write(component.join("child/TODOS.yaml"), "[broken again").expect("child");
@@ -967,7 +1087,6 @@ fn root_component_paths_are_normalized_to_one_operation_per_object() {
         config.replace("component_root = \"src\"", "component_root = \".\""),
     )
     .expect("config");
-    fs::write(project.path().join("TODOS.yaml"), "[broken").expect("root queue");
     let options = ["--reset", "./TODOS.yaml"];
     let (_, preview) = run(project.path(), &options);
     assert_eq!(

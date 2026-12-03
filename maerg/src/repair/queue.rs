@@ -2,11 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Deserialize;
 use serde_yaml::Value;
 
+use crate::artifacts::TODO_QUEUE_VERSION;
 use crate::task_queue::{
     self, ComponentState, Revalidation, RevalidationState, StalenessCause, StalenessCauseKind,
-    Task, TaskQueue, TaskStatus, TaskTimestamps, Timestamp,
+    Task, TaskKind, TaskQueue, TaskStatus, TaskTimestamps, Timestamp,
 };
 
 pub(super) struct Candidate {
@@ -38,327 +40,252 @@ pub(super) fn unaccepted_component() -> ComponentState {
 
 pub(super) fn empty_queue() -> std::result::Result<String, String> {
     task_queue::serialize(&TaskQueue {
-        schema_version: 1,
+        schema_version: TODO_QUEUE_VERSION,
         component: unaccepted_component(),
         tasks: Vec::new(),
     })
     .map_err(|error| error.to_string())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawQueue {
+    schema_version: u32,
+    component: Option<Value>,
+    tasks: Value,
+}
+
+fn read_queue(contents: &str) -> std::result::Result<(Option<Value>, Vec<Value>), String> {
+    let value: Value = serde_yaml::from_str(contents).map_err(|error| error.to_string())?;
+    if !value.is_mapping() {
+        return Err("queue must be a YAML mapping".to_owned());
+    }
+    let raw: RawQueue = serde_yaml::from_value(value).map_err(|error| error.to_string())?;
+    if raw.schema_version != TODO_QUEUE_VERSION {
+        return Err(format!(
+            "unsupported queue schema version {}",
+            raw.schema_version
+        ));
+    }
+    let Value::Sequence(tasks) = raw.tasks else {
+        return Err("tasks must be an explicit YAML sequence".to_owned());
+    };
+    for (index, entry) in tasks.iter().enumerate() {
+        if !entry.is_mapping() {
+            return Err(format!("task entry {} must be a YAML mapping", index + 1));
+        }
+        let label = entry["id"].as_str().unwrap_or("<missing ID>");
+        if !entry["recovery_state"].is_null() {
+            return Err(format!(
+                "task entry {} (`{label}`) is fenced; use `kvist task recover` when evidence permits",
+                index + 1
+            ));
+        }
+        let status: TaskStatus =
+            serde_yaml::from_value(entry["status"].clone()).map_err(|error| {
+                format!(
+                    "task entry {} (`{label}`) has unreadable status: {error}",
+                    index + 1
+                )
+            })?;
+        if status == TaskStatus::InProgress {
+            return Err(format!(
+                "task entry {} (`{label}`) is active; use `kvist task recover` when evidence permits",
+                index + 1
+            ));
+        }
+    }
+    Ok((raw.component, tasks))
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+pub(super) struct TaskDefinition {
+    item: Option<String>,
+    kind: TaskKind,
+    depends_on: BTreeSet<String>,
+    requirements: BTreeSet<String>,
+    regression_tests: Option<BTreeSet<String>>,
+    required_read_paths: Option<BTreeSet<String>>,
+}
+
+pub(super) fn inventory(
+    contents: &str,
+) -> std::result::Result<BTreeMap<String, TaskDefinition>, String> {
+    let mut tasks = BTreeMap::new();
+    for (index, entry) in read_queue(contents)?.1.into_iter().enumerate() {
+        let id = entry["id"]
+            .as_str()
+            .filter(|id| task_queue::valid_task_id(id))
+            .ok_or_else(|| format!("task entry {} has a missing or invalid ID", index + 1))?
+            .to_owned();
+        for field in ["depends_on", "requirements"] {
+            if !entry[field].is_sequence() {
+                return Err(format!(
+                    "cannot verify task `{id}`: {field} must be a sequence"
+                ));
+            }
+        }
+        let mut definition: TaskDefinition = serde_yaml::from_value(entry)
+            .map_err(|error| format!("cannot verify task `{id}` definition: {error}"))?;
+        definition.regression_tests = definition.regression_tests.filter(|set| !set.is_empty());
+        definition.required_read_paths =
+            definition.required_read_paths.filter(|set| !set.is_empty());
+        if tasks.insert(id.clone(), definition).is_some() {
+            return Err(format!(
+                "duplicate task ID `{id}`; resolve both entries manually"
+            ));
+        }
+    }
+    Ok(tasks)
+}
+
+pub(super) fn ensure_preserved(source: &str, replacement: &str) -> std::result::Result<(), String> {
+    let before = inventory(source)?;
+    let after = inventory(replacement)?;
+    for (id, definition) in &before {
+        match after.get(id) {
+            None => return Err(format!("replacement would remove task `{id}`")),
+            Some(candidate) if candidate != definition => {
+                return Err(format!(
+                    "replacement would change the delivery identity, kind or references of task `{id}`"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(id) = after.keys().find(|id| !before.contains_key(*id)) {
+        return Err(format!("replacement would introduce task `{id}`"));
+    }
+    Ok(())
+}
+
 pub(super) fn candidate(contents: &str, salvage: bool) -> std::result::Result<Candidate, String> {
     let mut reasons = Vec::new();
-    let mut value: Value = match serde_yaml::from_str(contents) {
-        Ok(value) => value,
-        Err(error) if salvage => recover_fragments(contents, &mut reasons)
-            .map_err(|reason| format!("{error}; fragment recovery unavailable: {reason}"))?,
-        Err(error) => return Err(error.to_string()),
-    };
-    if value["schema_version"].as_u64() != Some(1) {
-        return Err(
-            "unsupported or missing schema; use an approved --reset, not migration".to_owned(),
-        );
-    }
-    fill_missing_timestamp_metadata(&mut value, &mut reasons);
-    let mut queue = if salvage {
-        salvage_queue(value, &mut reasons)?
-    } else {
-        serde_yaml::from_value::<TaskQueue>(value).map_err(|error| error.to_string())?
-    };
-    if salvage {
-        queue.component.revalidation = unaccepted_component().revalidation;
-        reasons.push("invalidate prior revalidation authority: recovered queue is explicitly stale and requires component acceptance before task selection".to_owned());
-    }
-    if queue
-        .tasks
-        .iter()
-        .any(|task| task.recovery_state.is_some() || task.status == TaskStatus::InProgress)
-    {
-        return Err("active/fenced tasks require `kvist task recover` when evidence permits, explicit disposition otherwise, or an approved --clean-slate; execution effects remain unknown".to_owned());
-    }
-    task_queue::normalize_set_lists(&mut queue);
-    let (ordered, remaining) = ordered_tasks(queue.tasks);
-    if !remaining.is_empty() && !salvage {
-        return Err("duplicate IDs, missing dependencies or a dependency cycle require --salvage or --reset".to_owned());
-    }
-    for task in remaining {
-        reasons.push(format!(
-            "remove task `{}`: missing dependency, dependency cycle, or dependant of an unrecoverable task; no dependency edges are weakened",
-            task.id
-        ));
-    }
-    queue.tasks = Vec::new();
-    for task in ordered {
-        let id = task.id.clone();
-        queue.tasks.push(task);
-        if let Err(error) = task_queue::validate(&queue) {
-            if !salvage {
-                return Err(error.to_string());
-            }
-            queue.tasks.pop();
-            reasons.push(format!("remove task `{id}`: {error}"));
-        }
-    }
-    // Removing a lifecycle-invalid task also removes its dependent closure.
-    // Validation of each prefix above rejects dangling edges without dropping them.
-    let contents = task_queue::serialize(&queue).map_err(|error| error.to_string())?;
-    reasons.push("normalize set lists and stable dependency declaration order; status/data changes and task removals are listed above; retained dependency edges are not weakened".to_owned());
-    Ok(Candidate { contents, reasons })
-}
-
-fn fill_missing_timestamp_metadata(value: &mut Value, reasons: &mut Vec<String>) {
-    let Some(entries) = value["tasks"].as_sequence_mut() else {
-        return;
-    };
-    for entry in entries {
-        let id = entry["id"].as_str().unwrap_or("<missing ID>").to_owned();
-        let status = entry["status"].as_str().unwrap_or("<unknown>").to_owned();
-        let Some(fields) = entry.as_mapping_mut() else {
-            continue;
-        };
-        let mut timestamps = match fields.get("timestamps") {
-            None | Some(Value::Null) => serde_yaml::Mapping::new(),
-            Some(Value::Mapping(timestamps)) => timestamps.clone(),
-            Some(_) => continue,
-        };
-        if timestamps
-            .get("recovered")
-            .is_some_and(|value| !value.is_bool())
-        {
-            continue;
-        }
-        let missing_creation = timestamps.get("created_at").is_none_or(Value::is_null);
-        let missing_update = timestamps.get("updated_at").is_none_or(Value::is_null);
-        let unknown_completion = timestamps.get("completed_at").is_none_or(Value::is_null);
-        if !missing_creation
-            && !missing_update
-            && !(status == "completed"
-                && unknown_completion
-                && timestamps.get("recovered").and_then(Value::as_bool) != Some(true))
-        {
-            continue;
-        }
-        let mut lower_bound = Timestamp::default_instant();
-        let mut valid = true;
-        for field in ["created_at", "updated_at", "completed_at"] {
-            if let Some(value) = timestamps.get(field).filter(|value| !value.is_null()) {
-                match serde_yaml::from_value::<Timestamp>(value.clone()) {
-                    Ok(date) if date.validate(field).is_ok() => {
-                        lower_bound = lower_bound.min(date);
-                    }
-                    _ => {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-        }
-        if !valid {
-            continue;
-        }
-        let mut changes = Vec::new();
-        if missing_creation {
-            changes.push(format!(
-                "created_at -> {lower_bound} (synthetic lower bound)"
-            ));
-            timestamps.insert("created_at".into(), Value::String(lower_bound.to_string()));
-        }
-        if missing_update {
-            let creation = timestamps["created_at"].clone();
-            changes.push(format!(
-                "updated_at -> {creation:?} (synthetic lower bound)"
-            ));
-            timestamps.insert("updated_at".into(), creation);
-        }
-        if status == "completed" && unknown_completion {
-            changes.push("completed_at -> null (unknown, not an inferred completion)".to_owned());
-        }
-        timestamps
-            .entry("completed_at".into())
-            .or_insert(Value::Null);
-        timestamps.insert("recovered".into(), Value::Bool(true));
-        fields.insert("timestamps".into(), Value::Mapping(timestamps));
-        reasons.push(format!(
-            "fill missing timestamp metadata for task `{id}`: {}; timestamps.recovered -> true; preserve status `{status}`, task data, dependency edges and recorded authority",
-            changes.join("; ")
-        ));
-    }
-}
-
-fn recover_fragments(
-    contents: &str,
-    reasons: &mut Vec<String>,
-) -> std::result::Result<Value, String> {
-    for line in contents.lines() {
-        if let Some((field, value)) = line.trim().split_once(':') {
-            if field == "recovery_state" && value.trim() != "null" {
-                return Err(
-                    "unreadable queue may contain fenced execution; use approved --clean-slate"
-                        .to_owned(),
-                );
-            }
-            if field == "status"
-                && serde_yaml::from_str::<Value>(value)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                    .as_deref()
-                    == Some("in-progress")
-            {
-                return Err(
-                    "unreadable queue may contain active execution; use approved --clean-slate"
-                        .to_owned(),
-                );
-            }
-        }
-    }
-    let lines = contents.lines().collect::<Vec<_>>();
-    let boundary = lines
-        .iter()
-        .position(|line| {
-            line.strip_prefix("tasks:")
-                .is_some_and(|suffix| suffix.trim().is_empty() || suffix.trim().starts_with('#'))
-        })
-        .ok_or("no standalone top-level tasks header; use --reset")?;
-    let mut header: Value = serde_yaml::from_str(&lines[..boundary].join("\n"))
-        .map_err(|error| format!("unreadable queue header: {error}; use --reset"))?;
-    if header["schema_version"].as_u64() != Some(1) {
-        return Err("unsupported/missing schema; reset explicitly instead of migrating".to_owned());
-    }
-    let body = &lines[boundary + 1..];
-    let indent = body
-        .iter()
-        .filter_map(|line| {
-            let trimmed = line.trim_start_matches(' ');
-            trimmed
-                .starts_with("- ")
-                .then_some(line.len() - trimmed.len())
-        })
-        .min()
-        .ok_or("no independently parseable task entries; use --reset")?;
-    let starts = body
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            (line
-                .as_bytes()
-                .get(..indent)
-                .is_some_and(|prefix| prefix.iter().all(|byte| *byte == b' '))
-                && line
-                    .get(indent..)
-                    .is_some_and(|suffix| suffix.starts_with("- ")))
-            .then_some(index)
-        })
-        .collect::<Vec<_>>();
-    let mut tasks = Vec::new();
-    for (number, start) in starts.iter().copied().enumerate() {
-        let end = starts.get(number + 1).copied().unwrap_or(body.len());
-        let fragment = body[start..end].join("\n");
-        match serde_yaml::from_str::<Vec<Value>>(&fragment) {
-            Ok(mut entries) if entries.len() == 1 => tasks.append(&mut entries),
-            Ok(_) => reasons.push(format!("quarantine ambiguous task fragment {number}; original bytes remain in backup")),
-            Err(error) => reasons.push(format!("quarantine unreadable task fragment {number}: {error}; original bytes remain in backup")),
-        }
-    }
-    reasons.push("salvage independently parseable same-indent task fragments from malformed YAML; segmentation is an explicit assumption, not reconstruction of original meaning".to_owned());
-    header
-        .as_mapping_mut()
-        .ok_or("queue header must be a mapping")?
-        .insert(Value::String("tasks".to_owned()), Value::Sequence(tasks));
-    Ok(header)
-}
-
-fn salvage_queue(
-    value: Value,
-    reasons: &mut Vec<String>,
-) -> std::result::Result<TaskQueue, String> {
-    let mapping = value.as_mapping().ok_or("queue must be a mapping")?;
-    for key in mapping.keys() {
-        if !matches!(key.as_str(), Some("schema_version" | "component" | "tasks")) {
-            reasons.push(format!(
-                "discard unknown top-level field {key:?}; original retained in backup"
-            ));
-        }
-    }
-    let component = serde_yaml::from_value::<ComponentState>(value["component"].clone()).and_then(
-        |component| {
-            task_queue::validate_component(&component)
-                .map_err(serde::de::Error::custom)
-                .map(|()| component)
-        },
-    );
-    let component = match component {
+    let (component, entries) = read_queue(contents)?;
+    let parsed_component =
+        serde_yaml::from_value::<ComponentState>(component.unwrap_or(Value::Null))
+            .map_err(|error| error.to_string())
+            .and_then(|component| {
+                task_queue::validate_component(&component).map_err(|error| error.to_string())?;
+                Ok(component)
+            });
+    let mut component = match parsed_component {
         Ok(component) => component,
-        Err(error) => {
+        Err(error) if salvage => {
             reasons.push(format!("replace invalid component metadata with unaccepted stale draft: {error}; component acceptance is required"));
             unaccepted_component()
         }
+        Err(error) => return Err(error),
     };
-    let entries = value["tasks"].as_sequence().ok_or(
-        "tasks must be a sequence; use an approved --reset to replace an unreadable queue",
-    )?;
-    let mut tasks = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if !entry["recovery_state"].is_null() || entry["status"].as_str() == Some("in-progress") {
-            return Err(format!(
-                "task entry {index} may have active/fenced execution; use `kvist task recover` when evidence permits or approved --clean-slate; effects remain unknown"
-            ));
-        }
-        let id = entry["id"].as_str().unwrap_or("<missing ID>");
-        let mut recovered_entry = entry.clone();
-        if let Some(fields) = recovered_entry.as_mapping_mut() {
-            fields.retain(|key, _| {
-                let keep = matches!(key.as_str(), Some(
-                    "id" | "title" | "description" | "context" | "purpose" | "expected_outcome"
-                    | "kind" | "status" | "depends_on" | "requirements" | "timestamps"
-                    | "blocked_reason" | "recovery_state" | "acceptance_id" | "disposition"
-                ));
-                if !keep {
-                    reasons.push(format!("task entry {index} (`{id}`): discard unknown field {key:?}; original retained"));
-                }
-                keep
-            });
-        }
-        recover_timestamps(&mut recovered_entry, id, reasons);
-        match serde_yaml::from_value::<Task>(recovered_entry) {
-            Ok(mut task) => {
-                reconcile(&mut task, reasons);
-                match task_queue::validate_task(&task, true) {
-                    Ok(()) => tasks.push(task),
-                    Err(error) => {
-                        reasons.push(format!("remove task entry {index} (`{id}`): {error}"))
-                    }
+    let mut tasks = Vec::with_capacity(entries.len());
+    for (index, mut entry) in entries.into_iter().enumerate() {
+        let id = entry["id"].as_str().unwrap_or("<missing ID>").to_owned();
+        fill_missing_timestamp_metadata(&mut entry, &id, &mut reasons);
+        if let Some(fields) = entry.as_mapping_mut() {
+            for field in ["regression_tests", "required_read_paths"] {
+                if fields.get(field).is_some_and(Value::is_null) {
+                    fields.remove(field);
+                    reasons.push(format!("task `{id}` {field}: null -> empty optional list"));
                 }
             }
-            Err(error) => reasons.push(format!("remove task entry {index} (`{id}`): {error}")),
         }
+        if salvage {
+            recover_timestamps(&mut entry, &id, &mut reasons);
+        }
+        let mut task: Task = serde_yaml::from_value(entry)
+            .map_err(|error| format!("task entry {} (`{id}`): {error}", index + 1))?;
+        if salvage {
+            reconcile(&mut task, &mut reasons);
+        }
+        tasks.push(task);
     }
-    let mut first = BTreeMap::new();
-    let mut conflicting = BTreeSet::new();
-    for task in &tasks {
-        if let Some(previous) = first.get(&task.id) {
-            if previous != task {
-                conflicting.insert(task.id.clone());
-            }
-        } else {
-            first.insert(task.id.clone(), task.clone());
-        }
+    if salvage {
+        component.revalidation = unaccepted_component().revalidation;
+        reasons.push("invalidate prior revalidation authority: recovered queue is explicitly stale and requires component acceptance before task selection".to_owned());
     }
-    let mut retained = BTreeSet::new();
-    tasks.retain(|task| {
-        if conflicting.contains(&task.id) {
-            reasons.push(format!("remove conflicting duplicate task `{}` and leave its dependants unrecoverable; identity cannot be guessed", task.id));
-            false
-        } else if !retained.insert(task.id.clone()) {
-            reasons.push(format!("merge identical recovered task data for duplicate `{}`; retain one identity and its dependency edges", task.id));
-            false
-        } else {
-            true
-        }
-    });
-    Ok(TaskQueue {
-        schema_version: 1,
+    let mut queue = TaskQueue {
+        schema_version: TODO_QUEUE_VERSION,
         component,
         tasks,
-    })
+    };
+    task_queue::normalize_set_lists(&mut queue);
+    queue.tasks = ordered_tasks(queue.tasks)?;
+    let contents = task_queue::serialize(&queue).map_err(|error| error.to_string())?;
+    reasons.push("normalize set lists and stable dependency declaration order without removing tasks or weakening their dependencies".to_owned());
+    Ok(Candidate { contents, reasons })
+}
+
+fn fill_missing_timestamp_metadata(entry: &mut Value, id: &str, reasons: &mut Vec<String>) {
+    let status = entry["status"].as_str().unwrap_or("<unknown>").to_owned();
+    let Some(fields) = entry.as_mapping_mut() else {
+        return;
+    };
+    let mut timestamps = match fields.get("timestamps") {
+        None | Some(Value::Null) => serde_yaml::Mapping::new(),
+        Some(Value::Mapping(timestamps)) => timestamps.clone(),
+        Some(_) => return,
+    };
+    if timestamps
+        .get("recovered")
+        .is_some_and(|value| !value.is_bool())
+    {
+        return;
+    }
+    let missing_creation = timestamps.get("created_at").is_none_or(Value::is_null);
+    let missing_update = timestamps.get("updated_at").is_none_or(Value::is_null);
+    let unknown_completion = timestamps.get("completed_at").is_none_or(Value::is_null);
+    if !missing_creation
+        && !missing_update
+        && !(status == "completed"
+            && unknown_completion
+            && timestamps.get("recovered").and_then(Value::as_bool) != Some(true))
+    {
+        return;
+    }
+    let mut lower_bound = Timestamp::default_instant();
+    let mut valid = true;
+    for field in ["created_at", "updated_at", "completed_at"] {
+        if let Some(value) = timestamps.get(field).filter(|value| !value.is_null()) {
+            match serde_yaml::from_value::<Timestamp>(value.clone()) {
+                Ok(date) if date.validate(field).is_ok() => {
+                    lower_bound = lower_bound.min(date);
+                }
+                _ => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+    }
+    if !valid {
+        return;
+    }
+    let mut changes = Vec::new();
+    if missing_creation {
+        changes.push(format!(
+            "created_at -> {lower_bound} (synthetic lower bound)"
+        ));
+        timestamps.insert("created_at".into(), Value::String(lower_bound.to_string()));
+    }
+    if missing_update {
+        let creation = timestamps["created_at"].clone();
+        changes.push(format!(
+            "updated_at -> {creation:?} (synthetic lower bound)"
+        ));
+        timestamps.insert("updated_at".into(), creation);
+    }
+    if status == "completed" && unknown_completion {
+        changes.push("completed_at -> null (unknown, not an inferred completion)".to_owned());
+    }
+    timestamps
+        .entry("completed_at".into())
+        .or_insert(Value::Null);
+    timestamps.insert("recovered".into(), Value::Bool(true));
+    fields.insert("timestamps".into(), Value::Mapping(timestamps));
+    reasons.push(format!(
+            "fill missing timestamp metadata for task `{id}`: {}; timestamps.recovered -> true; preserve status `{status}`, task data, dependency edges and recorded authority",
+            changes.join("; ")
+        ));
 }
 
 fn recover_timestamps(entry: &mut Value, id: &str, reasons: &mut Vec<String>) {
@@ -484,27 +411,53 @@ fn reconcile(task: &mut Task, reasons: &mut Vec<String>) {
             task.id, task.status
         ));
     }
-    for values in [&mut task.depends_on, &mut task.requirements] {
-        values.sort();
-        values.dedup();
-    }
 }
 
-fn ordered_tasks(tasks: Vec<Task>) -> (Vec<Task>, Vec<Task>) {
-    let mut pending = tasks.into_iter().map(Some).collect::<Vec<_>>();
-    let mut ordered = Vec::new();
-    let mut ids = BTreeSet::new();
-    loop {
-        let next = pending.iter().position(|task| {
-            task.as_ref().is_some_and(|task| {
-                !ids.contains(&task.id) && task.depends_on.iter().all(|id| ids.contains(id))
-            })
-        });
-        let Some(index) = next else { break };
-        if let Some(task) = pending[index].take() {
-            ids.insert(task.id.clone());
-            ordered.push(task);
+fn ordered_tasks(tasks: Vec<Task>) -> std::result::Result<Vec<Task>, String> {
+    let mut positions = BTreeMap::new();
+    for (index, task) in tasks.iter().enumerate() {
+        if positions.insert(task.id.as_str(), index).is_some() {
+            return Err(format!("duplicate task ID `{}`", task.id));
         }
     }
-    (ordered, pending.into_iter().flatten().collect())
+    let mut dependents = vec![Vec::new(); tasks.len()];
+    let mut unresolved = Vec::with_capacity(tasks.len());
+    let mut ready = BTreeSet::new();
+    for (index, task) in tasks.iter().enumerate() {
+        unresolved.push(task.depends_on.len());
+        if task.depends_on.is_empty() {
+            ready.insert(index);
+        }
+        for dependency in &task.depends_on {
+            let position = positions.get(dependency.as_str()).ok_or_else(|| {
+                format!("task `{}` depends on unknown task `{dependency}`", task.id)
+            })?;
+            dependents[*position].push(index);
+        }
+    }
+    let mut order = Vec::with_capacity(tasks.len());
+    while let Some(index) = ready.pop_first() {
+        order.push(index);
+        for &dependent in &dependents[index] {
+            unresolved[dependent] -= 1;
+            if unresolved[dependent] == 0 {
+                ready.insert(dependent);
+            }
+        }
+    }
+    if let Some(index) = unresolved.iter().position(|&count| count != 0) {
+        return Err(format!(
+            "dependency cycle prevents ordering task `{}`",
+            tasks[index].id
+        ));
+    }
+    let mut tasks = tasks.into_iter().map(Some).collect::<Vec<_>>();
+    order
+        .into_iter()
+        .map(|index| {
+            tasks[index]
+                .take()
+                .ok_or_else(|| "invalid task ordering; a task would be repeated".to_owned())
+        })
+        .collect()
 }

@@ -319,7 +319,7 @@ pub enum Command {
         #[command(subcommand)]
         command: RecoveryCommand,
     },
-    /// Recover artifacts with backups and exact approval for destructive changes.
+    /// Recover artifacts with backups, without removing tasks.
     Repair {
         /// Project directory; defaults to the nearest Kvist project at or
         /// above the current directory.
@@ -331,10 +331,10 @@ pub enum Command {
         /// Explicitly request default salvage planning; destructive changes require approval.
         #[arg(long, default_value_t = true)]
         salvage: bool,
-        /// Propose resetting this project-relative artifact to a native draft.
+        /// Propose a native draft; existing task queues must be provably empty.
         #[arg(long, value_name = "PATH")]
         reset: Vec<PathBuf>,
-        /// Propose fresh drafts and archive workflow state; effects remain unknown.
+        /// Propose fresh drafts and archive workflow state only when no tasks would be lost.
         #[arg(long)]
         clean_slate: bool,
         /// Apply the exact displayed proposal, bound to its inputs and changes.

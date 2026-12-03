@@ -67,8 +67,9 @@ all capitals.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR]`**: Read-only diagnostic of root artifacts, component
   integrity, and recovery guidance.
-- **`kvist repair [PROJECT_DIR] [--dry-run]`**: Sorts and deduplicates TODO-queue set
-  lists atomically; reports all non-queue defects without modification.
+- **`kvist repair [PROJECT_DIR] [--dry-run]`**: Repairs managed artifacts with
+  backups, preserving every queue entry. Repairs that require human judgment
+  are previewed for exact approval.
 - **`kvist component new <COMPONENT_DIR>`**: Scaffolds compliant `REQUIREMENTS.md`,
   `CONTRACT.md`, and `DESIGN.md` templates.
 - **`kvist component validate [COMPONENT_DIR]`**: Structurally validates component
@@ -299,9 +300,13 @@ tasks:
    - `kvist doctor` MUST output deterministic, actionable recovery steps for
      every detected artifact defect (`uninitialized`, `partial`, `invalid`,
      `unsupported-version`).
-   - `kvist repair` MUST restrict modifications strictly to deduplicating and
-     sorting `TODOS.yaml` dependency and requirement lists. All other defects
-     must fail with actionable repair instructions.
+   - `kvist repair` MUST leave an existing queue untouched unless the entire
+     replacement passes native validation and preserves every task's ID,
+     delivery identity, kind, dependency edges and verification references.
+     Duplicate or unreadable entries MUST NOT be dropped or merged. Reset and
+     clean slate MUST NOT replace a populated or unverified queue or move a
+     directory containing a queue out of place. Approval and backup do not
+     override these safeguards.
 3. **Transactional Task Recovery**:
    - If an agent task execution fails or terminates abruptly, the task state
      transitions to `awaiting-decision` or reverts to `ready`, preserving the

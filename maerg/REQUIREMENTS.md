@@ -279,6 +279,11 @@ strict structural templates:
    digests under `.kvist/logs/`.
 4. **Atomic Updates**: State transitions MUST update `TODOS.yaml` atomically via
    same-directory temporary file replacement.
+5. **Task-Preserving Repair**: Repair MUST preserve every existing task entry,
+   its identity and its dependency edges. If preservation cannot be established,
+   even with explicit approval, repair MUST leave the affected queue untouched
+   and report why. Verify this for deterministic repair, resets, clean slate
+   and staged AI replacements, as well as successful repair of whole queues.
 
 ### REQ-SANDBOX-EXECUTION-BOUNDARY
 

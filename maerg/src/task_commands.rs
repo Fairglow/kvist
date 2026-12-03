@@ -1165,7 +1165,7 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
             .any(|task| task.recovery_state.is_some() || task.status == TaskStatus::InProgress)
     {
         return Err(KvistError::RepairFailed {
-            reason: "active/fenced tasks require task recovery or approved --clean-slate; effects remain unknown".to_owned(),
+            reason: "active/fenced tasks require task recovery before artifact repair; effects remain unknown".to_owned(),
         });
     }
     if !evidence_exists {
@@ -1173,7 +1173,7 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
     }
     let Some(queue) = queue else {
         return Err(KvistError::RepairFailed {
-            reason: "unreadable queue has retained execution evidence; use approved --clean-slate to archive it without asserting effects are absent".to_owned(),
+            reason: "unreadable queue has retained execution evidence; inspect the queue and evidence before manual recovery".to_owned(),
         });
     };
     if queue
@@ -1182,7 +1182,7 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
         .any(|task| !crate::task_queue::valid_task_id(&task.id))
     {
         return Err(KvistError::RepairFailed {
-            reason: "invalid task identities cannot be matched safely to retained evidence; use approved --clean-slate".to_owned(),
+            reason: "invalid task identities cannot be matched safely to retained evidence; manual recovery required".to_owned(),
         });
     }
     guard_known_attempt_journals(component, &queue)?;
@@ -1218,7 +1218,7 @@ fn unmatched_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<Vec
     };
     if !metadata.is_dir() || is_link_like(&metadata) {
         return Err(KvistError::RepairFailed {
-            reason: "retained attempt storage is not a real directory; use approved --clean-slate to quarantine it".to_owned(),
+            reason: "retained attempt storage is not a real directory; inspect it before manual recovery".to_owned(),
         });
     }
     let known = queue

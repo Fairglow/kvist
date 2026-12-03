@@ -435,7 +435,7 @@ fn frozen_unknown_duplicate_traversing_and_authority_broadening_entries_are_refu
 }
 
 #[test]
-fn ai_eligibility_detects_identity_loss_but_not_action_words_in_authored_text() {
+fn ai_does_not_run_for_ambiguous_tasks_or_a_deterministic_repair() {
     let project = fixture();
     let original =
         broken_queue(project.path()).replace("context: \"\"", "context: Original context.");
@@ -450,18 +450,20 @@ fn ai_eligibility_detects_identity_loss_but_not_action_words_in_authored_text() 
     fs::write(project.path().join("src/TODOS.yaml"), &source).expect("conflicting identities");
     let output = TempDir::new().expect("proposal storage");
     let path = output.path().join("duplicates.json");
-    let model = server(project.path(), [json!({
-        "contents": &original,
-        "explanation": "Propose one identity for human arbitration; both originals remain backed up."
-    }).to_string()]);
-    let (_, report) = run(
+    let (ok, report) = run(
         project.path(),
-        &["--ai", "repair", "--proposal", path.to_str().expect("path")],
+        &[
+            "--ai",
+            "not-configured",
+            "--proposal",
+            path.to_str().expect("path"),
+        ],
     );
-    model
-        .join()
-        .expect("model called for data-discarding salvage");
-    assert!(path.is_file(), "{report}");
+    assert!(
+        !ok && report.to_string().contains("verifiable task inventory"),
+        "{report}"
+    );
+    assert!(!path.exists(), "{report}");
     assert_eq!(
         fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("unmodified"),
         source
@@ -487,4 +489,68 @@ fn ai_eligibility_detects_identity_loss_but_not_action_words_in_authored_text() 
         !unused.exists(),
         "authored wording must not trigger inference"
     );
+}
+
+#[test]
+fn staged_and_frozen_ai_proposals_cannot_drop_tasks_or_references() {
+    let project = fixture();
+    let output = TempDir::new().expect("proposal storage");
+    let original = broken_queue(project.path());
+    let (_, entry) = original.split_once("tasks:\n").expect("task boundary");
+    let sibling = entry
+        .replace("id: retain", "id: another")
+        .replace("depends_on: []", "depends_on: [retain]");
+    let source = format!("{original}{sibling}");
+    let source_path = project.path().join("src/TODOS.yaml");
+    fs::write(&source_path, &source).expect("two original tasks");
+    let partial = original.replace("context: \"\"", "context: Proposed context.");
+    let full = source.replace("context: \"\"", "context: Proposed context.");
+    let path = output.path().join("proposal.json");
+    let options = ["--ai", "repair", "--proposal", path.to_str().expect("path")];
+    let response =
+        |contents| json!({"contents": contents, "explanation": "Restore context."}).to_string();
+
+    let model = server(project.path(), [response(partial)]);
+    let (ok, report) = run(project.path(), &options);
+    model.join().expect("model");
+    assert!(
+        !ok && report.to_string().contains("would remove task `another`"),
+        "{report}"
+    );
+    assert!(!path.exists());
+
+    let model = server(project.path(), [response(full)]);
+    let (ok, report) = run(project.path(), &options);
+    model.join().expect("model");
+    assert!(!ok && path.is_file(), "{report}");
+    let mut frozen: Value =
+        serde_json::from_slice(&fs::read(&path).expect("proposal")).expect("JSON");
+    let contents = frozen["replacements"][0]["contents"]
+        .as_str()
+        .expect("contents");
+    let (first, _) = contents
+        .split_once("  - id: \"another\"")
+        .expect("second task");
+    for (tampered, message) in [
+        (first.to_owned(), "would remove task `another`"),
+        (
+            contents.replace("depends_on:\n      - \"retain\"", "depends_on: []"),
+            "references of task `another`",
+        ),
+        (
+            contents.replace("REQUIREMENTS.md#Purpose", "REQUIREMENTS.md#Different"),
+            "references of task",
+        ),
+    ] {
+        frozen["replacements"][0]["contents"] = json!(tampered);
+        fs::write(&path, frozen.to_string()).expect("tamper with frozen proposal");
+        let (ok, report) = run(
+            project.path(),
+            &["--proposal", path.to_str().expect("path")],
+        );
+        assert!(!ok && report["approval"].is_null(), "{report}");
+        assert!(report.to_string().contains(message), "{report}");
+        assert_eq!(fs::read_to_string(&source_path).expect("unchanged"), source);
+        assert!(!project.path().join(".kvist-recovery").exists());
+    }
 }

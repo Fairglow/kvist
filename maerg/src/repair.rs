@@ -1,4 +1,4 @@
-//! Backup-preserving artifact recovery, independent of configuration validity.
+//! Task-preserving artifact recovery, independent of configuration validity.
 
 mod ai;
 mod markdown;
@@ -19,16 +19,16 @@ use crate::{
 };
 use storage::Snapshot;
 
-/// Explicit recovery choices. Destructive choices are proposals until approved.
+/// Explicit recovery choices. Repair never drops tasks, even with approval.
 #[derive(Debug, Clone)]
 pub struct RepairOptions {
     /// Preview only; never create backups or modify artifacts.
     pub dry_run: bool,
     /// Plan comprehensive salvage (enabled by default).
     pub salvage: bool,
-    /// Project-relative root/component artifacts to reset to drafts.
+    /// Project-relative artifacts to reset to drafts; queues must be absent or empty.
     pub reset: Vec<PathBuf>,
-    /// Propose fresh drafts and archive project-owned workflow state.
+    /// Propose fresh drafts and archive workflow state, only without tasks.
     pub clean_slate: bool,
     /// SHA-256 token returned by the exact proposal to apply.
     pub approve: Option<String>,
@@ -186,7 +186,7 @@ impl std::fmt::Display for RepairReport {
             }
             writeln!(
                 formatter,
-                "hint: salvage planning is the default; review any pending proposal. For data that cannot be preserved deterministically, stage --ai PROFILE --proposal PATH; --reset PATH resets one artifact and --clean-slate replaces managed drafts and archives workflow state. Destructive changes require the exact --approve token"
+                "hint: salvage planning is the default. Review pending proposals, correct defects manually, or try --ai PROFILE --proposal PATH for a queue with a verifiable task inventory. --reset and --clean-slate cannot replace populated or unverified queues, even with approval"
             )?;
         }
         for (path, reason) in &self.blockers {
@@ -292,15 +292,15 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
             storage::snapshot(&root, Path::new(path))?
         };
         if let Some(snapshot) = &mut snapshot {
-            if options.clean_slate
-                || (!path.ends_with("TODOS.yaml") && !(options.salvage && path.ends_with(".md")))
+            if !is_queue_path(path)
+                && (options.clean_slate || !(options.salvage && path.ends_with(".md")))
             {
                 snapshot.text = None;
             }
             retained_text += snapshot.text.as_ref().map(String::len).unwrap_or(0);
             if retained_text > 64 * 1024 * 1024 {
                 return Err(failure(
-                    "artifact text exceeds the 64 MiB aggregate recovery bound; use clean slate without parsing all artifacts, or recover a smaller project scope",
+                    "artifact text exceeds the 64 MiB aggregate recovery bound; recover a smaller project scope",
                 ));
             }
         }
@@ -323,14 +323,12 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
     }
     let component_dirs = specs
         .iter()
-        .filter(|path| path.ends_with("TODOS.yaml"))
+        .filter(|path| is_queue_path(path))
         .filter_map(|path| Path::new(path).parent().map(Path::to_path_buf))
         .collect::<BTreeSet<_>>();
     for path in &specs {
         let original = inputs[path].as_ref();
-        let is_queue = Path::new(path)
-            .file_name()
-            .is_some_and(|name| name == "TODOS.yaml");
+        let is_queue = is_queue_path(path);
         if options.clean_slate || reset.contains(path) {
             if is_queue
                 && !options.clean_slate
@@ -342,7 +340,7 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
                 )?
             {
                 return Err(failure(format!(
-                    "resetting `{path}` would orphan execution evidence; use approved --clean-slate instead; effects remain unknown"
+                    "resetting `{path}` in isolation could orphan execution evidence; inspect the retained state before any manual recovery"
                 )));
             }
             let mut contents = template(path)?;
@@ -412,7 +410,11 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
                 path: path.clone(),
                 outcome: "unparseable",
                 detail: Some(
-                    "missing, oversized, non-UTF-8 or non-file queue; use --reset PATH".to_owned(),
+                    if original.is_none() {
+                        "queue missing; use --reset PATH to create a draft if no workflow state remains"
+                    } else {
+                        "queue is oversized, non-UTF-8 or not a regular file; manual recovery required"
+                    }.to_owned(),
                 ),
             });
             continue;
@@ -475,17 +477,18 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
                     }),
                 }
             }
-            Err(error) => queues.push(QueueRepair {
-                path: path.clone(),
-                outcome: if error.contains("fenced") {
-                    "fenced"
-                } else {
-                    "unparseable"
-                },
-                detail: Some(format!(
-                    "{error}; --salvage or --reset {path} offers recovery"
-                )),
-            }),
+            Err(error) => {
+                notes.insert(path.clone(), format!("{error}; queue left untouched"));
+                queues.push(QueueRepair {
+                    path: path.clone(),
+                    outcome: if error.contains("fenced") || error.contains(" is active;") {
+                        "fenced"
+                    } else {
+                        "unparseable"
+                    },
+                    detail: Some(format!("{error}; queue left untouched")),
+                });
+            }
         }
     }
     if options.clean_slate {
@@ -539,6 +542,7 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
         }
     }
     let proposal = ai::prepare(&root, options, &inputs, &mut operations)?;
+    guard_task_preservation(&operations)?;
     operations.sort_by(|left, right| left.path.cmp(&right.path));
     let approval = if operations.is_empty() {
         None
@@ -680,6 +684,43 @@ pub fn repair_with_options(project_dir: &Path, options: &RepairOptions) -> Resul
     })
 }
 
+fn is_queue_path(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .is_some_and(|name| name == "TODOS.yaml")
+}
+
+fn guard_task_preservation(operations: &[Operation]) -> Result<()> {
+    for operation in operations {
+        let Some(original) = &operation.before else {
+            continue;
+        };
+        let path = &operation.path;
+        if original.contains_queue {
+            return Err(failure(format!(
+                "cannot move `{path}`: directory contains a task queue; nothing was written"
+            )));
+        }
+        if is_queue_path(path) {
+            let check = || {
+                let source = original
+                    .text
+                    .as_deref()
+                    .ok_or("original queue is not a bounded UTF-8 regular file".to_owned())?;
+                let replacement = operation
+                    .contents
+                    .as_deref()
+                    .ok_or("queue cannot be archived".to_owned())?;
+                queue::ensure_preserved(source, replacement)
+            };
+            check().map_err(|error| failure(format!(
+                "cannot safely repair `{path}`: {error}; nothing was written. Resolve the queue manually without dropping entries"
+            )))?;
+        }
+    }
+    Ok(())
+}
+
 fn recovery_blockers(
     root: &Path,
     specs: &BTreeSet<String>,
@@ -701,7 +742,7 @@ fn recovery_blockers(
                     .into_iter()
                     .map(|reason| (path.clone(), reason)),
             );
-        } else if path.ends_with("TODOS.yaml")
+        } else if is_queue_path(path)
             && let Ok(queue) = task_queue::parse(&text)
         {
             for task in queue.tasks {

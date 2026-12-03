@@ -232,7 +232,7 @@ pub(crate) fn project_action_line(inspection: &ProjectInspection) -> String {
             "Run 'kvist init' to create the Phase 1 root artifacts.".to_owned()
         }
 
-        ProjectState::Partial => "Run 'kvist repair --dry-run'; use '--reset PATH' for missing artifacts or '--clean-slate' for fresh drafts. Destructive recovery requires the displayed approval token.".to_owned(),
+        ProjectState::Partial => "Run 'kvist repair --dry-run'; use '--reset PATH' for missing artifacts. '--clean-slate' is only available when no tasks would be lost. Review the displayed proposal before approving.".to_owned(),
         ProjectState::Invalid => {
             let repairable = inspection.artifacts.iter().any(|artifact| {
                 artifact.path.ends_with("TODOS.yaml")
@@ -243,11 +243,11 @@ pub(crate) fn project_action_line(inspection: &ProjectInspection) -> String {
             if repairable {
                 "Run 'kvist repair' to canonicalize the affected TODO queues (it sorts and deduplicates their set-like lists), then re-run 'kvist status'.".to_owned()
             } else {
-                "Run 'kvist repair' to restore missing timestamp metadata and normalize recoverable queues with backups. Destructive changes require approval of the exact proposal; use '--dry-run' to preview.".to_owned()
+                "Run 'kvist repair' to restore missing timestamp metadata and normalize recoverable queues with backups. Queues that cannot be repaired without losing tasks are left untouched. Destructive changes require approval of the exact proposal; use '--dry-run' to preview.".to_owned()
             }
         }
         ProjectState::UnsupportedVersion => {
-            "Run 'kvist repair --reset PATH' to propose a backed-up supported draft, or use a binary supporting the artifact version. No automatic migration is performed.".to_owned()
+            "Use a binary supporting the artifact version, or preview repair for non-queue artifacts. Unsupported task queues are not reset or migrated.".to_owned()
         }
         ProjectState::Current => String::new(),
         ProjectState::Blocked => "Resolve the reported `kvist-recovery-blocker` placeholders in global intent; then review and accept affected components. The documents are structurally valid but not ready for execution.".to_owned(),

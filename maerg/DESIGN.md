@@ -2286,10 +2286,10 @@ discovery error, and an `Action` line), the stable text report adds
 `root-artifact:` / `root-diagnostic:` lines plus a `Next Step:` line, and the
 JSON report adds `root_artifacts`, `root_diagnostic`, and `guidance` fields.
 The action is derived from the inspection alone (`project_action_line`):
-`kvist init` for uninitialized, the missing artifacts for partial, `kvist
-repair` for the sorted/unique set-list violation and proposed salvage/reset
-recovery otherwise. Unsupported versions offer explicit reset rather than
-migration. These status action lines do not mutate artifacts.
+`kvist init` for uninitialized, and `kvist repair` for normalization and
+proposed recovery when appropriate. Unsupported queues require compatible
+tooling or manual recovery rather than reset. These status action lines do not
+mutate artifacts.
 
 `repair.rs` orchestrates a separate recovery parser, storage and report.
 Configuration-independent traversal inventories component artifact names under
@@ -2308,6 +2308,9 @@ never current-document hashes masquerading as human acceptance.
 The queue recovery module first tries strict parsing. For invalid version-one
 typed queues it first tries normalization and stable topological ordering without
 salvage; only if that fails does default comprehensive salvage plan a proposal.
+Normalize all set-like lists, including exact regression test names. Null
+optional test/read lists can be recovered as empty, but dependency and
+requirement lists must be known.
 Before typed deserialization, augment absent/null timestamp objects and missing
 or null date fields without altering any non-timestamp task field. Preserve
 supplied dates and reject malformed nonmapping metadata from this lossless path.
@@ -2328,15 +2331,25 @@ with epoch sentinels, null completion and `timestamps.recovered: true`; its orig
 claimed status remains in the recovery explanation. This permanent optional flag
 survives explicit transitions, distinguishing synthetic history from later real
 updates. Conversion requires approval and does not remove identity or edges.
-It never guesses an absent completion instant. Independently
-unparseable/invalid tasks are quarantined; conflicting IDs, dangling edges,
-cycles and missing lifecycle predecessors remove offending tasks and their
-dependent closure. Strict validation gates every emitted candidate. Broken
+Pending dependents still require completion of their repaired prerequisite;
+already recorded dependent history is not rewritten to match it.
+It never guesses an absent completion instant. For task entries use the native
+schema, not a recovery-specific field allowlist. Validate the entire ordered
+queue, not intermediate prefixes of multi-phase delivery items. Unreadable
+YAML, unknown task fields, duplicate IDs, dangling edges, cycles and invalid
+lifecycle constraints stop deterministic recovery rather than removing entries,
+weakening edges, or guessing where task fragments start and end. Broken
 component metadata becomes explicitly stale, unaccepted metadata, not a forged
-revision receipt. With a parseable version-one header and standalone `tasks:`,
-malformed YAML may salvage independently parseable same-indent task fragments
-under an explicit approved segmentation assumption; active/fenced indications
-refuse this path. Unsupported versions and ambiguous fragments fall back to reset.
+revision receipt.
+
+Before granting a plan token, compare each replacement queue's task inventory
+to the captured original. Compare unique IDs, delivery items, kinds and sets of
+dependency, requirement, regression-test and required-read references. A
+non-absent original must be readable as a native version-one queue envelope;
+reset/clean slate are limited to absent or provably empty queues. Record whether
+directory snapshots contain a queue and refuse to move such directories even
+when normal discovery would ignore them. Neither a backup nor approval can
+authorize task loss.
 
 Markdown salvage preserves prose while adding native markers/headings,
 canonicalizing and merging duplicate required sections, and moving required
@@ -2351,8 +2364,8 @@ even though ordinary blocked task queues remain acceptable. Parent contracts
 propagate only their own blockers. Root global intent blockers gate project
 readiness. Known unsupported versions refuse salvage. All
 candidates pass the same native validators. Retained artifact text is bounded
-to 1 MiB per artifact and 64 MiB total; clean slate skips text parsing but not
-filesystem snapshot/inventory bounds.
+to 1 MiB per artifact and 64 MiB total. Clean slate still checks existing
+queues and the filesystem snapshot/inventory bounds.
 
 A deterministic JSON projection binds all inspected objects, replacements and
 reasons to a SHA-256 approval. Deterministic proposals and dry runs do not create
@@ -2371,11 +2384,11 @@ model can request bounded excerpts as in advisory review. Only a final
 validated replacement can be staged. Enforce eight targets, 64 KiB per target,
 256 KiB context/response bounds, 8192 output tokens per request,
 configured/provisional 32768-token capacity, and a 120-second deadline shared
-across all requests and targets. AI queues pass deterministic salvage and strict validation,
-then all retained tasks become blocked unknown-history drafts; Markdown receives
-an active review blocker. Unsupported versions, evidence fences, malformed or
-incomplete model output and stale inputs fail before managed mutation. Staging
-errors leave managed originals untouched and give reset/clean-slate alternatives.
+across all requests and targets. AI queue targets must have a verifiable task
+inventory. Compare the captured original inventory to the proposed replacement
+both before staging and when loading a frozen proposal. Markdown receives an
+active review blocker. Unsupported versions, evidence fences, malformed or
+incomplete model output and stale inputs fail before managed mutation.
 Shell completion merges flags at empty argument positions except pending values
 and completed separators; an unseparated `--` remains an option prefix.
 Application uses the same per-component operation locks used
@@ -2389,7 +2402,8 @@ if interrupted or if manifest persistence fails; inspect files and digests too.
 Every partial failure names the retained bundle and manifest; no broad rollback
 guesses at concurrent effects. Ordinary mutations check both queue recovery
 state and authenticated attempt evidence. Clean slate archives that evidence
-only under explicit approval, keeps effects unknown, and creates empty queues.
+only under explicit approval and keeps effects unknown; it cannot clear a
+populated or unverified queue.
 Stale/malformed operation locks are not silently deleted.
 
 ### Soft wrapping

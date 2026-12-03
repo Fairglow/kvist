@@ -120,15 +120,17 @@ commit is needed for an already-published acceptance.
 
 `kvist repair` repairs managed metadata without asking you to edit YAML, TOML,
 or Markdown. It does not repair arbitrary source code or certify recovered
-intent. Destructive recovery always requires approval of an exact proposal.
+intent. Repair never removes or merges task entries, even with approval or a
+backup. If it cannot validate an entire replacement queue while preserving
+every task, it leaves that queue untouched and reports the obstacle.
 
 ## Start with preservation
 
 Run `kvist repair --dry-run`. Valid queues remain byte-for-byte unchanged.
-Ordinary repair sorts/deduplicates invalid dependency and requirement lists and
-stably orders otherwise-valid tasks so dependencies precede consumers. It also
-fills missing timestamp metadata without changing task status or accepted
-component revisions.
+Ordinary repair sorts/deduplicates set-like lists (including exact regression
+tests and required reads), and stably orders otherwise-valid tasks so
+dependencies precede consumers. It also fills missing timestamp metadata
+without changing task status or accepted component revisions.
 Without `--dry-run`, those unambiguous repairs are applied with a backup.
 
 Other queue errors and malformed Markdown structure are also examined by default:
@@ -137,10 +139,10 @@ Other queue errors and malformed Markdown structure are also examined by default
 kvist repair
 ```
 
-Destructive changes are proposals only. `--salvage` explicitly requests the same
-default planning; it is no longer necessary. The plan reports reconciled values,
-discarded fields, removed tasks, and dependent-task consequences. Review the
-proposal, then rerun the same options with `--approve` and the displayed
+Changes that require human judgment are proposals only. `--salvage` explicitly
+requests the same default planning; it is no longer necessary. The plan reports
+reconciled values and the assumptions behind them. Review the proposal, then
+rerun the same options with `--approve` and the displayed
 `sha256:...` token. Do not retain `--dry-run` when applying.
 
 The token binds the project location, inspected originals and permissions,
@@ -159,31 +161,30 @@ end-of-options separator.
 | Valid timestamps in contradictory order | Salvage proposes moving update/completion forward, with exact old/new values and an explicit assumption. This reconciles metadata, not completion evidence. |
 | Missing timestamp object or historical date fields | Ordinary repair with a backup, no approval. Preserve status, edges, known dates and authority; mark unknown history with `timestamps.recovered: true`. Missing completion stays null, even on a completed task. |
 | Malformed supplied timestamp history | Propose an approved blocked recovery record; never invent completion or silently replace malformed data. Synthetic sentinels and `timestamps.recovered: true` identify unknown history. |
-| Invalid IDs, text bounds, requirement locators or task kinds | Preserve independently valid tasks; offer bounded AI fallback or propose quarantining invalid tasks and affected dependants. |
-| Unknown task/top-level fields | Salvage can remove those fields while retaining valid task data; originals remain in the backup. |
-| Identical duplicate task data | Propose merging into one task identity. |
-| Conflicting duplicate identities | Do not choose an identity's meaning; propose removing conflicting entries and affected dependants. |
-| Missing/self dependencies, cycles, missing lifecycle predecessors | Remove offending tasks and their dependent closure, rather than dropping edges or inventing tests/reviews. |
+| Invalid IDs, text bounds, requirement locators or task kinds | Salvage trims surrounding text whitespace when sufficient; otherwise correct invalid entries manually or consider AI when the task inventory is verifiable. |
+| Unknown task/top-level fields | Deterministic repair reports them without removing them. |
+| Identical or conflicting duplicate IDs | Leave all entries untouched; resolve the identities manually. |
+| Missing/self dependencies, cycles, missing lifecycle predecessors | Leave the queue untouched; resolve the graph manually without dropping affected tasks. |
+| Null optional regression-test or required-read lists | Normalize to empty without changing other references. |
 | Missing/contradictory status reasons | Preserve status; propose clearing an inapplicable reason or adding a truthful recovery blocker explaining the missing rationale. |
 | Invalid component revision/revalidation metadata | Propose an explicitly stale, unaccepted draft. Salvaged queues require component acceptance before task selection. |
-| Partially broken YAML | When the version-one header and same-indent task fragments parse independently, propose fragment salvage with an explicit segmentation assumption. Otherwise offer reset. |
-| Unsupported schemas | Explicit reset, never silent migration. |
+| Malformed queue YAML | Correct the reported syntax manually; repair cannot establish every task boundary. |
+| Unsupported queue schemas | Use a compatible version or recover manually; repair never resets or migrates them. |
 | Missing/malformed Markdown markers/headings, missing/duplicate/empty sections | Salvage preserves prose and fenced examples. Genuine missing content becomes valid but blocked recovery placeholders; subordinate headings count as section content. Unsupported versions require explicit reset. |
-| Malformed TOML, unknown configuration values, bad encoding, oversized artifacts or unrecoverable Markdown | Reset the named artifact to a native draft; review the original in the backup. |
-| A directory, link or special object where an artifact belongs | Approved reset moves the object intact into the backup. Link targets are not followed or changed. |
+| Malformed TOML, unknown configuration values, bad encoding, oversized artifacts or unrecoverable Markdown | Non-queue artifacts can be reset to native drafts with backups. Unreadable queues require manual recovery. |
+| A directory, link or special object at a non-queue artifact path | Approved reset moves the object intact into the backup unless it contains a queue. Link targets are not followed or changed. |
 | Obstructing component parent | Approved clean slate quarantines the obstructing object and creates real directories for drafts. |
-| Corrupt/unresolved journals or execution evidence | Ordinary repair refuses to orphan evidence. Explicit clean slate archives it; prior effects remain unknown. |
+| Corrupt/unresolved journals or execution evidence | Ordinary repair refuses to orphan evidence. Clean slate can archive it only when no tasks would be lost; prior effects remain unknown. |
 
 Reset an individual artifact:
 
 ```text
-kvist repair --reset maerg/TODOS.yaml
 kvist repair --reset VISION.md --reset kvist.toml
 ```
 
 `--reset` is repeatable and accepts only project-relative managed artifact
-paths, never source, VCS, traversal, or backup paths. A queue with retained
-workflow state requires clean slate instead of an isolated reset.
+paths, never source, VCS, traversal, or backup paths. A queue can only be
+reset if it is absent or provably empty and has no retained workflow state.
 When resetting configuration, `--component-root PATH` chooses the replacement
 component tree, for example `--reset kvist.toml --component-root src`.
 Otherwise the reset configuration uses `.` to retain namespace components.
@@ -194,8 +195,10 @@ As the last resort:
 kvist repair --clean-slate
 ```
 
-This proposes fresh root/component drafts and empty, stale queues, plus
-quarantine of project-owned `.kvist` and `.kvist-attempts` workflow objects.
+This proposes fresh root/component drafts, stale queues where none exist or
+are provably empty, and quarantine of project-owned `.kvist` and
+`.kvist-attempts` workflow objects. It refuses to replace populated or
+unverified queues or to move directories containing a queue.
 It preserves source and VCS files. Where `.kvist` itself contains a component,
 its source is preserved and only known runtime manifest/legacy approval files
 are archived. Global provider configuration and user-owned grants are not
@@ -239,7 +242,7 @@ recovery can succeed without granting execution authority.
 
 ## Optional AI fallback
 
-When deterministic recovery would discard data or cannot reconstruct a document,
+When deterministic recovery cannot produce a valid candidate,
 a native local model can propose a replacement without tools or live file access.
 Select a native profile from the shared `.kvist/providers.toml` or user registry;
 this does not require valid `kvist.toml`. Use a new JSON path with an existing real
@@ -258,7 +261,10 @@ model again**. Source, context, proposal bytes, or choices changing invalidate
 approval. Application uses the ordinary verified backups and evidence guards.
 AI-authored documents remain blocked drafts; recovered tasks are blocked and
 stale, with synthetic unknown-history metadata and no completion/acceptance
-authority. AI cannot certify or silently apply its own proposal.
+authority. Every AI queue replacement must preserve all task identities, kinds,
+delivery items, dependency edges and verification references. This is checked
+when staging and when loading the proposal. AI cannot certify or silently apply
+its own proposal.
 
 Inference is limited to eight targets, 64 KiB per target, 256 KiB per local context
 and response, 8192 output tokens, and a shared 120-second deadline. The initial
@@ -269,8 +275,9 @@ recover enough authored data within those limits, use manual or deterministic
 recovery. Explicit native capacity is honored; absent
 capacity uses a provisional 32768-token bound without serving-capacity discovery.
 Malformed/incomplete output, unsupported schemas, active/fenced execution and
-exceeded bounds fail explicitly. Reset or clean slate remain the backed-up
-fallback. `--ai` cannot accompany approval, dry-run, reset or clean slate.
+exceeded bounds fail explicitly. If a queue's task inventory cannot be
+verified, recover it manually. `--ai` cannot accompany approval, dry-run,
+reset or clean slate.
 `--dry-run --proposal PATH` can inspect an existing frozen file without writes.
 
 ## Backups and failures

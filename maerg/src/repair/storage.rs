@@ -33,6 +33,8 @@ pub(super) struct Snapshot {
     pub mode: u32,
     #[serde(skip)]
     pub text: Option<String>,
+    #[serde(skip)]
+    pub contains_queue: bool,
 }
 
 impl PartialEq for Snapshot {
@@ -208,6 +210,7 @@ fn snapshot_inner(
         Err(error) => return Err(failure(format!("inspect `{}`: {error}", path.display()))),
     };
     let mut text = None;
+    let mut contains_queue = false;
     let (kind, digest) = if before.is_file() {
         let mut options = OpenOptions::new();
         use std::os::unix::fs::OpenOptionsExt;
@@ -271,6 +274,7 @@ fn snapshot_inner(
         for name in children {
             let child = snapshot_inner(root, &path.join(&name), bytes, entries, depth + 1)?
                 .ok_or_else(|| failure("recovery directory changed during snapshot"))?;
+            contains_queue |= name == "TODOS.yaml" || child.contains_queue;
             hash.update((name.as_bytes().len() as u64).to_le_bytes());
             hash.update(name.as_bytes());
             hash.update(serde_json::to_vec(&child).map_err(|error| failure(error.to_string()))?);
@@ -306,6 +310,7 @@ fn snapshot_inner(
         digest,
         mode: before.mode(),
         text,
+        contains_queue,
     }))
 }
 

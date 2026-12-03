@@ -287,9 +287,12 @@ fn malformed_timestamp_history_requires_approved_blocked_recovery() {
         TIMESTAMPS.replace("2026-10-29T10:00:00Z", "not-a-date"),
     ] {
         let project = fixture();
+        let dependent = task("dependant", "retain", TIMESTAMPS)
+            .replace("status: completed", "status: pending")
+            .replace("completed_at: 2026-10-29T10:00:00Z", "completed_at: null");
         let original = write_tasks(
             project.path(),
-            &(task("retain", "", &timestamps) + &task("dependant", "retain", TIMESTAMPS)),
+            &(task("retain", "", &timestamps) + &dependent),
         );
         let path = project.path().join("src/TODOS.yaml");
         let guidance = maerg::repair::repair(project.path(), false)
@@ -323,7 +326,9 @@ fn malformed_timestamp_history_requires_approved_blocked_recovery() {
         assert_eq!(recovered.tasks[0].id, "retain");
         assert_eq!(recovered.tasks[0].status, task_queue::TaskStatus::Blocked);
         assert!(recovered.tasks[0].timestamps.completed_at.is_none());
+        assert_eq!(recovered.tasks[1].status, task_queue::TaskStatus::Pending);
         assert_eq!(recovered.tasks[1].depends_on, ["retain"]);
+        assert!(task_queue::next_ready_task_id(&recovered.tasks).is_none());
         let yaml: serde_yaml::Value = serde_yaml::from_str(&contents).expect("native YAML");
         assert_eq!(
             yaml["tasks"][0]["timestamps"]["recovered"].as_bool(),
