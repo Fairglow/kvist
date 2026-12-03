@@ -263,3 +263,37 @@ Archive extraction and native environment/build materialization remain real
 operations, and read-only cache access must account for each tool's locking and
 write requirements. The Rust owner will update this section with the verified
 paths, configured-acquisition behavior and supported offline topology.
+
+## Cargo.lock discipline: minimal updates only
+
+`Cargo.lock` records a target-independent resolution: even though the
+workspace builds only for Linux, the lockfile contains every crate
+required for all targets, including cross-platform transitive
+dependencies and their Windows-target companions (`windows-sys`,
+`winapi`, ...). No Windows package is ever downloaded or compiled in
+this repository, and none may be added.
+
+Because of that, the practical invariant is a stable **locked package
+set**: the (name, version, source) triples in `Cargo.lock` may not be
+bumped, added, or removed by an incidental update. A dependency
+declaration that is already locked elsewhere in the workspace must add
+only new dependency edges to the lockfile, not new packages.
+
+Rules for keeping the invariant:
+
+- Edit the `Cargo.toml` manifest, then let cargo update the lockfile
+  minimally (a plain `cargo build` or `cargo metadata` without `--update`).
+  Never run `cargo update` (unqualified) while making a manifest
+  change.
+- Deliberate upgrades are their own change: `cargo update -p <crate>
+  --precise <version>`, in their own commit, so the exact added and
+  removed package lines are auditable in review.
+- Verify locally with `just lock-drift <base>` (default `HEAD`) or
+  `python3 -B tools/check_lockfile_drift.py --base <base>`. The checker
+  passes when the locked package set is unchanged and reports every
+  added or removed package otherwise.
+- CI enforces the same check: the audit jobs in
+  [rust.yml](../.github/workflows/rust.yml) and
+  [blad.yml](../.github/workflows/blad.yml) compare the lockfile
+  against the pull request base (or the pre-push commit) and fail when
+  the locked package set changed.
