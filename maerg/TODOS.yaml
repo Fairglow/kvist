@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:94cf18681da206f085cc817826c5ad598de36f0f2eb6c597d652af5190c7dee6"
-  contract_revision: "sha256:77d7d22138ba69ac74c53fbcd92357a675fcf41386c7309d66b0eb9a6208fb8a"
-  design_revision: "sha256:6ffc1e0ed4b10b01d0598abf02bca895d5e1e32ac68c08069a46186b4f47c1e3"
+  requirements_revision: "sha256:6dc1ad089efe7ff8fec4d4ca3768d7f33a6f81b33f98336b215c8e79bc97f403"
+  contract_revision: "sha256:36b6ed90be6f02357bcd95dd8d35a084e07b724369686f51258a8da11ba057eb"
+  design_revision: "sha256:91326f80501bcd99be53152dfe0224fc17cc214087fbacd7422ef87a97cf8adb"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-03T17:46:29Z"
+    checked_at: "2026-12-03T22:25:40Z"
     stale_since: null
     causes: []
 tasks:
@@ -9468,8 +9468,8 @@ tasks:
     status: pending
     depends_on: []
     requirements:
-      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
       - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-03T20:53:37Z"
       updated_at: "2026-12-03T20:53:37Z"
@@ -9479,14 +9479,21 @@ tasks:
   - id: "maerg-run-preflight-contract-tests"
     item: "task-run-preflight"
     title: "Verify run-time approval and local dependency refusal from the public interface"
-    description: "Independently verify approve, decline, stale preview and headless behavior, plus continuation after a safely blocked dependency request."
+    description: "Author the named cases in the external Maerg suite's protected_authoring.rs. Independently verify approve, decline, stale preview and headless behavior, plus continuation after a safely blocked dependency request."
     context: "The behavior spans interactive terminals and batch execution."
     purpose: "Verify operator-visible semantics without reading the implementation."
     expected_outcome: "The independent suite covers authority, refusal and continuation."
     kind: contract-test
     status: pending
-    depends_on: ["maerg-run-preflight-implementation"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    depends_on:
+      - "maerg-run-preflight-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "protected_authoring::contract_interactive_run_requires_exact_policy_approval"
+      - "protected_authoring::contract_task_run_continues_after_local_dependency_refusal"
+      - "protected_authoring::contract_task_run_does_not_prompt_headless"
     timestamps:
       created_at: "2026-12-03T20:53:37Z"
       updated_at: "2026-12-03T20:53:37Z"
@@ -9502,8 +9509,11 @@ tasks:
     expected_outcome: "Record actionable findings or explicitly record that none were found."
     kind: source-review
     status: pending
-    depends_on: ["maerg-run-preflight-contract-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    depends_on:
+      - "maerg-run-preflight-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-03T20:53:37Z"
       updated_at: "2026-12-03T20:53:37Z"
@@ -9519,8 +9529,11 @@ tasks:
     expected_outcome: "Record evidence for unchanged execution boundaries and report discrepancies."
     kind: security-audit
     status: pending
-    depends_on: ["maerg-run-preflight-source-review"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    depends_on:
+      - "maerg-run-preflight-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-03T20:53:37Z"
       updated_at: "2026-12-03T20:53:37Z"
@@ -9536,8 +9549,11 @@ tasks:
     expected_outcome: "Record the observed behavior and its agreement or disagreement with accepted intent."
     kind: compliance-review
     status: pending
-    depends_on: ["maerg-run-preflight-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    depends_on:
+      - "maerg-run-preflight-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-03T20:53:37Z"
       updated_at: "2026-12-03T20:53:37Z"
