@@ -311,6 +311,10 @@ tasks:
      a project run reports the skipped component and checks other components
      independently. This is not a successful attempt or permission to replay an
      uncertain write.
+   - If a selected contract-test phase has a missing or invalid suite
+     registration or entry point, `kvist task run` leaves its status unchanged
+     and reports the prerequisite. A scoped run stops; a project run skips
+     that component for the pass and checks other components.
 4. **Model Capacity**:
    - Native authoring and review always query the selected model. Two unavailable
      queries are required before using a configured context hint or, without a

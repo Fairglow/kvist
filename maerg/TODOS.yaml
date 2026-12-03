@@ -8548,15 +8548,16 @@ tasks:
   - id: "protected-authoring-context-recovery-implement-code"
     item: "protected-authoring-context-recovery"
     title: "Enforce role capacity and refocus on evidence"
-    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Give authoring a phase-specific starting point and completion cue. Resolve numbered requirement links and carry bounded excerpts and the next useful action when refocusing."
+    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Give authoring a phase-specific starting point and completion cue. Resolve numbered requirement links and carry bounded excerpts and the next useful action when refocusing. Check external suite registration before starting a contract-test phase."
     context: "Two Blad tasks stalled in read-only investigation. The later task-planning run compacted repeatedly under a command-profile default of 8192 tokens. Preserve prior attempts and enforce the approved broker scope."
     purpose: "Keep capacity and incomplete task input failures separate from model behavior."
-    expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. The handoff identifies where to start and what to produce. A denied lookup stays in operator diagnostics; refocus carries the selected task, useful observations, and a focused next action."
+    expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. The handoff identifies where to start and what to produce. A denied lookup stays in operator diagnostics; refocus carries the selected task, useful observations, and a focused next action. An unavailable suite preserves task state and skips only its component."
     kind: implementation
     status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "authoring_prompts_name_the_phase_work_and_evidence"
       - "independent_review_refuses_a_small_window_discovered_after_model_load"
@@ -8574,18 +8575,20 @@ tasks:
   - id: "protected-authoring-context-recovery-write-tests"
     item: "protected-authoring-context-recovery"
     title: "Public contract: protected authoring context recovery"
-    description: "Use a deterministic loopback provider and public diagnostics to verify the two-attempt fallback, configured hint precedence, and rejection of a too-small window before tool dispatch."
-    context: "Use the public contract and external test directory only; do not inspect component source."
+    description: "Use a deterministic loopback provider and public diagnostics to verify capacity startup and a component-local refusal for a missing contract-suite registration or entry point."
+    context: "Exercise the public task commands in a project with an unconfigured contract phase and a later independent component."
     purpose: "Verify the operator-visible behavior independently."
-    expected_outcome: "The fixture and approved suite pass without a real model."
+    expected_outcome: "The capacity cases report the selected budget. Missing suite input leaves the queue unchanged and allows the workspace pass to reach the independent component."
     kind: contract-test
     status: pending
     depends_on:
       - "protected-authoring-context-recovery-implement-code"
     requirements:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "contract_protected_authoring_context_recovery"
+      - "contract_unavailable_suite_fences_only_its_component_before_start"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
       updated_at: "2026-12-02T22:44:14Z"

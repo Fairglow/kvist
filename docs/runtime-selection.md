@@ -92,6 +92,12 @@ fence several components. Control sockets belong in private runtime storage,
 not inside Cargo source trees. For an existing socket, identify its owner
 before stopping the process or removing a stale endpoint.
 
+A selected public-contract phase checks that its `kvist-contract` target and
+external suite entry exist before changing task state. If registration fails,
+no authoring attempt starts. A scoped run reports the prerequisite and stops;
+a project run skips that component for the pass and checks independent
+components. See [setting up the suite](task-authoring.md#plan-the-phases-and-evidence).
+
 Protected native authoring and review always query the selected model's
 serving window, including for loopback command profiles. Each attempt is
 limited to one second or 10% of remaining task time, whichever is smaller.

@@ -141,6 +141,105 @@ fn contract_protected_rust_projection_fences_before_inference() {
     }
 }
 
+#[test]
+fn contract_unavailable_suite_fences_only_its_component_before_start() {
+    let missing_target = "src/alder";
+    let missing_entry = "src/birch";
+    let independent = "src/cedar";
+    let unavailable = [missing_target, missing_entry];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = Project::with_setup(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        65_535,
+        |project| {
+            for component in [missing_target, missing_entry, independent] {
+                project.checked(&["component", "new", component]);
+                let dir = project.root.join(component);
+                for artifact in ["IMPL.md", "TODOS.yaml"] {
+                    fs::copy(project.root.join("src").join(artifact), dir.join(artifact)).unwrap();
+                }
+                project.git(&["add", "."]);
+                project.checked(&["component", "accept", component]);
+                project.populate_queue(component);
+                if unavailable.contains(&component) {
+                    let queue = dir.join("TODOS.yaml");
+                    let contents = fs::read_to_string(&queue).unwrap();
+                    let (first, second) = contents.split_once("  - id: second").unwrap();
+                    let first = first
+                        .replace("status: pending", "status: completed")
+                        .replace("completed_at: null", "completed_at: 2026-11-29T12:00:00Z");
+                    let second = second
+                        .replace(
+                            "kind: implementation",
+                            "kind: contract-test\n    regression_tests: [public_case]",
+                        )
+                        .replace("depends_on: []", "depends_on: [first]");
+                    let contents = format!("{first}  - id: second{second}");
+                    fs::write(queue, contents).unwrap();
+                    write_rust_crate(&dir);
+                }
+                if component == missing_entry {
+                    fs::OpenOptions::new()
+                        .append(true)
+                        .open(dir.join("Cargo.toml"))
+                        .unwrap()
+                        .write_all(
+                            b"\n[[test]]\nname = \"kvist-contract\"\npath = \"../../tests/src/birch/contract.rs\"\n",
+                        )
+                        .unwrap();
+                }
+            }
+        },
+    );
+    let snapshot = || {
+        unavailable.map(|component| {
+            let dir = project.root.join(component);
+            assert!(!dir.join(".kvist-attempts").exists(), "{component}");
+            fs::read(dir.join("TODOS.yaml")).unwrap()
+        })
+    };
+    let before = snapshot();
+    let (stop, provider) = observe_model(listener, true);
+
+    let scoped = project.run(&["task", "run", missing_target, "second"]);
+    assert!(!scoped.status.success(), "{scoped:?}");
+    assert!(
+        String::from_utf8_lossy(&scoped.stderr)
+            .contains("missing Cargo test target `kvist-contract`"),
+        "{scoped:?}"
+    );
+    assert_eq!(before, snapshot());
+
+    let workspace = project.run(&["task", "run"]);
+    drop(stop);
+    assert_eq!(
+        provider.join().unwrap(),
+        ["GET /models HTTP/1.1"],
+        "only the independent component should reach model startup"
+    );
+    let diagnostic = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&workspace.stdout),
+        String::from_utf8_lossy(&workspace.stderr)
+    );
+    for (name, reason) in [
+        ("alder", "missing Cargo test target `kvist-contract`"),
+        ("birch", "entry must be a regular non-link file"),
+    ] {
+        assert!(
+            diagnostic.lines().any(|line| {
+                line.contains(&format!("Skipped component `{name}`")) && line.contains(reason)
+            }),
+            "{diagnostic}"
+        );
+    }
+    assert!(
+        diagnostic.contains("65535 tokens (provider)"),
+        "{diagnostic}"
+    );
+    assert_eq!(before, snapshot());
+}
+
 fn write_rust_crate(directory: &Path) {
     let name = directory.file_name().unwrap().to_str().unwrap();
     fs::create_dir_all(directory.join("src")).unwrap();

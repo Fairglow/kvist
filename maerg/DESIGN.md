@@ -131,8 +131,12 @@ session with read-only source/test evidence; the Security Reviewer then
 examines that evidence separately. A material finding uses the existing
 retained decision and approval path.
 
-The host selects a fixed project-relative suite for the component. During
-contract-test authoring the broker resolves ordinary paths under that suite
+The host resolves the registered external target and entry file for the selected
+phase under the task lock before transitioning it. It wraps a registration
+failure as a component admission fence so the task attention brief retains
+the cause and the workspace scheduler can continue. Reuse the resolved suite
+for authoring; verification still validates the current registration independently.
+During contract-test authoring the broker resolves ordinary paths under that suite
 only, provides the component's requirements and contract by exact artifact
 lookup. The broker and trusted effect applier address only immediate files in
 the selected suite as `tests/<file>`. The Cargo verification projection selects

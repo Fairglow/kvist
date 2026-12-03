@@ -298,6 +298,11 @@ strict structural templates:
    an edit requires. Report projection failures without consuming the pending
    task or loosening source restrictions. Never treat a write of uncertain
    outcome as not started.
+5. **Contract-suite Readiness**: Before transitioning a selected contract-test
+   phase to `in-progress`, check its external suite registration and entry
+   point. If that check fails, report the cause without creating an execution
+   attempt or contacting the model. Project-wide execution MUST continue
+   checking independent components.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

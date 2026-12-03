@@ -4889,19 +4889,7 @@ fn approved_write_scope(
 ) -> Result<Vec<AttemptWriteScope>> {
     if kind == TaskKind::ContractTest {
         let suite = crate::contract_tests::required(project_dir, &context.component_dir)?;
-        let relative = suite.strip_prefix(project_dir).map_err(|error| {
-            scope_hash_error(
-                &suite,
-                &format!("public-contract suite is outside the project: {error}"),
-            )
-        })?;
-        let path = relative
-            .to_str()
-            .ok_or_else(|| scope_hash_error(relative, "public-contract test path must be UTF-8"))?;
-        return Ok(vec![AttemptWriteScope {
-            path: path.to_owned(),
-            pre_digest: digest_scope(&suite, true)?,
-        }]);
+        return Ok(vec![contract_write_scope(project_dir, &suite)?]);
     }
     let mut scopes = Vec::new();
     for sub in ["src", "tests"] {
@@ -4941,6 +4929,22 @@ fn approved_write_scope(
         });
     }
     Ok(scopes)
+}
+
+fn contract_write_scope(project_dir: &Path, suite: &Path) -> Result<AttemptWriteScope> {
+    let relative = suite.strip_prefix(project_dir).map_err(|error| {
+        scope_hash_error(
+            suite,
+            &format!("public-contract suite is outside the project: {error}"),
+        )
+    })?;
+    let path = relative
+        .to_str()
+        .ok_or_else(|| scope_hash_error(relative, "public-contract test path must be UTF-8"))?;
+    Ok(AttemptWriteScope {
+        path: path.to_owned(),
+        pre_digest: digest_scope(suite, true)?,
+    })
 }
 
 fn verification_source_scopes(context: &TaskContext) -> Result<Value> {
@@ -5437,7 +5441,6 @@ fn execute_task_under_lock(
 
         let task = &queue.tasks[task_index];
 
-        let reverification = contract_gate::ready_for_reverification(&context, task, &queue)?;
         if task.status != TaskStatus::InProgress {
             validate_transition(task, &queue.tasks, TaskStatus::InProgress, None)?;
         } else if !is_runnable_task(task, &queue.tasks) {
@@ -5447,6 +5450,11 @@ fn execute_task_under_lock(
             ));
         }
 
+        let suite = (task.kind == TaskKind::ContractTest)
+            .then(|| crate::contract_tests::required(project_dir, &context.component_dir))
+            .transpose()
+            .map_err(continuous::component_fence)?;
+        let reverification = contract_gate::ready_for_reverification(&context, task, &queue)?;
         if !reverification && matches!(task.kind, TaskKind::Implementation | TaskKind::Test) {
             crate::sandbox::preflight_authoring_cargo_context(
                 sandbox_config,
@@ -5548,14 +5556,15 @@ fn execute_task_under_lock(
         // 4. Sliced context files gathering
         let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
         let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
-        let suite = (task.kind == TaskKind::ContractTest)
-            .then(|| crate::contract_tests::required(project_dir, &context.component_dir))
-            .transpose()?;
         let suite_before = suite
             .as_deref()
             .map(|suite| completion::changes(project_dir, &context.component_dir, Some(suite)))
             .transpose()?;
-        let write_scope = approved_write_scope(project_dir, &context, task.kind)?;
+        let write_scope = if let Some(suite) = &suite {
+            vec![contract_write_scope(project_dir, suite)?]
+        } else {
+            approved_write_scope(project_dir, &context, task.kind)?
+        };
         let pre_queue_digest = current_queue_digest(&context.component_dir)?;
 
         // Build the PreparedAttempt struct with all required fields.

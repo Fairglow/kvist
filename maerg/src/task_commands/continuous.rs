@@ -274,7 +274,7 @@ pub(super) fn is_component_fence(error: &KvistError) -> bool {
     )
 }
 
-fn component_fence(source: KvistError) -> KvistError {
+pub(super) fn component_fence(source: KvistError) -> KvistError {
     KvistError::ContinuousComponentFenced {
         source: Box::new(source),
     }
