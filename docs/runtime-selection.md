@@ -84,13 +84,14 @@ invalid configuration and recording failures stop
 without retry. Tool effects, verification commands and entire tasks are never
 automatically replayed: an interrupted operation may already have changed files.
 
-Protected Rust authoring checks its Cargo projection before contacting the
-model and checks it again before each effect. A projection refusal before
-any possible task write leaves the task pending. `kvist task run` reports the
-fenced component and checks other components; a shared workspace input can
-fence several components. Control sockets belong in private runtime storage,
-not inside Cargo source trees. For an existing socket, identify its owner
-before stopping the process or removing a stale endpoint.
+Protected Rust authoring validates its complete sandbox request, including the
+Cargo projection and mount plan, before contacting the model and again before
+each effect. A startup refusal leaves the task pending without starting an
+attempt. `kvist task run` reports the fenced component and checks other
+components; a shared workspace input can fence several components. Control
+sockets belong in private runtime storage, not inside Cargo source trees. For
+an existing socket, identify its owner before stopping the process or removing
+a stale endpoint.
 
 A selected public-contract phase checks that its `kvist-contract` target and
 external suite entry exist before changing task state. If registration fails,

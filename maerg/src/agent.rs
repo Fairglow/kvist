@@ -996,6 +996,99 @@ struct EffectRecord {
 
 const EFFECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
+fn effect_command(config: &SandboxConfig, flat_suite: bool) -> Result<(String, Vec<String>)> {
+    let kvist_binary =
+        std::env::current_exe().map_err(|source| KvistError::SandboxUnavailable {
+            runner: config.runner.clone(),
+            reason: format!(
+                "cannot resolve the kvist binary for in-sandbox effect application: {source}"
+            ),
+        })?;
+    let mut arguments = vec![
+        "authoring-apply".to_owned(),
+        "--component".to_owned(),
+        "/workspace/component".to_owned(),
+        "--intent-file".to_owned(),
+        STAGED_INTENT_MOUNT_PATH.to_owned(),
+    ];
+    if flat_suite {
+        arguments.push("--flat-suite".to_owned());
+    }
+    Ok((kvist_binary.to_string_lossy().into_owned(), arguments))
+}
+
+fn effect_mounts(
+    read_only_mounts: &[sandbox::ReadOnlyMount],
+    staged_path: &Path,
+) -> Vec<sandbox::ReadOnlyMount> {
+    let mut mounts = read_only_mounts.to_vec();
+    mounts.push(sandbox::ReadOnlyMount::file(
+        staged_path.to_path_buf(),
+        STAGED_INTENT_MOUNT_PATH.to_owned(),
+    ));
+    mounts
+}
+
+fn effect_request<'a>(
+    config: &SandboxConfig,
+    request: &AgentExecutionRequest<'a>,
+    backend: &'a sandbox::BackendIdentity,
+    program: &'a str,
+    arguments: &'a [String],
+    mounts: &'a [sandbox::ReadOnlyMount],
+) -> sandbox::ExecutionRequest<'a> {
+    sandbox::ExecutionRequest {
+        project_root: request.project_root,
+        vcs_selection: request.vcs_selection,
+        component_dir: request.target_dir,
+        phase: sandbox::ExecutionPhase::Authoring,
+        scratch_host_dir: None,
+        program,
+        arguments,
+        environment: sandbox::allowed_environment(config, None),
+        read_only_mounts: mounts,
+        backend,
+        policy_identity: request.policy_identity,
+    }
+}
+
+pub(crate) fn preflight_authoring_effect(
+    profile: &AgentProfile,
+    config: &SandboxConfig,
+    expected_runner: &sandbox::RunnerIdentity,
+    probe: &sandbox::SandboxProbe,
+    request: &AgentExecutionRequest<'_>,
+    at: &Timestamp,
+) -> Result<()> {
+    if fs::symlink_metadata(request.target_dir.join("Cargo.toml"))
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    let (program, arguments) = effect_command(config, false)?;
+    // Include the longest session suffix used when a run log already exists.
+    let session_id = format!("{}_0000", session_stem(request.task_id, at));
+    let staged = authoring::apply::stage_preflight_intent(request.target_dir, &session_id)?;
+    let mounts = effect_mounts(request.read_only_mounts, staged.path());
+    sandbox::preflight_authoring_request(
+        config,
+        effect_request(
+            config,
+            request,
+            &probe.backend,
+            &program,
+            &arguments,
+            &mounts,
+        ),
+        &sandbox::ExecutionOptions {
+            timeout: Some(EFFECT_DEADLINE),
+            output_limit: Some(profile.max_output_bytes),
+            live_stdout: None,
+        },
+        expected_runner,
+    )
+}
+
 /// Dispatches one effect: the kvist binary itself runs inside the effect
 /// sandbox against a read-only staged-intent mount. The host never writes
 /// component state for an effect; only the sandboxed applier touches the
@@ -1008,24 +1101,15 @@ fn dispatch_effect(
     arguments: &[String],
     staged_path: &Path,
 ) -> Result<crate::sandbox::ExecutionResult> {
-    let mut mounts: Vec<crate::sandbox::ReadOnlyMount> = request.read_only_mounts.to_vec();
-    mounts.push(crate::sandbox::ReadOnlyMount::file(
-        staged_path.to_path_buf(),
-        STAGED_INTENT_MOUNT_PATH.to_owned(),
-    ));
-    let execution_request = crate::sandbox::ExecutionRequest {
-        project_root: request.project_root,
-        vcs_selection: request.vcs_selection,
-        component_dir: request.target_dir,
-        phase: crate::sandbox::ExecutionPhase::Authoring,
-        scratch_host_dir: None,
+    let mounts = effect_mounts(request.read_only_mounts, staged_path);
+    let execution_request = effect_request(
+        sandbox.config,
+        request,
+        &sandbox.probe.backend,
         program,
         arguments,
-        environment: crate::sandbox::allowed_environment(sandbox.config, None),
-        read_only_mounts: &mounts,
-        backend: &sandbox.probe.backend,
-        policy_identity: request.policy_identity,
-    };
+        &mounts,
+    );
     let options = crate::sandbox::ExecutionOptions {
         timeout: Some(
             sandbox
@@ -1074,23 +1158,8 @@ fn apply_authoring_effects(
     tracker: &mut sav::loop_detection::ToolLoopTracker,
     accepted_generation: &mut sav::loop_detection::StreamLoopDetector,
 ) -> Result<Option<sav::loop_detection::ToolLoopReport>> {
-    let kvist_binary =
-        std::env::current_exe().map_err(|source| KvistError::SandboxUnavailable {
-            runner: sandbox.config.runner.clone(),
-            reason: format!(
-                "cannot resolve the kvist binary for in-sandbox effect application: {source}"
-            ),
-        })?;
-    let program = kvist_binary.to_string_lossy().into_owned();
-    let mut arguments = vec![
-        "authoring-apply".to_owned(),
-        "--component".to_owned(),
-        "/workspace/component".to_owned(),
-        "--intent-file".to_owned(),
-        STAGED_INTENT_MOUNT_PATH.to_owned(),
-    ];
+    let (program, arguments) = effect_command(sandbox.config, sandbox.suite.is_some())?;
     let broker_policy = if sandbox.suite.is_some() {
-        arguments.push("--flat-suite".to_owned());
         BrokerPolicy::contract_suite()
     } else {
         BrokerPolicy::default()
@@ -1197,7 +1266,7 @@ fn apply_authoring_effects_with(
             cancelled: false,
         }));
         let result = match dispatch(&staged_path) {
-            Err(error @ KvistError::AuthoringCargoContextUnavailable { .. }) => {
+            Err(error) if error.is_authoring_pre_dispatch_failure() => {
                 let detail = redact_bounded(&error.to_string(), steering.redactions, 2048);
                 for retained in &mut records[from..] {
                     retained.uncertain = false;
@@ -1662,6 +1731,20 @@ fn execute_agent_inner(
         .map_or(request.prompt, |repair| repair.prompt);
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
+    let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+    if repair.is_some()
+        && suite.is_none()
+        && let (Some(expected_runner), Some(probe)) = (expected_runner, probe)
+    {
+        preflight_authoring_effect(
+            profile,
+            sandbox_config,
+            expected_runner,
+            probe,
+            &request,
+            &timestamp,
+        )?;
+    }
     let choice = select_model_choice(profile, request.role, None)?;
     let effort = profile
         .thinking_effort
@@ -1690,12 +1773,7 @@ fn execute_agent_inner(
 
     let logs_dir = ensure_logs_directory(request.target_dir)?;
 
-    let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-    let session_stem = format!(
-        "{}_{}",
-        request.task_id,
-        timestamp.to_string().replace(":", "-")
-    );
+    let session_stem = session_stem(request.task_id, &timestamp);
     let (session_id, log_path, mut log_file) = create_run_log(&logs_dir, &session_stem)?;
     sequence.current_log_path = Some(log_path.clone());
 
@@ -3022,12 +3100,13 @@ fn execute_agent_inner(
                 tool_tracker,
                 accepted_generation,
             ) {
-                Err(error @ KvistError::AuthoringCargoContextUnavailable { .. })
-                    if history.edits != 0
-                        || current
-                            .effects
-                            .iter()
-                            .any(|effect| effect.applied || effect.uncertain) =>
+                Err(error)
+                    if error.is_authoring_pre_dispatch_failure()
+                        && (history.edits != 0
+                            || current
+                                .effects
+                                .iter()
+                                .any(|effect| effect.applied || effect.uncertain)) =>
                 {
                     return Err(KvistError::SandboxUnavailable {
                         runner: sandbox_config.runner.clone(),
@@ -3178,10 +3257,10 @@ fn execute_agent_inner(
         sav::runtime::StopReason::Cancelled
     } else if effect_timed_out {
         sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::WallTime)
-    } else if matches!(
-        &outcome,
-        Err(KvistError::AuthoringCargoContextUnavailable { .. })
-    ) {
+    } else if outcome
+        .as_ref()
+        .is_err_and(KvistError::is_authoring_pre_dispatch_failure)
+    {
         sav::runtime::StopReason::Failed
     } else {
         failure
@@ -3229,6 +3308,10 @@ fn execute_agent_inner(
         });
     }
     outcome
+}
+
+fn session_stem(task_id: &str, at: &Timestamp) -> String {
+    format!("{task_id}_{}", at.to_string().replace(":", "-"))
 }
 
 fn create_run_log(logs_dir: &Path, stem: &str) -> Result<(String, PathBuf, fs::File)> {

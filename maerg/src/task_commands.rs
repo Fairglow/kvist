@@ -5455,12 +5455,52 @@ fn execute_task_under_lock(
             .transpose()
             .map_err(continuous::component_fence)?;
         let reverification = contract_gate::ready_for_reverification(&context, task, &queue)?;
+
+        let role = match task.kind {
+            TaskKind::Test
+            | TaskKind::Implementation
+            | TaskKind::ContractTest
+            | TaskKind::SourceReview => crate::config::Role::Developer,
+            TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
+            TaskKind::ComplianceReview => crate::config::Role::Architect,
+        };
+        let execution_profile = config.agent.execution_role(role);
+        let agent_profile = &execution_profile;
+        let mut read_only_mounts = vec![crate::sandbox::ReadOnlyMount::file(
+            project_dir.join("ROOT_CONTRACT.md"),
+            "/workspace/context/ROOT_CONTRACT.md".to_owned(),
+        )];
+        if queue.component.parent_contract.is_some() {
+            let component_root = project_dir.join(&config.component_root);
+            let (parent_component_dir, _) =
+                discovery::find_parent_component_dir(&component_root, &context.component_path)?;
+            read_only_mounts.push(crate::sandbox::ReadOnlyMount::file(
+                parent_component_dir.join(ComponentArtifact::Contract.filename()),
+                "/workspace/context/PARENT_CONTRACT.md".to_owned(),
+            ));
+        }
+        let mut agent_request = crate::agent::AgentExecutionRequest {
+            project_root: project_dir,
+            vcs_selection: config.vcs,
+            prompt: "",
+            context_paths: &[],
+            read_only_mounts: &read_only_mounts,
+            target_dir: &context.component_dir,
+            task_id,
+            stream_output: stream,
+            role,
+            policy_identity: &policy_identity,
+        };
         if !reverification && matches!(task.kind, TaskKind::Implementation | TaskKind::Test) {
-            crate::sandbox::preflight_authoring_cargo_context(
+            crate::agent::preflight_authoring_effect(
+                agent_profile,
                 sandbox_config,
-                project_dir,
-                &context.component_dir,
-            )?;
+                &approved_runner,
+                &sandbox_probe,
+                &agent_request,
+                &started_at,
+            )
+            .map_err(continuous::component_fence)?;
         }
 
         // 2. Transition task status to InProgress atomically (if not already InProgress)
@@ -5541,18 +5581,6 @@ fn execute_task_under_lock(
             ));
         }
 
-        // 4. Load agent profile matching task type.
-        let role = match task.kind {
-            TaskKind::Test
-            | TaskKind::Implementation
-            | TaskKind::ContractTest
-            | TaskKind::SourceReview => crate::config::Role::Developer,
-            TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
-            TaskKind::ComplianceReview => crate::config::Role::Architect,
-        };
-        let execution_profile = config.agent.execution_role(role);
-        let agent_profile = &execution_profile;
-
         // 4. Sliced context files gathering
         let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
         let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
@@ -5606,19 +5634,8 @@ fn execute_task_under_lock(
                 PathBuf::from("/workspace/component/IMPL.md"),
             ]);
         }
-        let mut read_only_mounts = vec![crate::sandbox::ReadOnlyMount::file(
-            project_dir.join("ROOT_CONTRACT.md"),
-            "/workspace/context/ROOT_CONTRACT.md".to_owned(),
-        )];
         if queue.component.parent_contract.is_some() {
-            let component_root = project_dir.join(&config.component_root);
-            let (parent_component_dir, _) =
-                discovery::find_parent_component_dir(&component_root, &context.component_path)?;
             context_files.push(PathBuf::from("/workspace/context/PARENT_CONTRACT.md"));
-            read_only_mounts.push(crate::sandbox::ReadOnlyMount::file(
-                parent_component_dir.join(ComponentArtifact::Contract.filename()),
-                "/workspace/context/PARENT_CONTRACT.md".to_owned(),
-            ));
         }
 
         tracing::info!(
@@ -5656,24 +5673,15 @@ fn execute_task_under_lock(
         } else {
             Some(crate::agent::AuthoringSequence::new(agent_profile)?)
         };
+        agent_request.prompt = &prompt;
+        agent_request.context_paths = &context_files;
         let execution = if let Some(sequence) = sequence.as_mut() {
             crate::agent::execute_agent_in_sequence(
                 agent_profile,
                 sandbox_config,
                 Some(&approved_runner),
                 Some(&sandbox_probe),
-                crate::agent::AgentExecutionRequest {
-                    project_root: project_dir,
-                    vcs_selection: config.vcs,
-                    prompt: &prompt,
-                    context_paths: &context_files,
-                    read_only_mounts: &read_only_mounts,
-                    target_dir: &context.component_dir,
-                    task_id,
-                    stream_output: stream,
-                    role,
-                    policy_identity: &policy_identity,
-                },
+                agent_request,
                 None,
                 suite.as_deref(),
                 allow_control,

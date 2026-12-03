@@ -109,15 +109,18 @@ the implemented acquisition adapters.
 ## Contextual sandbox failures
 
 Before entering `in-progress` for component implementation or test authoring,
-prepare the Cargo projection using the same selector as protected effects.
-Preflight only inspects the file graph with the existing graph, path, and
-cooperative preparation-time bounds. Do not invoke the model or create an
-attempt for a pending task that fails this check. Recheck at dispatch to catch
-changes made after preflight. If projection fails there, record the affected
-call as not executed. Reconcile
-the initial attempt to pending only if no earlier effect might have written;
-otherwise retain the normal failure and reconciliation path. The workspace
-scheduler reports the component fence and does not retry it in the same pass.
+build and validate the protected Rust effect request with the same command,
+context mounts, Cargo projection, installed toolchain staging, and wire
+validator as dispatch. Use a private, empty stand-in for the staged intent,
+which does not exist until the model proposes an edit. Drop temporary
+resources without launching the runner. Do not invoke the model or create an
+attempt for a pending task that fails this check. Check again before a Rust
+repair model starts and rebuild from live inputs at dispatch. If the projection
+or wire validation rejects a dispatch, record the affected call as not
+executed. Reconcile the initial attempt to pending only if no earlier effect
+might have written; otherwise retain the normal failure and reconciliation
+path. The workspace scheduler reports the component fence and does not retry
+it in the same pass.
 
 ### Public-contract test lane
 

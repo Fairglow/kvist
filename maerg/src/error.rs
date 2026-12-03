@@ -30,6 +30,13 @@ pub enum KvistError {
         #[source]
         source: Box<KvistError>,
     },
+    /// The locally generated authoring request failed validation before launch.
+    #[error("authoring sandbox request for `{component}` rejected before launch: {source}")]
+    AuthoringSandboxRequestRejected {
+        component: PathBuf,
+        #[source]
+        source: galla::validation::ProtocolError,
+    },
     /// A command-line syntax or help error produced by the parser.
     #[error(transparent)]
     ArgumentParsing(#[from] clap::Error),
@@ -828,6 +835,14 @@ impl From<roetter::Error> for KvistError {
 pub type Result<T> = std::result::Result<T, KvistError>;
 
 impl KvistError {
+    pub(crate) fn is_authoring_pre_dispatch_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::AuthoringCargoContextUnavailable { .. }
+                | Self::AuthoringSandboxRequestRejected { .. }
+        )
+    }
+
     /// Returns the process exit status associated with this error.
     pub fn exit_code(&self) -> u8 {
         match self {

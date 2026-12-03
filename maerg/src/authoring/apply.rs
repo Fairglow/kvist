@@ -27,6 +27,7 @@ use super::{
 // JSON can represent one content byte as a six-byte escape.
 const MAX_STAGED_INTENT_BYTES: usize = 6 * MAX_CONTENT_BYTES + 64 * 1024;
 const MAX_ACK_BYTES: usize = 16 * 1024;
+const INTENT_IDENTITY_LEN: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,12 +123,36 @@ pub fn stage_intent(
             reason: "serialized intent exceeds the staging bound".to_owned(),
         });
     }
-    let directory = component_root.join(".kvist").join("authoring");
-    ensure_real_directory(&directory, "create authoring staging directory")?;
-    let identity = &hex_encode(Sha256::digest(effect.call_id.as_bytes()))[..16];
+    let directory = staging_directory(component_root)?;
+    let identity = &hex_encode(Sha256::digest(effect.call_id.as_bytes()))[..INTENT_IDENTITY_LEN];
     let path = directory.join(format!("{session_id}_{identity}.json"));
     file_io::write_new_file_atomically(&path, &payload)?;
     Ok(path)
+}
+
+pub(crate) fn stage_preflight_intent(
+    component_root: &Path,
+    session_id: &str,
+) -> Result<tempfile::NamedTempFile> {
+    let directory = staging_directory(component_root)?;
+    tempfile::Builder::new()
+        .prefix(&format!("{session_id}_"))
+        .rand_bytes(INTENT_IDENTITY_LEN)
+        .suffix(".json")
+        .tempfile_in(&directory)
+        .map_err(|source| KvistError::Io {
+            operation: "stage empty authoring intent for request preflight",
+            path: directory,
+            source,
+        })
+}
+
+fn staging_directory(component_root: &Path) -> Result<PathBuf> {
+    let state = component_root.join(".kvist");
+    ensure_real_directory(&state, "create agent state directory")?;
+    let directory = state.join("authoring");
+    ensure_real_directory(&directory, "create authoring staging directory")?;
+    Ok(directory)
 }
 
 /// Applies one staged authoring effect. Runs inside the effect sandbox: the

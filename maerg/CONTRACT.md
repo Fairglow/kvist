@@ -306,11 +306,13 @@ tasks:
    - If an agent task execution fails or terminates abruptly, the task state
      transitions to `awaiting-decision` or reverts to `ready`, preserving the
      retained log digest in an attempt record.
-   - A protected Rust authoring task whose Cargo projection fails before any
-     possible task write stays pending. A component run stops at that fence;
-     a project run reports the skipped component and checks other components
-     independently. This is not a successful attempt or permission to replay an
-     uncertain write.
+   - If the complete protected Rust authoring sandbox request cannot be
+     prepared or validated at startup, the task stays pending and no model
+     request is made. A component run stops at that fence; a project run
+     reports the skipped component and checks other components independently.
+     Dispatch checks the live request again. A rejected projection or request
+     returns an initial attempt to pending only if no earlier task effect
+     could have written.
    - If a selected contract-test phase has a missing or invalid suite
      registration or entry point, `kvist task run` leaves its status unchanged
      and reports the prerequisite. A scoped run stops; a project run skips

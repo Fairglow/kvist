@@ -1037,6 +1037,8 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
         "between-effects",
         "second-dispatch-error",
         "second-projection-refusal",
+        "first-request-rejection",
+        "second-request-rejection",
         "cancelled-dispatch",
     ] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
@@ -1108,6 +1110,16 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
                         }),
                     });
                 }
+                if (calls == 1 && interruption == "first-request-rejection")
+                    || (calls == 2 && interruption == "second-request-rejection")
+                {
+                    return Err(KvistError::AuthoringSandboxRequestRejected {
+                        component: root.clone(),
+                        source: galla::validation::ProtocolError::Invalid {
+                            detail: "grant destination is reserved".into(),
+                        },
+                    });
+                }
                 let mut result = effect_result(interruption == "cancelled-dispatch" && calls == 2);
                 if !result.cancelled {
                     result.output.stdout =
@@ -1117,20 +1129,26 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
             },
         )
         .expect_err("must preserve explicit interruption");
-        assert!(retained.effects[0].applied);
+        let first_rejected = interruption == "first-request-rejection";
+        let uncertain_dispatch =
+            matches!(interruption, "second-dispatch-error" | "cancelled-dispatch");
+        assert_eq!(retained.effects[0].applied, !first_rejected);
+        assert!(!retained.effects[0].uncertain);
+        assert_eq!(
+            root.join("src/private-value-1.rs").exists(),
+            !first_rejected
+        );
+        assert!(!root.join("src/private-value-2.rs").exists());
         assert_eq!(
             calls,
-            if interruption == "between-effects" {
+            if interruption == "between-effects" || first_rejected {
                 1
             } else {
                 2
             }
         );
         if calls == 2 {
-            assert_eq!(
-                retained.effects[1].uncertain,
-                interruption != "second-projection-refusal"
-            );
+            assert_eq!(retained.effects[1].uncertain, uncertain_dispatch);
             assert!(!retained.effects[1].applied);
         }
         assert_eq!(
@@ -1163,7 +1181,7 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
         assert_eq!(result.tokens_input, Some(11));
         assert_eq!(result.tokens_output, Some(7));
         let text = fs::read_to_string(log).expect("log");
-        assert!(text.contains("applied [REDACTED]"));
+        assert_eq!(text.contains("applied [REDACTED]"), !first_rejected);
         assert!(!text.contains("private-value"));
         let trajectory = root.join(".kvist/runs/effects.trajectory.jsonl");
         let raw = fs::read_to_string(&trajectory).expect("trajectory");
@@ -1205,8 +1223,10 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
                 )
             })
             .count();
-        let uncertain_dispatch = calls == 2 && interruption != "second-projection-refusal";
-        assert_eq!(mutations, 1 + usize::from(uncertain_dispatch));
+        assert_eq!(
+            mutations,
+            usize::from(!first_rejected) + usize::from(uncertain_dispatch)
+        );
         assert_eq!(raw.contains("may have mutated"), uncertain_dispatch);
     }
 }

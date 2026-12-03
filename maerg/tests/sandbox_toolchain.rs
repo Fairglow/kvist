@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use maerg::config::{AcquisitionConfig, SandboxConfig, VcsSelection};
 use maerg::sandbox::{
-    ExecutionOptions, ExecutionPhase, ExecutionRequest, backend_identity, ensure_available,
-    execute_with_timeout, runner_identity,
+    ExecutionOptions, ExecutionPhase, ExecutionRequest, ReadOnlyMount, backend_identity,
+    ensure_available, execute_with_timeout, runner_identity,
 };
 
 /// A well-formed policy identity (sha256 digest) for the live test.
@@ -639,14 +639,52 @@ fn rust_authoring_builds_workspace_members_with_readonly_provider_context() {
     } else {
         ""
     };
-    let result = execute_with_timeout(&config, ExecutionRequest {
-            project_root: project.path(), vcs_selection: VcsSelection::Auto, component_dir: &component,
-            phase: ExecutionPhase::Authoring, program: "/usr/bin/bash",
-            arguments: &["-c".into(), format!("set -eu; {formatting} cargo test --lib; printf '\\n#[test] fn edited_source() {{ assert_eq!(answer(), 42); }}\\n' >> src/lib.rs; printf '#[test] fn newly_authored_integration() {{ assert_eq!(member::answer(), 42); }}\\n' > tests/new.rs; cargo test; test \"$(pwd)\" = /workspace/component; test ! -w /rust/project/provider/src/lib.rs; test ! -w /rust/project/Cargo.lock; test ! -e /rust/project/provider/CONTRACT.md; test ! -e /rust/project/provider/.kvist; test ! -e /rust/project/provider/src/CONTRACT.md; test ! -e /rust/project/provider/src/.kvist; if printf forbidden >> /rust/project/provider/src/lib.rs; then exit 1; fi; printf workspace-proof")],
-            environment: [("PATH".into(), "/usr/bin:/bin".into())].into(), read_only_mounts: &[],
-            scratch_host_dir: None, backend: &expected_backend, policy_identity: POLICY_IDENTITY,
-        }, ExecutionOptions { timeout: Some(Duration::from_secs(30)), output_limit: Some(16384),
-            live_stdout: None }, &expected_runner).unwrap();
+    // Like the task effect applier, this executable lives outside the system layout.
+    let launcher = project.path().join("launcher");
+    fs::create_dir(&launcher).unwrap();
+    let program = launcher.join("bash");
+    fs::copy("/usr/bin/bash", &program).unwrap();
+    let run = |read_only_mounts| {
+        execute_with_timeout(
+            &config,
+            ExecutionRequest {
+                project_root: project.path(),
+                vcs_selection: VcsSelection::Auto,
+                component_dir: &component,
+                phase: ExecutionPhase::Authoring,
+                program: program.to_str().unwrap(),
+                arguments: &[
+                    "-c".into(),
+                    format!(
+                        "set -eu; {formatting} cargo test --lib; printf '\\n#[test] fn edited_source() {{ assert_eq!(answer(), 42); }}\\n' >> src/lib.rs; printf '#[test] fn newly_authored_integration() {{ assert_eq!(member::answer(), 42); }}\\n' > tests/new.rs; cargo test; test \"$(pwd)\" = /workspace/component; test ! -w /rust/project/provider/src/lib.rs; test ! -w /rust/project/Cargo.lock; test ! -e /rust/project/provider/CONTRACT.md; test ! -e /rust/project/provider/.kvist; test ! -e /rust/project/provider/src/CONTRACT.md; test ! -e /rust/project/provider/src/.kvist; if printf forbidden >> /rust/project/provider/src/lib.rs; then exit 1; fi; printf workspace-proof"
+                    ),
+                ],
+                environment: [("PATH".into(), "/usr/bin:/bin".into())].into(),
+                read_only_mounts,
+                scratch_host_dir: None,
+                backend: &expected_backend,
+                policy_identity: POLICY_IDENTITY,
+            },
+            ExecutionOptions {
+                timeout: Some(Duration::from_secs(30)),
+                output_limit: Some(16384),
+                live_stdout: None,
+            },
+            &expected_runner,
+        )
+    };
+    let reserved_mount = [ReadOnlyMount::file(
+        component.join("Cargo.toml"),
+        "/usr/bin/bash".to_owned(),
+    )];
+    let Err(maerg::KvistError::AuthoringSandboxRequestRejected { source, .. }) =
+        run(&reserved_mount)
+    else {
+        panic!("a reserved system destination must be rejected before launch");
+    };
+    assert!(source.to_string().contains("reserved sandbox"));
+    assert!(!component.join("tests/new.rs").exists());
+    let result = run(&[]).unwrap();
     assert!(
         result.output.status.success(),
         "{}\n{}",

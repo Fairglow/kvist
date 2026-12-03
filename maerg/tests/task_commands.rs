@@ -5432,6 +5432,45 @@ fn rust_quality_project(endpoint: &str) -> TempDir {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn rust_task_checks_effect_staging_before_model_startup() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let contacts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&contacts);
+    let gateway = MockGateway::serve_with_status(
+        move |_| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            (404, "{}".to_owned())
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = rust_quality_project(&gateway.endpoint);
+    let component = project.path().join("src");
+    let queue = component.join("TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+    let staging = component.join(".kvist/authoring");
+    fs::create_dir_all(staging.parent().unwrap()).unwrap();
+    fs::write(&staging, "operator-owned data").unwrap();
+
+    let run = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    assert!(!run.status.success(), "{run:?}");
+    let diagnostic = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        diagnostic.contains("create authoring staging directory"),
+        "{diagnostic}"
+    );
+    assert_eq!(contacts.load(Ordering::Relaxed), 0);
+    assert!(!component.join(".kvist-attempts").exists());
+    assert!(!component.join(".kvist/logs").exists());
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    assert_eq!(fs::read_to_string(staging).unwrap(), "operator-owned data");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
     use maerg::task_queue::TaskStatus;
 

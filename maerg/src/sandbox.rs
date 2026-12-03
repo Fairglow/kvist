@@ -1278,12 +1278,14 @@ fn authoring_cargo_context(
     })
 }
 
-pub(crate) fn preflight_authoring_cargo_context(
+pub(crate) fn preflight_authoring_request(
     config: &SandboxConfig,
-    project: &Path,
-    component: &Path,
+    request: ExecutionRequest<'_>,
+    options: &ExecutionOptions,
+    expected_runner: &RunnerIdentity,
 ) -> Result<()> {
-    authoring_cargo_context(config, project, component, Instant::now()).map(drop)
+    prepare_execution_request(config, &request, options, expected_runner, None)?
+        .validate_authoring(request.component_dir)
 }
 
 fn execute_with_timeout_inner(
@@ -1297,19 +1299,86 @@ fn execute_with_timeout_inner(
     if cancellation.is_some_and(sav::CancellationToken::is_cancelled) {
         return Err(KvistError::Sav(sav::Error::Cancelled));
     }
-    let project_root = request.project_root;
-    let vcs_selection = request.vcs_selection;
+    let prepared = prepare_execution_request(config, &request, &options, expected_runner, suite)?;
+    if prepared.rust.is_some() {
+        prepared.validate_authoring(request.component_dir)?;
+    }
 
-    // Validate the complete producer-controlled request before examining the
-    // runner or serializing/spawning its request. The runner repeats these
-    // checks for untrusted wire input.
+    // Revalidate the approval-bound backend and bind the approved runner
+    // immediately before launch, independently of request preflight.
+    let current_backend = backend_identity(config, request.project_root, request.vcs_selection)?;
+    if &current_backend != request.backend {
+        return Err(KvistError::SandboxUnavailable {
+            runner: config.runner.clone(),
+            reason: "the enforcement backend identity changed after the availability probe"
+                .to_owned(),
+        });
+    }
+    let launch = checked_runner_launch(
+        config,
+        request.project_root,
+        request.vcs_selection,
+        expected_runner,
+    )?;
+
+    tracing::info!(
+        program = %request.program,
+        phase = ?request.phase,
+        component = %request.component_dir.display(),
+        "executing command in sandbox"
+    );
+    tracing::debug!(
+        program = %request.program,
+        grants_count = prepared.grants_count,
+        timeout = ?options.timeout,
+        "dispatched sandbox execution request"
+    );
+
+    run_launched_bounded_controlled(
+        &launch,
+        config,
+        EXECUTE_ARGUMENT,
+        Some(&prepared.encoded),
+        options.timeout,
+        options.output_limit,
+        options.live_stdout,
+        cancellation,
+    )
+}
+
+struct PreparedExecution {
+    encoded: Vec<u8>,
+    grants_count: usize,
+    // Keeps the temporary Rust resources mounted by the request alive.
+    rust: Option<rust_environment::RustEnvironment>,
+}
+
+impl PreparedExecution {
+    fn validate_authoring(&self, component: &Path) -> Result<()> {
+        galla::validation::parse_and_validate(&self.encoded)
+            .map(drop)
+            .map_err(|source| KvistError::AuthoringSandboxRequestRejected {
+                component: component.to_owned(),
+                source,
+            })
+    }
+}
+
+fn prepare_execution_request(
+    config: &SandboxConfig,
+    request: &ExecutionRequest<'_>,
+    options: &ExecutionOptions,
+    expected_runner: &RunnerIdentity,
+    suite: Option<&Path>,
+) -> Result<PreparedExecution> {
+    let project_root = request.project_root;
+
     validate_request_inputs(
         config,
         request.program,
         request.arguments,
         &request.environment,
     )?;
-    // Retain the staging owner until the supervised runner has returned.
     let rust = if request.phase == ExecutionPhase::Authoring && suite.is_none() {
         let started = Instant::now();
         authoring_cargo_context(config, project_root, request.component_dir, started)?
@@ -1355,26 +1424,8 @@ fn execute_with_timeout_inner(
         ]);
     }
     argv.extend_from_slice(request.arguments);
-    // Canonicalization can lengthen argv[0], so validate its final wire value
-    // before creating the runner launch.
+    // Canonicalization can lengthen argv[0].
     validate_request_inputs(config, &argv[0], &argv[1..], &request.environment)?;
-
-    // Rehash and revalidate the approval-bound enforcement backend immediately
-    // before execution. A backend whose bytes, path, or kind no longer match the
-    // identity confirmed by the probe fails closed rather than executing.
-    let current_backend = backend_identity(config, project_root, vcs_selection)?;
-    if &current_backend != request.backend {
-        return Err(KvistError::SandboxUnavailable {
-            runner: config.runner.clone(),
-            reason: "the enforcement backend identity changed after the availability probe"
-                .to_owned(),
-        });
-    }
-
-    // Verify the trusted runner identity and bind its bytes before constructing
-    // the request, so a runner that changed after approval fails closed before
-    // any further work.
-    let launch = checked_runner_launch(config, project_root, vcs_selection, expected_runner)?;
 
     let mut grants = Vec::with_capacity(request.read_only_mounts.len() + 8);
     match request.phase {
@@ -1508,18 +1559,10 @@ fn execute_with_timeout_inner(
         });
     }
 
-    let mut environment = request.environment;
+    let mut environment = request.environment.clone();
     if let Some(rust) = &rust {
+        // The Rust wrapper invokes Bash from Galla's built-in read-only /usr mount.
         rust.apply(config, &mut grants, &mut environment, &mut argv)?;
-        if !Path::new("/usr/bin/bash").starts_with(&toolchain_root) {
-            grants.push(SandboxGrant {
-                source: "/usr/bin/bash".into(),
-                destination: "/usr/bin/bash".into(),
-                access: "read-only",
-                purpose: "toolchain",
-                identity: toolchain_identity.clone(),
-            });
-        }
     }
 
     let resources = SandboxResources {
@@ -1583,35 +1626,16 @@ fn execute_with_timeout_inner(
         cache: None,
         scratch,
     };
-    tracing::info!(
-        program = %request.program,
-        phase = ?request.phase,
-        component = %request.component_dir.display(),
-        "executing command in sandbox"
-    );
-    tracing::debug!(
-        program = %request.program,
-        grants_count = grants.len(),
-        timeout = ?options.timeout,
-        "dispatched sandbox execution request"
-    );
-
     let encoded =
         serde_json::to_vec(&sandbox_request).map_err(|error| KvistError::SandboxUnavailable {
             runner: config.runner.clone(),
             reason: format!("cannot encode sandbox request: {error}"),
         })?;
-
-    run_launched_bounded_controlled(
-        &launch,
-        config,
-        EXECUTE_ARGUMENT,
-        Some(&encoded),
-        options.timeout,
-        options.output_limit,
-        options.live_stdout,
-        cancellation,
-    )
+    Ok(PreparedExecution {
+        encoded,
+        grants_count: grants.len(),
+        rust,
+    })
 }
 
 /// Sandbox destination of the writable scratch for an offline Cargo
@@ -3656,6 +3680,60 @@ mod tests {
         assert!(!text.contains("\"arguments\""));
         assert!(!text.contains("\"mounts\""));
         assert!(!text.contains("\"context_files\""));
+    }
+
+    #[test]
+    fn authoring_preflight_validates_the_complete_request_without_launching() {
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("component");
+        fs::create_dir_all(component.join("src")).unwrap();
+        for document in COMPONENT_INTENT_DOCUMENTS {
+            fs::write(component.join(document), "intent").unwrap();
+        }
+        let staged = project.path().join("intent.json");
+        fs::write(&staged, "").unwrap();
+        let config = SandboxConfig {
+            runner: "/runner-not-invoked".into(),
+            backend: "/backend-not-invoked".into(),
+            environment_allowlist: Vec::new(),
+            acquisition: crate::config::AcquisitionConfig::default(),
+        };
+        let runner = RunnerIdentity {
+            canonical_path: config.runner.clone(),
+            digest: digest_label(b"runner"),
+        };
+        let backend = sample_backend();
+        let policy = digest_label(b"policy");
+        let check = |destination: &str| {
+            preflight_authoring_request(
+                &config,
+                ExecutionRequest {
+                    project_root: project.path(),
+                    vcs_selection: VcsSelection::Auto,
+                    component_dir: &component,
+                    phase: ExecutionPhase::Authoring,
+                    program: "/usr/bin/bash",
+                    arguments: &[],
+                    environment: BTreeMap::new(),
+                    read_only_mounts: &[ReadOnlyMount::file(
+                        staged.clone(),
+                        destination.to_owned(),
+                    )],
+                    scratch_host_dir: None,
+                    backend: &backend,
+                    policy_identity: &policy,
+                },
+                &ExecutionOptions::default(),
+                &runner,
+            )
+        };
+        check("/workspace/context/intent.json").unwrap();
+        let Err(KvistError::AuthoringSandboxRequestRejected { source, .. }) =
+            check("/usr/bin/bash")
+        else {
+            panic!("preflight must reject an overlapping system grant");
+        };
+        assert!(source.to_string().contains("reserved sandbox"));
     }
 
     #[test]

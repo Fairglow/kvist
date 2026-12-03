@@ -8548,7 +8548,7 @@ tasks:
   - id: "protected-authoring-context-recovery-implement-code"
     item: "protected-authoring-context-recovery"
     title: "Enforce role capacity and refocus on evidence"
-    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Give authoring a phase-specific starting point and completion cue. Resolve numbered requirement links and carry bounded excerpts and the next useful action when refocusing. Check external suite registration before starting a contract-test phase."
+    description: "Resolve serving capacity twice before fallback for role authoring and review, reject windows below 65536 for non-navigator roles, and stop scheduling on rejection. Give authoring a phase-specific starting point and completion cue. Resolve numbered requirement links and carry bounded excerpts and the next useful action when refocusing. Validate the complete protected Rust effect request and check external suite registration before starting their respective model phases."
     context: "Two Blad tasks stalled in read-only investigation. The later task-planning run compacted repeatedly under a command-profile default of 8192 tokens. Preserve prior attempts and enforce the approved broker scope."
     purpose: "Keep capacity and incomplete task input failures separate from model behavior."
     expected_outcome: "A provider result overrides hints; a small effective window stops execution before further tools. The handoff identifies where to start and what to produce. A denied lookup stays in operator diagnostics; refocus carries the selected task, useful observations, and a focused next action. An unavailable suite preserves task state and skips only its component."
@@ -8565,6 +8565,8 @@ tasks:
       - "persistent_read_loop_refocuses_with_recent_locators_without_replaying_results"
       - "subminimum_capacity_stops_before_authoring_dispatch"
       - "unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history"
+      - "authoring_preflight_validates_the_complete_request_without_launching"
+      - "rust_task_checks_effect_staging_before_model_startup"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
       updated_at: "2026-12-02T22:44:14Z"

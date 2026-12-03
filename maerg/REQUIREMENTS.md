@@ -294,10 +294,10 @@ strict structural templates:
    command templates before launching any sandbox process. Tampering MUST fail
    closed.
 4. **Authoring Readiness**: Before inference for protected implementation or
-   test authoring in a Rust component, check the same Cargo projection that
-   an edit requires. Report projection failures without consuming the pending
-   task or loosening source restrictions. Never treat a write of uncertain
-   outcome as not started.
+   test authoring in a Rust component, validate the complete sandbox request an
+   edit would require, including its Cargo projection. Report preparation or
+   validation failures without consuming the pending task or loosening source
+   restrictions. Never treat a write of uncertain outcome as not started.
 5. **Contract-suite Readiness**: Before transitioning a selected contract-test
    phase to `in-progress`, check its external suite registration and entry
    point. If that check fails, report the cause without creating an execution
