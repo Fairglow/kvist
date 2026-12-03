@@ -205,6 +205,10 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
                         .contains("// retained observation")
                 );
                 assert!(text.contains("first assertion that would"));
+                assert!(text.contains("read_file: path") && text.contains("../tests/contract.rs"));
+                assert!(text.contains("write_file: malformed or truncated JSON arguments"));
+                assert!(text.contains("submit one smaller valid edit or test"));
+                assert!(!text.contains("rejected-payload-marker"));
                 assert!(!text.contains("Use the result already in context"));
                 assert!(!messages.iter().any(|m| m["role"] == "tool"));
                 let trajectory = fs::read_dir(&runs)
@@ -218,16 +222,25 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
                 assert_eq!(replay.final_success, None, "handoff is not completion");
                 refocused = true;
             }
-            if refocused || index >= 16 {
+            if refocused || index >= 20 {
                 (serde_json::json!([]), "Inspection is complete.".to_owned())
             } else {
-                (read_call("src/page.rs"), format!("inspection {index}"))
+                let calls = match index {
+                    1 => read_call("../tests/contract.rs"),
+                    2 => serde_json::json!([{"function":{
+                        "name":"write_file",
+                        "arguments":r#"{"destination":"src/new.rs","content":"rejected-payload-marker"#
+                    }}]),
+                    _ => read_call("src/page.rs"),
+                };
+                (calls, format!("inspection {index}"))
             }
         },
         None,
     );
     assert!(result.success, "{}", result.stderr);
-    assert!(calls < 16, "same tool loop was not broken");
+    assert!(calls < 20, "same tool loop was not broken");
+    assert!(!dir.path().join("src/new.rs").exists());
     let journal = events(dir.path());
     assert_eq!(
         journal
@@ -552,5 +565,15 @@ fn phase3_actual_changed_state_allows_verification_of_the_same_effect_intent() {
         fs::read_to_string(path).expect("revision"),
         "// approved revision\n"
     );
+    let changes: Vec<_> = events(dir.path())
+        .into_iter()
+        .filter(|event| event["type"] == "authoring_file_changed")
+        .collect();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["data"]["path"], "src/changed.rs");
+    let elapsed = changes[0]["data"]["elapsed_seconds"]
+        .as_f64()
+        .expect("confirmed edit timing");
+    assert!(elapsed.is_finite() && elapsed > 0.0);
     assert!(recoveries(dir.path()).is_empty());
 }

@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::mpsc,
@@ -19,30 +19,9 @@ fn contract_protected_authoring_context_recovery() {
         (false, 65_535, 2, "configuration"),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
         let project = Project::new(&format!("http://{}", listener.local_addr().unwrap()), hint);
         let before = maerg::task_queue::parse(&project.queue()).unwrap();
-        let (stop, stopped) = mpsc::channel();
-        let provider = thread::spawn(move || {
-            let mut requests = Vec::new();
-            loop {
-                match listener.accept() {
-                    Ok((socket, _)) => {
-                        if let Some(request) = answer(socket, advertised) {
-                            requests.push(request);
-                        }
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        if stopped.recv_timeout(Duration::from_millis(5))
-                            != Err(mpsc::RecvTimeoutError::Timeout)
-                        {
-                            return requests;
-                        }
-                    }
-                    Err(error) => panic!("loopback accept: {error}"),
-                }
-            }
-        });
+        let (stop, provider) = observe_model(listener, advertised);
 
         assert!(project.checked(&["task", "next", "src"]).contains("first"));
         let output = project.run(&["task", "run"]);
@@ -67,6 +46,136 @@ fn contract_protected_authoring_context_recovery() {
         );
         assert!(project.checked(&["task", "next", "src"]).contains("first"));
     }
+}
+
+#[test]
+fn contract_protected_rust_projection_fences_before_inference() {
+    let components = ["src/first-crate", "src/second-crate"];
+    let socket_path = "peer/control.sock";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = Project::with_setup(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        65_535,
+        |project| {
+            fs::write(
+                project.root.join("Cargo.toml"),
+                "[workspace]\nresolver = \"3\"\nmembers = [\"src/first-crate\", \"src/second-crate\", \"peer\"]\n",
+            )
+            .unwrap();
+            write_rust_crate(&project.root.join("peer"));
+            for component in components {
+                project.checked(&["component", "new", component]);
+                let dir = project.root.join(component);
+                for artifact in ["IMPL.md", "TODOS.yaml"] {
+                    fs::copy(project.root.join("src").join(artifact), dir.join(artifact)).unwrap();
+                }
+                write_rust_crate(&dir);
+            }
+            project.git(&["add", "."]);
+            for component in components {
+                project.checked(&["component", "accept", component]);
+                project.populate_queue(component);
+            }
+        },
+    );
+    // The peer is in the Cargo projection but outside both task checkpoint trees.
+    let _socket = UnixListener::bind(project.root.join(socket_path)).unwrap();
+    let snapshot = || {
+        components.map(|component| {
+            let dir = project.root.join(component);
+            assert!(
+                !dir.join(".kvist-attempts").exists(),
+                "unexpected attempt evidence for {component}"
+            );
+            maerg::task_queue::parse(&fs::read_to_string(dir.join("TODOS.yaml")).unwrap())
+                .unwrap()
+                .tasks
+        })
+    };
+    let before = snapshot();
+    for component in components {
+        assert!(
+            project
+                .checked(&["task", "next", component])
+                .contains("first")
+        );
+    }
+
+    let (stop, provider) = observe_model(listener, true);
+    let scoped = project.run(&["task", "run", components[0]]);
+    let after_scoped = snapshot();
+    let workspace = project.run(&["task", "run"]);
+    drop(stop);
+    let requests = provider.join().unwrap();
+    assert!(
+        requests.is_empty(),
+        "unexpected model contacts: {requests:?}"
+    );
+
+    let diagnostic = String::from_utf8_lossy(&scoped.stderr);
+    assert!(!scoped.status.success(), "{diagnostic}");
+    assert!(
+        diagnostic.contains("projection")
+            && diagnostic.contains(socket_path)
+            && diagnostic.contains("Unix socket"),
+        "{diagnostic}"
+    );
+    assert_eq!(before, after_scoped, "component run changed pending tasks");
+    assert_eq!(before, snapshot(), "workspace run changed pending tasks");
+
+    let diagnostic = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&workspace.stdout),
+        String::from_utf8_lossy(&workspace.stderr)
+    );
+    for component in components {
+        let name = component.rsplit('/').next().unwrap();
+        assert!(
+            diagnostic.lines().any(|line| {
+                line.to_ascii_lowercase().contains("skip")
+                    && line.contains(name)
+                    && line.contains(socket_path)
+            }),
+            "workspace did not report the projection fence for {component}:\n{diagnostic}"
+        );
+    }
+}
+
+fn write_rust_crate(directory: &Path) {
+    let name = directory.file_name().unwrap().to_str().unwrap();
+    fs::create_dir_all(directory.join("src")).unwrap();
+    fs::write(
+        directory.join("Cargo.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+    )
+    .unwrap();
+    fs::write(directory.join("src/lib.rs"), "").unwrap();
+}
+
+fn observe_model(
+    listener: TcpListener,
+    advertised: bool,
+) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<String>>) {
+    listener.set_nonblocking(true).unwrap();
+    let (stop, stopped) = mpsc::channel();
+    let provider = thread::spawn(move || {
+        let mut requests = Vec::new();
+        let mut finished = false;
+        loop {
+            match listener.accept() {
+                Ok((socket, _)) => requests.push(answer(socket, advertised).unwrap_or_default()),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if finished {
+                        return requests;
+                    }
+                    finished = stopped.recv_timeout(Duration::from_millis(5))
+                        != Err(mpsc::RecvTimeoutError::Timeout);
+                }
+                Err(error) => panic!("loopback accept: {error}"),
+            }
+        }
+    });
+    (stop, provider)
 }
 
 fn answer(mut socket: TcpStream, advertised: bool) -> Option<String> {
@@ -112,6 +221,10 @@ struct Project {
 
 impl Project {
     fn new(endpoint: &str, hint: usize) -> Self {
+        Self::with_setup(endpoint, hint, |project| project.populate_queue("src"))
+    }
+
+    fn with_setup(endpoint: &str, hint: usize, setup: impl FnOnce(&Self)) -> Self {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().join("project");
         fs::create_dir(&root).unwrap();
@@ -183,7 +296,27 @@ network = "deny"
             ),
         )
         .unwrap();
-        let queue = project.queue();
+        setup(&project);
+        project.git(&["add", "."]);
+        project.git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "baseline",
+        ]);
+        project.checked(&["task", "approve-policy"]);
+        project
+    }
+
+    fn populate_queue(&self, component: &str) {
+        let component = self.root.join(component);
+        let queue = fs::read_to_string(component.join("TODOS.yaml")).unwrap();
         let (header, _) = queue.split_once("tasks: []").unwrap();
         let mut queue = format!("{header}tasks:\n");
         for id in ["first", "second"] {
@@ -206,23 +339,8 @@ network = "deny"
 "#
             ));
         }
-        fs::write(project.root.join("src/TODOS.yaml"), queue).unwrap();
-        fs::create_dir_all(project.root.join("src/tests")).unwrap();
-        project.git(&["add", "."]);
-        project.git(&[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "-m",
-            "baseline",
-        ]);
-        project.checked(&["task", "approve-policy"]);
-        project
+        fs::write(component.join("TODOS.yaml"), queue).unwrap();
+        fs::create_dir_all(component.join("tests")).unwrap();
     }
 
     fn run(&self, args: &[&str]) -> Output {

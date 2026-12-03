@@ -16,6 +16,7 @@ use super::{StreamRedactor, redact, redact_bounded};
 
 /// Diagnostic recording is required independently of whether an observer exists.
 pub(super) struct LiveRun {
+    started: Instant,
     journal: Mutex<RunJournal>,
     redactions: Vec<String>,
     feed: Mutex<Option<crate::workspace_feed::Writer>>,
@@ -29,6 +30,7 @@ impl LiveRun {
         profile: &str,
         redactions: &[String],
     ) -> Result<Self> {
+        let started = Instant::now();
         let mut metadata = json!({"host":"kvist","task_id":task,"profile":profile,"canonical_evidence":false,
                 "execution_scope":"protected_task"});
         redact_values(&mut metadata, redactions);
@@ -46,10 +48,15 @@ impl LiveRun {
             }
         };
         Ok(Self {
+            started,
             journal: Mutex::new(journal),
             redactions: redactions.to_owned(),
             feed: Mutex::new(feed),
         })
+    }
+
+    pub(super) fn elapsed_seconds(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
     }
 
     pub(super) fn presenting(&self) -> bool {

@@ -112,6 +112,7 @@ pub(super) fn failure(
     // No queue/ledger mutation or model call: even preflight failures can be explained.
     let deferred = matches!(error, KvistError::TaskDeferred { .. });
     let task_only = deferred || matches!(error, KvistError::TaskLocallyBlocked { .. });
+    let component_fence = continuous::is_component_fence(&error);
     let (component, config) = match context::normalize_component_path(component_path).and_then(
         |component| {
             let config = crate::config::load(project_dir)?;
@@ -249,6 +250,10 @@ pub(super) fn failure(
                 KvistError::TaskDeferred { task_id, reason }
             } else if task_only {
                 KvistError::TaskLocallyBlocked { task_id, reason }
+            } else if component_fence {
+                KvistError::ContinuousComponentFenced {
+                    source: Box::new(KvistError::TaskRunFailed { task_id, reason }),
+                }
             } else {
                 KvistError::TaskRunFailed { task_id, reason }
             }

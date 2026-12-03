@@ -4672,8 +4672,10 @@ fn detect_language(component_dir: &Path) -> &'static str {
 fn authoring_prompt(component: &Path, lang: &str, write_scope: &[AttemptWriteScope]) -> String {
     let mut prompt = format!(
         "Selected component `{}`. Execute the selected task according to the approved intent. \
-         Deliver implementation changes with passing white-box tests; do not write outside the \
-         component or modify independent public-contract tests.\n",
+         Deliver the change with passing component-local tests. Put any regression named \
+         in the brief beside its implementation or in this \
+         component's `tests/`. Inspect and change only component-local source and tests; \
+         do not look for files in parent directories.\n",
         component.display(),
     );
     prompt.push_str(match lang {
@@ -5469,6 +5471,14 @@ fn execute_task_under_lock(
                 &context.component_dir.join("TODOS.yaml"),
                 &format!("task `{task_id}` is not ready for execution"),
             ));
+        }
+
+        if !reverification && matches!(task.kind, TaskKind::Implementation | TaskKind::Test) {
+            crate::sandbox::preflight_authoring_cargo_context(
+                sandbox_config,
+                project_dir,
+                &context.component_dir,
+            )?;
         }
 
         // 2. Transition task status to InProgress atomically (if not already InProgress)
@@ -6352,6 +6362,7 @@ fn execute_task_under_lock(
                 KvistError::TaskRunFailed { .. }
                     | KvistError::TaskLocallyBlocked { .. }
                     | KvistError::TaskDeferred { .. }
+                    | KvistError::ContinuousComponentFenced { .. }
             ) =>
         {
             Err(KvistError::TaskRunFailed {

@@ -373,6 +373,8 @@ public serialized state.
   - HTTP Payloads: Wire requests at most 8 MiB, response headers/bodies bounded.
   - Diagnostic Journals: Record lines at most 64 KiB; segment rotation at 64 MiB.
   - Control Messages: Socket frames at most 20 KiB; text payloads at most 16 KiB.
+    Local control endpoints must use an owner-private runtime directory outside
+    the working tree, including when `TMPDIR` points into that tree.
   - ACP Sessions: Frame lines at most 64 KiB; max 4096 frames / 4 MiB total traffic.
 - **Shell-Free Execution**: Commands are spawned directly with literal argument vectors.
   No shell expansion, operators, or pipelines are interpreted.

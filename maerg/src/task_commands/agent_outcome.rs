@@ -83,6 +83,11 @@ impl AgentAttempt<'_> {
         let reason = self.cause(prior_cause, &stderr);
         let cancelled_review = matches!(&execution, Err(KvistError::ReviewCancelled { .. }));
         let capacity_rejected = matches!(&execution, Err(KvistError::AgentContextTooSmall { .. }));
+        let cargo_fenced = phase == "agent-execution"
+            && matches!(
+                &execution,
+                Err(KvistError::AuthoringCargoContextUnavailable { .. })
+            );
         let cancelled = cancelled_review
             || sequence.is_some_and(|sequence| {
                 sequence.cancellation().is_cancelled()
@@ -92,6 +97,7 @@ impl AgentAttempt<'_> {
                 crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
             });
         let deferred = cancelled_review
+            || cargo_fenced && !cancelled
             || capacity_rejected && can_defer && !cancelled
             || can_defer
                 && !cancelled
@@ -155,6 +161,18 @@ impl AgentAttempt<'_> {
             )
         })?;
         match execution {
+            _ if cargo_fenced && deferred => {
+                self.disposition(TaskStatus::Pending, &reason)?;
+                Err(KvistError::ContinuousComponentFenced {
+                    source: Box::new(KvistError::TaskRunFailed {
+                        task_id: self.task_id.to_owned(),
+                        reason: format!(
+                            "{reason}\nAttempt `{}` is reconciled to pending; no authoring write ran.",
+                            self.attempt_id
+                        ),
+                    }),
+                })
+            }
             _ if capacity_rejected && deferred => {
                 self.disposition(TaskStatus::Pending, &reason)?;
                 Err(KvistError::TaskRunFailed {

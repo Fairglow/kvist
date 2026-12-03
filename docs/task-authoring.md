@@ -82,24 +82,22 @@ For example, the following is one phase of a Blad delivery item, not an entire
 queue. The existing syntax lookup is an input; `src/syntax.rs` is an output.
 
 ```yaml
-- id: blad-polyglot-source-implement-code
+- id: blad-polyglot-source-syntax-precedence
   item: polyglot-source-viewing
   kind: implementation
-  title: Render source files using their detected syntax
+  title: Select explicit syntax before a file extension
   description: >-
-    Start at src/markdown.rs::syntax_assets. Add a white-box regression for
-    explicit syntax overriding file extension, then create src/syntax.rs
-    and wire it into file display. Don't change Markdown rendering.
+    Start at src/markdown.rs::syntax_assets. Create the selection helper in
+    src/syntax.rs and add explicit_syntax_overrides_file_extension in its
+    #[cfg(test)] module. Leave document rendering and shebang detection alone.
   context: >-
     Markdown already uses syntect. Reuse its syntax assets rather than
     introducing a separate cache or configuration path.
-  purpose: Give source files language-appropriate highlighting.
+  purpose: Establish selection precedence before wiring it into rendering.
   expected_outcome: >-
-    A Rust file is styled by extension, an extensionless Python script by
-    shebang, and an unknown file as plain text. An explicit override wins.
+    An explicit Python selection wins for sample.rs, which would otherwise
+    select Rust.
   requirements:
-    - "REQUIREMENTS.md#R-002"
-    - "REQUIREMENTS.md#R-005"
     - "REQUIREMENTS.md#R-006"
   depends_on: []
   required_read_paths:
@@ -108,9 +106,9 @@ queue. The existing syntax lookup is an input; `src/syntax.rs` is an output.
     - explicit_syntax_overrides_file_extension
 ```
 
-In the later diff/log phase, `src/syntax.rs` **is** an input. That phase can
-list it under `required_read_paths` because it depends on
-`blad-polyglot-source-implement-code`. The same distinction applies to tests:
+In the next phase, `src/syntax.rs` **is** an input. That phase can list it
+under `required_read_paths` because it depends on
+`blad-polyglot-source-syntax-precedence`. The same distinction applies to tests:
 an existing fixture can be a prerequisite; a fixture this phase adds is an
 output. An existing file being edited may be both an input and an output.
 There is no `outputs` field; describe deliverables in the task prose.
@@ -128,11 +126,16 @@ viewport.” The handoff names the code that owns the behavior, gives the agent 
 first failing assertion to try, and prevents a second change from being
 silently bundled in.
 
+For an implementation brief, give the test location and assertion rather
+than asking for a “white-box” or “black-box” test. A local `#[cfg(test)]`
+module or existing component fixture tells the agent where to start.
+The separate `contract-test` phase is where the independent suite belongs.
+
 Protected authoring can read `TASK_BRIEF.json` for the selected definition,
 clause line hints, and bounded direct-prerequisite observations. The initial
 message-text budget is 8 KiB, separate from the model's context window. On
-refocus, Kvist can carry bounded clauses and read excerpts, not the entire
-investigation. Keep the brief self-contained enough to recover the goal
+refocus, Kvist can carry bounded clauses, read excerpts and rejected-proposal
+reasons, not the entire investigation. Keep the brief self-contained enough to recover the goal
 without copying whole artifacts. A retained test result is historical
 evidence, not a fresh pass or human acceptance.
 

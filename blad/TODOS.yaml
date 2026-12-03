@@ -3127,28 +3127,52 @@ tasks:
       completed_at: "2026-11-16T12:15:46Z"
     blocked_reason: null
     recovery_state: null
+  - id: "blad-polyglot-source-syntax-precedence"
+    item: "polyglot-source-viewing"
+    title: "implement_code: select explicit syntax before a file extension"
+    description: "Start at src/markdown.rs::find_syntax. Create and register src/syntax.rs with a small internal selector. Put explicit_syntax_overrides_file_extension in its #[cfg(test)] module: sample.rs selects Rust without an override and Python with one. Use the same selector for existing fenced-code tags with no file path so the helper has a production caller. Do not change Markdown output, standalone file rendering, or shebang detection."
+    context: "Use the existing syntect assets and preserve the current language lookup, alias handling, and plain-text fallback. The test belongs in src/syntax.rs."
+    purpose: "Establish syntax precedence before connecting it to document rendering."
+    expected_outcome: "The local regression distinguishes an explicit Python selection from automatic Rust selection for the same path."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-006"
+    regression_tests:
+      - "explicit_syntax_overrides_file_extension"
+    required_read_paths:
+      - "src/lib.rs"
+      - "src/markdown.rs"
+    timestamps:
+      created_at: "2026-12-03T06:13:02Z"
+      updated_at: "2026-12-03T06:13:02Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "blad-polyglot-source-implement-code"
     item: "polyglot-source-viewing"
     title: "implement_code: support source code viewing with syntect autodetection"
-    description: "Start at src/markdown.rs::syntax_assets. Write a white-box test for explicit syntax overriding file extension, then create src/syntax.rs as the shared document highlighter and wire it into file display. Reuse the existing syntect dependency and preserve Markdown behavior."
-    context: "src/syntax.rs is a new output, not an existing input. Inspect the current language lookup before adding another cache or theme path."
+    description: "Start with the selection helper in src/syntax.rs. Add extensionless Python shebang detection and a plain-text fallback, with source_selection_handles_shebang_and_plain_text in the same file. Then use the helper in src/display.rs to render source files without changing Markdown behavior. Preserve wrapping and optional left-margin line numbers."
+    context: "The preceding phase established explicit-over-extension precedence. Use its syntect assets and do not implement diff or log styling here."
     purpose: "Provide native syntax highlighting across Rust, Python, Go, TypeScript, TOML, and JSON files."
     expected_outcome: "A Rust file is styled by extension, an extensionless Python script by shebang, and an unknown file as inert plain text. Explicit syntax wins; wrapping and optional left-margin line numbers remain available."
     kind: implementation
     status: pending
-    depends_on: []
+    depends_on:
+      - "blad-polyglot-source-syntax-precedence"
     requirements:
       - "REQUIREMENTS.md#R-002"
       - "REQUIREMENTS.md#R-005"
       - "REQUIREMENTS.md#R-006"
     regression_tests:
-      - "explicit_syntax_overrides_file_extension"
+      - "source_selection_handles_shebang_and_plain_text"
     required_read_paths:
       - "src/display.rs"
-      - "src/markdown.rs"
+      - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T22:34:42Z"
+      updated_at: "2026-12-03T06:13:02Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3348,8 +3372,8 @@ tasks:
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: omit the vertical scrollbar"
-    description: "Start at src/viewport.rs::compose. Add a white-box case that renders more content rows than fit and inspects the final visual cell on each body row. Then remove the scrollbar overlay while preserving the whitespace margin. Do not change footer formatting in this phase."
-    context: "compose replaces the rightmost padding cell with a thumb or track. Use the existing viewport tests and terminal cell-width helpers."
+    description: "Start at src/viewport.rs::compose. Add scrolling_keeps_the_rightmost_body_cell_blank in that file's #[cfg(test)] module: render more body rows than fit and assert that the last visual cell is whitespace before and after scrolling. Then remove the scrollbar overlay without clipping the preceding text cell or changing the footer."
+    context: "compose replaces the rightmost padding cell with a thumb or track. Reuse the fixture and terminal cell-width helpers in src/viewport.rs."
     purpose: "Remove scrollbar glyphs from terminal copy-paste."
     expected_outcome: "Scrolling a tall document leaves the rightmost body cell whitespace at the top and after scrolling, without clipping the last visible text cell."
     kind: implementation
@@ -3363,7 +3387,7 @@ tasks:
       - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T22:34:42Z"
+      updated_at: "2026-12-03T06:13:02Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3582,7 +3606,7 @@ tasks:
   - id: "blad-library-v1-implement-code"
     item: "document-viewer-library"
     title: "implement_code: export DocumentViewer library API for Ratatui embedding"
-    description: "Start at src/lib.rs and the exact blad.library/v1 signatures in CONTRACT.md. Write a white-box render test with sentinel cells outside a nonzero-origin Ratatui sub-viewport, then create src/viewer.rs and export the approved API. Test one forwarded scroll event and one ignored F-key."
+    description: "Start at src/lib.rs and the exact blad.library/v1 signatures in CONTRACT.md. Create src/viewer.rs and put the render regression in its #[cfg(test)] module: sentinel cells outside a nonzero-origin Ratatui sub-viewport must be unchanged. Export the approved API and test one forwarded scroll event and one ignored F-key."
     context: "src/viewer.rs is a new output; tests/viewer.rs already exercises the standalone terminal viewer. Reuse local rendering where practical; do not start a terminal loop or inspect host internals. Use the approved dependency request path if Ratatui is not declared."
     purpose: "Provide zero-overhead library embedding into terminal host viewports."
     expected_outcome: "Rendering updates only the supplied Ratatui rectangle; scrolling changes the location and a host F-key is ignored."
@@ -3691,7 +3715,7 @@ tasks:
   - id: "blad-xdg-config-implement-code"
     item: "standalone-xdg-config"
     title: "implement_code: load XDG configuration and themes in standalone mode"
-    description: "Start at src/main.rs::render_options. Add a white-box resolver test with isolated user and system fixture roots before wiring TOML config and named themes into render options. Check that absent config preserves defaults and that an explicit CLI theme still takes precedence."
+    description: "Start at src/main.rs::render_options. Add a resolver test beside it using isolated user and system fixture roots, then wire TOML config and named themes into render options. Check that absent config preserves defaults and that an explicit CLI theme still takes precedence."
     context: "src/theme_file.rs currently handles explicit JSON files; preserve that interface. Use the user and system paths in R-022/R-023 without probing unrelated project files. Use the approved dependency request path if a TOML parser is needed."
     purpose: "Support user XDG themes and zero-setup execution."
     expected_outcome: "A standalone invocation in a temporary directory honors a valid XDG theme. With no config it succeeds using existing defaults; neither invocation creates .kvist or writes config files."

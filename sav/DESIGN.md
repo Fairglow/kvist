@@ -21,6 +21,9 @@ Sav manages per-provider request queues. When active requests reach `max_concurr
 
 - **Decoupled XDG Providers:** Providers are configured once in `$XDG_CONFIG_HOME/kvist/providers.toml` or `/etc/kvist/providers.toml` and shared across projects.
 - **Sanitization:** Log appenders pass through regex sanitizers to scrub secrets.
+- **Control sockets:** Bind under a fresh mode-0700 directory in the Linux
+  host's `/tmp`, independent of `TMPDIR`. Retain the directory for the lifetime
+  of the listener; remove it after the listener stops.
 
 ## Failure and recovery
 

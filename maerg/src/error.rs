@@ -20,6 +20,16 @@ pub enum KvistError {
     /// Sandbox preparation or execution failed, including isolation availability.
     #[error("sandbox runner `{runner}` preparation or execution failed: {reason}")]
     SandboxUnavailable { runner: String, reason: String },
+    /// The Cargo projection could not be prepared before sandbox dispatch.
+    #[error(
+        "authoring Cargo projection for `{component}` (workspace `{workspace}`) is unavailable before sandbox dispatch: {source}"
+    )]
+    AuthoringCargoContextUnavailable {
+        component: PathBuf,
+        workspace: PathBuf,
+        #[source]
+        source: Box<KvistError>,
+    },
     /// A command-line syntax or help error produced by the parser.
     #[error(transparent)]
     ArgumentParsing(#[from] clap::Error),

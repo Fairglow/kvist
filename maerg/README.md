@@ -244,7 +244,7 @@ the nearest `kvist.toml`.
 | `kvist component accept [DIR]`                                            | **Core**  | Record verified intent and parent contract revisions as the new baseline.                                           |
 | `kvist task next [DIR]`                                                   | **Core**  | Select the next ready task according to dependency order.                                                           |
 | `kvist task transition <DIR> <ID> <STATUS>`                               | **Core**  | Persist a verified task state transition with append-only attempt evidence.                                         |
-| `kvist task run [DIR [ID]]`                                               | **Core**  | Execute ready work under sandboxed supervision.                                                                     |
+| `kvist task run [DIR [TASK_ID\|N]]`                                       | **Core**  | Execute selected or continuous ready work under sandboxed supervision.                                             |
 | `kvist task approve-policy [DIR]`                                         | **Core**  | Cryptographically bind and approve the effective sandbox and model policy.                                          |
 | `kvist decision <DIR> [show\|options\|discuss\|plan\|apply\|actions\|do]` | **Sovra** | Discover, deliberate, stage, and execute deterministic decision action plans.                                       |
 | `kvist proposal [new\|list\|show\|review\|accept] <ID>`                   | **Forma** | Author, inspect, review, and accept architectural RFC proposals.                                                    |
@@ -259,6 +259,9 @@ the nearest `kvist.toml`.
 
 `kvist task run` executes all agent-directed implementation and verification
 inside a strictly confined Bubblewrap sandbox enforced by `galla`.
+If authoring cannot prepare the Cargo source projection before any task write,
+the task stays pending. A project-wide run reports the affected component and
+checks the other components rather than treating the refusal as a failed task.
 
 - **Network Isolation**: Network access is completely denied (`network = "deny"`).
 - **Filesystem Confinement**: The host system (`/usr`, `/lib`, `/bin`) is

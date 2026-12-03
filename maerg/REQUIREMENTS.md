@@ -289,6 +289,11 @@ strict structural templates:
    HMAC-SHA256 signature over the effective runner, backend, root contract, and
    command templates before launching any sandbox process. Tampering MUST fail
    closed.
+4. **Authoring Readiness**: Before inference for protected implementation or
+   test authoring in a Rust component, check the same Cargo projection that
+   an edit requires. Report projection failures without consuming the pending
+   task or loosening source restrictions. Never treat a write of uncertain
+   outcome as not started.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

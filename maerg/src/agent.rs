@@ -1196,7 +1196,26 @@ fn apply_authoring_effects_with(
             output_limit_exceeded: false,
             cancelled: false,
         }));
-        let result = dispatch(&staged_path)?;
+        let result = match dispatch(&staged_path) {
+            Err(error @ KvistError::AuthoringCargoContextUnavailable { .. }) => {
+                let detail = redact_bounded(&error.to_string(), steering.redactions, 2048);
+                for retained in &mut records[from..] {
+                    retained.uncertain = false;
+                    retained.detail.clone_from(&detail);
+                    live.record(
+                        &serde_json::json!({"type":"tool_result","data":{
+                            "call_id":retained.call_id,"name":retained.tool,
+                            "applied":false,"uncertain":false,"timed_out":false,
+                            "output_limit_exceeded":false,"not_executed":true,
+                            "reason":detail,
+                        }}),
+                        true,
+                    )?;
+                }
+                return Err(error);
+            }
+            other => other?,
+        };
         let cancelled = result.cancelled;
         let record = summarize_effect(effect, result);
         for retained in &mut records[from..] {
@@ -1245,6 +1264,7 @@ fn apply_authoring_effects_with(
                 &serde_json::json!({"type":"authoring_file_changed","data":{
                     "call_id":effect.call_id,
                     "path":redact_bounded(&effect.destination, steering.redactions, 1024),
+                    "elapsed_seconds":live.elapsed_seconds(),
                 }}),
                 true,
             )?;
@@ -1841,7 +1861,6 @@ fn execute_agent_inner(
         let mut last_action_label = "init".to_owned();
         let mut progress_since_rollover = true;
         let mut focus = progress::Focus::new(Instant::now());
-        let mut last_file_rejection = None;
         let mut budget_feedback: Option<String> = None;
         let mut blocker_corrected = false;
         let mut no_edit_corrected = false;
@@ -2178,7 +2197,7 @@ fn execute_agent_inner(
                         &mut conversation,
                         &mut context,
                         reserve,
-                        last_file_rejection.as_deref(),
+                        focus.last_write_rejection(),
                     )? {
                         return Ok(Some(failure));
                     }
@@ -2395,6 +2414,7 @@ fn execute_agent_inner(
             if let Some(read) = malformed_read
                 && plan.dropped.is_empty()
             {
+                focus.note_rejection(&read.tool, &read.content, &redactions);
                 progress::reject_malformed_read_batch(
                     current,
                     &plan.reads,
@@ -2539,6 +2559,7 @@ fn execute_agent_inner(
 
             if !plan.dropped.is_empty() {
                 for dropped in &plan.dropped {
+                    focus.note_rejection(&dropped.tool, &dropped.reason, &redactions);
                     failure::record(
                         &live,
                         &dropped.tool,
@@ -2578,13 +2599,8 @@ fn execute_agent_inner(
                         .map_or("another proposal in this batch was refused", |dropped| {
                             dropped.reason.as_str()
                         });
-                    let feedback = redact_bounded(
-                        &format!(
-                            "Not executed: {reason}. Resubmit only necessary calls using the provided tool definitions."
-                        ),
-                        &redactions,
-                        320,
-                    );
+                    let feedback =
+                        redact_bounded(&format!("Not executed: {reason}"), &redactions, 320);
                     steering.skip_calls_with_reason(
                         std::iter::once(intent),
                         &mut conversation,
@@ -2592,7 +2608,7 @@ fn execute_agent_inner(
                     )?;
                 }
                 conversation.push_user(
-                    "Take one necessary step using the broker tools. There is no shell. If a necessary fact or artifact is unavailable after focused inspection, call `request_information` alone.",
+                    "Take one necessary step using the broker tools. Do not retry an out-of-scope lookup. If a file proposal was refused, submit one smaller valid change using the tool schema. If a necessary fact or artifact is unavailable after focused inspection, call `request_information` alone.",
                 );
                 continue;
             }
@@ -2684,7 +2700,7 @@ fn execute_agent_inner(
                     &mut conversation,
                     &mut context,
                     reserve,
-                    last_file_rejection.as_deref(),
+                    focus.last_write_rejection(),
                 )? {
                     return Ok(Some(failure));
                 }
@@ -2743,9 +2759,12 @@ fn execute_agent_inner(
                     cancelled: false,
                 };
                 if outcome.failed() {
-                    if matches!(read.tool.as_str(), "edit_file" | "write_file") {
-                        last_file_rejection = Some(redact_bounded(&read.content, &redactions, 768));
-                    }
+                    let reason = if raw.arguments.get("_malformed_arguments_error").is_some() {
+                        "malformed or truncated JSON arguments; no call ran"
+                    } else {
+                        &read.content
+                    };
+                    focus.note_rejection(&read.tool, reason, &redactions);
                     failure::record(
                         &live,
                         &read.tool,
@@ -2964,7 +2983,7 @@ fn execute_agent_inner(
                 budget,
                 suite,
             };
-            let effect_report = apply_authoring_effects(
+            let effect_report = match apply_authoring_effects(
                 profile,
                 &sandbox_context,
                 &request,
@@ -2975,7 +2994,21 @@ fn execute_agent_inner(
                 &mut current.effects,
                 tool_tracker,
                 accepted_generation,
-            )?;
+            ) {
+                Err(error @ KvistError::AuthoringCargoContextUnavailable { .. })
+                    if history.edits != 0
+                        || current
+                            .effects
+                            .iter()
+                            .any(|effect| effect.applied || effect.uncertain) =>
+                {
+                    return Err(KvistError::SandboxUnavailable {
+                        runner: sandbox_config.runner.clone(),
+                        reason: format!("{error}; this attempt has earlier effects to reconcile"),
+                    });
+                }
+                result => result?,
+            };
             let effects = &current.effects;
 
             // Feed each effect's outcome back to the model as a tool result so it
@@ -3005,7 +3038,7 @@ fn execute_agent_inner(
                     focus.reset(Instant::now());
                 }
                 if !record.applied && !record.uncertain {
-                    last_file_rejection = Some(redact_bounded(&record.detail, &redactions, 768));
+                    focus.note_rejection(&record.tool, &record.detail, &redactions);
                 }
                 let content = if record.changed {
                     "applied. File changed; cite this path in `report_result` when ready for host verification.".to_owned()
@@ -3118,6 +3151,11 @@ fn execute_agent_inner(
         sav::runtime::StopReason::Cancelled
     } else if effect_timed_out {
         sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::WallTime)
+    } else if matches!(
+        &outcome,
+        Err(KvistError::AuthoringCargoContextUnavailable { .. })
+    ) {
+        sav::runtime::StopReason::Failed
     } else {
         failure
             .as_ref()

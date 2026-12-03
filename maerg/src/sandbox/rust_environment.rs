@@ -202,8 +202,9 @@ impl RustEnvironment {
         config: &SandboxConfig,
         project: &Path,
         component: &Path,
+        context: super::cargo_context::CargoContext,
+        started: Instant,
     ) -> Result<Self> {
-        let started = Instant::now();
         let cache_home = roetter::rust::cache::home()?;
         let native_sources =
             roetter::rust::cache::sources(project, &cache_home, &sav::CancellationToken::new())?;
@@ -507,7 +508,6 @@ impl RustEnvironment {
                 Err(e) => return Err(sandbox_error(config, "inspect local Rust metadata", e)),
             }
         }
-        let context = super::cargo_context::prepare(config, project, component, started)?;
         grants.extend(context.grants);
         tracked.extend(context.tracked);
         Ok(Self {

@@ -59,7 +59,7 @@ fn task_run_target_is_optional_with_numbered_shortcut() {
         fs::read_to_string(component_dir().join("README.md")).expect("read the component README");
     let row = readme_task_run_row(&readme);
     assert!(
-        row.contains("[TASK_ID|N]"),
+        row.contains(r"[TASK_ID\|N]"),
         "README CLI table row must show the optional numbered target `[TASK_ID|N]` \
          (a bare positive integer runs the Nth ready task), not a plain `[TASK_ID]`; \
          row: {row}"

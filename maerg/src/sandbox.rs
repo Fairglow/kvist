@@ -1250,6 +1250,42 @@ pub(crate) fn execute_contract_test_effect(
     )
 }
 
+fn authoring_cargo_context(
+    config: &SandboxConfig,
+    project: &Path,
+    component: &Path,
+    started: Instant,
+) -> Result<Option<cargo_context::CargoContext>> {
+    let result = match fs::symlink_metadata(component.join("Cargo.toml")) {
+        Ok(metadata) if metadata.is_file() => {
+            cargo_context::prepare(config, project, component, started).map(Some)
+        }
+        Ok(_) => Err(invalid_request_input(
+            config,
+            "component Cargo.toml must be a regular non-link file",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(sandbox_error(
+            config,
+            "inspect component Rust manifest",
+            error,
+        )),
+    };
+    result.map_err(|source| KvistError::AuthoringCargoContextUnavailable {
+        component: component.to_owned(),
+        workspace: project.to_owned(),
+        source: Box::new(source),
+    })
+}
+
+pub(crate) fn preflight_authoring_cargo_context(
+    config: &SandboxConfig,
+    project: &Path,
+    component: &Path,
+) -> Result<()> {
+    authoring_cargo_context(config, project, component, Instant::now()).map(drop)
+}
+
 fn execute_with_timeout_inner(
     config: &SandboxConfig,
     request: ExecutionRequest<'_>,
@@ -1275,29 +1311,18 @@ fn execute_with_timeout_inner(
     )?;
     // Retain the staging owner until the supervised runner has returned.
     let rust = if request.phase == ExecutionPhase::Authoring && suite.is_none() {
-        match fs::symlink_metadata(request.component_dir.join("Cargo.toml")) {
-            Ok(metadata) if metadata.is_file() && !metadata.is_symlink() => {
-                Some(rust_environment::RustEnvironment::prepare(
+        let started = Instant::now();
+        authoring_cargo_context(config, project_root, request.component_dir, started)?
+            .map(|context| {
+                rust_environment::RustEnvironment::prepare(
                     config,
                     project_root,
                     request.component_dir,
-                )?)
-            }
-            Ok(_) => {
-                return Err(invalid_request_input(
-                    config,
-                    "project Cargo.toml must be a regular non-link file",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(sandbox_error(
-                    config,
-                    "inspect project Rust manifest",
-                    error,
-                ));
-            }
-        }
+                    context,
+                    started,
+                )
+            })
+            .transpose()?
     } else {
         None
     };

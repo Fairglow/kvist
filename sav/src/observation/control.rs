@@ -150,14 +150,12 @@ pub struct ControlServer {
 impl ControlServer {
     /// Starts a bounded listener. The callback must only enqueue/acknowledge controls.
     pub fn bind(handler: impl Fn(ControlRequest) -> ControlReply + Send + 'static) -> Result<Self> {
+        let runtime_root = Path::new("/tmp");
         let directory = tempfile::Builder::new()
             .prefix("sav-control-")
-            .tempdir()
-            .map_err(|source| {
-                io_error(Path::new(""), "create private control directory", source)
-            })?;
-        fs::set_permissions(directory.path(), Permissions::from_mode(0o700))
-            .map_err(|source| io_error(directory.path(), "protect control directory", source))?;
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in(runtime_root)
+            .map_err(|source| io_error(runtime_root, "create private control directory", source))?;
         let path = directory.path().join("control.sock");
         let listener = UnixListener::bind(&path)
             .map_err(|source| io_error(&path, "bind local control", source))?;

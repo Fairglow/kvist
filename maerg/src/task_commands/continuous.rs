@@ -268,6 +268,7 @@ pub(super) fn is_component_fence(error: &KvistError) -> bool {
         error,
         KvistError::ContinuousDefinitionMismatch { .. }
             | KvistError::ContinuousComponentFenced { .. }
+            | KvistError::AuthoringCargoContextUnavailable { .. }
             | KvistError::TaskComponentNotCurrent { .. }
             | KvistError::TaskLockExists { .. }
     )

@@ -67,3 +67,13 @@ test covers both opening-response mismatch forms and asserts that no prompt is
 sent. A mismatch reported during a turn can only stop work from that point.
 Model reporting remains optional; a matching report is a peer assertion, not
 live account or inference evidence.
+
+### Source-only observation: local control endpoint
+
+`observation::ControlServer` binds under a fresh private directory in
+`/tmp` without using the caller's `TMPDIR`. It protects the socket and holds
+the directory until shutdown; its drop path stops and joins the listener
+before directory cleanup. The external contract case checks privacy, a
+control exchange, and normal shutdown cleanup with a checkout-local
+`TMPDIR`. It does not assert cleanup after abrupt process termination or
+prove that an acknowledged request arrived at a model.

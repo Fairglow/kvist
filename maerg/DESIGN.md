@@ -108,6 +108,17 @@ the implemented acquisition adapters.
 
 ## Contextual sandbox failures
 
+Before entering `in-progress` for component implementation or test authoring,
+prepare the Cargo projection using the same selector as protected effects.
+Preflight only inspects the file graph with the existing graph, path, and
+cooperative preparation-time bounds. Do not invoke the model or create an
+attempt for a pending task that fails this check. Recheck at dispatch to catch
+changes made after preflight. If projection fails there, record the affected
+call as not executed. Reconcile
+the initial attempt to pending only if no earlier effect might have written;
+otherwise retain the normal failure and reconciliation path. The workspace
+scheduler reports the component fence and does not retry it in the same pass.
+
 ### Public-contract test lane
 
 The scheduler projects phase records sharing an explicit `item` into one
@@ -943,7 +954,9 @@ at most six distinct recently read file locators across a refocus restart.
 Preserve bounded redacted excerpts from focused ranges, the selected task's
 starting guidance, and exact requirement locators/excerpts, including numbered
 requirement labels. Retained excerpts are observations, not authority or edit
-preconditions. Do not retain tool proposals or host journal paths. Steer sooner
+preconditions. Also retain the latest bounded redacted reasons for a refused
+read and a rejected file proposal. These are rejection facts, not tool payloads
+or permission to replay them. Steer sooner
 after repeated tool activity, asking for one justified test or edit, one
 focused inspection, or a specific blocker rather than more broad exploration.
 Use a typed

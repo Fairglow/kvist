@@ -69,3 +69,20 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 Source evidence digest: sha256:c7fd82a0ef8e27943b103866e9acfb049ec0cf30972767908a55163122fff786
 
 See the independent report for observations and evidence limitations.
+
+### Source-only observation: protected Cargo readiness and refocus
+
+The Cargo projection check in `run_task_under_lock` precedes the transition
+and attempt record for implementation and test authoring. Sandbox effect
+preparation uses the same selector again. A refusal at dispatch leaves a
+tool result marked not executed. The initial attempt returns to pending
+only when there are no earlier possible task writes; other failures keep
+the normal reconciliation path. The workspace scheduler reports a projection
+fence for the affected component and can check other components.
+
+The `agent::progress` refocus handoff includes bounded, redacted read and file
+proposal rejection reasons, not the rejected JSON payload. A confirmed
+`authoring_file_changed` event includes elapsed seconds from opening the
+live run journal. Handoff and write confirmation do not stand in for
+verification. These are scoped observations from source and test assertions,
+not independent test execution or component acceptance.

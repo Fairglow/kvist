@@ -306,6 +306,11 @@ tasks:
    - If an agent task execution fails or terminates abruptly, the task state
      transitions to `awaiting-decision` or reverts to `ready`, preserving the
      retained log digest in an attempt record.
+   - A protected Rust authoring task whose Cargo projection fails before any
+     possible task write stays pending. A component run stops at that fence;
+     a project run reports the skipped component and checks other components
+     independently. This is not a successful attempt or permission to replay an
+     uncertain write.
 4. **Model Capacity**:
    - Native authoring and review always query the selected model. Two unavailable
      queries are required before using a configured context hint or, without a

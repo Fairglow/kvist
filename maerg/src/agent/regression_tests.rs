@@ -1021,6 +1021,7 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
     for interruption in [
         "between-effects",
         "second-dispatch-error",
+        "second-projection-refusal",
         "cancelled-dispatch",
     ] {
         let dir = tempfile::tempdir_in(".").expect("workspace");
@@ -1082,6 +1083,16 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
                         reason: "injected dispatch failure".into(),
                     });
                 }
+                if calls == 2 && interruption == "second-projection-refusal" {
+                    return Err(KvistError::AuthoringCargoContextUnavailable {
+                        component: root.clone(),
+                        workspace: root.clone(),
+                        source: Box::new(KvistError::SandboxUnavailable {
+                            runner: "fixture".into(),
+                            reason: "source entry is a Unix socket".into(),
+                        }),
+                    });
+                }
                 let mut result = effect_result(interruption == "cancelled-dispatch" && calls == 2);
                 if !result.cancelled {
                     result.output.stdout =
@@ -1101,7 +1112,10 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
             }
         );
         if calls == 2 {
-            assert!(retained.effects[1].uncertain);
+            assert_eq!(
+                retained.effects[1].uncertain,
+                interruption != "second-projection-refusal"
+            );
             assert!(!retained.effects[1].applied);
         }
         assert_eq!(
@@ -1176,13 +1190,9 @@ fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
                 )
             })
             .count();
-        assert_eq!(
-            mutations, calls,
-            "uncertain dispatch must not imply no mutation"
-        );
-        if calls == 2 {
-            assert!(raw.contains("may have mutated"));
-        }
+        let uncertain_dispatch = calls == 2 && interruption != "second-projection-refusal";
+        assert_eq!(mutations, 1 + usize::from(uncertain_dispatch));
+        assert_eq!(raw.contains("may have mutated"), uncertain_dispatch);
     }
 }
 

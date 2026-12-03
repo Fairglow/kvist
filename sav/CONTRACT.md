@@ -35,6 +35,8 @@ None. Sav connects directly to local or network model endpoints.
 1. **Provider decoupling:** Provider endpoints reside in `providers.toml`, never hard-coded in project files.
 2. **Concurrency caps:** Excess concurrent requests queue gracefully with `queued (provider limit)` status.
 3. **Secret protection:** API keys and credentials are never emitted to logs or transcripts.
+4. **Local runtime isolation:** A local control endpoint does not use the caller's
+   working directory or `TMPDIR`. Sav removes the endpoint on normal shutdown.
 
 ## Errors and failure semantics
 

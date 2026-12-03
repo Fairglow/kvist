@@ -56,12 +56,11 @@ existence does not imply a second first-party native engine.
 
 ## Protected task retries and failure recovery
 
-`task run` without an ID asks `Run suggested next task ...? [Y/n]`.
-ENTER accepts; `n`, EOF or cancellation declines without execution. The shell
-asks before opening its working stage. Streamed task execution has no competing
-spinner, so prompts, retry notices and provider output cannot be overwritten by
-cursor animation. The elapsed time formerly shown by the spinner included time
-spent waiting for confirmation; it was not model execution time.
+`kvist task run` checks ready work across the project; `kvist task run DIR`
+limits continuous execution to one component. Give an item ID or the number
+of a ready item to limit the run further. Execution still requires approved
+policy. Streamed task execution has no competing spinner, so retry notices
+and provider output remain visible.
 
 Inference retries transient socket failures, transport
 watchdogs and HTTP 429/500/502/503/504/507 automatically. The pinned native
@@ -85,6 +84,14 @@ invalid configuration and recording failures stop
 without retry. Tool effects, verification commands and entire tasks are never
 automatically replayed: an interrupted operation may already have changed files.
 
+Protected Rust authoring checks its Cargo projection before contacting the
+model and checks it again before each effect. A projection refusal before
+any possible task write leaves the task pending. `kvist task run` reports the
+fenced component and checks other components; a shared workspace input can
+fence several components. Control sockets belong in private runtime storage,
+not inside Cargo source trees. For an existing socket, identify its owner
+before stopping the process or removing a stale endpoint.
+
 Protected native authoring and review always query the selected model's
 serving window, including for loopback command profiles. Each attempt is
 limited to one second or 10% of remaining task time, whichever is smaller.
@@ -104,6 +111,15 @@ After startup fallback, authoring refreshes capacity before dispatching its
 first proposed tools; review refreshes before using the first answer.
 A successful refresh updates the live budget; unavailable metadata leaves
 the current budget in place. Kvist does not reuse capacity from another attempt.
+
+The context window and per-generation output reserve are separate. If
+reasoning repeatedly consumes the reserve before a tool call, try a lower
+developer `thinking_effort` (for example `medium`) and a finite
+`timeout_seconds` on one small item before running a batch. Review and
+reapprove the resulting execution policy before running it. Compare the
+first `authoring_file_changed` event's `elapsed_seconds` (from authoring
+journal creation) and the eventual verification result, not generation
+count alone.
 
 An effective window below **65,536 tokens** stops native developer, architect,
 and security-reviewer runs, including after refresh. Kvist records
