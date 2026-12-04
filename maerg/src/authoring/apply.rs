@@ -350,7 +350,7 @@ fn apply_write(staged: &StagedIntent, resolved: &Path) -> Result<()> {
             })
         }
         Ok(metadata) if metadata.is_file() => {
-            file_io::replace_file_atomically(resolved, &staged.content)
+            file_io::replace_authored_file(resolved, &staged.content)
         }
         Ok(_) => Err(KvistError::AuthoringEffectFailed {
             call_id: staged.call_id.clone(),
@@ -392,7 +392,7 @@ fn apply_edit(staged: &StagedIntent, resolved: &Path, revision: &str) -> Result<
     if identity_of(current.as_bytes()) != revision {
         return Ok(ApplyOutcome::StaleRevision);
     }
-    file_io::replace_file_atomically(resolved, &staged.content)?;
+    file_io::replace_authored_file(resolved, &staged.content)?;
     Ok(ApplyOutcome::Applied)
 }
 
@@ -425,7 +425,7 @@ fn ensure_real_directory(path: &Path, operation: &'static str) -> Result<()> {
 mod tests {
     use super::*;
     use sav::ToolIntent;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use tempfile::TempDir;
 
     /// A component fixture with the writable roots and one protected document.
@@ -494,6 +494,43 @@ mod tests {
                 "content": content
             }),
         }
+    }
+
+    #[test]
+    fn authoring_replacements_keep_existing_scripts_executable() {
+        let root = component();
+        let destination = "tests/runner.sh";
+        let script = root.path().join(destination);
+        fs::write(&script, "old\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let replaced = "new\n";
+        let written = stage_intent(
+            root.path(),
+            "replace",
+            &write_effect(destination, replaced),
+            &raw_write("call-1", destination, replaced),
+        )
+        .unwrap();
+        apply_scoped_intent(root.path(), &written, false).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), replaced);
+        assert_ne!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o100,
+            0
+        );
+
+        let edited = stage_intent(
+            root.path(),
+            "edit",
+            &edit_effect(destination, replaced, "updated\n"),
+            &raw_edit("call-1", destination, "new", "updated"),
+        )
+        .unwrap();
+        apply_scoped_intent(root.path(), &edited, false).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), "updated\n");
+        assert_ne!(
+            fs::metadata(script).unwrap().permissions().mode() & 0o100,
+            0
+        );
     }
 
     #[test]

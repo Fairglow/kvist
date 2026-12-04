@@ -19,6 +19,7 @@ const SECOND: &str = "second-shelf";
 const TRACKED: &str = "src/src/first.txt";
 const ADDED: &str = "src/src/first-added.txt";
 const PEER: &str = "src/src/second.txt";
+const IMPL: &str = "src/IMPL.md";
 const ORIGINAL: &str = "committed fixture baseline\n";
 const TRACKED_EDIT: &str = "private fixture tracked edit\n";
 const ADDED_EDIT: &str = "private fixture new file\n";
@@ -105,6 +106,7 @@ fn contract_detached_task_shelves() {
         for (phase, _) in PHASES {
             project.assert_phase(SECOND, phase, "completed", &continued);
         }
+        project.assert_proposed_impl(SECOND);
         project.assert_phase(FIRST, "security-audit", "blocked", &continued);
         assert_eq!(project.git(&["rev-parse", "HEAD^"]), baseline);
         assert_eq!(
@@ -473,6 +475,13 @@ context_limit = 131072
         project.git(&["add", "--", "operator.txt"]);
         project.write("operator.txt", "operator unstaged version\n");
         project.write("src/src/operator-note.txt", "operator untracked note\n");
+        project.write(
+            IMPL,
+            &format!(
+                "{}\n<!-- Operator's unpublished note. -->\n",
+                project.read(IMPL)
+            ),
+        );
         project
     }
 
@@ -638,15 +647,43 @@ context_limit = 131072
         }
     }
 
-    fn operator_state(&self) -> [String; 6] {
+    fn operator_state(&self) -> [String; 7] {
         [
-            self.git(&["ls-files", "--stage", "--", "operator.txt"]),
+            self.git(&["ls-files", "--stage", "--", "operator.txt", IMPL]),
             self.git(&["stash", "list", "--format=%H"]),
             self.git(&["for-each-ref", "--format=%(refname)", "refs/heads"]),
             self.git(&["rev-parse", "refs/heads/operator-anchor"]),
             self.read("operator.txt"),
             self.read("src/src/operator-note.txt"),
+            self.read(IMPL),
         ]
+    }
+
+    fn assert_proposed_impl(&self, item: &str) {
+        let review_name = format!("src/.kvist/continuous-reviews/{item}-compliance-review");
+        let latest: Value =
+            serde_json::from_str(&self.read(&format!("{review_name}.json"))).unwrap();
+        let attempt = latest["attempt_id"].as_str().unwrap();
+        let report_path = self.root.join(format!("{review_name}.{attempt}.json"));
+        let report = fs::read_to_string(&report_path).unwrap();
+        let markdown = fs::read_to_string(report_path.with_extension("md")).unwrap();
+        let proposed = fs::read_dir(report_path.parent().unwrap())
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.ends_with(".IMPL.md")
+                    && (report.contains(name.as_ref()) || markdown.contains(name.as_ref()))
+            })
+            .expect("the numbered compliance report must link its proposed IMPL.md");
+        assert!(
+            !fs::read_to_string(proposed.path())
+                .unwrap()
+                .trim()
+                .is_empty(),
+            "the proposed implementation record must be inspectable"
+        );
     }
 
     fn assert_phase(&self, item: &str, phase: &str, expected: &str, diagnostic: &str) {

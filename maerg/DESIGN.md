@@ -2165,6 +2165,9 @@ projection from canonical task authority:
   state. The contract test writer gets only its flat projected suite and
   bounded harness metadata. The independent comparison gets observed
   evidence and canonical intent, not the source projection.
+- A detached compliance phase keeps its derived implementation record in
+  the attempt-scoped review directory. It does not replace the publishing
+  checkout's `IMPL.md` with observations of an unpublished projection.
 - A projected Rust lockfile must match the canonical approved dependency
   inputs; do not silently fall back to the shared checkout. A new private
   projection can later be selected only by the authenticated shelf lifecycle,
@@ -2207,8 +2210,10 @@ fence reuse, but permit an explicit restart based on authenticated lineage.
 Neither orphaned objects nor a missing or invalid receipt authorize replay.
 Track the last sandbox-confirmed content revision for each applied path
 across the initial authoring and repair turns. Convert paths using the
-selected component or flat suite root. A snapshot only corroborates that
-provenance; a dirty file or a success-shaped model report cannot supply it.
+selected component or flat suite root. Content-only replacements retain
+the prior Git executable bit; a new regular file is not executable.
+A snapshot only corroborates that provenance; a dirty file or a
+success-shaped model report cannot supply it.
 Admission compares the canonical local intent, parent contract and global
 contract with the committed source baseline before handing out a projection.
 Cross-item prerequisites are eligible only if all their phases are completed

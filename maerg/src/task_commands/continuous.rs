@@ -1447,10 +1447,20 @@ pub(super) fn execute_review(
                 "<!-- kvist-implementation-record-version: 1 -->\n# Component Implementation Record\n\n## Observed public contract\n\n{}\n\n## Observed requirements and constraints\n\nOnly source/test evidence was supplied. This is observation, not acceptance.\n\n## Observed internal design and failure paths\n\nSource evidence digest: {source_digest}\n\nSee the independent report for observations and evidence limitations.\n",
                 observed.report
             );
-            replace_file_atomically(&context.component_dir.join("IMPL.md"), &observed_impl)?;
+            let record_path = if source_tree.project_dir == context.project_dir {
+                let path = context.component_dir.join("IMPL.md");
+                replace_file_atomically(&path, &observed_impl)?;
+                path
+            } else {
+                let path = context
+                    .component_dir
+                    .join(REVIEW_PATH)
+                    .join(format!("{artifact}.IMPL.md"));
+                write_new_file_atomically(&path, &observed_impl)?;
+                path
+            };
             sync_directory(&context.component_dir.join(REVIEW_PATH))?;
-            sync_directory(&context.component_dir)?;
-            retained_observation = Some(observation_path);
+            retained_observation = Some((observation_path, record_path));
             let mut intent = BTreeMap::new();
             let mut budget = ScopeHashBudget::default();
             for name in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {
@@ -1546,18 +1556,21 @@ pub(super) fn execute_review(
                 encoded.len()
             )));
         }
-        let markdown = attention::redact(
-            &attention::review(
-                context,
-                &task.id,
-                attempt_id,
-                &recorded_at,
-                &source_digest,
-                observed.as_ref(),
-                &report,
-            ),
-            &redactions,
-        )?;
+        let mut markdown = attention::review(
+            context,
+            &task.id,
+            attempt_id,
+            &recorded_at,
+            &source_digest,
+            observed.as_ref(),
+            &report,
+        );
+        if observed.is_some() && source_tree.project_dir != context.project_dir {
+            markdown.push_str(&format!(
+                "\nProposed implementation record (not installed): [{artifact}.IMPL.md]({artifact}.IMPL.md).\n"
+            ));
+        }
+        let markdown = attention::redact(&markdown, &redactions)?;
         let decision_required = report.has_decision();
         let mut transcript = attention::redact(
             &format!(
@@ -1612,11 +1625,12 @@ pub(super) fn execute_review(
         Err(_) => "failed",
     };
     let finished = session.finish(disposition, outcome.as_ref().err());
-    let retained = retained_observation.map(|path| {
+    let retained = retained_observation.map(|(path, record)| {
         redact_bounded(
             format!(
-                "Source-only observation retained at {} and in IMPL.md.",
-                path.display()
+                "Source-only observation retained at {}; implementation record at {}.",
+                path.display(),
+                record.display()
             ),
             &redactions,
             4096,

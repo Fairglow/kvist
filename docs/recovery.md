@@ -116,6 +116,8 @@ dispatch. Independent items use committed source without seeing drafts in
 other private worktrees. A matching shelf can resume; a disjoint target
 advance is verified again before reuse. Completed reviews run again against
 that candidate; their original reports stay in the attempt history.
+Detached compliance reviews leave the checkout's `IMPL.md` untouched. Find
+the proposed implementation record alongside the attempt's review reports.
 
 - `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
   landing. An exact approval can complete an interrupted placement only if

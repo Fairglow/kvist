@@ -1395,12 +1395,18 @@ fn disjoint_replay_allows_verification_logs_but_not_changed_attempt_lineage() {
 #[test]
 fn parking_requires_the_confirmed_postimage_not_a_dirty_inventory() {
     let repo = Repo::new();
+    let changed = "component/src/main.rs";
+    fs::set_permissions(
+        repo.context.project_dir.join(changed),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    repo.git(&["commit", "-qm", "executable fixture", "--", changed]);
     let lock = lock(&repo);
     let active = phase("implementation", "attempt-0001", TaskKind::Implementation);
     let store = store(&repo, &lock, "delivery");
     let projected = store.begin(active.clone()).unwrap();
     let root = projected.source().project_dir;
-    let changed = "component/src/main.rs";
     let proof = BTreeMap::from([(changed.to_owned(), digest(b"tool output")[7..].to_owned())]);
     observe_attempt(&repo, &active);
     fs::write(root.join(changed), b"unconfirmed").unwrap();
@@ -1412,6 +1418,9 @@ fn parking_requires_the_confirmed_postimage_not_a_dirty_inventory() {
             .contains("confirmed write")
     );
     fs::write(root.join(changed), b"tool output").unwrap();
+    fs::set_permissions(root.join(changed), fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(store.park_applied(&active, &proof, None).is_err());
+    fs::set_permissions(root.join(changed), fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(root.join("component/src/other.rs"), b"unowned").unwrap();
     assert!(store.park_applied(&active, &proof, None).is_err());
     fs::remove_file(root.join("component/src/other.rs")).unwrap();

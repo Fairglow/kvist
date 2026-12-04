@@ -1055,10 +1055,9 @@ impl<'a> Store<'a> {
             )?;
             budget.charge_entry(Path::new(path), path.len())?;
             let (after, _) = tree::image(&self.checkout(), path, MAX_SCOPE_FILE_BYTES)?;
-            // Both effect appliers install regular files from fresh temporary
-            // files, so only their non-executable mode is authorized here.
+            let authorized_mode = prior.get(path).map_or(0o100644, |entry| entry.mode);
             reject(
-                after.digest != *revision || after.mode != 0o100644,
+                after.digest != *revision || after.mode != authorized_mode,
                 &format!("projected path does not match the confirmed write at {path:?}"),
             )?;
             budget.charge(Path::new(path), after.size as usize)?;
