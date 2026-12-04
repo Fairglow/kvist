@@ -13,6 +13,7 @@ use crate::task_commands::{
 };
 use crate::task_queue::valid_task_id;
 
+mod replay;
 mod tree;
 
 const STORAGE: &str = ".kvist/task-shelves";
@@ -379,7 +380,7 @@ impl<'a> Store<'a> {
         Ok(record)
     }
 
-    fn registration(&self, projected: &TaskContext) -> Result<Registration> {
+    fn registration(&self, projected: &TaskContext, base: &str) -> Result<Registration> {
         let checkout = &projected.project_dir;
         let metadata = io(open_dir(checkout)?.metadata())?;
         let common = PathBuf::from(git_text(
@@ -411,7 +412,7 @@ impl<'a> Store<'a> {
         )?;
         reject(
             back_pointer.strip_suffix('\n').map(Path::new) != Some(checkout.join(".git").as_path())
-                || head.strip_suffix('\n') != Some(&self.binding.base)
+                || head.strip_suffix('\n') != Some(base)
                 || lock.trim_end_matches('\n') != LOCK_REASON,
             "detached worktree registration or base changed; preserve it for recovery",
         )?;
@@ -566,7 +567,7 @@ impl<'a> Store<'a> {
                     &[],
                     MAX_GIT_OUTPUT,
                 )?;
-                let registration = self.registration(&projected)?;
+                let registration = self.registration(&projected, &self.binding.base)?;
                 git(
                     &projected,
                     None,
@@ -606,7 +607,7 @@ impl<'a> Store<'a> {
             }
         };
         reject(
-            self.registration(&projected)? != registration,
+            self.registration(&projected, &self.binding.base)? != registration,
             "private projection is not its registered worktree",
         )?;
         self.require_index(&projected, &base)?;
@@ -711,7 +712,7 @@ impl<'a> Store<'a> {
         )?;
         let projected = self.projected_context();
         reject(
-            self.registration(&projected)? != *registration,
+            self.registration(&projected, &self.binding.base)? != *registration,
             "private projection is not its registered worktree",
         )?;
         let base = tree::entries(self.context, &self.binding.base)?;

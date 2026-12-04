@@ -2201,6 +2201,13 @@ and restart to the exact shelf, target and input revisions, including the
 phases whose results are being archived. Gate dependent dispatch on durable
 publication, not just completion of a private phase.
 
+Replay planning is read-only. Compare the pinned tree and new target with
+the recorded base, then construct the candidate inventory from the new
+target plus the shelf delta. Default to reconciliation for changes outside
+the owned source and test roots or to explicitly required inputs. In
+particular, distinguish an independent publication's queue-only status
+changes from changed intent before permitting that queue drift at dispatch.
+
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before
 writing and use the existing compare-and-swap boundary for the ref.

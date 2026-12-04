@@ -19,7 +19,7 @@ const TREE_LIMIT: u64 = 128 * 1024 * 1024;
 const ENTRY_LIMIT: usize = 32_768;
 const BATCH_IDS: usize = 512;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TreeEntry {
     pub(super) mode: u32,
     pub(super) oid: String,
@@ -104,6 +104,20 @@ pub(super) fn entries(context: &TaskContext, revision: &str) -> Result<Tree> {
             "duplicate committed path",
         )?;
     }
+    validate_inventory(&tree)?;
+    Ok(tree)
+}
+
+pub(super) fn validate_inventory(tree: &Tree) -> Result<()> {
+    reject(
+        tree.len() > ENTRY_LIMIT
+            || tree
+                .iter()
+                .map(|(path, entry)| path.len() as u64 + entry.size)
+                .sum::<u64>()
+                > TREE_LIMIT,
+        "candidate exceeds private projection bounds",
+    )?;
     for path in tree.keys() {
         reject(
             path.match_indices('/')
@@ -111,7 +125,7 @@ pub(super) fn entries(context: &TaskContext, revision: &str) -> Result<Tree> {
             "committed projection contains conflicting file and directory paths",
         )?;
     }
-    Ok(tree)
+    Ok(())
 }
 
 fn visit(

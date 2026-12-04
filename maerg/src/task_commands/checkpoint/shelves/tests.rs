@@ -370,3 +370,75 @@ fn a_pin_survives_interrupted_parking_without_authorizing_resume() {
     assert!(!store.slot.exists());
     lock.release().unwrap();
 }
+
+#[test]
+fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf() {
+    let repo = Repo::new();
+    repo.write("component/src/remove.rs", "old input\n");
+    repo.git(&["add", "component/src/remove.rs"]);
+    repo.git(&["commit", "-qm", "record removable file"]);
+    let lock = lock(&repo);
+    let first = store(&repo, &lock, "delivery");
+    let active = phase("implementation", "attempt-0001", TaskKind::Implementation);
+    let projection = first.begin(active.clone()).unwrap();
+    let private = projection.source().project_dir;
+    let added = "component/src/files/private.rs";
+    let removed = "component/src/remove.rs";
+    fs::create_dir(private.join("component/src/files")).unwrap();
+    fs::write(private.join(added), "shelved file\n").unwrap();
+    fs::set_permissions(private.join(added), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_file(private.join(removed)).unwrap();
+    observe_attempt(&repo, &active);
+    first
+        .park(
+            &active,
+            &BTreeMap::from([
+                (
+                    added.to_owned(),
+                    Some(tree::image(private, added, MAX_SCOPE_FILE_BYTES).unwrap().0),
+                ),
+                (removed.to_owned(), None),
+            ]),
+        )
+        .unwrap();
+    let receipt = first.read().unwrap().unwrap();
+    let pin = first.saved_tree(&receipt).unwrap();
+    let independent = "component/src/another.rs";
+    repo.write(independent, "independent committed file\n");
+    repo.git(&["add", independent]);
+    repo.git(&["commit", "-qm", "publish independent work"]);
+    let (head, branch) = head_branch(&repo.context).unwrap();
+    let advanced = store(&repo, &lock, "delivery");
+    let plan = advanced.plan_replay(&BTreeSet::new()).unwrap();
+    assert_eq!(plan.old_base, receipt.binding.base);
+    assert_eq!(plan.parked_tree, pin);
+    assert_eq!((plan.new_base, plan.target), (head, branch));
+    assert_eq!(plan.inventory[added].mode, 0o100755);
+    assert!(!plan.inventory.contains_key(removed));
+    assert!(plan.inventory.contains_key(independent));
+    assert!(!private.join(independent).exists());
+    assert!(!repo.directory.path().join(added).exists());
+    assert_eq!(advanced.read().unwrap().unwrap(), receipt);
+    assert!(
+        advanced
+            .plan_replay(&BTreeSet::from([independent.to_owned()]))
+            .unwrap_err()
+            .to_string()
+            .contains("controlled input")
+    );
+
+    repo.write("component/src/files", "colliding ancestor\n");
+    repo.git(&["add", "component/src/files"]);
+    repo.git(&["commit", "-qm", "publish an overlapping path"]);
+    let overlapping = store(&repo, &lock, "delivery");
+    assert!(
+        overlapping
+            .plan_replay(&BTreeSet::new())
+            .unwrap_err()
+            .to_string()
+            .contains("overlaps a shelved path")
+    );
+    assert!(overlapping.existing_pin(&pin).unwrap());
+    assert_eq!(fs::read(private.join(added)).unwrap(), b"shelved file\n");
+    lock.release().unwrap();
+}
