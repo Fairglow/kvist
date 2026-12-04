@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:63d96b4f15cbb88a8982b1d9af724c642700a961f11ed122306848dd3e0c9163"
-  contract_revision: "sha256:afcc579648145f43afbd3de08f9df5232957011e6b37072d9338ef5b13d35eac"
-  design_revision: "sha256:09b565c2f5d49bd31ec0e01d70c2373f31fde78882a3ec0a9c289c26271682f5"
+  requirements_revision: "sha256:6a17c2359e9e6112fac22e6a2467390f6573ec5919b2389ef41e5e55f2cb30cb"
+  contract_revision: "sha256:4390c55edd1018ffe1ab159660c6c774b720a765a0990300b17bfd89232e72b4"
+  design_revision: "sha256:e5f9e86dfbd8fa187a412acde0b7b332804c86db752fef7085bab291d16b659d"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-04T10:02:29Z"
+    checked_at: "2026-12-04T16:40:34Z"
     stale_since: null
     causes: []
 tasks:
@@ -18,16 +18,16 @@ tasks:
     purpose: "Let operators move from an idea to bounded and traceable pending tasks."
     expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next. All approved component tests pass."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "DESIGN.md#standalone-task-planning"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-04T13:01:18Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-planning-implement-code_2026-12-04T12-43-48Z.log\nCause: Protected read argument correction allowance exhausted: read_file: not executed: absolute path is not a broker-readable location for this tool. Supply a component-relative file `path` or an exact context path from the task brief."
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "task-planning-write-tests"
@@ -6010,7 +6010,7 @@ tasks:
     purpose: "Stop shared environment failures before inference and keep completed authoring available for verification."
     expected_outcome: "White-box and supervised fixture tests cover exact retained-input recovery and successful verification without model replay."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
@@ -6019,9 +6019,9 @@ tasks:
       - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-04T13:08:53Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/rust-readiness-implement-code_2026-12-04T13-01-20Z.log\nCause: Protected read argument correction allowance exhausted: search_files: not executed: `query` must be a nonblank single-line literal of at most 256 bytes. Supply a narrow component-relative `path` and a single-line literal `query`."
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "rust-readiness-contract-tests"
@@ -7110,16 +7110,16 @@ tasks:
     purpose: "Keep interactive and non-interactive behavior consistent."
     expected_outcome: "Only verified task work completes; operators can see progress and choose checkpoints. All approved component tests pass."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-12-04T13:39:15Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-run-quality-implement-code_2026-12-04T13-08-55Z.log\nCause: Protected read argument correction allowance exhausted: read_file: not executed: absolute path is not a broker-readable location for this tool. Supply a component-relative file `path` or an exact context path from the task brief."
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "task-run-quality-write-tests"
@@ -7356,15 +7356,15 @@ tasks:
     purpose: "Preserve the task and approved checks when a verifier is killed for concurrency."
     expected_outcome: "Verification uses 4096 tasks, keeps the exact commands and independently bounds resource recovery. All approved component tests pass."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-04T13:52:07Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "Protected read argument correction allowance exhausted: read_file: not executed: absolute path is not a broker-readable location for this tool. Supply a component-relative file `path` or an exact context path from the task brief.\nAuthoring sequence: elapsed 770.28s; remaining 2829.72s; model charge 15509454 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 0 interventions; repair rounds 3 remaining; stop Some(Stalled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.229\n   Compiling libc v0.2.191\n    Checking cfg-if v1.0.5\n    Checking memchr v2.8.3\n    Checking equivalent v1.0.3\n    Checking allocator-api2 v0.2.21\n    Checking foldhash v0.2.0\n   Compiling siphasher v1.0.4\n    Checking itoa v1.0.19\n   Compiling version_check v0.9.5\n   Compiling serde v1.0.229\n   Compiling zmij v1.0.23\n    Checking smallvec v1.16.6\n   Compiling fastrand v2.5.0\n    Checking stable_deref_trait v1.2.1\n   Compiling thiserror v2.0.21\n   Compiling parking_lot_core v0.9.12\n   Compiling serde_json v1.0.154\n    Checking unicode-width v0.2.3\n   Compiling heck v0.5.0\n   Compiling strsim v0.11.1\n    Checking scopeguard v1.2.0\n   Compiling ident_case v1.0.1\n    Checking unicode-segmentation v1.13.3\n   Compiling rustix v1.1.6\n    Checking log v0.4.35\n   Compiling phf_shared v0.13.1\n    Checking lock_api v0.4.14\n   Compiling autocfg v1.5.1\n    Checking litemap v0.8.3\n    Checking linux-raw-sys v0.12.1\n    Checking writeable v0.6.4\n    Checking utf_types v1.0.0\n   Compiling icu_properties_data v2.4.0\n    Checking hashbrown v0.17.1\n   Compiling uncased v0.9.10\n   Compiling icu_normalizer_data v2.4.0\n   Compiling rustversion v1.0.23\n   Compiling unicode-xid v0.2.6\n   Compiling phf_generator v0.13.1\n    Checking utf8_iter v1.1.0\n   Compilin\n[... middle omitted ...]\nccurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n107 |             options,\n    |             ------- value moved here\n...\n111 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n107 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nerror[E0382]: use of moved value: `options`\n   --> blad/src/viewer.rs:129:19\n    |\n118 |     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {\n    |                                   ------- move occurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n124 |             options,\n    |             ------- value moved here\n...\n129 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n124 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nSome errors have detailed explanations: E0308, E0382, E0599, E0631.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `kvist-blad` (lib) due to 7 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "verification-process-recovery-write-tests"
@@ -7455,15 +7455,15 @@ tasks:
     purpose: "Continue productively without weakening coverage or authority."
     expected_outcome: "Record one focused recovery; if it fails again, lead with the host prerequisite and retain evidence. All approved component tests pass."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-12-04T13:56:21Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "Information requested by the agent (advisory):\n\nNeed: Broker-readable access to the failing file /rust/project/blad/src/viewer.rs (or an in-scope maerg change) to fix the 7 compile errors breaking clippy.\n\nChecked: Read VERIFICATION\\_DIAGNOSTICS.txt and TASK\\_BRIEF.json; listed workspace root, src/, tests/; maerg has no viewer.rs and pulls blad via path dep ../blad; search\\_files in maerg found no failing symbols; absolute read of /rust/project/blad/src/viewer.rs rejected by broker.\n\nUnblocks: Repairing the blad viewer.rs compile errors (or applying an approved maerg-scoped fix) so cargo clippy --offline --locked --all-targets can pass on re-verification.\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.229\n   Compiling libc v0.2.191\n    Checking cfg-if v1.0.5\n    Checking memchr v2.8.3\n    Checking equivalent v1.0.3\n    Checking allocator-api2 v0.2.21\n    Checking foldhash v0.2.0\n   Compiling siphasher v1.0.4\n   Compiling version_check v0.9.5\n   Compiling serde v1.0.229\n    Checking itoa v1.0.19\n   Compiling zmij v1.0.23\n   Compiling fastrand v2.5.0\n    Checking smallvec v1.16.6\n   Compiling thiserror v2.0.21\n    Checking stable_deref_trait v1.2.1\n   Compiling serde_json v1.0.154\n   Compiling heck v0.5.0\n   Compiling parking_lot_core v0.9.12\n    Checking unicode-width v0.2.3\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n    Checking scopeguard v1.2.0\n    Checking unicode-segmentation v1.13.3\n   Compiling rustix v1.1.6\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n   Compiling phf_shared v0.13.1\n    Checking utf_types v1.0.0\n   Compiling autocfg v1.5.1\n    Checking linux-raw-sys v0.12.1\n    Checking writeable v0.6.4\n    Checking hashbrown v0.17.1\n    Checking litemap v0.8.3\n   Compiling uncased v0.9.10\n    Checking utf8_iter v1.1.0\n   Compiling rustversion v1.0.23\n   Compiling icu_normalizer_data v2.4.0\n   Compiling unicode-xid v0.2.6\n   Compiling icu_properties_data v2.4.0\n   Compiling phf_generator v0.13.1\n   Compilin\n[... middle omitted ...]\nccurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n107 |             options,\n    |             ------- value moved here\n...\n111 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n107 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nerror[E0382]: use of moved value: `options`\n   --> blad/src/viewer.rs:129:19\n    |\n118 |     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {\n    |                                   ------- move occurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n124 |             options,\n    |             ------- value moved here\n...\n129 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n124 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nSome errors have detailed explanations: E0308, E0382, E0599, E0631.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `kvist-blad` (lib) due to 7 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "verification-nesting-write-tests"
@@ -7554,15 +7554,15 @@ tasks:
     purpose: "Preserve atomic effects and model context without unsafe retries."
     expected_outcome: "A successful batch publishes one final revision. Rejection preserves the original bytes, and uncertain dispatch retains its recovery fence."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-12-04T14:00:02Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "Information requested by the agent (advisory):\n\nNeed: Broker-readable access to the failing dependency source \\`/rust/project/blad/src/viewer.rs\\` (or an approved in-scope maerg artifact/change), so the 7 compile errors in \\`kvist-blad\\` that break \\`cargo clippy --offline --locked --all-targets\\` can actually be repaired.\n\nChecked: Read VERIFICATION\\_DIAGNOSTICS.txt (all 7 errors are in blad/src/viewer.rs lines 107–521: E0308 wrapped(document), E0631 peek().map(String::as\\_str), E0599 Color::Ansi x2, E0382 moved \\`options\\` x3). Read TASK\\_BRIEF.json (task targets maerg authoring batches; maerg sources like src/authoring/apply.rs implement this and show no defect). Read Cargo.toml: blad is a path dependency \\`../blad\\` (sibling crate, outside maerg scope). A direct read of ../blad/src/viewer.rs was refused by the broker (\"use a readable path named in the task brief\"). search\\_files across maerg for \\`viewer.rs\\` matched only TODOS.yaml notes, confirming no maerg-owned copy of the failing file. TODOS.yaml records the identical blockage in prior repair rounds.\n\nUnblocks: Fixing the blad viewer.rs compile errors (or authoring an approved maerg-scoped change that removes the breakage, e.g. a version/pin adjustment Kvist authorizes) so verification can be re-run and pass on maerg.\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.229\n   Compiling libc v0.2.191\n    Checking cfg-if v1.0.5\n    Checking memchr v2.8.3\n    Checking equivalent v1.0.3\n    Checking foldhash v0.2.0\n    Checking allocator-api2 v0.2.21\n   Compiling siphasher v1.0.4\n    Checking itoa v1.0.19\n   Compiling serde v1.0.229\n   Compiling version_check v0.9.5\n   Compiling zmij v1.0.23\n    Checking smallvec v1.16.6\n   Compiling fastrand v2.5.0\n    Checking stable_deref_trait v1.2.1\n   Compiling thiserror v2.0.21\n   Compiling heck v0.5.0\n   Compiling serde_json v1.0.154\n   Compiling parking_lot_core v0.9.12\n    Checking unicode-width v0.2.3\n   Compiling strsim v0.11.1\n    Checking scopeguard v1.2.0\n   Compiling ident_case v1.0.1\n    Checking unicode-segmentation v1.13.3\n    Checking lock_api v0.4.14\n   Compiling rustix v1.1.6\n    Checking log v0.4.35\n   Compiling phf_shared v0.13.1\n   Compiling autocfg v1.5.1\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n    Checking utf_types v1.0.0\n   Compiling uncased v0.9.10\n    Checking hashbrown v0.17.1\n    Checking linux-raw-sys v0.12.1\n   Compiling unicode-xid v0.2.6\n   Compiling rustversion v1.0.23\n   Compiling icu_properties_data v2.4.0\n   Compiling icu_normalizer_data v2.4.0\n   Compiling phf_generator v0.13.1\n    Checking utf8_iter v1.1.0\n    Checkin\n[... middle omitted ...]\nccurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n107 |             options,\n    |             ------- value moved here\n...\n111 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n107 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nerror[E0382]: use of moved value: `options`\n   --> blad/src/viewer.rs:129:19\n    |\n118 |     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {\n    |                                   ------- move occurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n124 |             options,\n    |             ------- value moved here\n...\n129 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n124 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nSome errors have detailed explanations: E0308, E0382, E0599, E0631.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `kvist-blad` (lib) due to 7 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "atomic-edit-batches-write-tests"
@@ -7653,16 +7653,16 @@ tasks:
     purpose: "Give the model actionable feedback without repeatedly presenting the same stalled context."
     expected_outcome: "Rust delimiters reach normal verification and the second correction uses the existing handoff with the original correction and resource budgets."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-12-04T14:17:01Z"
+      updated_at: "2026-12-04T16:41:15Z"
       completed_at: null
-    blocked_reason: "supervised command was cancelled\nAuthoring sequence: elapsed 1016.43s; remaining 2583.57s; model charge 29573185 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 6 interventions; repair rounds 4 remaining; stop Some(Cancelled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval."
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "verification-syntax-recovery-write-tests"

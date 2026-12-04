@@ -38,7 +38,7 @@ tasks:
     purpose: "Give operators portable evidence that request admission enforces the published network profile."
     expected_outcome: "contract_deny_egress accepts the baseline and rejects both another mode and deny with a populated source list."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "deny-egress-implement-code"
     requirements:
@@ -48,9 +48,9 @@ tasks:
       - "contract_deny_egress"
     timestamps:
       created_at: "2026-11-30T22:09:48Z"
-      updated_at: "2026-12-04T12:35:31Z"
+      updated_at: "2026-12-04T16:41:08Z"
       completed_at: null
-    blocked_reason: "Rust quality verification failed. Retain the contract tests and schedule a separate development task to resolve any behavior discrepancy before retrying. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n    Checking typenum v1.20.1\n   Compiling libc v0.2.191\n   Compiling serde_core v1.0.229\n    Checking cfg-if v1.0.5\n   Compiling autocfg v1.5.1\n    Checking bitflags v2.13.2\n   Compiling zmij v1.0.23\n   Compiling rustix v1.1.6\n   Compiling cfg_aliases v0.2.2\n    Checking linux-raw-sys v0.12.1\n   Compiling serde v1.0.229\n    Checking const-oid v0.10.3\n   Compiling serde_json v1.0.154\n    Checking itoa v1.0.19\n    Checking cpufeatures v0.3.1\n   Compiling getrandom v0.4.3\n    Checking memchr v2.8.3\n    Checking hex v0.4.3\n   Compiling nix v0.32.0\n    Checking once_cell v1.21.4\n    Checking fastrand v2.5.0\n   Compiling memoffset v0.9.1\n    Checking hybrid-array v0.4.15\n   Compiling syn v3.0.10\n    Checking crypto-common v0.2.2\n    Checking block-buffer v0.12.1\n    Checking digest v0.11.3\n    Checking sha2 v0.11.1\n    Checking tempfile v3.27.0\n   Compiling serde_derive v1.0.229\n    Checking kvist-galla v0.3.2 (/rust/project/galla)\nerror: this boolean expression can be simplified\n   --> galla/src/origin.rs:791:17\n    |\n791 |         assert!(!production.allow_url(\"http://127.0.0.1:8080/index/\").is_ok());\n    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `production.allow_url(\"http://127.0.0.1:8080/index/\").is_err()`\n    |\n    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#nonminimal_bool\n    = note: `-D clippy::nonminimal-bool` implied by `-D warnings`\n    = help: to override `-D warnings` add `#[allow(clippy::nonminimal_bool)]`\n\nerror: could not compile `kvist-galla` (lib test) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n    Checking typenum v1.20.1\n   Compiling libc v0.2.191\n   Compiling serde_core v1.0.229\n    Checking cfg-if v1.0.5\n   Compiling autocfg v1.5.1\n    Checking bitflags v2.13.2\n   Compiling zmij v1.0.23\n   Compiling rustix v1.1.6\n   Compiling cfg_aliases v0.2.2\n    Checking linux-raw-sys v0.12.1\n   Compiling serde v1.0.229\n    Checking const-oid v0.10.3\n   Compiling serde_json v1.0.154\n    Checking itoa v1.0.19\n    Checking cpufeatures v0.3.1\n   Compiling getrandom v0.4.3\n    Checking memchr v2.8.3\n    Checking hex v0.4.3\n   Compiling nix v0.32.0\n    Checking once_cell v1.21.4\n    Checking fastrand v2.5.0\n   Compiling memoffset v0.9.1\n    Checking hybrid-array v0.4.15\n   Compiling syn v3.0.10\n    Checking crypto-common v0.2.2\n    Checking block-buffer v0.12.1\n    Checking digest v0.11.3\n    Checking sha2 v0.11.1\n    Checking tempfile v3.27.0\n   Compiling serde_derive v1.0.229\n    Checking kvist-galla v0.3.2 (/rust/project/galla)\nerror: this boolean expression can be simplified\n   --> galla/src/origin.rs:791:17\n    |\n791 |         assert!(!production.allow_url(\"http://127.0.0.1:8080/index/\").is_ok());\n    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `production.allow_url(\"http://127.0.0.1:8080/index/\").is_err()`\n    |\n    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#nonminimal_bool\n    = note: `-D clippy::nonminimal-bool` implied by `-D warnings`\n    = help: to override `-D warnings` add `#[allow(clippy::nonminimal_bool)]`\n\nerror: could not compile `kvist-galla` (lib test) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "deny-egress-security-audit"
@@ -2352,7 +2352,7 @@ tasks:
     purpose: "Independently verify scope-aware runner log routing through its public interface."
     expected_outcome: "The public fixture verifies project and standalone log destinations and preserved runner protocol output."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "galla-runtime-routing-implement-code"
     requirements:
@@ -2362,10 +2362,11 @@ tasks:
       - "test_galla_scope_aware_log_routing"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T12:43:40Z"
+      updated_at: "2026-12-04T16:41:08Z"
       completed_at: null
-    blocked_reason: "Information requested by the agent (advisory):\n\nNeed: Where can I read the scope-aware routing implementation added by galla-runtime-routing-implement-code: the crate source path and its public API (module, function/type names, signatures) for classifying scope and routing log/state paths, plus Cargo.toml wiring for tests/contract.rs?\n\nChecked: Read TASK\\_BRIEF.json, CONTRACT.md (lines 60-69 Scope-Aware Runtime State Routing), REQUIREMENTS.md line 208+, and the full tests/contract.rs (imports only galla::validation::parse\\_and\\_validate). Attempted to list src/ and read Cargo.toml in the working scope; both are not readable/available. The routing module names and signatures are not visible in any readable file.\n\nUnblocks: Writing test\\_galla\\_scope\\_aware\\_log\\_routing in tests/contract.rs so it compiles against the real public routing API while asserting project scope routes to .kvist/logs\\|sessions\\|transcripts, standalone scope routes to XDG\\_STATE\\_HOME/DATA\\_HOME kvist dirs, and standalone runs never create .kvist/ in arbitrary working directories.\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying."
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "galla-runtime-routing-source-review"
     item: "galla-runtime-state-routing"
     title: "Independent source review: galla-runtime-state-routing"
