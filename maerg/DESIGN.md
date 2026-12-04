@@ -163,6 +163,13 @@ phase under the task lock before transitioning it. It wraps a registration
 failure as a component admission fence so the task attention brief retains
 the cause and the workspace scheduler can continue. Reuse the resolved suite
 for authoring; verification still validates the current registration independently.
+Construct and validate the same flat-suite request at authoring preflight and
+dispatch. The trusted absolute-path applier needs no host `PATH` or Rust Cargo
+projection. Validate the suite binding, grants, staged-intent mount and wire
+request before runner launch. Local preparation and validation errors use the
+same not-executed evidence and no-prior-writes fence as Rust authoring. Runner
+and backend identity checks remain separate failures. Do not infer a pre-launch
+rejection from the exit status or stderr of an already launched runner.
 During contract-test authoring the broker resolves ordinary paths under that suite
 only, provides the component's requirements and contract by exact artifact
 lookup. The broker and trusted effect applier address only immediate files in

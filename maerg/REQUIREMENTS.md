@@ -309,9 +309,13 @@ strict structural templates:
    restrictions. Never treat a write of uncertain outcome as not started.
 5. **Contract-suite Readiness**: Before transitioning a selected contract-test
    phase to `in-progress`, check its external suite registration and entry
-   point. If that check fails, report the cause without creating an execution
-   attempt or contacting the model. Project-wide execution MUST continue
-   checking independent components.
+   point. Before authoring, also validate the complete isolated test-writer
+   request without forwarding the host `PATH` to the writer. Report a failed
+   preflight without creating an execution attempt or contacting the model.
+   Revalidate at dispatch. Project-wide execution MUST continue checking
+   independent components after a confirmed pre-dispatch failure if the
+   attempt has not written; uncertain effects or unverified runner integrity
+   MUST still stop execution.
 6. **Rust Verification Readiness**: Before dispatching work in a locked Rust
    workspace, validate the selected Cargo identity, executable Rust tools, and
    offline dependency readiness. A shared blocker MUST stop dispatch without inference

@@ -5656,7 +5656,12 @@ fn execute_task_under_lock(
             role,
             policy_identity: &policy_identity,
         };
-        if !reverification && matches!(task.kind, TaskKind::Implementation | TaskKind::Test) {
+        if !reverification
+            && matches!(
+                task.kind,
+                TaskKind::Implementation | TaskKind::Test | TaskKind::ContractTest
+            )
+        {
             crate::agent::preflight_authoring_effect(
                 agent_profile,
                 sandbox_config,
@@ -5664,6 +5669,7 @@ fn execute_task_under_lock(
                 &sandbox_probe,
                 &agent_request,
                 &started_at,
+                suite.as_deref(),
             )
             .map_err(continuous::component_fence)?;
         }

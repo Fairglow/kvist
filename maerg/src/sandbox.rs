@@ -1232,14 +1232,6 @@ pub(crate) fn execute_contract_test_effect(
     cancellation: &sav::CancellationToken,
     suite: &Path,
 ) -> Result<ExecutionResult> {
-    if request.phase != ExecutionPhase::Authoring
-        || crate::contract_tests::required(request.project_root, request.component_dir)? != suite
-    {
-        return Err(invalid_request_input(
-            config,
-            "invalid public-contract authoring scope",
-        ));
-    }
     execute_with_timeout_inner(
         config,
         request,
@@ -1283,8 +1275,9 @@ pub(crate) fn preflight_authoring_request(
     request: ExecutionRequest<'_>,
     options: &ExecutionOptions,
     expected_runner: &RunnerIdentity,
+    suite: Option<&Path>,
 ) -> Result<()> {
-    prepare_execution_request(config, &request, options, expected_runner, None)?
+    prepare_execution_request(config, &request, options, expected_runner, suite)?
         .validate_authoring(request.component_dir)
 }
 
@@ -1300,7 +1293,7 @@ fn execute_with_timeout_inner(
         return Err(KvistError::Sav(sav::Error::Cancelled));
     }
     let prepared = prepare_execution_request(config, &request, &options, expected_runner, suite)?;
-    if prepared.rust.is_some() {
+    if prepared.rust.is_some() || suite.is_some() {
         prepared.validate_authoring(request.component_dir)?;
     }
 
@@ -1365,6 +1358,34 @@ impl PreparedExecution {
 }
 
 fn prepare_execution_request(
+    config: &SandboxConfig,
+    request: &ExecutionRequest<'_>,
+    options: &ExecutionOptions,
+    expected_runner: &RunnerIdentity,
+    suite: Option<&Path>,
+) -> Result<PreparedExecution> {
+    let Some(suite) = suite else {
+        return build_execution_request(config, request, options, expected_runner, None);
+    };
+    let prepare = || {
+        if request.phase != ExecutionPhase::Authoring
+            || crate::contract_tests::required(request.project_root, request.component_dir)?
+                != suite
+        {
+            return Err(invalid_request_input(
+                config,
+                "invalid public-contract authoring scope",
+            ));
+        }
+        build_execution_request(config, request, options, expected_runner, Some(suite))
+    };
+    prepare().map_err(|source| KvistError::AuthoringContractRequestUnavailable {
+        component: request.component_dir.to_owned(),
+        source: Box::new(source),
+    })
+}
+
+fn build_execution_request(
     config: &SandboxConfig,
     request: &ExecutionRequest<'_>,
     options: &ExecutionOptions,
@@ -3727,6 +3748,7 @@ mod tests {
                 },
                 &ExecutionOptions::default(),
                 &runner,
+                None,
             )
         };
         check("/workspace/context/intent.json").unwrap();
@@ -3736,6 +3758,101 @@ mod tests {
             panic!("preflight must reject an overlapping system grant");
         };
         assert!(source.to_string().contains("reserved sandbox"));
+    }
+
+    #[test]
+    fn contract_authoring_preflight_and_dispatch_reject_the_same_invalid_request() {
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("component");
+        let suite = project.path().join("tests/component");
+        let entry = suite.join("contract.rs");
+        fs::create_dir(&component).unwrap();
+        fs::create_dir_all(&suite).unwrap();
+        fs::write(&entry, "").unwrap();
+        fs::write(
+            component.join("Cargo.toml"),
+            "[[test]]\nname = 'kvist-contract'\npath = '../tests/component/contract.rs'\n",
+        )
+        .unwrap();
+        let staged = project.path().join("intent.json");
+        fs::write(&staged, "").unwrap();
+        let mounts = [ReadOnlyMount::file(
+            staged,
+            "/workspace/authoring/intent.json",
+        )];
+        let config = SandboxConfig {
+            runner: "/runner-not-invoked".into(),
+            backend: "/backend-not-invoked".into(),
+            environment_allowlist: Vec::new(),
+            acquisition: crate::config::AcquisitionConfig::default(),
+        };
+        let runner = RunnerIdentity {
+            canonical_path: config.runner.clone(),
+            digest: digest_label(b"runner"),
+        };
+        let backend = sample_backend();
+        let policy = digest_label(b"policy");
+        let request = |path: Option<&str>| ExecutionRequest {
+            project_root: project.path(),
+            vcs_selection: VcsSelection::Auto,
+            component_dir: &component,
+            phase: ExecutionPhase::Authoring,
+            program: "/usr/bin/bash",
+            arguments: &[],
+            environment: path
+                .map(|path| ("PATH".into(), path.into()))
+                .into_iter()
+                .collect(),
+            read_only_mounts: &mounts,
+            scratch_host_dir: None,
+            backend: &backend,
+            policy_identity: &policy,
+        };
+        let preflight = |path| {
+            preflight_authoring_request(
+                &config,
+                request(path),
+                &ExecutionOptions::default(),
+                &runner,
+                Some(&suite),
+            )
+        };
+        let dispatch = |path| {
+            execute_contract_test_effect(
+                &config,
+                request(path),
+                ExecutionOptions::default(),
+                &runner,
+                &sav::CancellationToken::new(),
+                &suite,
+            )
+        };
+        for path in ["/usr/bin:", "relative:/usr/bin"] {
+            for error in [
+                preflight(Some(path)).unwrap_err(),
+                dispatch(Some(path)).err().expect("invalid request"),
+            ] {
+                assert!(error.is_authoring_pre_dispatch_failure());
+                assert!(matches!(
+                    error,
+                    KvistError::AuthoringSandboxRequestRejected { source, .. }
+                        if source.to_string().contains("authoring PATH entry")
+                ));
+            }
+        }
+        preflight(None).unwrap();
+        let error = dispatch(None).err().expect("unavailable backend");
+        assert!(matches!(error, KvistError::SandboxUnavailable { .. }));
+        assert!(!error.is_authoring_pre_dispatch_failure());
+
+        fs::remove_file(entry).unwrap();
+        let error = dispatch(None).err().expect("missing suite entry");
+        assert!(error.is_authoring_pre_dispatch_failure());
+        assert!(
+            error
+                .to_string()
+                .contains("entry must be a regular non-link file")
+        );
     }
 
     #[test]

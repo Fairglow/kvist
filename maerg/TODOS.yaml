@@ -9560,3 +9560,102 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "maerg-contract-writer-preflight-implementation"
+    item: "contract-writer-preflight"
+    title: "Preflight the isolated public-contract test writer"
+    description: "Use the same flat-suite effect request at preflight and dispatch. Omit host PATH from the absolute-path writer request and classify only confirmed local preparation and wire rejections as not executed."
+    context: "The test writer rejected an inherited PATH before starting, but the run treated the effect as uncertain and halted peers."
+    purpose: "Detect suite-local authoring failures before inference without weakening effect reconciliation."
+    expected_outcome: "Malformed requests leave pending work untouched and skip only the affected component. Prior writes and runner integrity failures still stop the run."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "sandbox::tests::contract_authoring_preflight_and_dispatch_reject_the_same_invalid_request"
+    timestamps:
+      created_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T06:19:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-contract-writer-preflight-contract-tests"
+    item: "contract-writer-preflight"
+    title: "Verify suite-local preflight and safe continuation"
+    description: "Use the public CLI and an external contract suite fixture to check that invalid suite-local requests are fenced before inference and that the writer does not depend on host PATH entries."
+    context: "The fixture must exercise the independent test-writing lane, not the implementation lane."
+    purpose: "Verify the operator-visible distinction between a skipped component and an uncertain effect."
+    expected_outcome: "The external suite verifies failure before model contact and continued scheduling of eligible peers."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-contract-writer-preflight-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "protected_authoring::contract_test_writer_preflights_before_inference"
+      - "protected_authoring::contract_test_writer_preflights_with_dirty_host_path"
+    timestamps:
+      created_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T06:19:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-contract-writer-preflight-source-review"
+    item: "contract-writer-preflight"
+    title: "Review isolated writer request parity and reconciliation"
+    description: "Independently compare preflight and dispatch and inspect the evidence and dispositions for rejected and uncertain effects."
+    context: "The run must retain prior writes even when a later request was never launched."
+    purpose: "Detect incorrect retries, misleading evidence, and inconsistent request construction."
+    expected_outcome: "An independent source review records concrete findings or their absence."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-contract-writer-preflight-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T06:19:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-contract-writer-preflight-security-audit"
+    item: "contract-writer-preflight"
+    title: "Audit isolated writer authority and integrity failures"
+    description: "Verify that local pre-dispatch classification cannot suppress a runner integrity failure or grant the test writer additional filesystem or environment authority."
+    context: "The writer must remain confined to the registered external suite."
+    purpose: "Keep invalid requests and untrusted execution distinct."
+    expected_outcome: "The audit records verified boundaries and any follow-up concerns."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-contract-writer-preflight-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T06:19:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-contract-writer-preflight-compliance-review"
+    item: "contract-writer-preflight"
+    title: "Compare observed test-writer readiness with approved intent"
+    description: "Compare a clean-slate implementation observation and attributed test evidence with the local intent for the isolated writer."
+    context: "Implementation evidence is not an approval."
+    purpose: "Keep compliance independent of implementation and intent authoring."
+    expected_outcome: "A source-blind review records correspondence and any discrepancies for arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-contract-writer-preflight-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T06:19:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

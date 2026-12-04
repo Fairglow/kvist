@@ -3153,11 +3153,11 @@ tasks:
     disposition: reset
   - id: "blad-polyglot-source-implement-code"
     item: "polyglot-source-viewing"
-    title: "implement_code: support source code viewing with syntect autodetection"
-    description: "Start with the selector in src/syntax.rs. Add source_selection_handles_shebang_and_plain_text in its tests module, using an extensionless Python script and an unrecognized file. Extend the selector to pass those cases, then use it for source documents in src/display.rs. Preserve the existing Markdown route, wrapping, and optional left-margin line numbers."
-    context: "The preceding phase creates src/syntax.rs. Extend its selector for a source document's first line after checking the explicit tag and extension."
-    purpose: "Provide native syntax highlighting across Rust, Python, Go, TypeScript, TOML, and JSON files."
-    expected_outcome: "A Rust file is styled by extension, an extensionless Python script by shebang, and an unknown file as inert plain text. Explicit syntax wins; wrapping and optional left-margin line numbers remain available."
+    title: "implement_code: finish source syntax detection and its regression"
+    description: "Start in src/syntax.rs. Reuse the retained shebang selector and source_selection_handles_shebang_and_plain_text test if present; otherwise extend the selector and add that test. Use different languages for the extension and shebang so the test proves their order. Also verify explicit-tag precedence and plain-text fallback. Preserve fenced Markdown tag lookup; leave renderer wiring for the next phase."
+    context: "The deferred attempt left a detector and a white-box regression. Verify that slice on its own before starting renderer integration."
+    purpose: "Validate the selection precedence within one model budget."
+    expected_outcome: "The named selector test passes with auto-detected Rust, extensionless Python and inert plain text, and proves both higher-priority selections win."
     kind: implementation
     status: pending
     depends_on:
@@ -3169,11 +3169,37 @@ tasks:
     regression_tests:
       - "syntax::tests::source_selection_handles_shebang_and_plain_text"
     required_read_paths:
-      - "src/display.rs"
+      - "src/markdown.rs"
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-03T06:13:02Z"
+      updated_at: "2026-12-03T23:02:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-source-render-documents"
+    item: "polyglot-source-viewing"
+    title: "implement_code: render source documents with the verified selector"
+    description: "Start at viewer_session in src/display.rs where the per-width document is constructed. Use the existing selector to style source documents with syntect, preserving the Markdown route and inert plain text. Add a local regression proving a styled Rust line and an unstyled unknown file retain visible text with wrapping and optional line numbers."
+    context: "Selection precedence is already covered by the preceding phase. Reuse the fenced-code syntax and theme assets rather than revisiting detection."
+    purpose: "Connect verified syntax selection to the standalone source document viewer."
+    expected_outcome: "A Rust file and an extensionless Python script are syntax-highlighted; unknown source renders as plain text, and Markdown, wrapping, and line numbers still work."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "blad-polyglot-source-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+    regression_tests:
+      - "display::tests::source_document_rendering_preserves_wrap_and_line_numbers"
+    required_read_paths:
+      - "src/display.rs"
+      - "src/syntax.rs"
+    timestamps:
+      created_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T06:19:54Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3187,7 +3213,7 @@ tasks:
     kind: contract-test
     status: pending
     depends_on:
-      - "blad-polyglot-source-implement-code"
+      - "blad-polyglot-source-render-documents"
     requirements:
       - "REQUIREMENTS.md#R-002"
       - "REQUIREMENTS.md#R-005"

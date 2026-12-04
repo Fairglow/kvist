@@ -128,3 +128,27 @@ once (`tests/dogfood_boundary/workflow.rs`). The public Rust readiness fixture
 checks drift and missing executable prerequisites
 (`../tests/maerg/protected_authoring.rs`). These are scoped observations, not
 acceptance or exhaustive coverage of interrupted evidence publication.
+
+### Source-only observation: public-contract test writer
+
+The selected writer resolves the registered external suite and validates the
+sandbox request after the availability probe, but before model contact, queue
+transition, or attempt creation. Workspace runs skip a component whose writer
+preflight fails and continue checking other components.
+
+Preflight and dispatch share request construction for `authoring-apply
+--flat-suite`. The request omits `PATH` and the Cargo projection, grants write
+access only to the suite at `/workspace/component/tests`, mounts context and
+the staged intent read-only, and denies networking. Dispatch rebuilds and
+validates the request, then rechecks runner and backend identities. Confirmed
+local pre-launch failures are recorded as `not_executed`. An uncancelled local
+failure returns the attempt to pending and fences the component only if no
+earlier effect applied or remains uncertain. Runner or backend integrity
+failures do not use that disposition.
+
+The sandbox and effect regressions cover request validation and retained
+partial effects. The independent CLI fixtures in
+`../tests/maerg/protected_authoring.rs` exercise startup and component fences,
+not a successful sandboxed write or actual Bubblewrap enforcement.
+A separate source-blind comparison found no behavioral discrepancy within
+that evidence; it does not establish full compliance.

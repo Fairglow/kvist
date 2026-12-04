@@ -313,20 +313,7 @@ fn contract_unavailable_suite_fences_only_its_component_before_start() {
                 project.checked(&["component", "accept", component]);
                 project.populate_queue(component);
                 if unavailable.contains(&component) {
-                    let queue = dir.join("TODOS.yaml");
-                    let contents = fs::read_to_string(&queue).unwrap();
-                    let (first, second) = contents.split_once("  - id: second").unwrap();
-                    let first = first
-                        .replace("status: pending", "status: completed")
-                        .replace("completed_at: null", "completed_at: 2026-11-29T12:00:00Z");
-                    let second = second
-                        .replace(
-                            "kind: implementation",
-                            "kind: contract-test\n    regression_tests: [public_case]",
-                        )
-                        .replace("depends_on: []", "depends_on: [first]");
-                    let contents = format!("{first}  - id: second{second}");
-                    fs::write(queue, contents).unwrap();
+                    queue_contract_test(&dir);
                     write_rust_crate(&dir);
                 }
                 if component == missing_entry {
@@ -389,6 +376,163 @@ fn contract_unavailable_suite_fences_only_its_component_before_start() {
         "{diagnostic}"
     );
     assert_eq!(before, snapshot());
+}
+
+const WRITER_COMPONENT: &str = "src/alder";
+const WRITER_ENV: &str = "TEST_WRITER_FIXTURE";
+const WRITER_SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+#[test]
+fn contract_test_writer_preflights_before_inference() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = registered_test_writer(&listener);
+    let component = project.root.join(WRITER_COMPONENT);
+    let queue = component.join("TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+    let assert_not_started = || {
+        assert_eq!(fs::read(&queue).unwrap(), before, "writer queue changed");
+        assert!(
+            !component.join(".kvist-attempts").exists(),
+            "writer started"
+        );
+    };
+    let run = |args: &[&str]| {
+        project
+            .command(env!("CARGO_BIN_EXE_kvist"))
+            .args(args)
+            .env("PATH", WRITER_SYSTEM_PATH)
+            // Exceeds the sandbox request's value bound, not the OS environment limit.
+            .env(WRITER_ENV, "x".repeat(4097))
+            .output()
+            .unwrap()
+    };
+
+    let (stop, provider) = observe_model(listener.try_clone().unwrap(), true);
+    let scoped = run(&["task", "run", WRITER_COMPONENT, "second"]);
+    drop(stop);
+    let requests = provider.join().unwrap();
+    assert!(requests.is_empty(), "{requests:?}: {scoped:?}");
+    assert!(!scoped.status.success(), "{scoped:?}");
+    let diagnostic = String::from_utf8_lossy(&scoped.stderr);
+    let invalid_environment =
+        |text: &str| text.contains("environment value") && text.contains("4096");
+    assert!(invalid_environment(&diagnostic), "{diagnostic}");
+    assert_not_started();
+
+    let (stop, provider) = observe_model(listener, true);
+    let workspace = run(&["task", "run"]);
+    drop(stop);
+    assert_eq!(
+        provider.join().unwrap(),
+        ["GET /models HTTP/1.1"],
+        "only the independent component should reach model startup: {workspace:?}"
+    );
+    let diagnostic = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&workspace.stdout),
+        String::from_utf8_lossy(&workspace.stderr)
+    );
+    assert!(
+        diagnostic.lines().any(|line| {
+            line.contains("Skipped component `alder`") && invalid_environment(line)
+        }),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("65535 tokens (provider)"),
+        "{diagnostic}"
+    );
+    assert_not_started();
+}
+
+#[test]
+fn contract_test_writer_preflights_with_dirty_host_path() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = registered_test_writer(&listener);
+    let (stop, provider) = observe_model(listener, true);
+    let output = project
+        .command(env!("CARGO_BIN_EXE_kvist"))
+        .args(["task", "run", WRITER_COMPONENT, "second"])
+        .env(
+            "PATH",
+            format!("{WRITER_SYSTEM_PATH}::fixture-relative-bin"),
+        )
+        .env(WRITER_ENV, "valid")
+        .output()
+        .unwrap();
+    drop(stop);
+    // The advertised capacity stops the scoped run only after writer preflight.
+    assert_eq!(
+        provider.join().unwrap(),
+        ["GET /models HTTP/1.1"],
+        "{output:?}"
+    );
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("65535 tokens (provider)"),
+        "{diagnostic}"
+    );
+}
+
+fn registered_test_writer(listener: &TcpListener) -> Project {
+    Project::with_setup(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        65_535,
+        |project| {
+            let config = project.root.join("kvist.toml");
+            let contents = fs::read_to_string(&config).unwrap();
+            let (general, sandbox) = contents.split_once("[sandbox]\n").unwrap();
+            let sandbox = sandbox.replace(
+                "environment_allowlist = []",
+                &format!(r#"environment_allowlist = ["PATH", "{WRITER_ENV}"]"#),
+            );
+            fs::write(config, format!("{general}[sandbox]\n{sandbox}")).unwrap();
+
+            for component in [WRITER_COMPONENT, "src/cedar"] {
+                project.checked(&["component", "new", component]);
+                let dir = project.root.join(component);
+                for artifact in ["IMPL.md", "TODOS.yaml"] {
+                    fs::copy(project.root.join("src").join(artifact), dir.join(artifact)).unwrap();
+                }
+                project.git(&["add", "."]);
+                project.checked(&["component", "accept", component]);
+                project.populate_queue(component);
+            }
+
+            let dir = project.root.join(WRITER_COMPONENT);
+            queue_contract_test(&dir);
+            write_rust_crate(&dir);
+            let suite = format!("tests/{WRITER_COMPONENT}");
+            fs::OpenOptions::new()
+                .append(true)
+                .open(dir.join("Cargo.toml"))
+                .unwrap()
+                .write_all(
+                    format!("\n[[test]]\nname = \"kvist-contract\"\npath = \"../../{suite}/contract.rs\"\n")
+                        .as_bytes(),
+                )
+                .unwrap();
+            let suite = project.root.join(suite);
+            fs::create_dir_all(&suite).unwrap();
+            fs::write(suite.join("contract.rs"), "#[test]\nfn public_case() {}\n").unwrap();
+        },
+    )
+}
+
+fn queue_contract_test(dir: &Path) {
+    let queue = dir.join("TODOS.yaml");
+    let contents = fs::read_to_string(&queue).unwrap();
+    let (first, second) = contents.split_once("  - id: second").unwrap();
+    let first = first
+        .replace("status: pending", "status: completed")
+        .replace("completed_at: null", "completed_at: 2026-11-29T12:00:00Z");
+    let second = second
+        .replace(
+            "kind: implementation",
+            "kind: contract-test\n    regression_tests: [public_case]",
+        )
+        .replace("depends_on: []", "depends_on: [first]");
+    fs::write(queue, format!("{first}  - id: second{second}")).unwrap();
 }
 
 fn write_rust_crate(directory: &Path) {

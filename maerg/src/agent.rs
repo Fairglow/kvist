@@ -1004,6 +1004,12 @@ fn effect_command(config: &SandboxConfig, flat_suite: bool) -> Result<(String, V
                 "cannot resolve the kvist binary for in-sandbox effect application: {source}"
             ),
         })?;
+    let program = kvist_binary.into_os_string().into_string().map_err(|_| {
+        KvistError::SandboxUnavailable {
+            runner: config.runner.clone(),
+            reason: "the in-sandbox effect applier path is not valid UTF-8".to_owned(),
+        }
+    })?;
     let mut arguments = vec![
         "authoring-apply".to_owned(),
         "--component".to_owned(),
@@ -1014,7 +1020,7 @@ fn effect_command(config: &SandboxConfig, flat_suite: bool) -> Result<(String, V
     if flat_suite {
         arguments.push("--flat-suite".to_owned());
     }
-    Ok((kvist_binary.to_string_lossy().into_owned(), arguments))
+    Ok((program, arguments))
 }
 
 fn effect_mounts(
@@ -1036,7 +1042,13 @@ fn effect_request<'a>(
     program: &'a str,
     arguments: &'a [String],
     mounts: &'a [sandbox::ReadOnlyMount],
+    flat_suite: bool,
 ) -> sandbox::ExecutionRequest<'a> {
+    let mut environment = sandbox::allowed_environment(config, None);
+    if flat_suite {
+        // The isolated test applier uses an absolute executable and no subprocesses.
+        environment.remove("PATH");
+    }
     sandbox::ExecutionRequest {
         project_root: request.project_root,
         vcs_selection: request.vcs_selection,
@@ -1045,7 +1057,7 @@ fn effect_request<'a>(
         scratch_host_dir: None,
         program,
         arguments,
-        environment: sandbox::allowed_environment(config, None),
+        environment,
         read_only_mounts: mounts,
         backend,
         policy_identity: request.policy_identity,
@@ -1059,13 +1071,15 @@ pub(crate) fn preflight_authoring_effect(
     probe: &sandbox::SandboxProbe,
     request: &AgentExecutionRequest<'_>,
     at: &Timestamp,
+    suite: Option<&Path>,
 ) -> Result<()> {
-    if fs::symlink_metadata(request.target_dir.join("Cargo.toml"))
-        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    if suite.is_none()
+        && fs::symlink_metadata(request.target_dir.join("Cargo.toml"))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     {
         return Ok(());
     }
-    let (program, arguments) = effect_command(config, false)?;
+    let (program, arguments) = effect_command(config, suite.is_some())?;
     // Include the longest session suffix used when a run log already exists.
     let session_id = format!("{}_0000", session_stem(request.task_id, at));
     let staged = authoring::apply::stage_preflight_intent(request.target_dir, &session_id)?;
@@ -1079,6 +1093,7 @@ pub(crate) fn preflight_authoring_effect(
             &program,
             &arguments,
             &mounts,
+            suite.is_some(),
         ),
         &sandbox::ExecutionOptions {
             timeout: Some(EFFECT_DEADLINE),
@@ -1086,6 +1101,7 @@ pub(crate) fn preflight_authoring_effect(
             live_stdout: None,
         },
         expected_runner,
+        suite,
     )
 }
 
@@ -1109,6 +1125,7 @@ fn dispatch_effect(
         program,
         arguments,
         &mounts,
+        sandbox.suite.is_some(),
     );
     let options = crate::sandbox::ExecutionOptions {
         timeout: Some(
@@ -1743,6 +1760,7 @@ fn execute_agent_inner(
             probe,
             &request,
             &timestamp,
+            None,
         )?;
     }
     let choice = select_model_choice(profile, request.role, None)?;

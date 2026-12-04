@@ -30,6 +30,15 @@ pub enum KvistError {
         #[source]
         source: Box<KvistError>,
     },
+    /// The local public-contract writer request could not be prepared.
+    #[error(
+        "public-contract authoring request for `{component}` could not be prepared before launch: {source}"
+    )]
+    AuthoringContractRequestUnavailable {
+        component: PathBuf,
+        #[source]
+        source: Box<KvistError>,
+    },
     /// The locally generated authoring request failed validation before launch.
     #[error("authoring sandbox request for `{component}` rejected before launch: {source}")]
     AuthoringSandboxRequestRejected {
@@ -859,6 +868,7 @@ impl KvistError {
         matches!(
             self,
             Self::AuthoringCargoContextUnavailable { .. }
+                | Self::AuthoringContractRequestUnavailable { .. }
                 | Self::AuthoringSandboxRequestRejected { .. }
         )
     }

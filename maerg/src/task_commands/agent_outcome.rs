@@ -167,7 +167,7 @@ impl AgentAttempt<'_> {
                     source: Box::new(KvistError::TaskRunFailed {
                         task_id: self.task_id.to_owned(),
                         reason: format!(
-                            "{reason}\nAttempt `{}` is reconciled to pending; no authoring write ran.",
+                            "{reason}\nAttempt `{}` is reconciled to pending; no authoring write ran in this attempt.",
                             self.attempt_id
                         ),
                     }),

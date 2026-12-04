@@ -94,6 +94,11 @@ all capitals.
   detected after dispatch never trigger interactive renewal. A dependency
   proposal that cannot be provisioned blocks the requesting task with guidance
   while continuous runs continue independent work after safe reconciliation.
+  An invalid public-contract test-writer request is reported before model
+  execution and leaves the task pending. A confirmed local rejection at
+  dispatch also leaves the task pending if no authoring write ran. A project
+  run skips the affected component and continues eligible peers; uncertain
+  effects and runner integrity failures still stop the run.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.
