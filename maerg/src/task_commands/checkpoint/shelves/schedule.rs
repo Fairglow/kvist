@@ -3,7 +3,7 @@ use crate::task_commands::{
     ExecutionApproval, ProjectedRun, TaskRunMode, checked_execution_approval,
     continuous::{self, Pass},
     evidence_redactions, read_queue, redact_bounded, require_current_verification_scopes,
-    require_green,
+    require_green, verification_interrupted,
     verification_pause::Pause,
     verification_source_scopes, verify_task_controlled,
 };
@@ -62,7 +62,10 @@ pub(in crate::task_commands) fn run(
                         "delivery task {item:?} has a retained landing; inspect and recover it before dispatch"
                     )));
                 }
-                State::Published { commit, .. } => {
+                State::Published {
+                    commit,
+                    registration,
+                } => {
                     if let Some(phases) = groups.get(item) {
                         store(item)?.require_publication(commit, &target.base)?;
                         reject(
@@ -70,10 +73,13 @@ pub(in crate::task_commands) fn run(
                             "published work cannot be reopened by detached scheduling",
                         )?;
                     }
-                    if record.binding.branch == target.branch
-                        && path_metadata(&store(item)?.checkout_at(&record.binding.base))?.is_some()
-                    {
-                        store(item)?.retire_published()?;
+                    if record.binding.branch == target.branch {
+                        let store = store(item)?;
+                        if path_metadata(&store.checkout_at(&record.binding.base))?.is_some()
+                            || path_metadata(&registration.admin)?.is_some()
+                        {
+                            store.retire_published()?;
+                        }
                     }
                 }
                 State::Parked { .. } | State::Fresh => {
@@ -417,7 +423,14 @@ fn verify_replay(
             },
             crate::task_commands::is_rust_verification(project),
             || store.require_anchor(),
-        )?;
+        );
+        if verification_interrupted(&result) || sav::take_interrupted() {
+            return Err(KvistError::TaskRunCancelled {
+                task_id: store.binding.item.clone(),
+                reason: "Private replay verification was interrupted; the original shelf and candidate were retained.".into(),
+            });
+        }
+        let result = result?;
         require_green(config, &result)?;
         require_current_verification_scopes(source, &scopes)?;
         verified.push(ReplayVerification {

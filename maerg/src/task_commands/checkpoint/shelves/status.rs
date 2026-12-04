@@ -1,9 +1,10 @@
 use crate::cli::ShelfRecoveryAction;
 use crate::config::ProjectConfig;
 use crate::task_commands::{
-    CheckpointBlocker, checked_execution_approval, continuous, load_existing_recovery_secret,
+    CheckpointBlocker, checked_execution_approval, continuous, current_queue_digest,
+    load_existing_recovery_secret,
 };
-use crate::task_queue::TaskQueue;
+use crate::task_queue::{TaskQueue, TaskStatus};
 
 use super::*;
 
@@ -70,11 +71,18 @@ pub(in crate::task_commands) fn inspect(
             recovery: action.map(|action| recovery::command(&context.component_path, item, action)),
         };
         let status = match &record.state {
-            State::Published { commit, .. } if groups.contains_key(item) => {
+            State::Published { commit, .. } => {
+                let Some(phases) = groups.get(item) else {
+                    continue;
+                };
                 let result = target
                     .as_ref()
                     .map_err(|error| fail(error.to_string()))
                     .and_then(|target| {
+                        reject(
+                            !schedule::completed(queue, phases),
+                            "published work cannot be reopened by detached scheduling",
+                        )?;
                         Store::at_target(
                             context,
                             None,
@@ -90,7 +98,6 @@ pub(in crate::task_commands) fn inspect(
                     Err(error) => report("fenced", error.to_string(), None),
                 }
             }
-            State::Published { .. } => continue,
             State::Landing { .. } => report(
                 "fenced",
                 "A prepared landing needs explicit recovery before this component can dispatch."
@@ -243,11 +250,59 @@ pub(in crate::task_commands) fn needs_attention(
         return Ok(false);
     }
     let groups = continuous::item_groups(&queue.tasks)?;
-    Ok(records.iter().any(|(item, record)| match record.state {
+    if records.iter().any(|(item, record)| match record.state {
         State::Published { .. } | State::Fresh => false,
         State::Parked { .. } => groups
             .get(item)
             .is_none_or(|phases| schedule::completed(queue, phases)),
         _ => true,
-    }))
+    }) {
+        return Ok(true);
+    }
+    if !crate::config::load(&context.project_dir)?
+        .task_run
+        .detached_shelves
+    {
+        return Ok(false);
+    }
+    let target = Target::attached(context)?;
+    for (item, record) in &records {
+        if let State::Published { registration, .. } = &record.state
+            && record.binding.branch == target.branch
+        {
+            let slot = target.scope.directory.join(hash_key(item)?);
+            let checkout = checkout_path(&slot, record.generation, &record.binding.base);
+            if path_metadata(&checkout)?.is_some() || path_metadata(&registration.admin)?.is_some()
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(queue
+        .tasks
+        .iter()
+        .all(|task| task.status == TaskStatus::Completed)
+        && unpublished(&records).is_empty()
+        && !final_state_current(context)?)
+}
+
+pub(super) fn final_state_current(context: &TaskContext) -> Result<bool> {
+    let path = context.component_dir.join(continuous::REVIEW_PATH);
+    if path_metadata(&path)?.is_none() {
+        return Ok(false);
+    }
+    let directory = open_dir(&path)?;
+    let (Some(mut json), Some(markdown)) = (
+        open_child(&directory, "component.json")?,
+        open_child(&directory, "component.md")?,
+    ) else {
+        return Ok(false);
+    };
+    regular(&markdown, MAX_SCOPE_FILE_BYTES)?;
+    let (_, bytes) = bounded_state(&mut json, MAX_SCOPE_FILE_BYTES)?;
+    let report: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| fail(format!("cannot read detached finalization report: {error}")))?;
+    Ok(report["state"] == "awaiting-approval"
+        && report["human_acceptance"] == false
+        && report["queue_digest"] == current_queue_digest(&context.component_dir)?)
 }

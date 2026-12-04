@@ -208,6 +208,34 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
 }
 
 #[test]
+fn incomplete_or_stale_detached_finalization_can_be_rescheduled() {
+    let repo = Repo::new();
+    repo.write("kvist.toml", "schema_version = 1\ncomponent_root = \".\"\n");
+    let config = crate::config::load(&repo.context.project_dir).unwrap();
+    let mut queue = fixture_queue();
+    for task in &mut queue.tasks {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    let path = "component/TODOS.yaml";
+    let text = crate::task_queue::serialize(&queue).unwrap();
+    repo.write(path, &text);
+    assert!(!status::final_state_current(&repo.context).unwrap());
+    crate::task_commands::continuous::record_final_state(&repo.context, &queue, &config).unwrap();
+    assert!(status::final_state_current(&repo.context).unwrap());
+    let index = repo
+        .context
+        .component_dir
+        .join(crate::task_commands::continuous::REVIEW_PATH)
+        .join("component.md");
+    fs::remove_file(index).unwrap();
+    assert!(!status::final_state_current(&repo.context).unwrap());
+    crate::task_commands::continuous::record_final_state(&repo.context, &queue, &config).unwrap();
+    repo.write(path, &format!("{text}\n"));
+    assert!(!status::final_state_current(&repo.context).unwrap());
+}
+
+#[test]
 fn abandoned_landing_keeps_the_stage_and_can_be_prepared_again() {
     let repo = landing_fixture();
     let lock = lock(&repo);
@@ -984,10 +1012,20 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
             if pass {
                 Ok(Vec::new())
             } else {
-                Err(fail("fixture verification failed"))
+                Err(KvistError::TaskRunCancelled {
+                    task_id: "delivery".into(),
+                    reason: "interrupted fixture verification".into(),
+                })
             }
         });
         assert_eq!(result.is_ok(), pass);
+        if !pass {
+            assert!(matches!(result, Err(KvistError::TaskRunCancelled { .. })));
+            assert!(matches!(
+                advanced.read().unwrap().unwrap().state,
+                State::Replaying
+            ));
+        }
         let next = advanced.begin(Phase {
             attempt: "attempt-0002".into(),
             ..phase

@@ -114,7 +114,8 @@ by default; turning it off does not clear retained shelves.
 Commit the approved intent and required source and test inputs before
 dispatch. Independent items use committed source without seeing drafts in
 other private worktrees. A matching shelf can resume; a disjoint target
-advance is verified again before reuse.
+advance is verified again before reuse. An already completed review cannot
+be reused after target drift; restart to review the new baseline.
 
 - `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
   landing. An exact approval can complete an interrupted placement only if
@@ -131,6 +132,8 @@ advance is verified again before reuse.
 
 Apply the exact `--approve SHA256` from the preview, or approve that preview
 in the workspace. Recovery starts no task and never accepts or pushes work.
+After a successful `finish`, the next task run can finalize any missing
+component report without rerunning completed phases.
 
 ## Attempt journals for removed tasks
 

@@ -411,6 +411,10 @@ fn private_dir(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+fn checkout_path(slot: &Path, generation: u64, base: &str) -> PathBuf {
+    slot.join(format!("worktree-{generation}-{base}"))
+}
+
 fn create_private(path: &Path) -> std::io::Result<()> {
     DirBuilder::new().mode(0o700).create(path)
 }
@@ -501,8 +505,7 @@ impl<'a> Store<'a> {
     }
 
     fn checkout_at(&self, base: &str) -> PathBuf {
-        self.slot
-            .join(format!("worktree-{}-{base}", self.generation))
+        checkout_path(&self.slot, self.generation, base)
     }
 
     fn projected_context(&self) -> TaskContext {
