@@ -62,8 +62,9 @@ pub(in crate::task_commands) fn run(
                         "delivery task {item:?} has a retained landing; inspect and recover it before dispatch"
                     )));
                 }
-                State::Published { .. } => {
+                State::Published { commit, .. } => {
                     if let Some(phases) = groups.get(item) {
+                        store(item)?.require_publication(commit, &target.base)?;
                         reject(
                             !completed(&queue, phases),
                             "published work cannot be reopened by detached scheduling",

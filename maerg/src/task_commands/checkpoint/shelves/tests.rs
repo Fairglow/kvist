@@ -461,6 +461,13 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     a.write(&prepared, Some(&published)).unwrap();
     assert_eq!(current.finish_landing().unwrap(), commit);
     let published = landing_store(&repo, &lock, "a");
+    published.require_publication(&commit, &commit).unwrap();
+    assert!(
+        published
+            .require_publication(&commit, &prepared.binding.base)
+            .is_err(),
+        "a prior target cannot release the published delivery"
+    );
     let checkout = published.projected_at(&prepared.binding.base).project_dir;
     let operator_file = checkout.join("component/src/operator.rs");
     fs::write(&operator_file, b"private operator edit\n").unwrap();

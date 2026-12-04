@@ -557,6 +557,21 @@ impl Store<'_> {
         IndexLock::recover(&lock, &owner, &prepared.commit)
     }
 
+    pub(super) fn require_publication(&self, commit: &str, head: &str) -> Result<()> {
+        reject(
+            !self.existing_pin(commit)?,
+            "the checkpoint recorded as published has lost its retained pin",
+        )?;
+        if head != commit {
+            verify_descent(self.context, commit, head).map_err(|error| {
+                fail(format!(
+                    "the current target does not contain the published checkpoint: {error}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
     pub(in crate::task_commands) fn retire_published(&self) -> Result<()> {
         self.lock()?;
         let record = self
@@ -573,12 +588,10 @@ impl Store<'_> {
         };
         let (head, branch) = head_branch(self.context)?;
         reject(
-            branch != record.binding.branch || !self.existing_pin(commit)?,
+            branch != record.binding.branch,
             "cannot prove the published shelf still belongs to this target",
         )?;
-        if head != *commit {
-            verify_descent(self.context, commit, &head)?;
-        }
+        self.require_publication(commit, &head)?;
         let projected = self.projected_at(&record.binding.base);
         if path_metadata(&projected.project_dir)?.is_none() {
             return reject(

@@ -70,6 +70,26 @@ pub(in crate::task_commands) fn inspect(
             recovery: action.map(|action| recovery::command(&context.component_path, item, action)),
         };
         let status = match &record.state {
+            State::Published { commit, .. } if groups.contains_key(item) => {
+                let result = target
+                    .as_ref()
+                    .map_err(|error| fail(error.to_string()))
+                    .and_then(|target| {
+                        Store::at_target(
+                            context,
+                            None,
+                            &secret,
+                            (item, &definition, &record.binding.policy),
+                            target,
+                            record.generation,
+                        )?
+                        .require_publication(commit, &target.base)
+                    });
+                match result {
+                    Ok(()) => continue,
+                    Err(error) => report("fenced", error.to_string(), None),
+                }
+            }
             State::Published { .. } => continue,
             State::Landing { .. } => report(
                 "fenced",

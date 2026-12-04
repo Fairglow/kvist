@@ -104,16 +104,17 @@ checks do not park work or isolate the shared checkout.
 
 ## Detached task shelves
 
-On a Git project, set `detached_shelves = true` and `commit = "item"` in
-`[task_run]`. Keep `.kvist/task-shelves/` ignored. Finish any retained
-shared-checkout run under its original policy before switching, then review
-and reapprove the execution policy. The option is off by default; turning
-it off does not clear retained shelves.
+Set `kind = "git"` in `[vcs]`, and set `detached_shelves = true` and
+`commit = "item"` in `[task_run]`. Keep `.kvist/task-shelves/` ignored.
+Finish any retained shared-checkout run under its original policy before
+switching, then review and reapprove the execution policy. The option is off
+by default; turning it off does not clear retained shelves.
 
 `kvist status COMPONENT` shows parked, reconciliation, and fenced states.
-Commit the approved inputs before dispatch. Independent items use committed
-source without seeing drafts in other private worktrees. A matching shelf
-can resume; a disjoint target advance is verified again before reuse.
+Commit the approved intent and required source and test inputs before
+dispatch. Independent items use committed source without seeing drafts in
+other private worktrees. A matching shelf can resume; a disjoint target
+advance is verified again before reuse.
 
 - `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
   landing. An exact approval can complete an interrupted placement only if
