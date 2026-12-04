@@ -1,4 +1,5 @@
 use super::*;
+use crate::file_io::{publish_preserving_access, stage_replacement_access};
 use std::fs::{File, Metadata};
 
 pub(super) const MAX_TRANSACTION_BYTES: u64 = 4 * 1024 * 1024;
@@ -364,7 +365,11 @@ pub(super) fn replace_controlled(
         NamedTempFile::new_in(directory).map_err(|error| fail(path, error.to_string()))?;
     staged
         .write_all(after.as_bytes())
-        .and_then(|()| staged.as_file().sync_all())
+        .map_err(|error| fail(path, error.to_string()))?;
+    let access = stage_replacement_access(&parent.destination, staged.as_file())?;
+    staged
+        .as_file()
+        .sync_all()
         .map_err(|error| fail(path, error.to_string()))?;
     parent.verify()?;
     lock.revalidate()?;
@@ -375,9 +380,7 @@ pub(super) fn replace_controlled(
         ));
     }
     lock.revalidate()?;
-    staged
-        .persist(&parent.destination)
-        .map_err(|error| fail(path, error.error.to_string()))?;
+    publish_preserving_access(&parent.destination, path, staged, &access)?;
     parent
         .file
         .sync_all()

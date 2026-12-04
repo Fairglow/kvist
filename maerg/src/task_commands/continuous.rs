@@ -1391,17 +1391,17 @@ pub(super) fn execute_review(
     options: ReviewOptions<'_>,
 ) -> Result<crate::agent::AgentRunResult> {
     let redactions = evidence_redactions(config);
+    let attempt_id = options.attempt_id;
+    let artifact = review_artifact_key(&task.id, attempt_id, options.replay_target);
     let mut session = crate::agent::review::ReviewSession::new(
         profile,
         role,
         &context.component_dir,
-        &task.id,
+        (&task.id, options.replay_target.map(|_| artifact.as_str())),
         options.stream,
         options.allow_control,
         redactions.clone(),
     )?;
-    let attempt_id = options.attempt_id;
-    let artifact = review_artifact_key(&task.id, attempt_id, options.replay_target);
     let mut retained_observation = None;
     let outcome = (|| {
         let scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
@@ -1596,9 +1596,11 @@ pub(super) fn execute_review(
             transcript.push_str(&notice);
         }
         write_new_file_atomically(&review_dir.join(attempt_json), &encoded)?;
-        replace_file_atomically(&latest, &encoded)?;
         write_new_file_atomically(&review_dir.join(attempt_markdown), &markdown)?;
-        replace_file_atomically(&latest.with_extension("md"), &markdown)?;
+        if options.replay_target.is_none() {
+            replace_file_atomically(&latest, &encoded)?;
+            replace_file_atomically(&latest.with_extension("md"), &markdown)?;
+        }
         sync_directory(&review_dir)?;
         Ok(crate::agent::AgentRunResult {
             success: !decision_required,

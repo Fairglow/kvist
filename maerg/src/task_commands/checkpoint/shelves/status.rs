@@ -173,6 +173,7 @@ pub(in crate::task_commands) fn inspect(
                             "Saved at the publishing target; exact effects are checked again before dispatch."
                         });
                     }
+                    schedule::require_movable_handoff(&store, record, queue)?;
                     let (_, paths) = schedule::replay_inputs(&store, queue, phases)?;
                     store.plan_replay(&paths)?;
                     Ok(

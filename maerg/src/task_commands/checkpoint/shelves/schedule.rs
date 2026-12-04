@@ -272,37 +272,9 @@ fn ensure_base(
     if record.binding.base == store.binding.base {
         return store.require_binding(record);
     }
+    require_movable_handoff(store, record, queue)?;
     let (completed, required) = replay_inputs(store, queue, phases)?;
     let completed = replay_attempts(store, record, completed)?;
-    let old = store.projected_at(&record.binding.base);
-    let parked_phase = record.saved.as_ref().map(|pin| &pin.phase);
-    let paused = parked_phase
-        .and_then(|phase| {
-            crate::task_commands::task_by_id(&queue.tasks, &phase.task_id).map(|task| (phase, task))
-        })
-        .filter(|(_, task)| task.status == TaskStatus::Pending)
-        .map(|(phase, task)| -> Result<_> {
-            let pause = Pause::load(
-                store.context,
-                old.source(),
-                queue,
-                task,
-                &store.binding.policy,
-                store.secret,
-            )?;
-            if let Some(pause) = pause {
-                reject(
-                    pause.attempt_id != phase.attempt || pause.needs_finalization,
-                    "verification pause does not belong to this shelf",
-                )?;
-                let before = JournalBoundary::at(&store.journal(phase)?);
-                Ok(Some((task, phase, pause, before)))
-            } else {
-                Ok(None)
-            }
-        })
-        .transpose()?
-        .flatten();
     let baseline = tree::entries(store.context, &store.binding.base)?;
     let require_current_inputs = || {
         store.require_anchor()?;
@@ -315,34 +287,52 @@ fn ensure_base(
         Ok(config)
     };
     store.replay(&required, |source| {
-        let paused_task = paused
-            .as_ref()
-            .map(|(task, phase, _, _)| (*task, phase.attempt.as_str()));
-        let tasks = completed
+        let boundaries = completed
             .iter()
-            .copied()
-            .chain(paused_task)
-            .collect::<Vec<_>>();
+            .map(|(task, attempt)| {
+                let phase = Phase {
+                    task_id: task.id.clone(),
+                    kind: task.kind,
+                    attempt: (*attempt).to_owned(),
+                };
+                let before = JournalBoundary::at(&store.journal(&phase)?);
+                Ok((phase, before))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let evidence = verify_replay(
             store,
             config,
-            &tasks,
+            &completed,
             source,
             controls,
             &require_current_inputs,
         )?;
         require_current_inputs()?;
-        if let Some((_, phase, pause, before)) = paused {
-            store.require_replay_journal(phase, &before)?;
-            let scopes = evidence
-                .last()
-                .ok_or_else(|| fail("fresh verification evidence is missing"))?
-                .source_scopes
-                .clone();
-            pause.bind_reverified_projection(store.context, store.lock()?, store.secret, scopes)?;
+        for (phase, before) in boundaries {
+            reject(
+                !before.suffix(&store.journal(&phase)?)?.is_empty(),
+                "the retained attempt journal changed during replay",
+            )?;
         }
         Ok(evidence)
     })
+}
+
+pub(super) fn require_movable_handoff(
+    store: &Store<'_>,
+    record: &Record,
+    queue: &TaskQueue,
+) -> Result<()> {
+    if let Some(pin) = &record.saved
+        && let Some(task) = crate::task_commands::task_by_id(&queue.tasks, &pin.phase.task_id)
+        && task.status == TaskStatus::Pending
+    {
+        require_reconciliation(
+            Pause::outstanding(store.context, task)?,
+            "a retained verification handoff cannot move to another baseline; preview a shelf restart",
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn replay_attempts<'task, 'record>(

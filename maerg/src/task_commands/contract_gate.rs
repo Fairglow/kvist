@@ -42,10 +42,23 @@ pub(super) fn ready_for_reverification(
     if task.kind != TaskKind::ContractTest {
         return Ok(false);
     }
+    let private_phases = (source.project_dir != context.project_dir)
+        .then(|| {
+            continuous::item_groups(&queue.tasks)?
+                .into_values()
+                .find(|phases| phases.contains(&task.id))
+                .ok_or_else(|| {
+                    journal_error(&context.component_dir, "private contract task has no delivery item")
+                })
+        })
+        .transpose()?;
     for other in queue.tasks.iter().filter(|other| {
         other.id != task.id
             && other.kind == TaskKind::ContractTest
             && other.status != TaskStatus::Completed
+            && private_phases
+                .as_ref()
+                .is_none_or(|phases| phases.contains(&other.id))
     }) {
         let path = existing_attempt_path(&context.component_dir, &other.id);
         if read_attempt_journal(&path)?
@@ -231,5 +244,38 @@ mod tests {
         fs::write(&entry, b"retained assertions").unwrap();
         retain(source, &path, &contract, "attempt-0002", &queue).unwrap();
         assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
+    }
+
+    #[test]
+    fn held_assertions_block_a_shared_suite_but_not_an_independent_projection() {
+        let project = tempfile::tempdir().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: PathBuf::from("."),
+        };
+        let mut queue = read_queue(&context.component_dir).unwrap();
+        let mut held = task("held-contract", TaskKind::ContractTest, TaskStatus::Blocked);
+        held.item = Some("held".into());
+        let mut corrective = task(
+            "corrective-contract",
+            TaskKind::ContractTest,
+            TaskStatus::Pending,
+        );
+        corrective.item = Some("corrective".into());
+        queue.tasks.extend([held.clone(), corrective.clone()]);
+        let path = attempt_path(&context.component_dir, &held.id).unwrap();
+        retain(context.source(), &path, &held, "attempt-0001", &queue).unwrap();
+        assert!(ready_for_reverification(&context, context.source(), &corrective, &queue).is_err());
+
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("src");
+        let detached = TaskSource {
+            project_dir: project.path(),
+            component_dir: &component,
+        };
+        assert!(!ready_for_reverification(&context, detached, &corrective, &queue).unwrap());
+        assert!(ready_for_reverification(&context, detached, &held, &queue).is_err());
     }
 }

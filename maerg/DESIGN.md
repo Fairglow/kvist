@@ -2241,24 +2241,43 @@ the owned source and test roots or to explicitly required inputs. In
 particular, distinguish an independent publication's queue-only status
 changes from changed intent before permitting that queue drift at dispatch.
 Materialize an approved replay in a separate locked projection and save its
-candidate tree without a ref. Retain the old projection and authenticated
-receipt; fence phase dispatch and landing until verification against the new
-base passes.
+candidate tree without a ref. Bind the private owner and group in the
+authenticated registration. Require that ownership throughout the
+projection, owner-only permissions derived from the Git executable bit,
+and no access ACLs or other extended attributes. Compare the candidate to
+that access policy rather than synthesizing unsupported metadata.
+Do not select the candidate until inventory and
+verification pass. Failure leaves the previous receipt and projection active;
+an existing abandoned candidate is not authority to resume from it.
+Canonical queue replacements stage the original access metadata and keep
+the displaced image until its identity and permissions have been checked.
+An unexpected concurrent edit is retained and reported, not overwritten
+silently or accepted as a successful transition.
 Repeat completed review phases against the candidate rather than treating
 their previous source observations as current. Keep each replay review
 distinct from the original attempt's reports and bind its digest to the
-candidate receipt. Check the bound reports before further dispatch or
-landing. An unsuccessful review or one that requests a decision fences
-replay; it does not change completed dispositions or resolve a decision.
+candidate receipt. Do not update the original attempt's journal or latest
+report while verifying a candidate. Check the bound reports before
+further dispatch or landing. An unsuccessful review or one that requests
+a decision prevents replay; it does not change completed dispositions or
+resolve a decision.
+Use candidate-specific log identities, and check offline dependency
+readiness without invoking acquisition in the publishing checkout.
 A phase already completed in the original committed baseline is not a
 private attempt. Require its exact disposition when reusing the shelf and
 leave unchanged published phases out of restart.
+Scope failed contract-suite holds to the projection that owns the suite.
+Park a confirmed assertion failure after checking its exact authored
+effects. With shelves enabled, a corrective item may verify its own suite
+and publish before the failed item retries. Do not make corrective phases wait
+for a held phase that itself needs their publication. The held assertions
+still need exact reverification; a controlled-input change may require
+explicit reconciliation rather than an automatic retry.
 Store the new verification evidence with the candidate receipt, scoped to
-the verified inputs and original phase attempts. If a phase has an
-authenticated verification-only handoff, check that handoff against the
-old projection, then bind it to the reverified candidate with the same
-attempt identity. Allow only append-only verification diagnostics between
-checking and rebinding the handoff. Do not retry authoring to recreate it.
+the verified inputs and original phase attempts. A verification-only handoff
+can resume on the original baseline. Require explicit reconciliation if the
+target advanced: do not rewrite a separate attempt journal to transfer the
+handoff before the candidate is selected.
 
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before

@@ -116,6 +116,11 @@ dispatch. Independent items use committed source without seeing drafts in
 other private worktrees. A matching shelf can resume; a disjoint target
 advance is verified again before reuse. Completed reviews run again against
 that candidate; their original reports stay in the attempt history.
+Replay checks the entire private candidate's owner and permissions before
+selecting it. If those don't match, or verification fails, the original
+shelf and publishing checkout are unchanged. Preview `restart` rather than
+trying to adopt an abandoned candidate. A verification-only handoff can
+resume on its original baseline but is not transferred to a different one.
 Detached compliance reviews leave the checkout's `IMPL.md` untouched. Find
 the proposed implementation record alongside the attempt's review reports.
 

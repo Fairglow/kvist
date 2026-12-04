@@ -444,7 +444,7 @@ fn pinned_contract_reverification_precedes_remediation_test_authoring() {
         draft.tasks.push(TaskEdit::Add { task });
         preceding = vec![id];
     }
-    let plan = fixture.prepare(draft).unwrap();
+    let plan = fixture.prepare(draft.clone()).unwrap();
     let queue = parse(&plan.outputs["TODOS.yaml"]).unwrap();
     assert_eq!(
         queue.tasks[..4]
@@ -460,6 +460,27 @@ fn pinned_contract_reverification_precedes_remediation_test_authoring() {
     );
     assert!(queue.tasks[2].depends_on.contains(&queue.tasks[1].id));
     assert!(queue.tasks[3].depends_on.contains(&queue.tasks[2].id));
+
+    let config = fixture.project.path().join("kvist.toml");
+    let shared_config = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        "schema_version = 1\ncomponent_root = \"src\"\n[vcs]\nkind = \"git\"\n\
+         [task_run]\ncommit = \"item\"\ndetached_shelves = true\n",
+    )
+    .unwrap();
+    let detached = fixture.prepare(draft).unwrap();
+    let detached = parse(&detached.outputs["TODOS.yaml"]).unwrap();
+    let corrective = task_by_id(&detached.tasks, "fix-contract-tests").unwrap();
+    let held = task_by_id(&detached.tasks, "scope-contract-tests").unwrap();
+    assert!(!corrective.depends_on.contains(&held.id));
+    assert!(
+        held.depends_on
+            .iter()
+            .any(|id| id == "fix-compliance-review")
+    );
+    fs::write(config, shared_config).unwrap();
+
     fixture.apply(&plan).unwrap();
     assert_eq!(
         next_ready_task_id(&read_queue(&fixture.component()).unwrap().tasks).as_deref(),

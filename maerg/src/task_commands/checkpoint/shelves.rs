@@ -16,7 +16,6 @@ use crate::task_commands::{
 };
 use crate::task_queue::valid_task_id;
 
-mod access;
 mod dispatch;
 mod landing;
 mod queue;
@@ -124,6 +123,8 @@ struct Registration {
     admin: PathBuf,
     device: u64,
     inode: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -678,6 +679,7 @@ impl<'a> Store<'a> {
             admin,
             device: metadata.dev(),
             inode: metadata.ino(),
+            owner: Some((metadata.uid(), metadata.gid())),
         })
     }
 

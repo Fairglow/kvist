@@ -13,25 +13,6 @@ pub(super) struct ReplayPlan {
 }
 
 impl Store<'_> {
-    pub(super) fn require_replay_journal(
-        &self,
-        phase: &Phase,
-        before: &JournalBoundary,
-    ) -> Result<()> {
-        let journal = self.journal(phase)?;
-        for event in Self::journal_events(before.suffix(&journal)?) {
-            let event = event?;
-            reject(
-                event["phase"] != "verification"
-                    || event["task_id"] != phase.task_id
-                    || event.get("schema_version").is_some()
-                    || event.get("attempt_id").is_some(),
-                "the retained attempt lifecycle changed during replay",
-            )?;
-        }
-        Ok(())
-    }
-
     pub(super) fn replay_review_digest(
         &self,
         task_id: &str,
@@ -82,16 +63,21 @@ impl Store<'_> {
                 || plan.target != self.binding.branch,
             "replay identity changed after planning",
         )?;
-        let mut saved = old.saved.clone();
-        self.archive("replay", &old)?;
-        let replaying = Record {
-            state: State::Replaying,
-            ..old.clone()
+        let State::Parked {
+            registration: original,
+        } = &old.state
+        else {
+            return Err(fail("replay requires a parked projection"));
         };
-        self.write(&replaying, &old)?;
+        let mut saved = old.saved.clone();
         let projected = self.projected_context();
         let (registration, expected) = self.materialize(&projected, &plan.inventory)?;
+        require_reconciliation(
+            original.owner != registration.owner,
+            "candidate cannot reproduce the saved projection owner and group",
+        )?;
         let base = tree::entries(self.context, &plan.new_base)?;
+        self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
         if let Some(pin) = &mut saved {
             let effects = changes(&base, &plan.inventory)
                 .into_iter()
@@ -104,22 +90,25 @@ impl Store<'_> {
                 "replay without a saved attempt must match the new base",
             )?;
         }
-        self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
         let replay_verification = verify(TaskSource {
             project_dir: &projected.project_dir,
             component_dir: &projected.component_dir,
         })?;
         self.require_anchor()?;
+        let old_base = tree::entries(self.context, &plan.old_base)?;
+        let old_tree = tree::entries(self.context, &plan.parked_tree)?;
+        self.check_projection(original, &plan.old_base, &old_base, &old_tree)?;
         self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
+        self.archive("replay", &old)?;
         self.write(
             &Record {
                 binding: self.binding.clone(),
                 state: State::Parked { registration },
                 saved,
                 replay_verification,
-                ..old
+                ..old.clone()
             },
-            &replaying,
+            &old,
         )
     }
 
@@ -146,6 +135,10 @@ impl Store<'_> {
             "approved definition, policy or target changed",
         )?;
         reject(new_base == current.base, "replay requires a target advance")?;
+        require_reconciliation(
+            path_metadata(&self.checkout())?.is_some(),
+            "an unused replay candidate already exists; preview an explicit shelf restart",
+        )?;
         verify_descent(self.context, &current.base, &new_base).map_err(|error| {
             KvistError::DetachedShelfNeedsReconciliation {
                 reason: format!("cannot prove the same target advanced: {error}"),

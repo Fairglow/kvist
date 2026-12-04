@@ -20,6 +20,7 @@ const TRACKED: &str = "src/src/first.txt";
 const ADDED: &str = "src/src/first-added.txt";
 const PEER: &str = "src/src/second.txt";
 const IMPL: &str = "src/IMPL.md";
+const QUEUE: &str = "src/TODOS.yaml";
 const ORIGINAL: &str = "committed fixture baseline\n";
 const TRACKED_EDIT: &str = "private fixture tracked edit\n";
 const ADDED_EDIT: &str = "private fixture new file\n";
@@ -44,6 +45,7 @@ fn contract_detached_task_shelves() {
             &config.replace("detached_shelves = false", "detached_shelves = true"),
         );
         project.commit("Opt in to detached shelves", &["kvist.toml"]);
+        fs::set_permissions(project.root.join(QUEUE), fs::Permissions::from_mode(0o640)).unwrap();
         let baseline = project.head();
         let preserved = project.operator_state();
         let before = project.snapshot();
@@ -138,8 +140,11 @@ fn contract_detached_task_shelves() {
                 project.assert_phase(FIRST, phase, "completed", &resumed);
             }
             let original: Value = serde_json::from_str(&original_review).unwrap();
-            let refreshed: Value = serde_json::from_str(&project.read(&review_path)).unwrap();
             let attempt = original["attempt_id"].as_str().unwrap();
+            let refreshed: Value = serde_json::from_str(
+                &project.read(&format!("{review_name}.{attempt}.replay-{peer_tip}.json")),
+            )
+            .unwrap();
             assert_ne!(refreshed["source_digest"], original["source_digest"]);
             assert_eq!(refreshed["replay_target"], peer_tip);
             assert_eq!(refreshed["attempt_id"], attempt);
@@ -147,15 +152,9 @@ fn contract_detached_task_shelves() {
                 project.read(&format!("{review_name}.{attempt}.json")),
                 original_review
             );
+            assert_eq!(project.read(&review_path), original_review);
             let refreshed_journal = project.journal(FIRST, "source-review");
-            let appended = refreshed_journal
-                .strip_prefix(&review_journal)
-                .expect("the original review's attempt history must be retained");
-            assert!(!appended.is_empty());
-            assert!(appended.lines().all(|line| {
-                let event: Value = serde_json::from_str(line).unwrap();
-                event["phase"] == "verification" && event.get("attempt_id").is_none()
-            }));
+            assert_eq!(refreshed_journal, review_journal);
             assert!(
                 project
                     .checks()
@@ -204,8 +203,48 @@ fn contract_detached_task_shelves() {
                 .join("\n");
         }
         assert_eq!(final_preserved, preserved);
+        assert_eq!(
+            fs::metadata(project.root.join(QUEUE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o640
+        );
         assert_shelf_status(&parked, "parked");
     }
+}
+
+#[test]
+fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    project.write(
+        "kvist.toml",
+        &project
+            .read("kvist.toml")
+            .replace("detached_shelves = false", "detached_shelves = true"),
+    );
+    project.commit("Opt in to detached shelves", &["kvist.toml"]);
+    project.checked(&["task", "approve-policy"]);
+    fs::write(project.scratch.path().join("fail-first-contract"), "").unwrap();
+    let baseline = project.head();
+
+    let paused = project.checked(&["task", "run", "src", FIRST]);
+    project.assert_phase(FIRST, "contract-tests", "blocked", &paused);
+    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    let hold = project.journal(FIRST, "contract-tests");
+    assert!(hold.contains("contract-assertion-failed"), "{paused}");
+    assert_eq!(project.head(), baseline);
+
+    let peer = project.checked(&["task", "run", "src", SECOND]);
+    for (phase, _) in PHASES {
+        project.assert_phase(SECOND, phase, "completed", &peer);
+    }
+    project.assert_phase(FIRST, "contract-tests", "blocked", &peer);
+    assert_eq!(project.journal(FIRST, "contract-tests"), hold);
+    project.assert_unpublished_first(ORIGINAL);
+    assert_eq!(project.git(&["rev-parse", "HEAD^"]), baseline);
 }
 
 fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {
@@ -850,7 +889,13 @@ contract_result() {
         *)
             for name in "$@"; do
                 case "$name" in
-                    first_shelf_public_case) expected=first-added.txt ;;
+                    first_shelf_public_case)
+                        if [ -f '@SCRATCH@/fail-first-contract' ]; then
+                            printf '\nrunning 1 test\ntest %s ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n' "$name"
+                            return 101
+                        fi
+                        expected=first-added.txt
+                        ;;
                     second_shelf_public_case) expected=second.txt ;;
                 esac
                 [ -f "$checked_source/$expected" ] || {

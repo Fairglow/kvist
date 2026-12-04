@@ -220,21 +220,4 @@ impl Pause {
         }
         require_matching_verification_scopes(&current, &self.scopes)
     }
-
-    pub(in crate::task_commands) fn bind_reverified_projection(
-        mut self,
-        context: &TaskContext,
-        lock: &TaskLock,
-        secret: &[u8],
-        scopes: Value,
-    ) -> Result<()> {
-        lock.revalidate()?;
-        self.scopes = scopes;
-        self.authentication_tag = self.tag(context, secret)?;
-        append_json_attempt(
-            &existing_attempt_path(&context.component_dir, &self.task_id),
-            &self,
-            "bind retained verification to the reverified private projection",
-        )
-    }
 }

@@ -121,3 +121,7 @@ retained work.
 The operator subsequently clarified that unfinished snapshots are expendable
 and must not gain durable refs, and explicitly required canonical access
 metadata to be bound and rechecked during landing and recovery.
+Restoring an unfinished snapshot is best effort. It may be refused or
+discarded if the exact saved permissions or a complete restore cannot be
+established. A failed restore must not replace the active shelf or modify
+the publishing checkout.

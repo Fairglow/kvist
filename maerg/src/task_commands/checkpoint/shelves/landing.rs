@@ -6,8 +6,8 @@ use nix::{
     sys::stat::{Mode, mkdirat},
 };
 
-use super::access::{AccessState, FileAccess};
 use super::*;
+use crate::file_io::{AccessState, FileAccess};
 use crate::task_commands::checkpoint::make_commit;
 
 const STAGE_PREFIX: &str = "landing-";
@@ -611,6 +611,13 @@ impl Store<'_> {
             }
             return Ok(());
         }
+        if registration.owner.is_none() {
+            eprintln!(
+                "Retained the published checkout for {:?}: its recorded registration does not bind ownership.",
+                record.binding.item
+            );
+            return Ok(());
+        }
         let base = tree::entries(self.context, &record.binding.base)?;
         let mut expected = tree::entries(self.context, commit)?;
         let queue = self.queue_path();
@@ -768,10 +775,10 @@ fn stage_paths(
                 let file = stage_file(&stage.join(i.to_string()), &bytes)?;
                 let initial = io(file.metadata())?;
                 let access = match &captured {
-                    Some((_, access)) => access.with_git_mode(content.mode)?,
+                    Some((_, access)) => io(access.with_git_mode(content.mode))?,
                     None => FileAccess::private(&initial, content.mode),
                 };
-                access.install(&file, &initial)?;
+                io(access.install(&file, &initial))?;
                 io(file.sync_all())?;
                 Some(PathImage {
                     content,
@@ -874,7 +881,7 @@ fn capture_image(directory: &File, file: &str) -> Result<Option<(PathImage, File
         return Ok(None);
     };
     let before = regular(&file, MAX_SCOPE_FILE_BYTES)?;
-    let access = FileAccess::read(&file, &before)?;
+    let access = io(FileAccess::read(&file, &before))?;
     let (content, _) = state(&mut file)?;
     reject(
         stamp(&before) != stamp(&regular(&file, MAX_SCOPE_FILE_BYTES)?),

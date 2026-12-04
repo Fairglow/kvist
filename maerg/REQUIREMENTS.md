@@ -313,7 +313,9 @@ strict structural templates:
    and execution fences.
 4. **Safe resume**: Automatic resume MUST require matching identity,
    definitions and policy. A disjoint advance of the same target MAY be
-   replayed privately with fresh verification against the new base. Overlap
+   replayed privately with fresh verification against the new base. A
+   restore MUST preserve the saved file access metadata or leave the active
+   projection and publishing checkout unchanged. Overlap
    or drift in a controlled input MUST require an exact, explicitly approved
    resolution or restart. Restart MUST preserve prior evidence and MUST NOT
    invalidate already published work or completed dependants.

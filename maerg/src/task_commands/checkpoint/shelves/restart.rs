@@ -1,4 +1,5 @@
 use crate::config::ProjectConfig;
+use crate::file_io::replace_file_preserving_access;
 use crate::task_commands::{
     ATTEMPT_SCHEMA_VERSION, MAX_ATTEMPT_EVENTS, RecoveryReport, assess_attempt_journal,
     continuous::item_groups, contract_gate, ensure_task_attempt_recovered,
@@ -391,7 +392,7 @@ impl Store<'_> {
                 tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)? != current,
                 "queue changed during restart",
             )?;
-            replace_file_atomically(&queue_path, &after)?;
+            replace_file_preserving_access(&queue_path, &after)?;
         }
         let after = tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)?;
         reject(

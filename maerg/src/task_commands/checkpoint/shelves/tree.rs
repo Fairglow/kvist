@@ -6,11 +6,13 @@ use super::super::{
     FileState, MAX_GIT_OUTPUT, MAX_SCOPE_DEPTH, TaskContext, bounded_state, git, io, name,
     open_child, open_dir, open_relative, valid_mode, valid_oid, valid_relative,
 };
-use super::{Result, fail, reject};
+use super::{Result, fail, reject, require_reconciliation};
+use crate::file_io::FileAccess;
 use std::{
     fs::{self, File},
     io::Write,
     os::fd::AsRawFd,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
 };
 
@@ -166,12 +168,14 @@ pub(super) fn materialize(
     tree: &Tree,
 ) -> Result<Inventory> {
     let root = open_dir(checkout)?;
+    io(root.set_permissions(fs::Permissions::from_mode(0o700)))?;
     let mut images = Inventory::new();
     visit(context, tree, |path, entry, bytes| {
         let mut parts = path.split('/').peekable();
         let mut parent = io(root.try_clone())?;
         while let Some(part) = parts.next() {
             if parts.peek().is_none() {
+                let mode = if entry.mode == 0o100755 { 0o700 } else { 0o600 };
                 let mut file = File::from(
                     nix::fcntl::openat(
                         &parent,
@@ -181,11 +185,7 @@ pub(super) fn materialize(
                             | nix::fcntl::OFlag::O_EXCL
                             | nix::fcntl::OFlag::O_NOFOLLOW
                             | nix::fcntl::OFlag::O_CLOEXEC,
-                        Mode::from_bits_truncate(if entry.mode == 0o100755 {
-                            0o700
-                        } else {
-                            0o600
-                        }),
+                        Mode::from_bits_truncate(mode),
                     )
                     .map_err(|error| {
                         fail(format!(
@@ -194,6 +194,7 @@ pub(super) fn materialize(
                     })?,
                 );
                 io(file.write_all(bytes))?;
+                io(file.set_permissions(fs::Permissions::from_mode(mode)))?;
                 io(file.sync_all())?;
                 io(parent.sync_all())?;
             } else {
@@ -237,10 +238,20 @@ pub(super) fn capture(
         allowed: &'a BTreeSet<&'a str>,
         count: usize,
         bytes: u64,
+        owner: (u32, u32),
         images: Inventory,
     }
     impl Walk<'_> {
+        fn require_mode(&self, file: &File, metadata: &fs::Metadata, mode: u32) -> Result<()> {
+            let access = io(FileAccess::read(file, metadata))?;
+            require_reconciliation(
+                !access.is_owner_only(self.owner, mode),
+                "private projection permissions differ from the supported owner-only mode",
+            )
+        }
+
         fn directory(&mut self, directory: &File, prefix: &str) -> Result<()> {
+            self.require_mode(directory, &io(directory.metadata())?, 0o700)?;
             for entry in io(fs::read_dir(format!(
                 "/proc/self/fd/{}",
                 directory.as_raw_fd()
@@ -265,7 +276,8 @@ pub(super) fn capture(
                 )?;
                 let mut file = open_child(directory, name)?
                     .ok_or_else(|| fail("private projection changed during inspection"))?;
-                if io(file.metadata())?.is_dir() {
+                let metadata = io(file.metadata())?;
+                if metadata.is_dir() {
                     self.directory(&file, &path)?;
                 } else {
                     reject(
@@ -273,6 +285,13 @@ pub(super) fn capture(
                         &format!("unowned file in private projection: {path:?}"),
                     )?;
                     let (state, _) = bounded_state(&mut file, FILE_LIMIT)?;
+                    let mode = 0o600 | (state.mode & 0o100);
+                    let after = io(file.metadata())?;
+                    self.require_mode(&file, &after, mode)?;
+                    reject(
+                        super::super::stamp(&metadata) != super::super::stamp(&after),
+                        "private projection permissions or content changed while being read",
+                    )?;
                     self.bytes += state.size;
                     reject(
                         self.bytes > TREE_LIMIT,
@@ -284,14 +303,17 @@ pub(super) fn capture(
             Ok(())
         }
     }
+    let root = open_dir(checkout)?;
+    let metadata = io(root.metadata())?;
     let mut walk = Walk {
         known,
         allowed,
         count: 0,
         bytes: 0,
+        owner: (metadata.uid(), metadata.gid()),
         images: Inventory::new(),
     };
-    walk.directory(&open_dir(checkout)?, "")?;
+    walk.directory(&root, "")?;
     Ok(walk.images)
 }
 

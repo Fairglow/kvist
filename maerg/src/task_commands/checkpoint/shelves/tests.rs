@@ -62,6 +62,7 @@ fn prepare_landing(repo: &Repo, store: &Store<'_>) {
     fs::set_permissions(private.join(main), fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_file(private.join(remove)).unwrap();
     fs::write(private.join(add), b"new\n").unwrap();
+    fs::set_permissions(private.join(add), fs::Permissions::from_mode(0o600)).unwrap();
     let effects = BTreeMap::from([
         (
             main.to_owned(),
@@ -629,6 +630,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     let private = projection.source().project_dir;
     let parked_path = "component/src/parked.rs";
     fs::write(private.join(parked_path), b"parked\n").unwrap();
+    fs::set_permissions(private.join(parked_path), fs::Permissions::from_mode(0o600)).unwrap();
     observe_attempt(&repo, &phase_b);
     b.park(
         &phase_b,
@@ -893,6 +895,7 @@ fn shelf_preserves_raw_content_effects_staging_and_other_task_baselines() {
         fs::set_permissions(private.join(main), fs::Permissions::from_mode(0o700)).unwrap();
         fs::remove_file(private.join(remove)).unwrap();
         fs::write(private.join(added), b"private addition\n").unwrap();
+        fs::set_permissions(private.join(added), fs::Permissions::from_mode(0o600)).unwrap();
         let effects = BTreeMap::from([
             (
                 main.to_owned(),
@@ -1103,6 +1106,7 @@ fn even_named_effects_cannot_shelf_ignored_linked_or_out_of_scope_paths() {
             }
             _ => {
                 fs::write(root.join(path), b"effect\n").unwrap();
+                fs::set_permissions(root.join(path), fs::Permissions::from_mode(0o600)).unwrap();
                 tree::image(root, path, MAX_SCOPE_FILE_BYTES).unwrap().0
             }
         };
@@ -1194,6 +1198,11 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
     let added = "component/src/files/private.rs";
     let removed = "component/src/remove.rs";
     fs::create_dir(private.join("component/src/files")).unwrap();
+    fs::set_permissions(
+        private.join("component/src/files"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
     fs::write(private.join(added), "shelved file\n").unwrap();
     fs::set_permissions(private.join(added), fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_file(private.join(removed)).unwrap();
@@ -1254,7 +1263,7 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
 
 #[test]
 fn disjoint_replay_requires_fresh_verification_and_retains_original() {
-    for pass in [true, false] {
+    for failure in [None, Some("interrupted"), Some("permissions")] {
         let repo = Repo::new();
         let lock = lock(&repo);
         let first = store(&repo, &lock, "delivery");
@@ -1275,11 +1284,29 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
             .unwrap();
         let original = first.read().unwrap().unwrap();
         let pin = first.saved_tree(&original).unwrap();
+        if failure == Some("permissions") {
+            let path = old.join(owned);
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+            let refused = first.begin(Phase {
+                attempt: "attempt-0002".into(),
+                ..phase.clone()
+            });
+            assert!(matches!(
+                refused,
+                Err(KvistError::DetachedShelfNeedsReconciliation { .. })
+            ));
+            assert_eq!(first.read().unwrap().unwrap(), original);
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let independent = "component/src/another.rs";
         repo.write(independent, "independent input\n");
         repo.git(&["add", independent]);
         repo.git(&["commit", "-qm", "publish independent work"]);
         let advanced = store(&repo, &lock, "delivery");
+        let canonical_mode = fs::metadata(repo.directory.path().join(owned))
+            .unwrap()
+            .permissions()
+            .mode();
         let report_dir = repo.context.component_dir.join(continuous::REVIEW_PATH);
         fs::create_dir_all(&report_dir).unwrap();
         let review_task = "source-review";
@@ -1300,7 +1327,20 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                 fs::read(projection.project_dir.join(independent)).unwrap(),
                 b"independent input\n"
             );
-            if pass {
+            if failure == Some("interrupted") {
+                Err(KvistError::TaskRunCancelled {
+                    task_id: "delivery".into(),
+                    reason: "interrupted fixture verification".into(),
+                })
+            } else {
+                if failure == Some("permissions") {
+                    // This leaves the Git executable bit unchanged.
+                    fs::set_permissions(
+                        projection.project_dir.join(owned),
+                        fs::Permissions::from_mode(0o640),
+                    )
+                    .unwrap();
+                }
                 fs::write(&report, "{}").unwrap();
                 Ok(vec![ReplayVerification {
                     task_id: review_task.into(),
@@ -1309,20 +1349,24 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                     source_scopes: serde_json::Value::Null,
                     review_digest: Some(digest(b"{}")),
                 }])
-            } else {
-                Err(KvistError::TaskRunCancelled {
-                    task_id: "delivery".into(),
-                    reason: "interrupted fixture verification".into(),
-                })
             }
         });
-        assert_eq!(result.is_ok(), pass);
-        if !pass {
-            assert!(matches!(result, Err(KvistError::TaskRunCancelled { .. })));
-            assert!(matches!(
-                advanced.read().unwrap().unwrap().state,
-                State::Replaying
-            ));
+        assert_eq!(result.is_ok(), failure.is_none());
+        if let Some(failure) = failure {
+            let error = result.unwrap_err();
+            if failure == "permissions" {
+                assert!(error.to_string().contains("projection permissions"));
+            } else {
+                assert!(matches!(error, KvistError::TaskRunCancelled { .. }));
+            }
+            assert_eq!(advanced.read().unwrap().unwrap(), original);
+            assert!(
+                advanced
+                    .plan_replay(&BTreeSet::new())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unused replay candidate")
+            );
         } else {
             fs::write(&report, "{\"changed\":true}").unwrap();
             let error = advanced
@@ -1343,53 +1387,31 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
             attempt: "attempt-0002".into(),
             ..phase
         });
-        assert_eq!(next.is_ok(), pass);
+        assert_eq!(next.is_ok(), failure.is_none());
         assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
         assert!(
             repo.git(&["for-each-ref", "refs/kvist/task-shelves/"])
                 .is_empty()
         );
         assert_eq!(fs::read(old.join(owned)).unwrap(), b"parked edit\n");
+        assert_eq!(
+            fs::metadata(old.join(owned)).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
         assert!(!old.join(independent).exists());
         assert_eq!(
             fs::read(repo.directory.path().join(owned)).unwrap(),
             b"before\n"
         );
+        assert_eq!(
+            fs::metadata(repo.directory.path().join(owned))
+                .unwrap()
+                .permissions()
+                .mode(),
+            canonical_mode
+        );
         lock.release().unwrap();
     }
-}
-
-#[test]
-fn disjoint_replay_allows_verification_logs_but_not_changed_attempt_lineage() {
-    let repo = Repo::new();
-    let lock = lock(&repo);
-    let store = store(&repo, &lock, "delivery");
-    let phase = phase("implementation", "attempt-0001", TaskKind::Implementation);
-    observe_attempt(&repo, &phase);
-    let original = store.journal(&phase).unwrap();
-    let before = JournalBoundary::at(&original);
-    let path = existing_attempt_path(&repo.context.component_dir, &phase.task_id);
-    let append = |event| {
-        crate::task_commands::append_json_attempt(&path, &event, "append fixture evidence").unwrap()
-    };
-    append(serde_json::json!({
-        "phase": "verification", "task_id": phase.task_id, "success": true
-    }));
-    store.require_replay_journal(&phase, &before).unwrap();
-    append(serde_json::json!({
-        "schema_version": 1, "phase": "human-finalized", "task_id": phase.task_id,
-        "attempt_id": phase.attempt, "disposition": "reset"
-    }));
-    assert!(
-        store
-            .require_replay_journal(&phase, &before)
-            .unwrap_err()
-            .to_string()
-            .contains("lifecycle changed")
-    );
-    fs::write(&path, original.replace("agent-execution", "verification")).unwrap();
-    assert!(store.require_replay_journal(&phase, &before).is_err());
-    lock.release().unwrap();
 }
 
 #[test]

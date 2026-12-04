@@ -18,7 +18,10 @@ use crate::{
     component_documents::{self, DocumentKind},
     context,
     discovery::{self, ComponentArtifact},
-    file_io::{replace_file_atomically, sync_directory, write_new_file_atomically},
+    file_io::{
+        replace_file_atomically, replace_file_preserving_access, sync_directory,
+        write_new_file_atomically,
+    },
     filesystem::is_link_like,
     project_state::{self, ComponentState, MAX_ROOT_TEXT_ARTIFACT_BYTES, ProjectState},
     sandbox::TaskSource,
@@ -243,7 +246,7 @@ fn transition_locked(
         ),
     )?;
     lock.revalidate()?;
-    replace_file_atomically(
+    replace_file_preserving_access(
         &context
             .component_dir
             .join(ComponentArtifact::TaskQueue.filename()),
@@ -3129,7 +3132,7 @@ pub fn recover(
                     &context, task_id, attempt_id, &inputs, &lock,
                 )?;
                 lock.revalidate()?;
-                replace_file_atomically(&queue_path, &inputs.recovered_queue)?;
+                replace_file_preserving_access(&queue_path, &inputs.recovered_queue)?;
                 append_recovered_attempt(
                     &inputs.journal_path,
                     task_id,
@@ -3171,7 +3174,7 @@ pub fn recover(
                     &context, task_id, attempt_id, &inputs, &lock,
                 )?;
                 lock.revalidate()?;
-                replace_file_atomically(&queue_path, &inputs.recovered_queue)?;
+                replace_file_preserving_access(&queue_path, &inputs.recovered_queue)?;
                 append_recovered_attempt(
                     &inputs.journal_path,
                     task_id,
@@ -3999,7 +4002,7 @@ pub fn finalize(
                 });
                 let serialized =
                     serialize(&queue).map_err(|e| journal_error(&journal_path, &e.to_string()))?;
-                replace_file_atomically(&queue_path, &serialized)?;
+                replace_file_preserving_access(&queue_path, &serialized)?;
             }
 
             return Err(journal_error(
@@ -4019,7 +4022,7 @@ pub fn finalize(
             completed_task.timestamps.completed_at = Some(started_at.clone());
             let serialized =
                 serialize(&queue).map_err(|e| journal_error(&journal_path, &e.to_string()))?;
-            replace_file_atomically(&queue_path, &serialized)?;
+            replace_file_preserving_access(&queue_path, &serialized)?;
             digest(serialized.as_bytes())
         } else {
             queue_digest
@@ -4388,7 +4391,7 @@ fn block_attempt_locked(
         task.timestamps.completed_at = None;
         let serialized =
             serialize(&queue).map_err(|error| journal_error(&queue_path, &error.to_string()))?;
-        replace_file_atomically(&queue_path, &serialized)?;
+        replace_file_preserving_access(&queue_path, &serialized)?;
         digest(serialized.as_bytes())
     } else {
         queue_digest
@@ -4527,7 +4530,7 @@ fn reset_attempt_locked(
         task.timestamps.completed_at = None;
         let serialized =
             serialize(&queue).map_err(|error| journal_error(&queue_path, &error.to_string()))?;
-        replace_file_atomically(&queue_path, &serialized)?;
+        replace_file_preserving_access(&queue_path, &serialized)?;
         digest(serialized.as_bytes())
     } else {
         queue_digest
@@ -4936,7 +4939,7 @@ fn fence_pre_spawn_failure(
             ));
         }
         lock.revalidate()?;
-        replace_file_atomically(&queue_path, &intended_queue)?;
+        replace_file_preserving_access(&queue_path, &intended_queue)?;
 
         let mut failure = PreSpawnFailure {
             schema_version: ATTEMPT_SCHEMA_VERSION,
@@ -5721,18 +5724,28 @@ fn execute_task_under_lock(
             let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
             let journal = existing_attempt_path(&context.component_dir, task_id);
             if task.kind == TaskKind::ContractTest && result.tests_failed {
+                let reason =
+                    "Retained public-contract tests failed; schedule a separate development task.";
                 contract_gate::retain(source, &journal, task, &pause.attempt_id, &queue)?;
                 transition_locked(
                     &context,
                     lock,
                     task_id,
                     TaskStatus::Blocked,
-                    Some(
-                        "Retained public-contract tests failed; schedule a separate development task.",
-                    ),
+                    Some(reason),
                     &at,
                     Some(&pause.attempt_id),
                 )?;
+                if mode.projected().is_some() {
+                    return Err(blocked_run_error_with_disposition(
+                        &context,
+                        task_id,
+                        &pause.attempt_id,
+                        reason,
+                        None,
+                        true,
+                    ));
+                }
             }
             require_green(&config, &result)?;
             transition_locked(
@@ -6753,8 +6766,9 @@ fn execute_task_under_lock(
                                 &run_result.log_path,
                                 &verify_res,
                                 continuous
-                                    && !(task.kind == TaskKind::ContractTest
-                                        && verify_res.tests_failed)
+                                    && (mode.projected().is_some()
+                                        || !(task.kind == TaskKind::ContractTest
+                                            && verify_res.tests_failed))
                                     && !sequence.cancellation().is_cancelled(),
                             )?)
                         }
@@ -8684,6 +8698,14 @@ fn verify_task_controlled(
         validate_context(project_dir, component_path)?
     };
     let source = context.select_source(mode.projected())?;
+    // Replay evidence belongs to the candidate receipt, not the current attempt.
+    let journal_context = (!matches!(
+        mode,
+        TaskRunMode::Continuous {
+            projected: Some(ProjectedRun { attempt: None, .. })
+        }
+    ))
+    .then_some(&context);
 
     let rust_verification = rust_verification_required
         || task.kind == TaskKind::ContractTest
@@ -8730,7 +8752,13 @@ fn verify_task_controlled(
                         &[]
                     });
                 let mut verification = finalize_verification(
-                    &context, &task.id, command, output, policy, config, expected,
+                    journal_context,
+                    &task.id,
+                    command,
+                    output,
+                    policy,
+                    config,
+                    expected,
                 )?;
                 verification.tests_failed &= check_named_cases;
                 let success = verification.success;
@@ -8746,6 +8774,7 @@ fn verify_task_controlled(
     }
     if let Some(result) = vendored_language_verification(
         &context,
+        journal_context,
         source.component_dir,
         &task.id,
         project_dir,
@@ -8801,7 +8830,7 @@ fn verify_task_controlled(
         &approved_runner,
     )?;
     finalize_verification(
-        &context,
+        journal_context,
         &task.id,
         &command_str,
         &result,
@@ -8833,6 +8862,7 @@ fn require_green(config: &crate::config::ProjectConfig, result: &VerificationRes
 #[allow(clippy::too_many_arguments)]
 fn vendored_language_verification(
     context: &TaskContext,
+    journal_context: Option<&TaskContext>,
     source_dir: &Path,
     task_id: &str,
     project_dir: &Path,
@@ -8850,11 +8880,16 @@ fn vendored_language_verification(
     // builds: fall back to the generic approved-test-command path (host system
     // toolchains, no vendored mounts), which is the documented support state
     // for non-vendored projects.
-    let vendored =
-        crate::language_vendoring::enforce_vendoring(project_dir, true, Some(sandbox_config))
-            .is_ok();
-    if !vendored {
-        return Ok(None);
+    let active_attempt = journal_context.is_some();
+    if let Err(error) = crate::language_vendoring::enforce_vendoring(
+        project_dir,
+        active_attempt,
+        Some(sandbox_config),
+    ) {
+        if active_attempt {
+            return Ok(None);
+        }
+        return Err(error);
     }
     // C/C++ build systems are project-defined, so the approved test command
     // drives them; the other languages use their canonical offline commands.
@@ -8899,7 +8934,7 @@ fn vendored_language_verification(
         },
     )?;
     Ok(Some(finalize_verification(
-        context,
+        journal_context,
         task_id,
         &command_str,
         &result,
@@ -8918,10 +8953,10 @@ fn is_rust_verification(project_dir: &Path) -> bool {
 }
 
 /// Build the recorded verification result from a completed sandbox execution:
-/// redact evidence, append the verification record, and return the public
+/// redact evidence, record it for an active attempt when applicable, and return the public
 /// result. Shared by the generic and offline cargo verification paths.
 fn finalize_verification(
-    context: &TaskContext,
+    journal_context: Option<&TaskContext>,
     task_id: &str,
     command: &str,
     result: &crate::sandbox::ExecutionResult,
@@ -8989,26 +9024,28 @@ fn finalize_verification(
         limit,
     );
     let stderr = capture(diagnostics, &redactions, limit);
-    let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-    let attempt_path = attempt_path(&context.component_dir, task_id)?;
-    append_verification(
-        &attempt_path,
-        VerificationRecord {
-            phase: "verification",
-            task_id,
-            timestamp: &timestamp,
-            command: &command,
-            success,
-            exit_code,
-            timed_out: *timed_out,
-            output_limit_exceeded: *output_limit_exceeded,
-            cancelled: *cancelled,
-            process_limit_exceeded,
-            nested_sandbox,
-            stdout: &stdout,
-            stderr: &stderr,
-        },
-    )?;
+    if let Some(context) = journal_context {
+        let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+        let attempt_path = attempt_path(&context.component_dir, task_id)?;
+        append_verification(
+            &attempt_path,
+            VerificationRecord {
+                phase: "verification",
+                task_id,
+                timestamp: &timestamp,
+                command: &command,
+                success,
+                exit_code,
+                timed_out: *timed_out,
+                output_limit_exceeded: *output_limit_exceeded,
+                cancelled: *cancelled,
+                process_limit_exceeded,
+                nested_sandbox,
+                stdout: &stdout,
+                stderr: &stderr,
+            },
+        )?;
+    }
     Ok(VerificationResult {
         success,
         command,
@@ -9216,19 +9253,8 @@ mod tests {
         };
         let journal_before = fs::read(&journal).unwrap();
         assert!(load_candidate(&pending).is_err());
-        pause
-            .bind_reverified_projection(
-                &context,
-                &lock,
-                secret,
-                verification_source_scopes(candidate).unwrap(),
-            )
-            .unwrap();
-        assert!(fs::read(&journal).unwrap().starts_with(&journal_before));
-        assert!(load(&pending, secret).is_err());
-        let rebound = load_candidate(&pending).unwrap().unwrap();
-        assert_eq!(rebound.attempt_id, attempt.attempt_id);
-        assert!(rebound.needs_finalization);
+        assert_eq!(fs::read(&journal).unwrap(), journal_before);
+        assert!(load(&pending, secret).unwrap().is_some());
         append_json_attempt(
             &journal,
             &serde_json::json!({

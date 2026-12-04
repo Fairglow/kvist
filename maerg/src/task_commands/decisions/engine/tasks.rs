@@ -115,7 +115,12 @@ pub(super) fn outputs(
                     "remediation phases must share an explicit public task ID",
                 ));
             }
-            if paused.kind == TaskKind::ContractTest && contract_gate::has_hold(context, paused)? {
+            if paused.kind == TaskKind::ContractTest
+                && contract_gate::has_hold(context, paused)?
+                && !crate::config::load(&context.project_dir)?
+                    .task_run
+                    .detached_shelves
+            {
                 // The pinned suite must be reverified before a new test author
                 // can edit it. Only the corrective implementation precedes it.
                 let (implementation, later): (Vec<_>, Vec<_>) = additions

@@ -143,7 +143,7 @@ impl<'a> ReviewSession<'a> {
         profile: &'a AgentProfile,
         role: crate::config::Role,
         target: &Path,
-        task: &str,
+        task: (&str, Option<&str>),
         stream: bool,
         allow_control: bool,
         redactions: Vec<String>,
@@ -171,7 +171,7 @@ impl<'a> ReviewSession<'a> {
             profile,
             crate::config::Role::Architect,
             target,
-            task,
+            (task, None),
             SessionPurpose::Decision,
             redactions,
         )
@@ -181,7 +181,7 @@ impl<'a> ReviewSession<'a> {
         profile: &'a AgentProfile,
         role: crate::config::Role,
         target: &Path,
-        task: &str,
+        (task, log_key): (&str, Option<&str>),
         purpose: SessionPurpose,
         redactions: Vec<String>,
     ) -> Result<Self> {
@@ -205,7 +205,11 @@ impl<'a> ReviewSession<'a> {
         let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         let (session_id, log_path, log_file) = create_run_log(
             &logs,
-            &format!("{task}_{}", timestamp.to_string().replace(':', "-")),
+            &format!(
+                "{}_{}",
+                log_key.unwrap_or(task),
+                timestamp.to_string().replace(':', "-")
+            ),
         )?;
         let runs = target.join(".kvist/runs");
         ensure_real_directory(&runs, "create independent review live directory")?;
@@ -1627,7 +1631,7 @@ mod tests {
             &profile,
             crate::config::Role::SecurityReviewer,
             workspace.path(),
-            "security-audit-task",
+            ("security-audit-task", None),
             false,
             false,
             vec![],

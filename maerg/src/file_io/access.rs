@@ -1,9 +1,16 @@
+use std::{
+    fs::{self, File, Metadata},
+    io,
+    os::unix::fs::MetadataExt,
+};
+
 use rustix::fs::{
     Gid, Uid, XattrFlags, fchown, fgetxattr, fgetxattr_query, flistxattr, flistxattr_query,
     fremovexattr, fsetxattr,
 };
 
-use super::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const ACL: &str = "system.posix_acl_access";
 const MAX_XATTR_BYTES: usize = 64 * 1024;
@@ -11,14 +18,14 @@ const OWNER_EXECUTE: u32 = 0o100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AccessState {
+pub(crate) struct AccessState {
     uid: u32,
     gid: u32,
     mode: u32,
     acl_digest: Option<String>,
 }
 
-pub(super) struct FileAccess {
+pub(crate) struct FileAccess {
     uid: u32,
     gid: u32,
     mode: u32,
@@ -26,10 +33,10 @@ pub(super) struct FileAccess {
 }
 
 impl FileAccess {
-    pub(super) fn read(file: &File, metadata: &Metadata) -> Result<Self> {
+    pub(crate) fn read(file: &File, metadata: &Metadata) -> io::Result<Self> {
         reject(
             metadata.mode() & 0o6000 != 0,
-            "cannot land a file with setuid or setgid permissions",
+            "cannot replace a file with setuid or setgid permissions",
         )?;
         Ok(Self {
             uid: metadata.uid(),
@@ -39,7 +46,11 @@ impl FileAccess {
         })
     }
 
-    pub(super) fn private(metadata: &Metadata, mode: u32) -> Self {
+    pub(crate) fn is_owner_only(&self, owner: (u32, u32), mode: u32) -> bool {
+        (self.uid, self.gid) == owner && self.mode == mode && self.acl.is_none()
+    }
+
+    pub(crate) fn private(metadata: &Metadata, mode: u32) -> Self {
         Self {
             uid: metadata.uid(),
             gid: metadata.gid(),
@@ -48,7 +59,7 @@ impl FileAccess {
         }
     }
 
-    pub(super) fn with_git_mode(&self, mode: u32) -> Result<Self> {
+    pub(crate) fn with_git_mode(&self, mode: u32) -> io::Result<Self> {
         let execute = mode & OWNER_EXECUTE;
         let mut acl = self.acl.clone();
         if self.mode & OWNER_EXECUTE != execute
@@ -69,16 +80,19 @@ impl FileAccess {
         })
     }
 
-    pub(super) fn state(&self) -> AccessState {
+    pub(crate) fn state(&self) -> AccessState {
         AccessState {
             uid: self.uid,
             gid: self.gid,
             mode: self.mode,
-            acl_digest: self.acl.as_deref().map(digest),
+            acl_digest: self
+                .acl
+                .as_deref()
+                .map(|bytes| format!("sha256:{}", hex::encode(Sha256::digest(bytes)))),
         }
     }
 
-    pub(super) fn install(&self, file: &File, initial: &Metadata) -> Result<()> {
+    pub(crate) fn install(&self, file: &File, initial: &Metadata) -> io::Result<()> {
         let uid = (self.uid != initial.uid()).then_some(self.uid);
         let gid = (self.gid != initial.gid()).then_some(self.gid);
         if uid.is_some() || gid.is_some() {
@@ -88,46 +102,51 @@ impl FileAccess {
             )?;
             xattr_io(fchown(file, uid.map(Uid::from_raw), gid.map(Gid::from_raw)))?;
         }
-        io(file.set_permissions(fs::Permissions::from_mode(self.mode)))?;
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(self.mode))?;
         if let Some(acl) = &self.acl {
             xattr_io(fsetxattr(file, ACL, acl, XattrFlags::empty()))?;
         } else if read_acl(file)?.is_some() {
             xattr_io(fremovexattr(file, ACL))?;
         }
         reject(
-            Self::read(file, &io(file.metadata())?)?.state() != self.state(),
-            "could not reproduce the exact canonical access metadata",
+            Self::read(file, &file.metadata()?)?.state() != self.state(),
+            "could not reproduce the exact access metadata",
         )
     }
 }
 
-fn xattr_io<T>(result: rustix::io::Result<T>) -> Result<T> {
-    result.map_err(|error| {
-        fail(format!(
-            "cannot read or preserve landing access metadata: {error}"
-        ))
-    })
+fn reject(invalid: bool, reason: &str) -> io::Result<()> {
+    if invalid {
+        Err(io::Error::other(reason))
+    } else {
+        Ok(())
+    }
 }
 
-fn read_acl(file: &File) -> Result<Option<Vec<u8>>> {
+fn xattr_io<T>(result: rustix::io::Result<T>) -> io::Result<T> {
+    result.map_err(io::Error::from)
+}
+
+fn read_acl(file: &File) -> io::Result<Option<Vec<u8>>> {
     let length = xattr_io(flistxattr_query(file))?;
     if length == 0 {
         return Ok(None);
     }
     reject(
         length > MAX_XATTR_BYTES,
-        "landing extended attribute list exceeds its bound",
+        "extended attribute list exceeds its bound",
     )?;
     let mut names = vec![0; length];
     let count = xattr_io(flistxattr(file, names.as_mut_slice()))?;
     reject(
         count != length || names != b"system.posix_acl_access\0",
-        "cannot preserve changing or unsupported extended attributes during landing",
+        "cannot preserve changing or unsupported extended attributes",
     )?;
     let length = xattr_io(fgetxattr_query(file, ACL))?;
     reject(
         length == 0 || length > MAX_XATTR_BYTES,
-        "invalid landing POSIX ACL size",
+        "invalid POSIX ACL size",
     )?;
     let mut acl = vec![0; length];
     reject(

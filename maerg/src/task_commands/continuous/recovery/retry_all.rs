@@ -440,7 +440,7 @@ fn publish_queue(
             "queue changed outside the approved bulk retry",
         ));
     }
-    replace_file_atomically(&path, text)
+    replace_file_preserving_access(&path, text)
 }
 
 fn journal_text(path: &Path) -> Result<String> {

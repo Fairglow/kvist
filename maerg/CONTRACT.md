@@ -152,6 +152,9 @@ A matching shelf can resume without consuming the saved copy. Unpublished
 snapshots are best-effort and may expire under ordinary Git garbage collection;
 Kvist creates no durable refs for them. If a snapshot expires, Kvist reports
 that it cannot resume and retains the attempt evidence for explicit restart.
+If the exact saved file permissions cannot be reproduced, or a candidate fails
+verification, Kvist does not replace the active shelf or change the publishing
+checkout. Attempt diagnostics and private candidate artifacts may be retained.
 
 A proven disjoint advance of the same target requires fresh verification and
 refreshes completed review evidence without rerunning authoring; changes to

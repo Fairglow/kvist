@@ -9799,7 +9799,7 @@ tasks:
     description: "Materialize a committed revision in an owned detached Git worktree without checkout hooks or filters. Save the approved task delta without a durable ref and validate its exact task, base, policy, phase and attempt provenance before resume."
     context: "Do not capture pre-existing shared-checkout changes or use the stash or a topic branch to identify a shelf."
     purpose: "Retain complete task-owned effects on a best-effort basis without allowing expired work to masquerade as a pristine start."
-    expected_outcome: "White-box tests cover additions, deletions, modes, dirty checkout preservation, unsupported paths, tampering, interrupted parking and expired snapshots."
+    expected_outcome: "White-box tests cover additions, deletions, exact access metadata or atomic restore refusal, dirty checkout preservation, unsupported paths, tampering, interrupted parking and expired snapshots."
     kind: implementation
     status: pending
     depends_on:

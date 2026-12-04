@@ -350,7 +350,7 @@ fn apply_write(staged: &StagedIntent, resolved: &Path) -> Result<()> {
             })
         }
         Ok(metadata) if metadata.is_file() => {
-            file_io::replace_authored_file(resolved, &staged.content)
+            file_io::replace_file_preserving_access(resolved, &staged.content)
         }
         Ok(_) => Err(KvistError::AuthoringEffectFailed {
             call_id: staged.call_id.clone(),
@@ -392,7 +392,7 @@ fn apply_edit(staged: &StagedIntent, resolved: &Path, revision: &str) -> Result<
     if identity_of(current.as_bytes()) != revision {
         return Ok(ApplyOutcome::StaleRevision);
     }
-    file_io::replace_authored_file(resolved, &staged.content)?;
+    file_io::replace_file_preserving_access(resolved, &staged.content)?;
     Ok(ApplyOutcome::Applied)
 }
 
