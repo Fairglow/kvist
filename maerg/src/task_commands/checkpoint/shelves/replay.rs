@@ -113,7 +113,9 @@ impl Store<'_> {
                 &format!("shelf needs reconciliation: target overlaps a shelved path at {path:?}"),
             )?;
             reject(
-                overlaps(path, &required) || !self.is_disjoint_source_input(path)?,
+                overlaps(path, &required)
+                    || (!self.is_disjoint_source_input(path)?
+                        && !self.independent_queue_advance(path, &base, &target)?),
                 &format!(
                     "shelf needs reconciliation: target changed a controlled input at {path:?}"
                 ),

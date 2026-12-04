@@ -1029,7 +1029,9 @@ pub(super) fn decision_preflight(context: &TaskContext, secret: &[u8]) -> Result
     Ok(())
 }
 
-pub(super) fn item_groups(tasks: &[Task]) -> Result<BTreeMap<String, Vec<String>>> {
+pub(in crate::task_commands) fn item_groups(
+    tasks: &[Task],
+) -> Result<BTreeMap<String, Vec<String>>> {
     let stems = tasks
         .iter()
         .filter(|task| task.item.is_none())
@@ -1100,7 +1102,7 @@ fn item_stem(id: &str) -> Option<String> {
     })
 }
 
-fn definition_digest(queue: &TaskQueue) -> Result<String> {
+pub(in crate::task_commands) fn definition_digest(queue: &TaskQueue) -> Result<String> {
     let definitions = queue
         .tasks
         .iter()

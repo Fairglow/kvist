@@ -2229,6 +2229,10 @@ bytes for landing recovery, but commit only the published item's queue
 changes relative to the committed queue; an unrelated private phase must
 not become a published prerequisite. Treat unresolved landing and unproven
 attempt effects as execution fences, not as clean park states.
+Build the committed queue image from the target's queue, after verifying the
+live queue has the same definitions and component revision state. An
+automatic replay can accept only queue drift from completed independent items,
+never a change to the active item's committed states or prerequisites.
 
 ### Continuous-run recovery
 

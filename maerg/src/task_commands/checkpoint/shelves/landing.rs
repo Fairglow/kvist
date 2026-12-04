@@ -15,7 +15,6 @@ const INDEX: &str = "index.post";
 pub(in crate::task_commands) struct QueueUpdate<'a> {
     pub before: &'a [u8],
     pub live_after: &'a [u8],
-    pub committed_after: &'a [u8],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +97,7 @@ impl Store<'_> {
             .ok_or_else(|| fail("task queue must be committed before detached publication"))?
             .mode;
         reject(
-            [queue.before, queue.live_after, queue.committed_after]
+            [queue.before, queue.live_after]
                 .iter()
                 .any(|bytes| bytes.len() as u64 > MAX_SCOPE_FILE_BYTES),
             "task queue exceeds the publication bound",
@@ -110,6 +109,7 @@ impl Store<'_> {
                 after: Some(image(queue.live_after, queue_mode)),
             },
         );
+        let committed_queue = self.publication_queue(&base, queue.before, queue.live_after)?;
         let queue_oid = text(git(
             self.context,
             None,
@@ -121,7 +121,7 @@ impl Store<'_> {
                 "--no-filters",
                 "--stdin",
             ],
-            queue.committed_after,
+            &committed_queue,
             128,
         )?)?;
         let queue_entry = GitEntry {

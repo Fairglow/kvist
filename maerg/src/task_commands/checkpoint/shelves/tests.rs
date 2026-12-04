@@ -2,7 +2,10 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::super::tests::Repo;
 use super::*;
-use crate::task_queue::Timestamp;
+use crate::task_queue::{
+    ComponentState, Revalidation, RevalidationState, Task, TaskQueue, TaskStatus, TaskTimestamps,
+    Timestamp,
+};
 
 const SECRET: &[u8] = b"detached shelf fixture";
 
@@ -48,7 +51,7 @@ fn observe_attempt(repo: &Repo, phase: &Phase) {
 }
 
 fn prepare_landing(repo: &Repo, store: &Store<'_>) {
-    let phase = phase("a-implement", "attempt-0001", TaskKind::Implementation);
+    let phase = phase("a-implement-code", "attempt-0001", TaskKind::Implementation);
     let projection = store.begin(phase.clone()).unwrap();
     let private = projection.source().project_dir;
     let main = "component/src/main.rs";
@@ -71,17 +74,84 @@ fn prepare_landing(repo: &Repo, store: &Store<'_>) {
     ]);
     observe_attempt(repo, &phase);
     store.park(&phase, &effects).unwrap();
+    let before = fs::read(repo.context.component_dir.join("TODOS.yaml")).unwrap();
+    let mut queue = crate::task_queue::parse(std::str::from_utf8(&before).unwrap()).unwrap();
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    let after = crate::task_queue::serialize(&queue).unwrap();
     store
         .prepare_landing(landing::QueueUpdate {
-            before: b"item a prepublication, item b parked\n",
-            live_after: b"item a completed, item b parked\n",
-            committed_after: b"item a completed, item b pending\n",
+            before: &before,
+            live_after: after.as_bytes(),
         })
         .unwrap();
 }
 
+fn fixture_queue() -> TaskQueue {
+    let at = Timestamp::now().unwrap();
+    let task = |id: &str| Task {
+        id: id.into(),
+        item: None,
+        title: format!("Implement {id}"),
+        description: "An independent source edit".into(),
+        context: "Fixture source".into(),
+        purpose: "Exercise detached publication".into(),
+        expected_outcome: "Task delta lands atomically".into(),
+        kind: TaskKind::Implementation,
+        status: TaskStatus::Pending,
+        depends_on: Vec::new(),
+        requirements: vec!["REQUIREMENTS.md#REQ-FIXTURE".into()],
+        timestamps: TaskTimestamps {
+            created_at: at.clone(),
+            updated_at: at.clone(),
+            completed_at: None,
+            recovered: false,
+        },
+        regression_tests: Vec::new(),
+        required_read_paths: Vec::new(),
+        blocked_reason: None,
+        recovery_state: None,
+        acceptance_id: None,
+        disposition: None,
+    };
+    TaskQueue {
+        schema_version: 1,
+        component: ComponentState {
+            requirements_revision: digest(b"requirements"),
+            contract_revision: digest(b"contract"),
+            design_revision: digest(b"design"),
+            parent_contract: None,
+            revalidation: Revalidation {
+                state: RevalidationState::Current,
+                checked_at: at.clone(),
+                stale_since: None,
+                causes: Vec::new(),
+            },
+        },
+        tasks: vec![task("a-implement-code"), task("b-implement-code")],
+    }
+}
+
+fn landing_store<'a>(repo: &'a Repo, lock: &'a TaskLock, id: &str) -> Store<'a> {
+    let queue = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
+    Store::for_item(
+        &repo.context,
+        lock,
+        SECRET,
+        id,
+        &crate::task_commands::continuous::definition_digest(&queue).unwrap(),
+        &digest(b"policy"),
+    )
+    .unwrap()
+}
+
 fn landing_fixture() -> Repo {
     let repo = Repo::new();
+    let mut queue = fixture_queue();
+    repo.write(
+        "component/TODOS.yaml",
+        &crate::task_queue::serialize(&queue).unwrap(),
+    );
     repo.write("component/src/remove.rs", "old\n");
     repo.write("component/src/other.rs", "original\n");
     repo.git(&["add", "."]);
@@ -92,9 +162,11 @@ fn landing_fixture() -> Repo {
     repo.git(&["add", "component/src/other.rs"]);
     repo.write("component/src/other.rs", "unstaged edit\n");
     repo.write("component/src/untracked.rs", "untracked edit\n");
+    queue.tasks[1].status = TaskStatus::Blocked;
+    queue.tasks[1].blocked_reason = Some("Parked with a local blocker".into());
     repo.write(
         "component/TODOS.yaml",
-        "item a prepublication, item b parked\n",
+        &crate::task_queue::serialize(&queue).unwrap(),
     );
     repo
 }
@@ -103,9 +175,24 @@ fn landing_fixture() -> Repo {
 fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     let repo = landing_fixture();
     let lock = lock(&repo);
-    let a = store(&repo, &lock, "delivery-a");
+    let a = landing_store(&repo, &lock, "a");
     let stash = repo.git(&["rev-parse", "refs/stash"]);
     let staged = repo.git(&["rev-parse", ":component/src/other.rs"]);
+    let b = landing_store(&repo, &lock, "b");
+    let phase_b = phase("b-implement-code", "attempt-0001", TaskKind::Implementation);
+    let projection = b.begin(phase_b.clone()).unwrap();
+    let private = projection.source().project_dir;
+    let parked_path = "component/src/parked.rs";
+    fs::write(private.join(parked_path), b"parked\n").unwrap();
+    observe_attempt(&repo, &phase_b);
+    b.park(
+        &phase_b,
+        &BTreeMap::from([(
+            parked_path.to_owned(),
+            Some(tree::image(private, parked_path, 1024).unwrap().0),
+        )]),
+    )
+    .unwrap();
     prepare_landing(&repo, &a);
     let prepared = a.read().unwrap().unwrap();
     let pin = prepared.saved.as_ref().unwrap();
@@ -114,14 +201,19 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
         repo.git(&["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]),
         "component/TODOS.yaml\ncomponent/src/main.rs\ncomponent/src/new.rs\ncomponent/src/remove.rs",
     );
-    assert_eq!(
-        repo.git(&["show", "HEAD:component/TODOS.yaml"]),
-        "item a completed, item b pending"
-    );
-    assert_eq!(
-        fs::read(repo.directory.path().join("component/TODOS.yaml")).unwrap(),
-        b"item a completed, item b parked\n"
-    );
+    let committed =
+        crate::task_queue::parse(&repo.git(&["show", "HEAD:component/TODOS.yaml"])).unwrap();
+    let live = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
+    assert_eq!(committed.tasks[0], live.tasks[0]);
+    assert_eq!(committed.tasks[0].status, TaskStatus::Completed);
+    assert_eq!(committed.tasks[1].status, TaskStatus::Pending);
+    assert_eq!(live.tasks[1].status, TaskStatus::Blocked);
+    let advanced = landing_store(&repo, &lock, "b");
+    let replay = advanced.plan_replay(&BTreeSet::new()).unwrap();
+    assert!(replay.inventory.contains_key(parked_path));
+    assert!(replay.inventory.contains_key("component/src/new.rs"));
+    assert!(!private.join("component/src/new.rs").exists());
+    assert!(!repo.context.project_dir.join(parked_path).exists());
     assert_eq!(
         repo.git(&["diff", "--cached", "--name-only"]),
         "component/src/other.rs"
@@ -159,7 +251,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     let published = a.read().unwrap().unwrap();
     a.write(&prepared, Some(&published)).unwrap();
     assert_eq!(
-        store(&repo, &lock, "delivery-a").finish_landing().unwrap(),
+        landing_store(&repo, &lock, "a").finish_landing().unwrap(),
         commit
     );
     lock.release().unwrap();
@@ -169,7 +261,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
 fn landing_never_retries_a_mixed_state_or_overwrites_a_concurrent_edit() {
     let repo = landing_fixture();
     let lock = lock(&repo);
-    let a = store(&repo, &lock, "delivery-a");
+    let a = landing_store(&repo, &lock, "a");
     let head = head_branch(&repo.context).unwrap();
     let index = fs::read(repo.directory.path().join(".git/index")).unwrap();
     prepare_landing(&repo, &a);

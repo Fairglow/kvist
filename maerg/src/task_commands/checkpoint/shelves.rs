@@ -14,6 +14,7 @@ use crate::task_commands::{
 use crate::task_queue::valid_task_id;
 
 mod landing;
+mod queue;
 mod replay;
 mod tree;
 
