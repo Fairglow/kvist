@@ -18,16 +18,16 @@ tasks:
     purpose: "Let operators move from an idea to bounded and traceable pending tasks."
     expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: awaiting-decision
     depends_on: []
     requirements:
       - "DESIGN.md#standalone-task-planning"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-04T17:35:53Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/maerg/.kvist/attention/task-planning-implement-code.md. Raw proposal evidence: /opt/proj/kvist/./maerg/.kvist/authoring/proposals."
     recovery_state: null
     disposition: reset
   - id: "task-planning-write-tests"
@@ -6010,7 +6010,7 @@ tasks:
     purpose: "Stop shared environment failures before inference and keep completed authoring available for verification."
     expected_outcome: "White-box and supervised fixture tests cover exact retained-input recovery and successful verification without model replay."
     kind: implementation
-    status: pending
+    status: in-progress
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
@@ -6019,7 +6019,7 @@ tasks:
       - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-04T17:36:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -9771,6 +9771,161 @@ tasks:
     timestamps:
       created_at: "2026-12-04T09:28:32Z"
       updated_at: "2026-12-04T09:28:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-projection"
+    item: "detached-task-shelves"
+    title: "Separate task source projection from canonical authority"
+    description: "Pass an explicit source root through protected authoring, verification and independent review. Keep runner identity, policy, canonical queue, intent and attempt paths owned by the original project."
+    context: "RFC-0001 is bootstrap-approved independently of Forma. First test an alternate source projection with no change to default dispatch."
+    purpose: "Allow an isolated checkout without reusing approval for a different project."
+    expected_outcome: "Fixtures verify confined source effects, approved read-only dependency mounts and correct evidence ownership with distinct roots."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-storage"
+    item: "detached-task-shelves"
+    title: "Persist authenticated private worktree shelves"
+    description: "Materialize a committed revision in an owned detached Git worktree without checkout hooks or filters. Pin the approved task delta and validate its exact task, base, policy, phase and attempt provenance before resume."
+    context: "Do not capture pre-existing shared-checkout changes or use the stash or a topic branch to identify a shelf."
+    purpose: "Ensure parking retains complete task-owned effects and is never mistaken for a pristine start."
+    expected_outcome: "White-box tests cover additions, deletions, modes, dirty checkout preservation, unsupported paths, tampering and interrupted parking."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-projection"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-landing"
+    item: "detached-task-shelves"
+    title: "Prepare and recover exact shelf reconciliation and publication"
+    description: "Reapply provably disjoint deltas privately and reverify; make overlap and restart revision-bound. Journal the exact pre- and post-state of landing and publish only owned verified paths through the checkpoint transaction."
+    context: "Guard branch, tip, index, queue and worktree before publication. Keep the shelf and any conflicting user edits on uncertainty."
+    purpose: "Land isolated verified work without absorbing or discarding unrelated changes."
+    expected_outcome: "Tests cover disjoint and overlapping drift, preserved restart history, concurrent changes and interrupted landing."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-storage"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-implement-code"
+    item: "detached-task-shelves"
+    title: "Integrate opt-in detached worktree scheduling and status"
+    description: "Bind detached execution to approved item-checkpoint policy. Reuse one workspace across serial phases; dispatch independent ready tasks only after known effects park and release dependants only after guarded publication."
+    context: "Expose parked, needs reconciliation and fenced separately. Preserve other run modes and retained shared-worktree runs."
+    purpose: "Let independent tasks verify without seeing unfinished task effects."
+    expected_outcome: "White-box tests verify opt-in scoping, park-and-continue scheduling, dependency release, cancellation fences, and recovery without overwrites."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-landing"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-contract-tests"
+    item: "detached-task-shelves"
+    title: "Public contract: exercise isolated dispatch and resume"
+    description: "From public interfaces only, park one task after writing tracked and new source, checkpoint an independent task, then resume after disjoint and overlapping target changes."
+    context: "Use a disposable repository with staged, unstaged, ignored and stash data unrelated to either task."
+    purpose: "Verify task separation and preservation through the operator interfaces."
+    expected_outcome: "Independent tests cover unchanged, disjoint, conflicting and interrupted recovery without altering unrelated checkout or stash state."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "contract_detached_task_shelves"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-source-review"
+    item: "detached-task-shelves"
+    title: "Independently review shelf and landing state transitions"
+    description: "Inspect shelf identities, state transitions and checkpoint recovery with the named tests."
+    context: "Worktrees are disposable only after publication and queue reconciliation are durable."
+    purpose: "Find defects in resumability, attribution or concurrent landing."
+    expected_outcome: "Record actionable findings with source and test references."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-security-audit"
+    item: "detached-task-shelves"
+    title: "Audit worktree isolation and mutation authority"
+    description: "Check source and contract-writer isolation, approved runner binding, Git subprocess and path handling, and safe recovery under tamper and concurrent edits."
+    context: "No shelf or detached checkout grants access to the canonical queue, user stash or external Git programs."
+    purpose: "Identify authority or preservation gaps before enabling shelving."
+    expected_outcome: "Record concrete findings and supporting evidence independently."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-detached-task-shelves-compliance-review"
+    item: "detached-task-shelves"
+    title: "Compare observed task shelving with approved intent"
+    description: "Derive clean-slate observed behavior, then compare it and named test evidence with the approved intent in a separate source-blind context."
+    context: "Publication alone is neither compliance nor human acceptance."
+    purpose: "Surface mismatches for explicit arbitration."
+    expected_outcome: "Record the correspondence or gaps without accepting the task automatically."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-detached-task-shelves-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-04T18:11:32Z"
+      updated_at: "2026-12-04T18:11:32Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -2427,10 +2427,10 @@ pub fn run_offline_cargo_verification(
 
 #[derive(Default)]
 pub(crate) struct RustBaselineCache {
-    observed: Option<(BaselineInputs, ExecutionResult)>,
+    observed: Option<(BaselineInputs, [Option<ExecutionResult>; 2])>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct BaselineInputs {
     paths: Vec<(PathBuf, rust_environment::Fingerprint)>,
     lock: String,
@@ -2439,20 +2439,20 @@ struct BaselineInputs {
     toolchain: PathBuf,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_rust_verification_baseline(
     config: &SandboxConfig,
     project_root: &Path,
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
     component_dir: &Path,
-    options: ExecutionOptions,
+    timeout: Duration,
+    output_limit: usize,
     contract_writer: bool,
     cache: &mut RustBaselineCache,
-) -> Result<Option<ExecutionResult>> {
-    if !contract_writer
-        && !cargo_context::has_local_dependencies(config, project_root, component_dir)?
-    {
-        return Ok(None);
-    }
+    mut inspect: impl FnMut(&str, &ExecutionResult) -> Result<()>,
+) -> Result<()> {
+    let check_build = contract_writer
+        || cargo_context::has_local_dependencies(config, project_root, component_dir)?;
     let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
         config,
@@ -2471,34 +2471,79 @@ pub(crate) fn check_rust_verification_baseline(
                 directory: projection.directory.clone(),
                 toolchain: request.toolchain_root.to_owned(),
             });
-            if let Some((previous, result)) = &cache.observed
-                && inputs.as_ref() == Some(previous)
+            let started = Instant::now();
+            let checks = [
+                (native_cargo::OfflineCommand::Format, "cargo fmt --check", 1),
+                (
+                    native_cargo::OfflineCommand::Build,
+                    "cargo build --offline --locked",
+                    101,
+                ),
+            ];
+            for (index, (stage, command, failure_code)) in checks
+                .into_iter()
+                .take(1 + usize::from(check_build))
+                .enumerate()
             {
-                return Ok(Some(result.clone()));
+                if let Some((previous, results)) = &cache.observed
+                    && inputs.as_ref() == Some(previous)
+                    && let Some(result) = &results[index]
+                {
+                    inspect(command, result)?;
+                    continue;
+                }
+                let remaining = timeout.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err(KvistError::SandboxUnavailable {
+                        runner: config.runner.clone(),
+                        reason: format!(
+                            "Rust verification preflight exhausted its deadline before `{command}`"
+                        ),
+                    });
+                }
+                if index > 0 {
+                    reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+                }
+                let result = execute_offline_cargo_request(
+                    config,
+                    request,
+                    ExecutionOptions {
+                        timeout: Some(remaining),
+                        output_limit: Some(output_limit),
+                        live_stdout: None,
+                    },
+                    stage,
+                    projection,
+                    CargoParallelism::Normal,
+                    Some(&cancellation),
+                )?;
+                if result.cancelled {
+                    return Err(KvistError::Sav(sav::Error::Cancelled));
+                }
+                if !result.timed_out
+                    && !result.output_limit_exceeded
+                    && !result.process_limit_exceeded()
+                    && result.output.status.code() == Some(failure_code)
+                {
+                    if let Some(inputs) = &inputs
+                        && inputs.paths.iter().all(|(path, before)| {
+                            fs::symlink_metadata(path)
+                                .is_ok_and(|after| rust_environment::fingerprint(&after) == *before)
+                        })
+                    {
+                        let (previous, results) = cache
+                            .observed
+                            .get_or_insert_with(|| (inputs.clone(), [None, None]));
+                        if previous != inputs {
+                            *previous = inputs.clone();
+                            *results = [None, None];
+                        }
+                        results[index] = Some(result.clone());
+                    }
+                    inspect(command, &result)?;
+                }
             }
-            let result = execute_offline_cargo_request(
-                config,
-                request,
-                options,
-                native_cargo::OfflineCommand::Build,
-                projection,
-                CargoParallelism::Normal,
-                Some(&cancellation),
-            )?;
-            if let Some(inputs) = inputs
-                && !result.timed_out
-                && !result.output_limit_exceeded
-                && !result.cancelled
-                && !result.process_limit_exceeded()
-                && result.output.status.code() == Some(101)
-                && inputs.paths.iter().all(|(path, before)| {
-                    fs::symlink_metadata(path)
-                        .is_ok_and(|after| rust_environment::fingerprint(&after) == *before)
-                })
-            {
-                cache.observed = Some((inputs, result.clone()));
-            }
-            Ok(Some(result))
+            Ok(())
         },
     )
 }

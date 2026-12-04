@@ -126,6 +126,66 @@ fn standalone_apply_rejects_drift_and_preserves_a_paused_task() {
 }
 
 #[test]
+fn manual_idea_draft_previews_exact_work_and_apply_preserves_prior_state() {
+    let fixture = Fixture::new();
+    fs::write(fixture.project.path().join("Cargo.lock"), "version = 4\n").unwrap();
+    let before = fixture.input();
+    let staged = super::super::super::planning::stage_with(
+        fixture.project.path(),
+        Path::new("."),
+        Some("Distinguish empty queues in the task listing"),
+        None,
+        None,
+        |_, _, phase, brief, _| match phase {
+            "decision-queue-plan" => {
+                assert_eq!(
+                    brief["human_request"],
+                    "Distinguish empty queues in the task listing"
+                );
+                Ok(draft("REQUIREMENTS.md#Functional-requirements").to_string())
+            }
+            "decision-intent-review" => Ok("Advisory: the proposed scope is bounded.".to_owned()),
+            _ => panic!("unexpected phase {phase}"),
+        },
+    )
+    .unwrap();
+    let id = staged.plan_id.as_deref().unwrap();
+    let approval = staged.approval.as_deref().unwrap();
+    // The preview emphasizes the added delivery and carries the exact approval.
+    assert!(staged.message.contains("### `empty-queue-output`"));
+    assert!(
+        staged
+            .message
+            .contains(&format!("kvist task apply . {id} --approve {approval}")),
+        "{}",
+        staged.message
+    );
+    assert_eq!(staged.actions.len(), 1);
+    // Staging changed no controlled file.
+    assert_eq!(fixture.input().files, before.files);
+    let path = fixture.component().join("TODOS.yaml");
+    let original = fs::read_to_string(&path).unwrap();
+    // A non-exact approval never schedules the work.
+    assert!(apply(fixture.project.path(), Path::new("."), id, "wrong").is_err());
+    // Stale captured inputs refuse; a new plan is required.
+    fs::write(&path, format!("{original}\n# External change\n")).unwrap();
+    assert!(apply(fixture.project.path(), Path::new("."), id, approval).is_err());
+    fs::write(&path, &original).unwrap();
+    // Exact apply preserves every prior task and guides the operator onward.
+    let output =
+        super::super::super::planning::apply(fixture.project.path(), Path::new("."), id, approval)
+            .unwrap();
+    assert!(
+        output.message.contains("kvist task next"),
+        "{}",
+        output.message
+    );
+    let after = parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(&after.tasks[..before.queue.tasks.len()], before.queue.tasks);
+    assert!(after.tasks.len() > before.queue.tasks.len());
+}
+
+#[test]
 fn large_realistic_queue_can_stage_and_apply_without_exceeding_input_bounds() {
     let fixture = Fixture::new();
     let path = fixture.component().join("TODOS.yaml");

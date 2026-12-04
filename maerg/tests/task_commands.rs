@@ -5444,16 +5444,21 @@ fn rust_quality_project(endpoint: &str) -> TempDir {
 fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     use maerg::task_queue::TaskStatus;
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
 
     let turns = Arc::new(AtomicUsize::new(0));
     let observed = turns.clone();
+    let drifting_suite = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+    let drift = Arc::clone(&drifting_suite);
     let gateway = MockGateway::serve(
         move |body| {
             let request: serde_json::Value = serde_json::from_slice(body).unwrap();
             if request["tools"].is_array() && observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                if let Some(path) = drift.lock().unwrap().take() {
+                    fs::write(path, "#[test] fn declared_case() {}\n").unwrap();
+                }
                 return GATEWAY_WRITE_FILE_BODY.to_owned();
             }
             gateway_text_body("Authoring complete.")
@@ -5487,7 +5492,7 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
             "Cargo.lock",
             "version = 4\n[[package]]\nname = \"baseline-dependency\"\nversion = \"0.1.0\"\n[[package]]\nname = \"quality-fixture\"\nversion = \"0.1.0\"\ndependencies = [\"baseline-dependency\"]\n",
         ),
-        ("tests/src/contract.rs", "#[test] fn declared_case() {}\n"),
+        ("tests/src/contract.rs", "#[test]\nfn declared_case() {}\n"),
         (
             "src/tests/result-evidence.txt",
             "use the real fixture edit broker\n",
@@ -5509,6 +5514,10 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     fi
     ;;
   *'"fmt","--check"'*)
+    if grep -q 'syntax_error' tests/src/contract.rs; then
+      printf 'error: this file contains an unclosed delimiter\n --> /rust/project/tests/src/contract.rs:1:1\n' >&2
+      exit 1
+    fi
     if grep -q ' fn declared_case' tests/src/contract.rs; then
       printf 'Diff in /rust/project/tests/src/contract.rs:1:\n'
       exit 1
@@ -5534,6 +5543,21 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     assert!(!attempt.exists());
 
     fs::write(root.join("dependency/src/lib.rs"), "pub fn ready() {}\n").unwrap();
+    let suite = root.join("tests/src/contract.rs");
+    for text in ["#[test] fn declared_case() {}\n", "fn syntax_error() {\n"] {
+        fs::write(&suite, text).unwrap();
+        let deferred = run();
+        assert!(!deferred.status.success(), "{deferred:?}");
+        let diagnostic = String::from_utf8_lossy(&deferred.stderr);
+        assert!(diagnostic.contains("`cargo fmt --check`"), "{diagnostic}");
+        assert!(diagnostic.contains("no inference ran"), "{diagnostic}");
+        assert!(diagnostic.contains("tests/src/contract.rs"), "{diagnostic}");
+        assert_eq!(fs::read(&queue).unwrap(), before);
+        assert_eq!(turns.load(Ordering::SeqCst), 0);
+        assert!(!attempt.exists());
+    }
+    fs::write(&suite, "#[test]\nfn declared_case() {}\n").unwrap();
+    *drifting_suite.lock().unwrap() = Some(suite);
     let blocked = run();
     assert!(!blocked.status.success(), "{blocked:?}");
     let diagnostic = String::from_utf8_lossy(&blocked.stderr);
@@ -6469,11 +6493,25 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
 #[cfg(target_os = "linux")]
 fn delivery_source_findings_pause_the_public_task_before_specialist_review() {
     use maerg::task_queue::{TaskStatus, parse};
+    use std::sync::{Arc, Mutex};
 
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&requests);
     let gateway = MockGateway::serve(
         move |body| {
             if String::from_utf8_lossy(body).contains("source-only-quality") {
-                gateway_review_body("A material source defect needs remediation.", true)
+                let mut requests = captured.lock().unwrap();
+                requests.push(String::from_utf8_lossy(body).into_owned());
+                let report =
+                    gateway_review_body("A material source defect needs remediation.", true);
+                if requests.len() == 1 {
+                    report.replace(
+                        "REQUIREMENTS.md#Task-selection-and-state-updates",
+                        "REVIEW_TASK.json",
+                    )
+                } else {
+                    report
+                }
             } else {
                 gateway_review_body("A later phase should not run.", false)
             }
@@ -6483,6 +6521,10 @@ fn delivery_source_findings_pause_the_public_task_before_specialist_review() {
     let project = delivery_review_project(&gateway.endpoint);
     let run = run_kvist(&project, &["task", "run", ".", "1"]);
     assert!(run.status.success(), "{run:?}");
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].contains("REQUIREMENTS.md#Task-selection-and-state-updates"));
+    assert!(requests[1].contains("REVIEW_TASK.json is not itself a locator"));
     let output = String::from_utf8_lossy(&run.stdout);
     assert!(output.contains("in source review"), "{output}");
     assert!(output.contains("show one"), "{output}");

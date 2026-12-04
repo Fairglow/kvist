@@ -26,31 +26,44 @@ impl FailureSites {
             }
             _ => sites.unknown = true,
         };
-        if command == "cargo fmt --check" {
+        let format = command == "cargo fmt --check";
+        if format {
             for location in stdout
                 .lines()
                 .filter_map(|line| line.strip_prefix("Diff in "))
             {
-                if let Some((path, _)) = location.trim_end_matches(':').rsplit_once(':') {
-                    add(path);
-                }
+                add(location
+                    .strip_suffix(':')
+                    .and_then(path_before_coordinate)
+                    .unwrap_or_default());
             }
-            sites.unknown |= !stderr.trim().is_empty();
-        } else if command.starts_with("cargo clippy ") || command.starts_with("cargo build ") {
+        }
+        if format || command.starts_with("cargo clippy ") || command.starts_with("cargo build ") {
+            let mut located_error = false;
             let mut lines = stderr.lines().peekable();
             while let Some(line) = lines.next() {
                 let summary = line.starts_with("error: could not compile `")
                     || line.starts_with("error: aborting due to");
+                if format && line.starts_with("Error ") {
+                    add("");
+                }
                 if !summary && (line.starts_with("error[") || line.starts_with("error:")) {
                     match lines
                         .peek()
                         .and_then(|line| line.trim_start().strip_prefix("--> "))
-                        .and_then(|location| location.rsplitn(3, ':').nth(2))
+                        .and_then(path_before_coordinate)
+                        .and_then(path_before_coordinate)
                     {
-                        Some(path) => add(path),
+                        Some(path) => {
+                            located_error = true;
+                            add(path);
+                        }
                         None => add(""),
                     }
                 }
+            }
+            if format && !stderr.trim().is_empty() && !located_error {
+                sites.unknown = true;
             }
         } else {
             sites.unknown = true;
@@ -96,6 +109,11 @@ impl FailureSites {
             .iter()
             .any(|path| crate::contract_tests::immediate_file(suite, path))
     }
+}
+
+fn path_before_coordinate(location: &str) -> Option<&str> {
+    let (path, coordinate) = location.rsplit_once(':')?;
+    (coordinate.parse::<usize>().ok()? > 0).then_some(path)
 }
 
 fn project_path(context: &TaskContext, path: &str) -> Option<PathBuf> {
@@ -343,6 +361,37 @@ mod tests {
             !observe("error: ambiguous relative location\n --> src/lib.rs:1:1")
                 .external_only(&scope, false)
         );
+    }
+
+    #[test]
+    fn rustfmt_parse_errors_are_attributed_only_when_every_error_has_a_known_path() {
+        let context = TaskContext {
+            project_dir: "/project".into(),
+            component_dir: "/project/maerg".into(),
+            component_path: "maerg".into(),
+        };
+        let scope = [AttemptWriteScope {
+            path: "maerg/src".into(),
+            pre_digest: String::new(),
+        }];
+        let parse = "error: this file contains an unclosed delimiter\n   --> /rust/project/tests/maerg/contract.rs:317:2\n";
+        let observe = |stdout: &str, stderr: &str| {
+            FailureSites::observe(&context, "cargo fmt --check", stdout, stderr)
+        };
+        assert!(observe("", parse).external_only(&scope, false));
+        assert!(observe("", parse).includes_suite(Path::new("tests/maerg")));
+        assert!(
+            !observe("Diff in /rust/project/maerg/src/lib.rs:1:\n", parse)
+                .external_only(&scope, false)
+        );
+        assert!(
+            !observe(
+                "",
+                &format!("{parse}error: rustfmt failed for unknown reasons")
+            )
+            .external_only(&scope, false)
+        );
+        assert!(!observe("Diff in incomplete header\n", parse).external_only(&scope, false));
     }
 
     fn outcome() -> VerificationResult {

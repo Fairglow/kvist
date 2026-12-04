@@ -120,13 +120,23 @@ enum ColorChoice {
 /// Returns the render options and the resolved `[ui] line_numbers`
 /// preference.
 fn render_options(cli: &Cli) -> std::io::Result<(RenderOptions, bool)> {
+    render_options_in(cli, &xdg_config::config_paths(), &xdg_config::theme_paths)
+}
+
+/// Resolve render options against explicit configuration and theme search
+/// roots; the isolated-roots seam used by the resolver regression test.
+fn render_options_in(
+    cli: &Cli,
+    config_paths: &[PathBuf],
+    theme_paths: &dyn Fn(&str) -> Vec<PathBuf>,
+) -> std::io::Result<(RenderOptions, bool)> {
     // The explicit CLI theme name outranks any configured selection, while
     // the `--theme-file` palette always wins over custom theme palettes.
     let explicit_theme = cli.theme.as_deref();
     let mut theme_name = explicit_theme.map(str::to_string);
     let mut custom = None;
     let mut line_numbers = cli.line_numbers;
-    match xdg_config::load() {
+    match xdg_config::load_from(config_paths.iter().cloned()) {
         Ok(config) => {
             if theme_name.is_none() {
                 theme_name = config.ui.theme;
@@ -134,7 +144,7 @@ fn render_options(cli: &Cli) -> std::io::Result<(RenderOptions, bool)> {
             // A configured custom theme is advisory: an unreadable one falls
             // back to defaults instead of breaking zero-setup execution.
             if let Some(name) = config.ui.custom_theme.as_deref() {
-                custom = load_custom_theme(name).ok().flatten();
+                custom = load_custom_theme(name, theme_paths).ok().flatten();
             }
             if config.ui.line_numbers == Some(true) {
                 line_numbers = true;
@@ -162,7 +172,7 @@ fn render_options(cli: &Cli) -> std::io::Result<(RenderOptions, bool)> {
             }
             // Custom theme names must resolve: an explicitly named theme is
             // an error, while a configured one falls back to defaults.
-            Err(_) => match load_custom_theme(name) {
+            Err(_) => match load_custom_theme(name, theme_paths) {
                 Ok(file) => custom = file,
                 Err(error) if explicit_theme.is_some() => return Err(error),
                 Err(_) => {}
@@ -219,12 +229,16 @@ fn render_options(cli: &Cli) -> std::io::Result<(RenderOptions, bool)> {
     Ok((options, line_numbers))
 }
 
-/// Load a named custom theme from the user XDG themes directory and the
-/// system themes directory (user first, R-023). Names that are not single
-/// path components and themes missing from both directories are errors;
-/// callers decide whether a configured theme may fall back to defaults.
-fn load_custom_theme(name: &str) -> std::io::Result<Option<theme_file::ThemeFile>> {
-    let paths = xdg_config::theme_paths(name);
+/// Load a named custom theme using `theme_paths` (user XDG themes directory
+/// first, then the system themes directory; R-023). Names that are not
+/// single path components and themes missing from both directories are
+/// errors; callers decide whether a configured theme may fall back to
+/// defaults.
+fn load_custom_theme(
+    name: &str,
+    theme_paths: &dyn Fn(&str) -> Vec<PathBuf>,
+) -> std::io::Result<Option<theme_file::ThemeFile>> {
+    let paths = theme_paths(name);
     if paths.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -374,6 +388,104 @@ fn run_session_command(
 
 #[cfg(test)]
 mod tests {
+    use super::{Cli, render_options_in, xdg_config};
+    use std::path::Path;
+
+    fn cli_from(args: &[&str]) -> Cli {
+        clap::Parser::try_parse_from(args).unwrap()
+    }
+
+    /// R-021/R-022/R-023: isolated user and system XDG roots drive theme
+    /// resolution; absent configuration preserves defaults and an explicit
+    /// CLI theme outranks any configured or custom theme. No invocation
+    /// writes configuration files.
+    #[test]
+    fn xdg_theme_resolution_preserves_defaults_and_explicit_override() {
+        use blad::{Color, Theme};
+
+        let user = tempfile::tempdir().unwrap();
+        let system = tempfile::tempdir().unwrap();
+        let user_config = user.path().join("kvist").join("config.toml");
+        let system_config = system.path().join("kvist").join("config.toml");
+        let config_paths = [system_config.clone(), user_config.clone()];
+        let theme_paths =
+            |name: &str| xdg_config::theme_paths_in(name, Some(user.path()), system.path());
+
+        // With no configuration anywhere, zero-setup execution succeeds and
+        // keeps the built-in defaults (R-021).
+        let cli = cli_from(&["blad"]);
+        let (options, line_numbers) = render_options_in(&cli, &config_paths, &theme_paths).unwrap();
+        assert_eq!(options.theme, Theme::Dark);
+        assert_eq!(options.palette, None);
+        assert!(!line_numbers);
+
+        // A configured custom XDG theme (R-023) applies its palette, while
+        // the configured [ui] preference is honored.
+        let midnight = user
+            .path()
+            .join("kvist")
+            .join("themes")
+            .join("midnight.toml");
+        std::fs::create_dir_all(midnight.parent().unwrap()).unwrap();
+        std::fs::write(
+            &midnight,
+            "theme = \"terminal\"\n[palette]\nheading = \"#ff00aa\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(user_config.parent().unwrap()).unwrap();
+        std::fs::write(
+            &user_config,
+            "[ui]\ncustom_theme = \"midnight\"\nline_numbers = true\n",
+        )
+        .unwrap();
+        let cli = cli_from(&["blad"]);
+        let (options, line_numbers) = render_options_in(&cli, &config_paths, &theme_paths).unwrap();
+        assert_eq!(options.theme, Theme::Terminal);
+        let palette = options.palette.expect("custom theme palette");
+        assert_eq!(palette.heading, Color::Rgb(0xff, 0x00, 0xaa));
+        assert!(line_numbers);
+
+        // An explicit CLI theme takes precedence: a built-in selection
+        // discards the configured custom theme entirely.
+        let cli = cli_from(&["blad", "--theme", "light"]);
+        let (options, _) = render_options_in(&cli, &config_paths, &theme_paths).unwrap();
+        assert_eq!(options.theme, Theme::Light);
+        assert_eq!(options.palette, None);
+
+        // An explicitly named custom theme resolves from the XDG themes
+        // directories; an unknown name is an error.
+        let cli = cli_from(&["blad", "--theme", "midnight"]);
+        let (options, _) = render_options_in(&cli, &config_paths, &theme_paths).unwrap();
+        assert_eq!(options.theme, Theme::Terminal);
+        assert_eq!(
+            options.palette.expect("custom palette").heading,
+            Color::Rgb(0xff, 0x00, 0xaa)
+        );
+        let cli = cli_from(&["blad", "--theme", "nope"]);
+        let error = render_options_in(&cli, &config_paths, &theme_paths).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+
+        // Resolution never creates configuration files in either root.
+        for path in [user.path(), system.path()].into_iter().flat_map(walk) {
+            assert!(
+                path.is_dir() || path == midnight || path == user_config,
+                "unexpected write: {}",
+                path.display()
+            );
+        }
+        assert!(!system_config.exists());
+    }
+
+    fn walk(root: &Path) -> Vec<std::path::PathBuf> {
+        let mut entries = vec![root.to_path_buf()];
+        if let Ok(children) = std::fs::read_dir(root) {
+            for child in children.flatten() {
+                entries.extend(walk(&child.path()));
+            }
+        }
+        entries
+    }
+
     #[test]
     fn xdg_config_resolution_rules() {
         use super::xdg_config;

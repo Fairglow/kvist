@@ -38,7 +38,7 @@ tasks:
     purpose: "Give operators portable evidence that request admission enforces the published network profile."
     expected_outcome: "contract_deny_egress accepts the baseline and rejects both another mode and deny with a populated source list."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "deny-egress-implement-code"
     requirements:
@@ -48,9 +48,9 @@ tasks:
       - "contract_deny_egress"
     timestamps:
       created_at: "2026-11-30T22:09:48Z"
-      updated_at: "2026-12-04T16:41:08Z"
+      updated_at: "2026-12-04T17:03:27Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed. Retain the contract tests and schedule a separate development task to resolve any behavior discrepancy before retrying. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/galla/contract.rs:79:\n \n fn admit(request: &Value) -> Result<(), String> {\n     let bytes = serde_json::to_vec(request).expect(\"baseline request serializes\");\n-    parse_and_validate(&bytes).map(|_| ()).map_err(|error| error.to_string())\n+    parse_and_validate(&bytes)\n+        .map(|_| ())\n+        .map_err(|error| error.to_string())\n }\n \n /// CONTRACT.md:5-9 states that `network.mode = \"deny\"` with an empty\nDiff in /rust/project/tests/galla/contract.rs:144:\n          but the request was admitted\"\n     );\n }\n+\n\n---\nStderr:\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/galla/contract.rs:79:\n \n fn admit(request: &Value) -> Result<(), String> {\n     let bytes = serde_json::to_vec(request).expect(\"baseline request serializes\");\n-    parse_and_validate(&bytes).map(|_| ()).map_err(|error| error.to_string())\n+    parse_and_validate(&bytes)\n+        .map(|_| ())\n+        .map_err(|error| error.to_string())\n }\n \n /// CONTRACT.md:5-9 states that `network.mode = \"deny\"` with an empty\nDiff in /rust/project/tests/galla/contract.rs:144:\n          but the request was admitted\"\n     );\n }\n+\n\n---\nStderr:\n"
     recovery_state: null
     disposition: reset
   - id: "deny-egress-security-audit"
@@ -2352,7 +2352,7 @@ tasks:
     purpose: "Independently verify scope-aware runner log routing through its public interface."
     expected_outcome: "The public fixture verifies project and standalone log destinations and preserved runner protocol output."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "galla-runtime-routing-implement-code"
     requirements:
@@ -2362,9 +2362,9 @@ tasks:
       - "test_galla_scope_aware_log_routing"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T16:41:08Z"
+      updated_at: "2026-12-04T17:05:53Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed. Retain the contract tests and schedule a separate development task to resolve any behavior discrepancy before retrying. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/galla/contract.rs:317:2\n    |\n 96 | fn contract_deny_egress() {\n    |                           - unclosed delimiter\n...\n317 | }\n    |  ^\n\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/galla/contract.rs:317:2\n    |\n 96 | fn contract_deny_egress() {\n    |                           - unclosed delimiter\n...\n317 | }\n    |  ^\n\n"
     recovery_state: null
     disposition: reset
   - id: "galla-runtime-routing-source-review"

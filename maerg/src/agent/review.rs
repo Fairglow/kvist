@@ -51,10 +51,12 @@ impl ReviewBrief {
             ),
         );
         let frame = format!(
-            "Selected review task `{}`: request `REVIEW_TASK.json` for its review scope, \
-             not as evidence of a result. Use only its declared requirement locators for \
-             decisions.\n\n",
-            redact(&task.id, redactions)
+            "Selected review task `{}`. For its scope, request \
+             {{\"path\":\"REVIEW_TASK.json\",\"start_line\":1,\"end_line\":20}}. \
+             That file is not evidence of a result or a requirement locator. \
+             The exact allowed decision requirement locators are {}.\n\n",
+            redact(&task.id, redactions),
+            serde_json::json!(requirements),
         );
         Self {
             frame,
@@ -414,6 +416,7 @@ impl<'a> ReviewSession<'a> {
         brief: Option<&ReviewBrief>,
     ) -> Result<ReviewReport> {
         let mut pages = Vec::new();
+        let mut corrected_report = false;
         for remaining in (0..=ROUNDS).rev() {
             let frame = if pages.is_empty() {
                 initial.to_owned()
@@ -423,7 +426,8 @@ impl<'a> ReviewSession<'a> {
                     serde_json::json!({"requested_excerpts":pages})
                 )
             };
-            let mut report = self.request_single(phase, frame, remaining, brief)?;
+            let mut report =
+                self.request_single(phase, frame, remaining, brief, &mut corrected_report)?;
             if report.evidence_requests.is_empty() {
                 return Ok(report);
             }
@@ -475,6 +479,7 @@ impl<'a> ReviewSession<'a> {
         mut evidence: String,
         evidence_rounds: usize,
         brief: Option<&ReviewBrief>,
+        corrected_report: &mut bool,
     ) -> Result<ReviewReport> {
         let native = self.choice.native.clone();
         let native = native.as_ref();
@@ -724,7 +729,6 @@ impl<'a> ReviewSession<'a> {
         }
         let retry_policy = model_retry_policy(native);
         let mut attempts = 0;
-        let mut corrected_report = false;
         let report = loop {
             request.max_output_tokens = Some(current_reserve);
             let limits = serde_json::json!({
@@ -931,7 +935,17 @@ impl<'a> ReviewSession<'a> {
                 }
                 error => error,
             });
-            if (structured_decision_json || (!decision_support && !corrected_report))
+            let parsed = match parsed {
+                Ok(report) => {
+                    let response = redact_bounded_report(report, &self.redactions, phase)?;
+                    self.validate_response(phase, response, brief, may_pause)
+                }
+                Err(error) => Err(error),
+            };
+            if (structured_decision_json
+                || (!decision_support
+                    && !*corrected_report
+                    && matches!(&parsed, Err(KvistError::ReviewReportInvalid { .. }))))
                 && attempts < retry_policy.max_attempts
                 && !self.cancellation.is_cancelled()
                 && !self.budget.remaining().is_zero()
@@ -941,14 +955,13 @@ impl<'a> ReviewSession<'a> {
                 if !decision_support
                     && let Some(sav::ModelMessage::System(prompt)) = correction.messages.first_mut()
                 {
-                    prompt.push_str("\nThe previous response was rejected. Return only the specified JSON with a nonempty report, no tool calls, and concrete alternatives if requesting a decision.");
+                    prompt.push_str("\nThe previous response was rejected. Return only the specified JSON with a nonempty report and no tool calls.");
+                    if may_pause {
+                        prompt.push_str(" A decision must use one of the exact allowed requirement locators in the selected task frame and include concrete alternatives. REVIEW_TASK.json is not itself a locator. If the evidence does not establish a material scoped blocker or real choice, report the limitation without requesting a decision.");
+                    }
                 }
                 let corrected_input = sav::runtime::context::estimate_request(&correction);
-                let corrected_max = native
-                    .and_then(|model| model.context_limit)
-                    .map_or(max_context_reserve, |limit| {
-                        limit.saturating_sub(corrected_input).min(1_048_576) as u32
-                    });
+                let corrected_max = limit.saturating_sub(corrected_input).min(1_048_576) as u32;
                 let corrected_reserve = current_reserve.min(corrected_max);
                 correction.max_output_tokens = Some(corrected_reserve);
                 if corrected_reserve < min_input_reserve
@@ -956,7 +969,7 @@ impl<'a> ReviewSession<'a> {
                 {
                     break parsed?;
                 }
-                corrected_report = true;
+                *corrected_report = true;
                 request = correction;
                 estimated_input = corrected_input;
                 max_context_reserve = corrected_max;
@@ -969,7 +982,7 @@ impl<'a> ReviewSession<'a> {
                     "{}",
                     redact_bounded(
                         &format!(
-                            "Review: {phase} returned an invalid response ({error}); regenerating (attempt {}/{}) for strict JSON.",
+                            "Review: {phase} returned an invalid response ({error}); regenerating (attempt {}/{}) with correction guidance.",
                             attempts + 1,
                             retry_policy.max_attempts,
                         ),
@@ -982,9 +995,20 @@ impl<'a> ReviewSession<'a> {
             break parsed?;
         };
         self.min_reserve = self.min_reserve.max(current_reserve);
-        let response = redact_bounded_report(report, &self.redactions, phase)?;
+        Ok(report)
+    }
+
+    fn validate_response(
+        &mut self,
+        phase: &'static str,
+        response: ReviewResponse,
+        brief: Option<&ReviewBrief>,
+        may_pause: bool,
+    ) -> Result<ReviewReport> {
         let mut decisions = Vec::new();
-        if !decision_support && response.decision_required && response.evidence_requests.is_empty()
+        if !self.decision_support
+            && response.decision_required
+            && response.evidence_requests.is_empty()
         {
             let proposal = response
                 .decision
@@ -1012,7 +1036,7 @@ impl<'a> ReviewSession<'a> {
                     self.log(&serde_json::json!({
                         "type":"review_decision_rejected", "phase":phase, "reason":reason,
                     }))?;
-                    if delivery_review {
+                    if brief.is_some_and(|brief| brief.delivery) {
                         return Err(KvistError::ReviewReportInvalid {
                             phase,
                             reason: format!(

@@ -38,10 +38,6 @@ pub(crate) struct ConfigFile {
 /// Load the system configuration first, then the user configuration; the
 /// user layer overrides the system layer field by field. Absent files
 /// preserve defaults, so zero-setup execution never fails.
-pub(crate) fn load() -> io::Result<ConfigFile> {
-    load_from(config_paths())
-}
-
 pub(crate) fn load_from(paths: impl IntoIterator<Item = PathBuf>) -> io::Result<ConfigFile> {
     let mut merged = ConfigFile::default();
     for path in paths {
@@ -116,7 +112,7 @@ pub(crate) fn theme_paths(name: &str) -> Vec<PathBuf> {
     theme_paths_in(name, user_config_home().as_deref(), &system_config_home())
 }
 
-fn theme_paths_in(name: &str, user: Option<&Path>, system: &Path) -> Vec<PathBuf> {
+pub(super) fn theme_paths_in(name: &str, user: Option<&Path>, system: &Path) -> Vec<PathBuf> {
     let valid = !name.is_empty()
         && name != "."
         && name != ".."

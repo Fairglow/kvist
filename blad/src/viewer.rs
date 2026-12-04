@@ -601,8 +601,9 @@ mod tests {
 
     #[test]
     fn viewer_scrolls_but_ignores_host_function_keys() {
-        // R-020: forwarded scroll events are consumed and change the rendered
-        // location, while host function keys stay untouched (comment refresh).
+        // R-020: forwarded keyboard and mouse scroll events are consumed and
+        // change the rendered location, while global host shortcuts (F-keys,
+        // Ctrl+Tab) stay untouched by handle_event.
         let mut viewer = DocumentViewer::from_text(
             &long_document(),
             ViewerOptions {
@@ -643,6 +644,13 @@ mod tests {
         for code in [KeyCode::F(1), KeyCode::F(5), KeyCode::F(12)] {
             assert_eq!(viewer.handle_event(&key(code)), EventOutcome::Ignored);
         }
+        // Ctrl+Tab is a named global host shortcut (CONTRACT.md
+        // "Library Embedding API") and must also be left to the host.
+        let ctrl_tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL);
+        assert_eq!(
+            viewer.handle_event(&Event::Key(ctrl_tab)),
+            EventOutcome::Ignored
+        );
 
         // The rendered location changed and the summary left TOP.
         let mut after = sentinel_buffer(ratatui::layout::Rect::new(0, 0, 20, 6));

@@ -7,10 +7,13 @@
 !/.config/nextest.toml
 /.idea
 .kvist
-# Shared vendor policy may be version controlled; generated state stays local.
+# Shared vendor policy and repository-authored proposals may be version controlled.
 !/.kvist/
 /.kvist/*
 !/.kvist/vendor.toml
+!/.kvist/proposals/
+/.kvist/proposals/*
+!/.kvist/proposals/RFC-0001-task-shelving.md
 # Ignore skott runtime data (session journals + transcripts)
 .skott/
 /.vscode

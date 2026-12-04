@@ -1270,6 +1270,18 @@ mod tests {
             "deletion must be styled red: {deletion:?}"
         );
 
+        // The hunk coordinate line carries its own cyan style from the shared
+        // diff roles, distinct from the deletion's red, pinning the patch's
+        // structured styling alongside the stream and header checks.
+        let hunk = output
+            .lines()
+            .find(|line| strip_ansi(line).contains("@@ -1,2 +1,2 @@"))
+            .expect("hunk line present");
+        assert!(
+            hunk.contains("\x1b[36m") && !hunk.contains("\x1b[31m"),
+            "hunk must be styled cyan, not red: {hunk:?}"
+        );
+
         // An unknown tool has no CLI equivalent, so no header line appears.
         let unknown = ToolCallRecord {
             name: "shell.exec",

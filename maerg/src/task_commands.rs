@@ -5710,7 +5710,7 @@ fn execute_task_under_lock(
             .map_err(continuous::component_fence)?;
             if rust_verification {
                 let policy = task_verification_policy(&config)?;
-                let baseline = crate::sandbox::check_rust_verification_baseline(
+                crate::sandbox::check_rust_verification_baseline(
                     sandbox_config,
                     project_dir,
                     crate::vendor_command::ProtectedCargoAdmission {
@@ -5720,35 +5720,22 @@ fn execute_task_under_lock(
                         policy_identity: &policy_identity,
                     },
                     &context.component_dir,
-                    crate::sandbox::ExecutionOptions {
-                        timeout: Some(std::time::Duration::from_secs(policy.timeout_seconds)),
-                        output_limit: Some(policy.max_output_bytes),
-                        live_stdout: None,
-                    },
+                    std::time::Duration::from_secs(policy.timeout_seconds),
+                    policy.max_output_bytes,
                     suite.is_some(),
                     baseline_cache,
-                )
-                .map_err(classify_admission_error)?;
-                if let Some(baseline) = baseline {
-                    if baseline.cancelled {
-                        return Err(cancelled_before_authoring());
-                    }
-                    if !baseline.timed_out
-                        && !baseline.output_limit_exceeded
-                        && !baseline.process_limit_exceeded()
-                        && baseline.output.status.code() == Some(101)
-                    {
+                    |command, baseline| {
                         let sites = repair::FailureSites::observe(
                             &context,
-                            "cargo build --offline --locked",
-                            "",
+                            command,
+                            &String::from_utf8_lossy(&baseline.output.stdout),
                             &String::from_utf8_lossy(&baseline.output.stderr),
                         );
                         let write_scope = approved_write_scope(project_dir, &context, task.kind)?;
                         if sites.external_only(&write_scope, suite.is_some()) {
                             let reason = redact_bounded(
                                 format!(
-                                    "The approved offline build already fails outside this task's write scope; no inference ran.\n{}",
+                                    "The approved `{command}` already fails outside this task's write scope; no inference ran.\n{}",
                                     sites.describe(&write_scope, suite.is_some()),
                                 ),
                                 &evidence_redactions(&config),
@@ -5759,8 +5746,10 @@ fn execute_task_under_lock(
                                 reason,
                             });
                         }
-                    }
-                }
+                        Ok(())
+                    },
+                )
+                .map_err(classify_admission_error)?;
             }
         }
 
