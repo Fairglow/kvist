@@ -166,7 +166,7 @@ impl Store<'_> {
             state: State::Restarting { plan: plan.clone() },
             ..record.clone()
         };
-        self.write(&restarting, Some(record))?;
+        self.write(&restarting, record)?;
         self.finish_restart(&restarting, &plan, refresh_config)
     }
 
@@ -393,7 +393,7 @@ impl Store<'_> {
                 generation,
                 ..record.clone()
             },
-            Some(record),
+            record,
         )?;
         Ok(RecoveryReport::baseline_result(
             format!(

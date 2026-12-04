@@ -173,6 +173,46 @@ fn landing_fixture() -> Repo {
 }
 
 #[test]
+fn shelf_reservation_interruption_does_not_expose_an_incomplete_slot() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    let store = store(&repo, &lock, "delivery");
+    let target = Target::attached(&repo.context).unwrap();
+    let retained = parent_dir(&target.scope.directory)
+        .unwrap()
+        .join("reserve-interrupted");
+    let first = store.reserve_with(|staged| {
+        assert!(matches!(
+            read_record(staged, SECRET).unwrap().state,
+            State::Materializing
+        ));
+        assert!(!store.slot.exists());
+        fs::rename(staged, &retained).unwrap();
+        Err(fail(
+            "fixture interruption before installing the staged slot",
+        ))
+    });
+    assert!(first.is_err());
+    assert!(!store.checkout().exists());
+    assert!(
+        target
+            .scope
+            .records(&repo.context, || Ok(SECRET.to_vec()))
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .begin(phase("implement", "attempt-0001", TaskKind::Implementation))
+        .unwrap();
+    assert!(retained.join(RECEIPT).is_file());
+    assert!(matches!(
+        store.read().unwrap().unwrap().state,
+        State::Running { .. }
+    ));
+    lock.release().unwrap();
+}
+
+#[test]
 fn approved_landing_recovery_finishes_an_exact_partial_installation() {
     let repo = landing_fixture();
     let lock = lock(&repo);
@@ -475,7 +515,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
 
     // Simulate process loss after the ref advances, before index installation.
     let published = a.read().unwrap().unwrap();
-    a.write(&prepared, Some(&published)).unwrap();
+    a.write(&prepared, &published).unwrap();
     let index_after = fs::read(&index).unwrap();
     fs::write(&index, index_before).unwrap();
     let current = landing_store(&repo, &lock, "a");
@@ -487,7 +527,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
 
     // Process loss after the index rename only needs receipt reconciliation.
     let published = a.read().unwrap().unwrap();
-    a.write(&prepared, Some(&published)).unwrap();
+    a.write(&prepared, &published).unwrap();
     assert_eq!(current.finish_landing().unwrap(), commit);
     let published = landing_store(&repo, &lock, "a");
     published.require_publication(&commit, &commit).unwrap();
@@ -512,6 +552,55 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     assert!(private.is_dir());
     assert!(published.existing_pin(&commit).unwrap());
     assert!(published.existing_pin(&pin.tree).unwrap());
+    lock.release().unwrap();
+}
+
+#[test]
+fn interrupted_retirement_archives_only_the_verified_registration() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    prepare_landing(&repo, &store);
+    let peer = landing_store(&repo, &lock, "b");
+    let peer_phase = phase("b-implement-code", "attempt-0001", TaskKind::Implementation);
+    let peer_projection = peer.begin(peer_phase).unwrap();
+    let commit = store.finish_landing().unwrap();
+    let record = store.read().unwrap().unwrap();
+    let State::Published { registration, .. } = &record.state else {
+        panic!("expected published landing");
+    };
+    let checkout = store.checkout();
+    let retained = store.slot.join("interrupted-checkout");
+    fs::rename(&checkout, &retained).unwrap();
+    let marker = registration.admin.join("locked");
+    let original = fs::read(&marker).unwrap();
+    fs::write(&marker, "operator lock\n").unwrap();
+    assert!(store.retire_published().is_err());
+    assert_eq!(fs::read(&marker).unwrap(), b"operator lock\n");
+    fs::write(&marker, original).unwrap();
+
+    store.retire_published().unwrap();
+    store.retire_published().unwrap();
+    assert!(!checkout.exists());
+    assert!(!registration.admin.exists());
+    let archive = format!(
+        "kvist-retired-worktree-{}",
+        hash_key(&record.binding).unwrap()
+    );
+    assert!(
+        parent_dir(parent_dir(&registration.admin).unwrap())
+            .unwrap()
+            .join(archive)
+            .join("gitdir")
+            .is_file()
+    );
+    assert_eq!(
+        fs::read(retained.join("component/src/main.rs")).unwrap(),
+        b"verified\n"
+    );
+    assert!(peer_projection.source().project_dir.exists());
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), commit);
+    assert!(store.existing_pin(&commit).unwrap());
     lock.release().unwrap();
 }
 

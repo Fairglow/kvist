@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, Metadata};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+use nix::fcntl::{RenameFlags, renameat2};
 
 use super::*;
 use crate::file_io::{replace_file_atomically, sync_directory, write_new_file_atomically};
@@ -542,34 +544,30 @@ impl<'a> Store<'a> {
         Ok(Some(record))
     }
 
-    fn write(&self, record: &Record, prior: Option<&Record>) -> Result<()> {
+    fn write(&self, record: &Record, prior: &Record) -> Result<()> {
         self.lock()?;
         private_dir(parent_dir(&self.slot)?)?;
         private_dir(&self.slot)?;
         let path = self.slot.join(RECEIPT);
         let contents = self.authenticated_receipt(record)?;
         reject(
-            contents.len() as u64 > MAX_RECEIPT_BYTES,
-            "shelf receipt exceeds its bound",
+            self.read()?.as_ref() != Some(prior),
+            "shelf receipt changed during the operation",
         )?;
-        if let Some(prior) = prior {
-            reject(
-                self.read()?.as_ref() != Some(prior),
-                "shelf receipt changed during the operation",
-            )?;
-            replace_file_atomically(&path, &contents)
-        } else {
-            write_new_file_atomically(&path, &contents)?;
-            sync_directory(&self.slot)
-        }
+        replace_file_atomically(&path, &contents)
     }
 
     fn authenticated_receipt(&self, record: &Record) -> Result<String> {
-        serde_json::to_string(&Receipt {
+        let contents = serde_json::to_string(&Receipt {
             authentication_tag: receipt_tag(self.secret, record)?,
             record: record.clone(),
         })
-        .map_err(|error| fail(format!("cannot serialize shelf receipt: {error}")))
+        .map_err(|error| fail(format!("cannot serialize shelf receipt: {error}")))?;
+        reject(
+            contents.len() as u64 > MAX_RECEIPT_BYTES,
+            "shelf receipt exceeds its bound",
+        )?;
+        Ok(contents)
     }
 
     fn archive(&self, label: &str, record: &Record) -> Result<()> {
@@ -589,6 +587,10 @@ impl<'a> Store<'a> {
     }
 
     fn reserve(&self) -> Result<Record> {
+        self.reserve_with(|_| Ok(()))
+    }
+
+    fn reserve_with(&self, before_install: impl FnOnce(&Path) -> Result<()>) -> Result<Record> {
         self.lock()?;
         reject(
             self.has_pins()?,
@@ -628,12 +630,6 @@ impl<'a> Store<'a> {
             }
             private_dir(directory)?;
         }
-        create_private(&self.slot).map_err(|error| {
-            fail(format!(
-                "cannot reserve a fresh shelf slot: {error}; inspect retained state"
-            ))
-        })?;
-        sync_directory(scope)?;
         let record = Record {
             version: VERSION,
             binding: self.binding.clone(),
@@ -643,30 +639,64 @@ impl<'a> Store<'a> {
             replay_verification: Vec::new(),
             generation: self.generation,
         };
-        self.write(&record, None)?;
+        let contents = self.authenticated_receipt(&record)?;
+        let staged = io(tempfile::Builder::new()
+            .prefix("reserve-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(storage))?;
+        private_dir(staged.path())?;
+        write_new_file_atomically(&staged.path().join(RECEIPT), &contents)?;
+        sync_directory(staged.path())?;
+        before_install(staged.path())?;
+        self.lock()?;
+        renameat2(
+            private_dir(storage)?,
+            name(staged.path())?,
+            private_dir(scope)?,
+            self.key.as_str(),
+            RenameFlags::RENAME_NOREPLACE,
+        )
+        .map_err(|error| fail(format!("cannot install the staged shelf slot: {error}")))?;
+        let _ = staged.keep();
+        sync_directory(scope)?;
+        sync_directory(storage)?;
         Ok(record)
     }
 
     fn registration(&self, projected: &TaskContext, base: &str) -> Result<Registration> {
         let checkout = &projected.project_dir;
         let metadata = io(open_dir(checkout)?.metadata())?;
-        let common = PathBuf::from(git_text(
-            self.context,
-            None,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?);
         let pointer = tree::read_exact_marker(&checkout.join(".git"), GIT_MARKER_BYTES)?;
         let admin = pointer
             .strip_prefix("gitdir: ")
             .and_then(|path| path.strip_suffix('\n'))
             .map(PathBuf::from)
             .ok_or_else(|| fail("invalid detached worktree pointer"))?;
+        self.require_registration_markers(&admin, checkout, base)?;
+        Ok(Registration {
+            admin,
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+
+    fn require_registration_markers(
+        &self,
+        admin: &Path,
+        checkout: &Path,
+        base: &str,
+    ) -> Result<File> {
+        let common = PathBuf::from(git_text(
+            self.context,
+            None,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?);
         reject(
             admin.parent() != Some(common.join("worktrees").as_path())
                 || !matches!(admin.file_name(), Some(name) if name != ".." && name != "."),
             "worktree administrator path is outside the canonical repository",
         )?;
-        open_dir(&admin)?;
+        let directory = open_dir(admin)?;
         let back_pointer = tree::read_exact_marker(&admin.join("gitdir"), GIT_MARKER_BYTES)?;
         let head = tree::read_exact_marker(&admin.join("HEAD"), GIT_MARKER_BYTES)?;
         let lock = tree::read_exact_marker(&admin.join("locked"), GIT_MARKER_BYTES)?;
@@ -683,11 +713,7 @@ impl<'a> Store<'a> {
                 || lock.trim_end_matches('\n') != LOCK_REASON,
             "detached worktree registration or base changed; preserve it for recovery",
         )?;
-        Ok(Registration {
-            admin,
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        })
+        Ok(directory)
     }
 
     fn require_index(&self, projected: &TaskContext, base: &tree::Tree) -> Result<()> {
@@ -946,7 +972,7 @@ impl<'a> Store<'a> {
                     state: State::Materializing,
                     ..record.clone()
                 };
-                self.write(&fresh, Some(&record))?;
+                self.write(&fresh, &record)?;
                 let (registration, expected) = self.materialize(&projected, &base)?;
                 (fresh, registration, expected)
             }
@@ -994,7 +1020,7 @@ impl<'a> Store<'a> {
             phase,
             journal_before: JournalBoundary::at(&journal),
         };
-        self.write(&record, Some(&prior))?;
+        self.write(&record, &prior)?;
         Ok(Projection {
             project: projected.project_dir,
             component: projected.component_dir,
@@ -1259,7 +1285,7 @@ impl<'a> Store<'a> {
         } else {
             next.completed.remove(&phase.task_id);
         }
-        self.write(&next, Some(&record))
+        self.write(&next, &record)
     }
 
     fn write_tree(

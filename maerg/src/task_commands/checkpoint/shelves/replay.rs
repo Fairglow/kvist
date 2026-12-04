@@ -91,7 +91,7 @@ impl Store<'_> {
             state: State::Replaying,
             ..old.clone()
         };
-        self.write(&replaying, Some(&old))?;
+        self.write(&replaying, &old)?;
         let projected = self.projected_context();
         let (registration, expected) = self.materialize(&projected, &plan.inventory)?;
         let base = tree::entries(self.context, &plan.new_base)?;
@@ -117,7 +117,7 @@ impl Store<'_> {
                 replay_verification,
                 ..old
             },
-            Some(&replaying),
+            &replaying,
         )
     }
 

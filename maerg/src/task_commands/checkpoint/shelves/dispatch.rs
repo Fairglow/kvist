@@ -199,7 +199,7 @@ impl Store<'_> {
                         let base = tree::entries(self.context, &self.binding.base)?;
                         let pinned = tree::entries(self.context, &self.saved_tree(&retained)?)?;
                         self.check_projection(registration, &self.binding.base, &base, &pinned)?;
-                        self.write(&retained, Some(&running))?;
+                        self.write(&retained, &running)?;
                     }
                 }
                 return Err(error);

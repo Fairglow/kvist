@@ -260,7 +260,7 @@ impl Store<'_> {
                 },
                 ..record.clone()
             },
-            Some(&record),
+            &record,
         )
     }
 
@@ -424,7 +424,7 @@ impl Store<'_> {
                 },
                 ..record.clone()
             },
-            Some(&record),
+            &record,
         )?;
         Ok(commit)
     }
@@ -546,7 +546,7 @@ impl Store<'_> {
                 },
                 ..record.clone()
             },
-            Some(record),
+            record,
         )
     }
 
@@ -594,10 +594,10 @@ impl Store<'_> {
         self.require_publication(commit, &head)?;
         let projected = self.projected_at(&record.binding.base);
         if path_metadata(&projected.project_dir)?.is_none() {
-            return reject(
-                path_metadata(&registration.admin)?.is_some(),
-                "worktree administrator remains after incomplete retirement",
-            );
+            if path_metadata(&registration.admin)?.is_some() {
+                self.archive_registration(registration, &projected.project_dir, &record, &head)?;
+            }
+            return Ok(());
         }
         let base = tree::entries(self.context, &record.binding.base)?;
         let pinned = tree::entries(self.context, &self.saved_tree(&record)?)?;
@@ -624,6 +624,48 @@ impl Store<'_> {
             sync_directory(worktrees)?;
         }
         sync_directory(parent_dir(worktrees)?)
+    }
+
+    fn archive_registration(
+        &self,
+        registration: &Registration,
+        checkout: &Path,
+        record: &Record,
+        head: &str,
+    ) -> Result<()> {
+        let admin = &registration.admin;
+        let verified = self.require_registration_markers(admin, checkout, &record.binding.base)?;
+        let metadata = io(verified.metadata())?;
+        let worktrees = parent_dir(admin)?;
+        let common = parent_dir(worktrees)?;
+        let archive = format!("kvist-retired-worktree-{}", hash_key(&record.binding)?);
+        self.lock()?;
+        let (current_head, current_branch) = head_branch(self.context)?;
+        reject(
+            current_head != head
+                || current_branch != record.binding.branch
+                || path_metadata(checkout)?.is_some(),
+            "target or private checkout changed during retirement; preserve it for inspection",
+        )?;
+        renameat2(
+            open_dir(worktrees)?,
+            name(admin)?,
+            open_dir(common)?,
+            archive.as_str(),
+            RenameFlags::RENAME_NOREPLACE,
+        )
+        .map_err(|error| {
+            fail(format!(
+                "cannot archive the retired worktree registration: {error}"
+            ))
+        })?;
+        sync_directory(worktrees)?;
+        sync_directory(common)?;
+        let archived = io(open_dir(&common.join(archive))?.metadata())?;
+        reject(
+            (archived.dev(), archived.ino()) != (metadata.dev(), metadata.ino()),
+            "worktree registration changed during archival; preserve it for inspection",
+        )
     }
 
     fn position(&self, record: &Record, prepared: &PreparedLanding) -> Result<Position> {

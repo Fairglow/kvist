@@ -133,7 +133,9 @@ that candidate; their original reports stay in the attempt history.
 Apply the exact `--approve SHA256` from the preview, or approve that preview
 in the workspace. Recovery starts no task and never accepts or pushes work.
 After a successful `finish`, the next task run can finalize any missing
-component report without rerunning completed phases.
+component report without rerunning completed phases. If publication was already
+recorded when cleanup was interrupted, the next approved task run can also
+finish retiring the exact owned registration.
 
 ## Attempt journals for removed tasks
 

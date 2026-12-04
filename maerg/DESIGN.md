@@ -2187,9 +2187,11 @@ omit the default false setting from serialized policy material to preserve
 existing non-shelving approvals.
 Require the runtime directory to be ignored by Git so an ordinary add cannot
 stage a shelf, and fence a missing slot if its Git pins still exist.
-Reserve it and persist the initial fence before registering a locked detached
-worktree without checkout. Populate its index from the base tree and its
-files from raw Git blobs, not checkout conversion. Validate the worktree
+Stage the initial authenticated fence outside the active slot namespace and
+install the populated slot atomically without replacing an existing entry.
+Only then register a locked detached worktree without checkout. Populate its
+index from the base tree and its files from raw Git blobs, not checkout
+conversion. Validate the worktree
 registration and compare an exact filesystem inventory with the expected Git
 tree before returning a resumed projection. Bound materialization separately
 from the smaller task delta; unsupported trees fail before dispatch.
@@ -2252,9 +2254,12 @@ changed displaced image fences the operation and preserves both copies.
 Recheck the installed paths and backups while Git holds the target ref lock.
 Only retire an owned worktree after publication and queue reconciliation are
 durable, and revalidate the worktree registration and saved projection
-before cleanup. The end-to-end fixture uses two independent
-items in one component and asserts that private state, unrelated checkout and
-index entries, and retained attempt history remain distinct.
+before cleanup. If only the registration remains after interrupted retirement,
+verify its exact Git markers and archive just that registration outside Git's
+active worktree list; do not touch the checkout path. The end-to-end fixture
+uses two independent items in one component and asserts that private state,
+unrelated checkout and index entries, and retained attempt history remain
+distinct.
 
 Give each landing preparation a private staging generation. An abandoned
 generation without a landing receipt is not a publication authority and

@@ -95,7 +95,9 @@ fn recover(
             ));
         }
         return Ok(RecoveryReport::baseline_result(
-            format!("The landing for `{item}` is already recorded as published."),
+            format!(
+                "The landing for `{item}` is already recorded as published. An approved task run can finish pending worktree retirement."
+            ),
             false,
         ));
     }
