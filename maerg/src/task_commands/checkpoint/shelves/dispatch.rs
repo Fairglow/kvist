@@ -62,9 +62,13 @@ impl Store<'_> {
         for path in paths {
             let relative = path
                 .strip_prefix(&self.binding.project)
-                .ok()
-                .and_then(Path::to_str)
-                .ok_or_else(|| fail("controlled input is outside the committed project"))?;
+                .map_err(|_| fail("controlled input is outside the committed project"))?
+                .components()
+                .collect::<PathBuf>();
+            let relative = relative
+                .to_str()
+                .filter(|path| tree::valid_path(path))
+                .ok_or_else(|| fail("controlled input is not a valid Git path"))?;
             let entry = inventory
                 .get(relative)
                 .filter(|entry| entry.size <= MAX_SCOPE_FILE_BYTES)

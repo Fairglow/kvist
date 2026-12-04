@@ -239,7 +239,8 @@ fn abandoned_landing_keeps_the_stage_and_can_be_prepared_again() {
 
 #[test]
 fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
-    let repo = Repo::new();
+    let mut repo = Repo::new();
+    repo.context.component_dir.push(".");
     let mut queue = fixture_queue();
     for (name, text) in [
         ("ROOT_CONTRACT.md", "root"),

@@ -101,15 +101,18 @@ impl Scope {
                                 && fresh.attempt_id == id
                                 && fresh.source_scopes == current_scopes
                         });
-                        verification.push(serde_json::json!({
+                        let mut evidence = serde_json::json!({
                             "task_id":prior.id, "attempt_id":id, "result":event["result"],
                             "command":fresh.map_or_else(|| event["command"].clone(), |fresh| serde_json::json!(fresh.command)),
                             "expected_test_result":event["expected_test_result"],
                             "regression_tests":event["regression_tests"],
                             "source_scopes":fresh.map_or_else(|| &event["source_scopes"], |fresh| &fresh.source_scopes),
-                            "reverified_after_replay":fresh.is_some(),
                             "matches_current_source_scopes":if fresh.is_some() { Some(true) } else { event.get("source_scopes").map(|scopes| scopes == &current_scopes) },
-                        }));
+                        });
+                        if fresh.is_some() {
+                            evidence["reverified_after_replay"] = Value::Bool(true);
+                        }
+                        verification.push(evidence);
                         has_verification = true;
                     }
                     Some("execution-finished") => {

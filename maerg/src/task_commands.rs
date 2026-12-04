@@ -9187,8 +9187,43 @@ mod tests {
         pending.required_read_paths.push("src/lib.rs".into());
         assert!(load(&pending, b"fixture secret").is_err());
         pending.required_read_paths.clear();
-        fs::write(&file, "pub fn changed() {}\n").unwrap();
-        assert!(load(&pending, b"fixture secret").is_err());
+        let candidate_path = projected.path().join("candidate");
+        let candidate_component = candidate_path.join("src");
+        fs::create_dir_all(candidate_component.join("src")).unwrap();
+        fs::copy(
+            source.project_dir.join("Cargo.lock"),
+            candidate_path.join("Cargo.lock"),
+        )
+        .unwrap();
+        fs::copy(&file, candidate_component.join("src/lib.rs")).unwrap();
+        fs::write(
+            candidate_component.join("src/peer.rs"),
+            "pub fn peer() {}\n",
+        )
+        .unwrap();
+        let candidate = super::TaskSource {
+            project_dir: &candidate_path,
+            component_dir: &candidate_component,
+        };
+        let secret = b"fixture secret";
+        let load_candidate = |task: &Task| {
+            verification_pause::Pause::load(&context, candidate, &queue, task, "policy", secret)
+        };
+        let journal_before = fs::read(&journal).unwrap();
+        assert!(load_candidate(&pending).is_err());
+        pause
+            .bind_reverified_projection(
+                &context,
+                &lock,
+                secret,
+                verification_source_scopes(candidate).unwrap(),
+            )
+            .unwrap();
+        assert!(fs::read(&journal).unwrap().starts_with(&journal_before));
+        assert!(load(&pending, secret).is_err());
+        let rebound = load_candidate(&pending).unwrap().unwrap();
+        assert_eq!(rebound.attempt_id, attempt.attempt_id);
+        assert!(rebound.needs_finalization);
         append_json_attempt(
             &journal,
             &serde_json::json!({
@@ -9199,9 +9234,9 @@ mod tests {
             "write fixture reset",
         )
         .unwrap();
-        assert!(load(&pending, b"fixture secret").is_err());
+        assert!(load_candidate(&pending).is_err());
         pending.disposition = Some(crate::task_queue::FinalizeDispositionArgument::Reset);
-        assert!(load(&pending, b"fixture secret").unwrap().is_none());
+        assert!(load_candidate(&pending).unwrap().is_none());
         lock.release().unwrap();
     }
 
