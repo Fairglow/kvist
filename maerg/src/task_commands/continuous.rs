@@ -143,7 +143,7 @@ pub(super) fn inspect_checkpoint(
             if ledger.manual_recovery && ledger.expected_effects != effect_digest(context)? {
                 return Ok(Some(CheckpointBlocker::Unavailable {
                     reason: format!(
-                        "files changed since the approved keep-work baseline; review the changes and preview `{}` again",
+                        "automatic checkpoints are disabled by keep-work recovery, and files changed since the approved keep-work baseline; review the changes and preview `{}` again to continue without checkpoints",
                         recovery::keep_work_command(&context.component_path),
                     ),
                 }));
@@ -169,6 +169,19 @@ pub(super) fn inspect_checkpoint(
                                 .or_else(|| (ledger.phase != Phase::AwaitingApproval && tasks_completed(queue))
                                     .then(|| "All tasks completed, but the retained run still needs finalization.".to_owned()))
                                 .map(|reason| CheckpointBlocker::RetainedRecovery { reason })
+                        })
+                        .or_else(|| {
+                            if ledger.phase == Phase::AwaitingApproval
+                                || policy.commit == CommitFrequency::Manual
+                            {
+                                None
+                            } else if ledger.manual_recovery {
+                                Some(CheckpointBlocker::DisabledByRecovery)
+                            } else if ledger.defer_checkpoints {
+                                Some(CheckpointBlocker::Deferred)
+                            } else {
+                                None
+                            }
                         })
                 },
             );
@@ -477,8 +490,9 @@ fn run_locked(
     };
     if manual_recovery {
         eprintln!(
-            "Continuing `{}` with automatic checkpoints disabled for this recovery run.",
-            context.component_path.display()
+            "Continuing `{}` with automatic checkpoints disabled by keep-work recovery. To restore them, clean the checkpoint scope and preview `{}`.",
+            context.component_path.display(),
+            recovery::command(&context.component_path),
         );
     }
     save(context, &mut ledger, secret)?;

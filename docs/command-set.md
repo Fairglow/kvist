@@ -415,19 +415,27 @@ ID is never mistaken for a position.
 The ID represents a whole delivery task, not a phase. A selected run advances
 only that task; the phase appears as its current state.
 
-The default `[task_run] commit = "item"` checkpoints each complete TODO
-delivery task, waiting for all its phases. Phase records share an explicit
-`item` ID. Dependencies can span tasks and their records need not be contiguous.
-`"task"` checkpoints each completed phase before starting the next;
-`"component"` checkpoints once at the end; `"manual"` leaves commits to the
-operator. In the TUI, press Esc and open **Auto-commit** to see or change the
-setting. The header shows the setting, executing component, task ID and queue
-position, and component completion. The menu never approves the change. Review
-and confirm the new policy at the next interactive run, or use
-`kvist task approve-policy` before a headless run. A retained nonterminal run
-keeps its original checkpoint frequency.
-If independent work continues past an unfinished item or task, automatic
-checkpoints in that component are deferred until all its work completes.
+Set `commit` in `[task_run]` to choose a local checkpoint boundary:
+
+| Value | Boundary |
+|---|---|
+| `item` (default) | Each delivery task, after all its phases complete |
+| `task` | Each completed phase, before the next phase runs |
+| `component` | All tasks in the component complete |
+| `manual` | No automatic commits |
+
+Phase records share an explicit `item` ID. Dependencies can span delivery
+tasks, and their phase records need not be contiguous. In the TUI, press Esc
+and open **Auto-commit** to see or change the configured policy. The menu never
+approves the change. Review and confirm the new policy at the next interactive
+run, or use `kvist task approve-policy` before a headless run. A retained
+nonterminal run keeps its original checkpoint frequency.
+If independent work continues past an unfinished checkpoint group, automatic
+checkpoints in that component are deferred until all its work completes. A
+keep-work recovery run disables checkpoints without changing the configured
+policy. `kvist status COMPONENT` reports these conditions; see
+[retained run recovery](recovery.md#retained-continuous-runs) for restoring
+the configured policy.
 Automatic commits require an attached Git branch, existing HEAD, configured
 identity/signing and clean overlapping paths. Unrelated staged/unstaged changes
 are preserved. Commits are local unaccepted checkpoints, never pushes.

@@ -283,10 +283,13 @@ impl Workspace {
                     .task_run
                     .commit;
                 [
-                    (CommitFrequency::Task, "after every completed task"),
-                    (CommitFrequency::Item, "after every lifecycle item"),
-                    (CommitFrequency::Component, "after the entire component"),
-                    (CommitFrequency::Manual, "off; commit manually"),
+                    (CommitFrequency::Task, "after each completed phase"),
+                    (
+                        CommitFrequency::Item,
+                        "after each task (all phases; default)",
+                    ),
+                    (CommitFrequency::Component, "after all component tasks"),
+                    (CommitFrequency::Manual, "no automatic commits"),
                 ]
                 .into_iter()
                 .map(|(mode, detail)| {
@@ -319,7 +322,7 @@ impl Workspace {
         let title = match &page {
             Page::Appearance => "Appearance",
             Page::Theme => "Appearance / Theme",
-            Page::CommitFrequency => "Auto-commit (changes require task approve-policy)",
+            Page::CommitFrequency => "Auto-commit policy (see status for retained runs)",
             Page::History => "History (PageUp reaches all older segments)",
             other => {
                 debug_assert!(false, "unhandled menu page: {other:?}");
@@ -703,7 +706,7 @@ impl Workspace {
                         *entry = auto_commit_entry(mode);
                     }
                     self.notice = format!(
-                        "Auto-commit set to {}; review and run `task approve-policy` before executing.",
+                        "Auto-commit policy set to {}; reapproval required. See `status` for retained runs.",
                         mode.as_str()
                     );
                     self.overlay = Some(Overlay::Menu(self.build_menu(Page::CommitFrequency)?));

@@ -64,6 +64,9 @@ all capitals.
   `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`) without overwriting existing files.
 - **`kvist status [COMPONENT_DIR] [--project DIR] [--details] [--format overview|text|json]`**:
   Evaluates and displays project and component health, queue progress, and next actions.
+  Reports when keep-work recovery disables automatic checkpoints or when
+  checkpoints are deferred to component completion. Neither condition alone
+  makes ready tasks unavailable.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR]`**: Read-only diagnostic of root artifacts, component
   integrity, and recovery guidance.
@@ -81,7 +84,11 @@ all capitals.
 - **`kvist task transition [COMPONENT_DIR] <TASK_ID> <STATUS>`**: Records a verified
   state transition with append-only attempt evidence.
 - **`kvist task run [COMPONENT_DIR [TASK_ID]]`**: Executes ready tasks under
-  Bubblewrap sandbox supervision via `galla`. In a locked Rust project, a
+  Bubblewrap sandbox supervision via `galla`. For continuous and public
+  delivery-task runs, `[task_run].commit` selects `item` (default; all phases
+  of one delivery task), `task` (each phase), `component` (full queue), or
+  `manual` (no automatic commit). Checkpoints are local and unaccepted.
+  In a locked Rust project, a
   verification prerequisite failure stops the workspace run before model
   dispatch or queue transitions. Status, doctor, and workspace entry display
   known blockers without preventing inspection or repair. A noncanonical

@@ -228,8 +228,13 @@ fn render_text(
                     output.push_str("\n    prepared commit: ");
                     output.push_str(&escape_text(commit));
                 }
+                CheckpointBlocker::DisabledByRecovery | CheckpointBlocker::Deferred => {}
             }
-            output.push_str("\n  Next Step: ");
+            if blocker.blocks_run() {
+                output.push_str("\n  Next Step: ");
+            } else {
+                output.push_str("\n    ");
+            }
             output.push_str(&checkpoint_guidance(&blocker, &component.path));
         }
     }
@@ -433,6 +438,8 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
         CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
         CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
         CheckpointBlocker::RetainedRecovery { .. } => "Retained run needs checkpoint recovery",
+        CheckpointBlocker::DisabledByRecovery => "Auto-commit disabled by keep-work recovery",
+        CheckpointBlocker::Deferred => "Auto-commit deferred until component completion",
     }
 }
 
@@ -466,6 +473,11 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             task_commands::decisions::component_argument(component),
             task_commands::keep_run_work_command(component)
         ),
+        CheckpointBlocker::DisabledByRecovery => format!(
+            "The configured frequency does not apply to this run. Review and preserve outstanding checkpoint files, including uncommitted review reports. Once the checkpoint scope is clean, preview `{}` and approve closing the retained run. The next run uses the configured frequency; completed tasks are not replayed.",
+            task_commands::run_recovery_command(component)
+        ),
+        CheckpointBlocker::Deferred => "The run cannot attribute mixed changes to individual groups. Ready work can continue, but the next automatic checkpoint waits for the full queue to complete.".to_owned(),
         CheckpointBlocker::Unavailable { .. } => {
             format!(
                 "Resolve the reported inspection error or run `{}` to diagnose retained run state. This is not a clean-baseline verdict.",
@@ -891,6 +903,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
         guidance: Option<String>,
         blocked_details: Option<String>,
         execution: Option<String>,
+        checkpoint_notice: Option<&'static str>,
     }
 
     let mut comp_summaries = Vec::new();
@@ -933,7 +946,11 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             &execution_policy,
         );
         let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
-        let execution = match (execution, checkpoint) {
+        let checkpoint_notice = checkpoint
+            .as_ref()
+            .filter(|diagnostic| !diagnostic.blocks_run())
+            .map(checkpoint_label);
+        let execution = match (execution, checkpoint.filter(CheckpointBlocker::blocks_run)) {
             (execution, None) => execution,
             (execution, Some(checkpoint)) => {
                 let mut reason = format!(
@@ -1091,6 +1108,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             guidance,
             blocked_details,
             execution,
+            checkpoint_notice,
         });
     }
 
@@ -1169,6 +1187,9 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
                 "│    Next task: {} (\"{}\")\n",
                 next_id, next_title
             ));
+        }
+        if let Some(notice) = comp.checkpoint_notice {
+            output.push_str(&format!("│    Checkpoint: {notice}\n"));
         }
         if let Some(details) = comp.stale_details {
             output.push_str(&details);

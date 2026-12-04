@@ -320,9 +320,17 @@ pub(crate) enum CheckpointBlocker {
     RetainedRecovery {
         reason: String,
     },
+    DisabledByRecovery,
+    Deferred,
     Unavailable {
         reason: String,
     },
+}
+
+impl CheckpointBlocker {
+    pub(crate) fn blocks_run(&self) -> bool {
+        !matches!(self, Self::DisabledByRecovery | Self::Deferred)
+    }
 }
 
 pub(crate) fn inspect_checkpoint(

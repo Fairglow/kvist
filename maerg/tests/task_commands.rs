@@ -3812,6 +3812,13 @@ fn assert_workspace_run_isolates_verification_failure(
         prior_checkpoints,
         "{log}"
     );
+    let status = run_kvist(&project, &["status", "src"]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        details.contains("Auto-commit deferred until component completion"),
+        "{details}"
+    );
 
     fs::write(&config, original_config).unwrap();
     let approval = run_kvist(&project, &["task", "approve-policy"]);
@@ -6726,6 +6733,17 @@ fn bulk_retry_resets_unfinished_tasks_without_rolling_back_files() {
 #[cfg(target_os = "linux")]
 #[test]
 fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
+    assert_retry_and_keep_work(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closing_a_clean_keep_work_run_restores_item_checkpoints() {
+    assert_retry_and_keep_work(true);
+}
+
+#[cfg(target_os = "linux")]
+fn assert_retry_and_keep_work(restore_checkpoints: bool) {
     use maerg::task_queue::TaskStatus;
     use std::sync::{
         Arc,
@@ -6829,6 +6847,47 @@ fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     approve(&keep, "src/src/lib.rs");
 
+    let status = run_kvist(&project, &["status", "."]);
+    assert!(status.status.success(), "{status:?}");
+    let details = String::from_utf8_lossy(&status.stdout);
+    for expected in [
+        "Auto-commit disabled by keep-work recovery",
+        "kvist task run . one-write-tests",
+        "preview `kvist recover . run`",
+    ] {
+        assert!(details.contains(expected), "{details}");
+    }
+    let status = run_kvist(&project, &["--json", "status", "."]);
+    assert!(status.status.success(), "{status:?}");
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(
+        report["components"][0]["checkpoint"]["blocker"]["kind"],
+        "disabled_by_recovery"
+    );
+    assert!(report["components"][0]["execution_blocker"].is_null());
+
+    let baseline = if restore_checkpoints {
+        let close = ["recover", ".", "run"];
+        assert!(!run_kvist(&project, &close).status.success());
+        git(&[
+            "commit",
+            "--quiet",
+            "-m",
+            "Preserve reviewed local work",
+            "--",
+            "src/TODOS.yaml",
+            "src/src/lib.rs",
+        ]);
+        let clean_head = git(&["rev-parse", "HEAD"]);
+        let queue_before = read();
+        approve(&close, "Archive the old run");
+        assert_eq!(read().tasks, queue_before.tasks);
+        assert_eq!(git(&["rev-parse", "HEAD"]), clean_head);
+        clean_head
+    } else {
+        head
+    };
+
     blocked.store(false, Ordering::Relaxed);
     let resumed = run_kvist(&project, &["task", "run", "."]);
     assert!(resumed.status.success(), "{resumed:?}");
@@ -6839,7 +6898,14 @@ fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
             .all(|task| task.status == TaskStatus::Completed),
         "{resumed:?}"
     );
-    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    if restore_checkpoints {
+        assert_eq!(git(&["rev-parse", "HEAD^"]), baseline);
+        let message = git(&["log", "-1", "--format=%s"]);
+        assert!(String::from_utf8_lossy(&message).contains("complete one execution (unaccepted)"));
+        assert!(git(&["diff", "HEAD^", "HEAD", "--", "src/src/lib.rs"]).is_empty());
+    } else {
+        assert_eq!(git(&["rev-parse", "HEAD"]), baseline);
+    }
     assert_eq!(git(&["diff", "--cached", "--name-only"]), staged);
     assert_eq!(
         fs::read_to_string(source).unwrap(),

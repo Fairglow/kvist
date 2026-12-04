@@ -614,10 +614,10 @@ fn review_required_default() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum CommitFrequency {
-    /// Commit after all lifecycle tasks for each item complete.
+    /// Commit after all phases of each delivery task complete.
     #[default]
     Item,
-    /// Commit after each successfully completed task.
+    /// Commit after each successfully completed phase.
     Task,
     /// Commit after all component tasks complete.
     Component,

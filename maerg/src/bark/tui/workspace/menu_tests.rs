@@ -71,10 +71,9 @@ fn auto_commit_selection_is_persisted_and_reflected_on_reopen() {
     crate::init::initialize(dir.path()).unwrap();
     let mut workspace = Workspace::new(dir.path()).unwrap();
     workspace.open_menu(Page::CommitFrequency).unwrap();
-    assert!(
-        menu(&workspace).choices[menu(&workspace).selected]
-            .label
-            .contains("item")
+    assert_eq!(
+        menu(&workspace).choices[menu(&workspace).selected].label,
+        "item: after each task (all phases; default)"
     );
     workspace.overlay_key(KeyCode::Up.into()).unwrap();
     workspace.overlay_key(KeyCode::Enter.into()).unwrap();
@@ -86,7 +85,10 @@ fn auto_commit_selection_is_persisted_and_reflected_on_reopen() {
     drop(workspace);
     let restored = Workspace::new(dir.path()).unwrap();
     let menu = restored.build_menu(Page::CommitFrequency).unwrap();
-    assert!(menu.choices[menu.selected].label.contains("task"));
+    assert_eq!(
+        menu.choices[menu.selected].label,
+        "task: after each completed phase"
+    );
 }
 
 #[test]

@@ -60,9 +60,16 @@ recover` and `kvist task finalize` remain available for exact task attempts.
   approval binds all files, not just those displayed.
   Exact approval records the current files as the baseline of a fresh paused
   run. Then `kvist task run COMPONENT` can continue without automatic
-  checkpoints for that run. Nothing is staged or accepted. Files changing
-  after approval may require another preview. This is separate from
-  `run --archive`, which still needs a clean scope.
+  checkpoints for that run, even if the TUI still shows `item`, `task`, or
+  `component` as the configured policy. Nothing is staged or accepted. To
+  restore automatic checkpoints, review and preserve all outstanding
+  checkpoint paths, including uncommitted reports under
+  `.kvist/continuous-reviews/` that ordinary Git status might hide. Use the
+  keep-work preview to list the paths; do not approve it to restore commits.
+  Once the checkpoint scope is clean, preview and approve
+  `kvist recover COMPONENT run` (without `--keep-work`). The next run uses the
+  configured frequency and leaves completed tasks alone. Files changing after
+  keep-work approval may require another preview.
 - **Retry a task:** `kvist recover COMPONENT task TASK_ID` previews returning
   one unfinished task to pending without accepting its result. Kvist selects
   the current unresolved attempt when needed and keeps all previous evidence.

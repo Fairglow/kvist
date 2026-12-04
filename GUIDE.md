@@ -123,8 +123,9 @@ for explicit project selection. Redirected bare invocation stays finite.
   resolves it. The TUI header shows the running component, task ID and queue
   position, and component completion percentage even when browsing the transcript.
 - **Auto-commit:** Press Esc and choose **Auto-commit** to see or change the
-  checkpoint frequency. The header shows the selected mode. A change requires
-  explicit policy reapproval before task execution.
+  configured checkpoint frequency. Use `kvist status COMPONENT` to check for
+  recovery overrides or deferred checkpoints. A policy change requires
+  reapproval before task execution.
 - **Contextual Auto-Completion:** Press `<TAB>` to autocomplete commands,
   flags, subcommands, component directory paths, active task IDs, attempt IDs,
   and configured model names. Dynamic values carry rich descriptions (task
@@ -513,17 +514,22 @@ kvist status .
 commit = "item" # default; alternatives: "task", "component", or "manual"
 ```
 
-Each default checkpoint waits for every queued stage of its item, including
-its tests, implementation and any reviews. Items use a shared task-ID prefix
-before the lifecycle suffix. Dependencies can span items, and stages of
-different items can be interleaved. Automatic commits require an existing
+Use `item` to checkpoint a whole delivery task after all of its phases
+(implementation, tests, and reviews) complete. Use `task` for a checkpoint
+after each phase, `component` for one after all component tasks complete,
+or `manual` to disable automatic commits. Dependencies can span delivery
+tasks, and their phases can be interleaved. Automatic commits require an existing
 attached Git HEAD and clean overlapping paths;
 unrelated staged work is preserved and nothing is pushed. Commits are
 **unaccepted checkpoints**, not human approval.
-Use `task` to checkpoint every completed task, `component` to checkpoint
-once at the end, or `manual` to disable automatic commits.
 If work passes an unfinished item or task, its
 automatic checkpoints are deferred until the component is complete.
+Keep-work recovery disables checkpoints for its retained run without changing
+the configured policy. `kvist status COMPONENT` reports either condition.
+To restore the configured mode after keep-work recovery, review and preserve the
+outstanding checkpoint files (including uncommitted review reports), then preview
+and approve `kvist recover COMPONENT run` with a clean checkpoint scope. No
+completed task is rerun. See [retained run recovery](docs/recovery.md#retained-continuous-runs).
 If Git signing is enabled, prepare the signing helper for unattended use.
 Git/signing commands honor cancellation and stop after five minutes instead of
 hanging indefinitely; signing policy is never bypassed.

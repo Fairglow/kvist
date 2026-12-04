@@ -284,6 +284,11 @@ strict structural templates:
    even with explicit approval, repair MUST leave the affected queue untouched
    and report why. Verify this for deterministic repair, resets, clean slate
    and staged AI replacements, as well as successful repair of whole queues.
+6. **Checkpoint Visibility**: The operator MUST be able to tell a whole-task
+   checkpoint from a phase checkpoint and see when an unfinished retained run
+   will not checkpoint at the configured frequency. The diagnostic MUST
+   distinguish keep-work recovery from deferred checkpointing without
+   misreporting schedulable work as blocked.
 
 ### REQ-SANDBOX-EXECUTION-BOUNDARY
 

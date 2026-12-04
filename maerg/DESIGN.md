@@ -2351,6 +2351,14 @@ and definition-adoption predicates; do not treat retained work as a fresh dirty
 baseline. Otherwise compare the bounded raw file inventory with the index and
 HEAD in the same scope as checkpoint creation. Present staged and worktree
 differences separately and retain the runtime's independent revalidation.
+Use that same ledger inspection to report keep-work checkpoint suppression or
+group checkpoint deferral for an unfinished automatic run. Publication,
+definition and integrity problems take precedence; include the keep-work
+override in the diagnostic when its recorded effects have changed. Otherwise
+treat suppression and deferral as checkpoint notices, not execution fences,
+so status keeps showing ready work. Guide operators to the existing clean-scope
+run recovery preview to leave keep-work mode; do not infer consent from a
+configuration selection or change checkpoint or recovery authority.
 Native and Markdown status share the diagnosis and unfinished predicate;
 renderers decide only how much detail to show.
 The shell's `tasks` table reuses the same `dependencies_completed` /
