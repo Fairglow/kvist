@@ -2218,6 +2218,9 @@ item, a completed phase can feed its successor after the exact effects park.
 Reconcile any pending landing before selecting another phase. In-flight
 materialization, replay or attempt receipts fence selection rather than
 permitting shared-worktree fallback.
+An explicit preflight deferral before an attempt starts may return to a
+parked receipt only after proving the queue, journal and private projection
+are unchanged. A pristine projection has no saved attempt and cannot land.
 
 Compare exact changed paths (including ancestor/descendant collisions) and
 controlled inputs before a same-target rebase. Reapply disjoint work only
@@ -2242,6 +2245,9 @@ distinct from the original attempt's reports and bind its digest to the
 candidate receipt. Check the bound reports before further dispatch or
 landing. An unsuccessful review or one that requests a decision fences
 replay; it does not change completed dispositions or resolve a decision.
+A phase already completed in the original committed baseline is not a
+private attempt. Require its exact disposition when reusing the shelf and
+leave unchanged published phases out of restart.
 Store the new verification evidence with the candidate receipt, scoped to
 the verified inputs and original phase attempts. If a phase has an
 authenticated verification-only handoff, check that handoff against the
@@ -2286,9 +2292,10 @@ and per-path placement. It may finish an interruption only when every path
 and its backup form an exact authorized pair; unknown images stay fenced.
 Abandoning a preparation leaves all copies intact and requires proof that
 no publication took place and every path is still in its pre-state.
-Restart validates current committed inputs and refuses published phases,
-completed dependants, and unresolved decisions. Authenticate the old receipt
-and exact queue and attempt boundaries before writing a restart record;
+Restart validates current committed inputs and refuses changes to published
+phases, invalidation of completed dependants, and unresolved decisions.
+Authenticate the old receipt and exact queue and attempt boundaries before
+writing a restart record;
 finish only from its listed pre/post images. Append reset dispositions
 without deleting attempt events, then authorize a fresh private generation.
 Inspect shelf receipts without executing or changing state. Keep queue

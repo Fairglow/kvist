@@ -87,6 +87,7 @@ pub(in crate::task_commands) fn run(
                         "delivery task {item:?} was removed from the queue with a retained shelf"
                     )))?;
                     if matches!(record.state, State::Parked { .. })
+                        && record.saved.is_some()
                         && pass.item.is_none_or(|selected| selected == item)
                         && completed(&queue, phases)
                     {
@@ -272,20 +273,7 @@ fn ensure_base(
         return store.require_binding(record);
     }
     let (completed, required) = replay_inputs(store, queue, phases)?;
-    let completed = completed
-        .into_iter()
-        .map(|task| {
-            let done = record.completed.get(&task.id).ok_or_else(|| {
-                KvistError::DetachedShelfNeedsReconciliation {
-                    reason: format!(
-                        "phase {:?} has no private completion evidence to reverify",
-                        task.id
-                    ),
-                }
-            })?;
-            Ok((task, done.phase.attempt.as_str()))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let completed = replay_attempts(store, record, completed)?;
     let old = store.projected_at(&record.binding.base);
     let parked_phase = record.saved.as_ref().map(|pin| &pin.phase);
     let paused = parked_phase
@@ -355,6 +343,29 @@ fn ensure_base(
         }
         Ok(evidence)
     })
+}
+
+pub(super) fn replay_attempts<'task, 'record>(
+    store: &Store<'_>,
+    record: &'record Record,
+    completed: Vec<&'task Task>,
+) -> Result<Vec<(&'task Task, &'record str)>> {
+    let original = store.committed_queue(&tree::entries(store.context, &record.binding.base)?)?;
+    let mut attempts = Vec::new();
+    for task in completed {
+        if let Some(done) = record.completed.get(&task.id) {
+            attempts.push((task, done.phase.attempt.as_str()));
+        } else {
+            require_reconciliation(
+                crate::task_commands::task_by_id(&original.tasks, &task.id) != Some(task),
+                format!(
+                    "phase {:?} has neither private completion evidence nor an unchanged committed disposition",
+                    task.id
+                ),
+            )?;
+        }
+    }
+    Ok(attempts)
 }
 
 pub(super) fn replay_inputs<'a>(

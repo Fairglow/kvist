@@ -82,10 +82,7 @@ impl Store<'_> {
                 || plan.target != self.binding.branch,
             "replay identity changed after planning",
         )?;
-        let mut saved = old
-            .saved
-            .clone()
-            .ok_or_else(|| fail("replay needs a saved shelf"))?;
+        let mut saved = old.saved.clone();
         self.archive("replay", &old)?;
         let replaying = Record {
             state: State::Replaying,
@@ -95,11 +92,18 @@ impl Store<'_> {
         let projected = self.projected_context();
         let (registration, expected) = self.materialize(&projected, &plan.inventory)?;
         let base = tree::entries(self.context, &plan.new_base)?;
-        let effects = changes(&base, &plan.inventory)
-            .into_iter()
-            .map(|(path, _)| (path.to_owned(), expected.get(path).cloned()))
-            .collect();
-        let tree = self.write_tree(&projected, &plan.new_base, &expected, &effects)?;
+        if let Some(pin) = &mut saved {
+            let effects = changes(&base, &plan.inventory)
+                .into_iter()
+                .map(|(path, _)| (path.to_owned(), expected.get(path).cloned()))
+                .collect();
+            pin.tree = self.write_tree(&projected, &plan.new_base, &expected, &effects)?;
+        } else {
+            reject(
+                plan.inventory != base,
+                "replay without a saved attempt must match the new base",
+            )?;
+        }
         self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
         let replay_verification = verify(TaskSource {
             project_dir: &projected.project_dir,
@@ -107,12 +111,11 @@ impl Store<'_> {
         })?;
         self.require_anchor()?;
         self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
-        saved.tree = tree;
         self.write(
             &Record {
                 binding: self.binding.clone(),
                 state: State::Parked { registration },
-                saved: Some(saved),
+                saved,
                 replay_verification,
                 ..old
             },
@@ -148,10 +151,6 @@ impl Store<'_> {
                 reason: format!("cannot prove the same target advanced: {error}"),
             }
         })?;
-        reject(
-            record.saved.is_none(),
-            "parked shelf has no authenticated snapshot",
-        )?;
         let parked_tree = self.saved_tree(&record)?;
         let base = tree::entries(self.context, &current.base)?;
         let parked = tree::entries(self.context, &parked_tree)?;

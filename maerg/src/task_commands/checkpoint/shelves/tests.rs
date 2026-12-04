@@ -335,6 +335,41 @@ fn landing_rechecks_staged_permissions_immediately_before_moving_a_file() {
 }
 
 #[test]
+fn defer_preflight_parks_only_a_proven_unchanged_projection() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    let queue = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
+    let phase = phase("a-implement-code", "attempt-0001", TaskKind::Implementation);
+    store.begin(phase.clone()).unwrap();
+
+    store.defer_preflight(&phase, &queue).unwrap();
+    let parked = store.read().unwrap().unwrap();
+    assert!(matches!(parked.state, State::Parked { .. }));
+    assert!(parked.saved.is_none());
+    assert!(store.journal(&phase).unwrap().is_empty());
+
+    repo.write("component/src/main.rs", "disjoint committed advance\n");
+    repo.git(&["commit", "-qm", "advance", "--", "component/src/main.rs"]);
+    let store = landing_store(&repo, &lock, "a");
+    store.replay(&BTreeSet::new(), |_| Ok(Vec::new())).unwrap();
+    let projection = store.begin(phase.clone()).unwrap();
+    let projected_file = projection.source().component_dir.join("src/main.rs");
+    assert_eq!(
+        fs::read_to_string(&projected_file).unwrap(),
+        "disjoint committed advance\n"
+    );
+    fs::write(projected_file, "unconfirmed change\n").unwrap();
+
+    assert!(store.defer_preflight(&phase, &queue).is_err());
+    assert!(matches!(
+        store.read().unwrap().unwrap().state,
+        State::Running { .. }
+    ));
+    lock.release().unwrap();
+}
+
+#[test]
 fn expired_unpublished_objects_fence_resume_and_landing_without_losing_evidence() {
     let repo = landing_fixture();
     let lock = lock(&repo);
@@ -452,6 +487,14 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
         repo.write(name, text);
     }
     let queue_path = "component/TODOS.yaml";
+    let mut prior = queue.tasks[0].clone();
+    prior.id = "a-write-tests".into();
+    prior.kind = TaskKind::Test;
+    prior.status = TaskStatus::Completed;
+    prior.timestamps.completed_at = Some(prior.timestamps.updated_at.clone());
+    queue.tasks[0].depends_on.push(prior.id.clone());
+    queue.tasks.insert(0, prior.clone());
+    let implementation = 1;
     repo.write(queue_path, &crate::task_queue::serialize(&queue).unwrap());
     repo.git(&["add", "."]);
     repo.git(&["commit", "-qm", "approved baseline"]);
@@ -478,7 +521,7 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
             active.kind,
         )
         .unwrap(),
-        timestamp: queue.tasks[0].timestamps.created_at.clone(),
+        timestamp: queue.tasks[implementation].timestamps.created_at.clone(),
         operation_lock_digest: lock.contents_digest(),
         authentication_tag: String::new(),
     };
@@ -491,8 +534,9 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
     )
     .unwrap();
     observe_attempt(&repo, &active);
-    queue.tasks[0].status = TaskStatus::Completed;
-    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    let done = &mut queue.tasks[implementation];
+    done.status = TaskStatus::Completed;
+    done.timestamps.completed_at = Some(done.timestamps.updated_at.clone());
     let done = crate::task_queue::serialize(&queue).unwrap();
     repo.write(queue_path, &done);
     store
@@ -502,16 +546,22 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
                 "component/src/main.rs".into(),
                 digest(b"private draft\n")[7..].to_owned(),
             )]),
-            Some(&queue.tasks[0]),
+            Some(&queue.tasks[implementation]),
         )
         .unwrap();
     let record = store.read().unwrap().unwrap();
+    assert_eq!(
+        schedule::replay_attempts(&store, &record, vec![&prior, &queue.tasks[implementation]])
+            .unwrap(),
+        vec![(&queue.tasks[implementation], active.attempt.as_str())]
+    );
     let refresh = || Ok(config.clone());
     let preview = store
         .restart(&record, &config, "recover shelf", None, refresh)
         .unwrap();
     assert!(preview.message.contains("a-implement-code"));
     assert!(preview.message.contains("completed"));
+    assert!(!preview.message.contains("a-write-tests"));
     assert_eq!(
         fs::read_to_string(repo.context.project_dir.join(queue_path)).unwrap(),
         done
@@ -531,8 +581,9 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
     assert!(matches!(retained.state, State::Fresh));
     assert_eq!(retained.generation, record.generation + 1);
     let reset = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
-    assert_eq!(reset.tasks[0].status, TaskStatus::Pending);
-    assert_eq!(reset.tasks[1], queue.tasks[1]);
+    assert_eq!(reset.tasks[0], prior);
+    assert_eq!(reset.tasks[implementation].status, TaskStatus::Pending);
+    assert_eq!(reset.tasks[2], queue.tasks[2]);
     let evidence = store.journal(&active).unwrap();
     assert!(evidence.contains("agent-execution") && evidence.contains("human-finalized"));
     assert_eq!(

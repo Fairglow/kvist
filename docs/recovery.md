@@ -129,9 +129,9 @@ that candidate; their original reports stay in the attempt history.
   from the current approved committed baseline when the shelf cannot safely
   replay. Restart keeps the old projection and attempt evidence. Git may
   garbage-collect the unreferenced snapshot; if it does, Kvist will not
-  resume the missing work automatically. Restart refuses already-published
-  work, completed dependants or unresolved decisions; resolve those
-  through the ordinary workflow.
+  resume the missing work automatically. Restart keeps unchanged published
+  phases. It refuses to invalidate published work or completed dependants, and
+  does not resolve outstanding decisions.
 
 Apply the exact `--approve SHA256` from the preview, or approve that preview
 in the workspace. Recovery starts no task and never accepts or pushes work.

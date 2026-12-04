@@ -165,7 +165,9 @@ pub(in crate::task_commands) fn inspect(
                             &base,
                             &pinned,
                         )?;
-                        return Ok(if schedule::completed(queue, phases) {
+                        return Ok(if record.saved.is_none() {
+                            "Preflight deferred without effects; the committed projection can be reused."
+                        } else if schedule::completed(queue, phases) {
                             "All phases are parked; local publication has not completed."
                         } else {
                             "Saved at the publishing target; exact effects are checked again before dispatch."
@@ -254,7 +256,7 @@ pub(in crate::task_commands) fn needs_attention(
         State::Published { .. } | State::Fresh => false,
         State::Parked { .. } => groups
             .get(item)
-            .is_none_or(|phases| schedule::completed(queue, phases)),
+            .is_none_or(|phases| record.saved.is_some() && schedule::completed(queue, phases)),
         _ => true,
     }) {
         return Ok(true);

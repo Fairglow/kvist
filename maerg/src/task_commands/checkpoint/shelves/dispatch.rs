@@ -216,6 +216,14 @@ impl Store<'_> {
                 reason: "Interrupted before parking; the private projection and attempt were retained for recovery.".into(),
             });
         }
+        if matches!(disposition, PhaseDisposition::Deferred(_)) {
+            reject(
+                after != *queue || !revisions.is_empty(),
+                "deferred preflight reported effects or changed the canonical queue",
+            )?;
+            self.defer_preflight(&phase, queue)?;
+            return Ok(disposition);
+        }
         queue::compatible_queue(queue, &after, &self.binding.definition)?;
         reject(
             queue
@@ -232,6 +240,41 @@ impl Store<'_> {
             (executed.status == TaskStatus::Completed).then_some(executed),
         )?;
         Ok(disposition)
+    }
+
+    pub(super) fn defer_preflight(&self, phase: &Phase, queue: &TaskQueue) -> Result<()> {
+        self.lock()?;
+        let record = self
+            .read()?
+            .ok_or_else(|| fail("deferred preflight has no shelf receipt"))?;
+        let State::Running {
+            registration,
+            phase: active,
+            journal_before,
+        } = &record.state
+        else {
+            return Err(fail("deferred preflight has no running phase"));
+        };
+        self.require_binding(&record)?;
+        reject(active != phase, "deferred phase changed before parking")?;
+        let base = tree::entries(self.context, &self.binding.base)?;
+        let expected = tree::entries(self.context, &self.saved_tree(&record)?)?;
+        self.check_projection(registration, &self.binding.base, &base, &expected)?;
+        self.require_anchor()?;
+        reject(
+            !journal_before.suffix(&self.journal(phase)?)?.is_empty()
+                || read_queue(&self.context.component_dir)? != *queue,
+            "deferred preflight changed the canonical queue or attempt journal",
+        )?;
+        self.write(
+            &Record {
+                state: State::Parked {
+                    registration: registration.clone(),
+                },
+                ..record.clone()
+            },
+            &record,
+        )
     }
 
     pub(super) fn require_completions(

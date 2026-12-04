@@ -91,6 +91,13 @@ impl Store<'_> {
             .zip(&live.tasks)
         {
             if owners.contains(&new.id) {
+                if old.status == TaskStatus::Completed || old.acceptance_id.is_some() {
+                    reject(
+                        old != new,
+                        "publication cannot change an already published phase",
+                    )?;
+                    continue;
+                }
                 reject(
                     new.status != TaskStatus::Completed || new.acceptance_id.is_some(),
                     "the selected delivery task has not passed all phases as unaccepted work",

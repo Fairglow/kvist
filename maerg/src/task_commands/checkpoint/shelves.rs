@@ -961,10 +961,8 @@ impl<'a> Store<'a> {
                 };
                 self.require_binding(&record)?;
                 reject(
-                    record
-                        .saved
-                        .as_ref()
-                        .is_none_or(|pin| (pin.phase == phase) != verification_only),
+                    record.saved.as_ref().is_some_and(|pin| pin.phase == phase)
+                        != verification_only,
                     "parked shelf does not match the selected attempt lineage",
                 )?;
                 let staged = tree::entries(self.context, &self.saved_tree(&record)?)?;

@@ -97,13 +97,31 @@ impl Store<'_> {
             (phases.contains(&task.id) || task.public_id() == self.binding.item)
                 && (task.status == TaskStatus::Completed || task.acceptance_id.is_some())
         };
+        let mut published = BTreeSet::new();
+        for task in committed
+            .tasks
+            .iter()
+            .chain(&old_queue.tasks)
+            .filter(|task| published_phase(task))
+        {
+            reject(
+                !phases.contains(&task.id)
+                    || task_by_id(&old_queue.tasks, &task.id) != Some(task)
+                    || task_by_id(&committed.tasks, &task.id) != Some(task)
+                    || task_by_id(&live.tasks, &task.id) != Some(task)
+                    || record.completed.contains_key(&task.id),
+                "cannot restart: an already published phase changed",
+            )?;
+            published.insert(&task.id);
+        }
+        let resettable = phases
+            .iter()
+            .filter(|id| !published.contains(id))
+            .cloned()
+            .collect::<Vec<_>>();
         reject(
-            committed
-                .tasks
-                .iter()
-                .chain(&old_queue.tasks)
-                .any(published_phase),
-            "cannot restart an item with already-published work",
+            resettable.is_empty(),
+            "cannot restart an item with no unpublished phases",
         )?;
         let by_id = live
             .tasks
@@ -112,12 +130,12 @@ impl Store<'_> {
             .collect();
         let mut updates = Vec::new();
         for task in &live.tasks {
-            if phases.contains(&task.id) {
+            if resettable.contains(&task.id) {
                 updates.push(self.reset_phase(record, task)?);
             } else {
                 reject(
                     task.status == TaskStatus::Completed
-                        && queue::depends_on(&by_id, task, &phases),
+                        && queue::depends_on(&by_id, task, &resettable),
                     &format!(
                         "cannot restart while completed task {:?} depends on this work",
                         task.public_id()

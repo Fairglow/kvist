@@ -75,6 +75,7 @@ impl Store<'_> {
         let State::Parked { registration } = &record.state else {
             return Err(fail("publication needs a parked shelf"));
         };
+        reject(record.saved.is_none(), "publication needs a saved attempt")?;
         self.require_binding(&record)?;
         let projected = self.projected_context();
         let base = tree::entries(self.context, &record.binding.base)?;
