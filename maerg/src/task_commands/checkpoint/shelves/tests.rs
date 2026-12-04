@@ -603,3 +603,64 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
     assert_eq!(fs::read(private.join(added)).unwrap(), b"shelved file\n");
     lock.release().unwrap();
 }
+
+#[test]
+fn disjoint_replay_requires_fresh_verification_and_retains_original() {
+    for pass in [true, false] {
+        let repo = Repo::new();
+        let lock = lock(&repo);
+        let first = store(&repo, &lock, "delivery");
+        let phase = phase("implementation", "attempt-0001", TaskKind::Implementation);
+        let projection = first.begin(phase.clone()).unwrap();
+        let old = projection.source().project_dir;
+        let owned = "component/src/main.rs";
+        fs::write(old.join(owned), "parked edit\n").unwrap();
+        observe_attempt(&repo, &phase);
+        first
+            .park(
+                &phase,
+                &BTreeMap::from([(
+                    owned.to_owned(),
+                    Some(tree::image(old, owned, MAX_SCOPE_FILE_BYTES).unwrap().0),
+                )]),
+            )
+            .unwrap();
+        let original = first.read().unwrap().unwrap();
+        let pin = first.saved_tree(&original).unwrap();
+        let independent = "component/src/another.rs";
+        repo.write(independent, "independent input\n");
+        repo.git(&["add", independent]);
+        repo.git(&["commit", "-qm", "publish independent work"]);
+        let advanced = store(&repo, &lock, "delivery");
+        let result = advanced.replay(&BTreeSet::new(), |projection| {
+            assert_ne!(projection.project_dir, old);
+            assert_eq!(
+                fs::read(projection.project_dir.join(owned)).unwrap(),
+                b"parked edit\n"
+            );
+            assert_eq!(
+                fs::read(projection.project_dir.join(independent)).unwrap(),
+                b"independent input\n"
+            );
+            if pass {
+                Ok(())
+            } else {
+                Err(fail("fixture verification failed"))
+            }
+        });
+        assert_eq!(result.is_ok(), pass);
+        let next = advanced.begin(Phase {
+            attempt: "attempt-0002".into(),
+            ..phase
+        });
+        assert_eq!(next.is_ok(), pass);
+        assert!(first.existing_pin(&pin).unwrap());
+        assert_eq!(fs::read(old.join(owned)).unwrap(), b"parked edit\n");
+        assert!(!old.join(independent).exists());
+        assert_eq!(
+            fs::read(repo.directory.path().join(owned)).unwrap(),
+            b"before\n"
+        );
+        lock.release().unwrap();
+    }
+}

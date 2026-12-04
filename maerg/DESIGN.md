@@ -2207,6 +2207,9 @@ target plus the shelf delta. Default to reconciliation for changes outside
 the owned source and test roots or to explicitly required inputs. In
 particular, distinguish an independent publication's queue-only status
 changes from changed intent before permitting that queue drift at dispatch.
+Materialize an approved replay in a separate locked projection and pin its
+candidate tree. Retain the old projection and authenticated receipt; fence
+phase dispatch and landing until verification against the new base passes.
 
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before

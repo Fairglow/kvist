@@ -98,6 +98,7 @@ struct Registration {
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 enum State {
     Materializing,
+    Replaying,
     Running {
         registration: Registration,
         phase: Phase,
@@ -243,11 +244,19 @@ impl<'a> Store<'a> {
     }
 
     fn checkout(&self) -> PathBuf {
-        self.slot.join("worktree")
+        self.checkout_at(&self.binding.base)
+    }
+
+    fn checkout_at(&self, base: &str) -> PathBuf {
+        self.slot.join(format!("worktree-{base}"))
     }
 
     fn projected_context(&self) -> TaskContext {
-        let project_dir = self.checkout();
+        self.projected_at(&self.binding.base)
+    }
+
+    fn projected_at(&self, base: &str) -> TaskContext {
+        let project_dir = self.checkout_at(base);
         TaskContext {
             component_dir: project_dir.join(&self.binding.component),
             component_path: self.context.component_path.clone(),
@@ -305,11 +314,7 @@ impl<'a> Store<'a> {
         private_dir(parent_dir(&self.slot)?)?;
         private_dir(&self.slot)?;
         let path = self.slot.join(RECEIPT);
-        let contents = serde_json::to_string(&Receipt {
-            authentication_tag: self.tag(record)?,
-            record: record.clone(),
-        })
-        .map_err(|error| fail(format!("cannot serialize shelf receipt: {error}")))?;
+        let contents = self.authenticated_receipt(record)?;
         reject(
             contents.len() as u64 > MAX_RECEIPT_BYTES,
             "shelf receipt exceeds its bound",
@@ -324,6 +329,14 @@ impl<'a> Store<'a> {
             write_new_file_atomically(&path, &contents)?;
             sync_directory(&self.slot)
         }
+    }
+
+    fn authenticated_receipt(&self, record: &Record) -> Result<String> {
+        serde_json::to_string(&Receipt {
+            authentication_tag: self.tag(record)?,
+            record: record.clone(),
+        })
+        .map_err(|error| fail(format!("cannot serialize shelf receipt: {error}")))
     }
 
     fn reserve(&self) -> Result<Record> {
@@ -510,7 +523,7 @@ impl<'a> Store<'a> {
             pin.journal.suffix(&self.journal(&pin.phase)?)?;
             Ok(pin.tree.clone())
         } else {
-            Ok(self.binding.base.clone())
+            Ok(record.binding.base.clone())
         }
     }
 
@@ -535,7 +548,7 @@ impl<'a> Store<'a> {
         base: &tree::Tree,
         pinned: &tree::Tree,
     ) -> Result<()> {
-        let projected = self.projected_context();
+        let projected = self.projected_at(base_oid);
         reject(
             self.registration(&projected, base_oid)? != *registration,
             "private projection is not its registered worktree",
@@ -575,6 +588,63 @@ impl<'a> Store<'a> {
             })
     }
 
+    fn materialize(
+        &self,
+        projected: &TaskContext,
+        inventory: &tree::Tree,
+    ) -> Result<(Registration, tree::Inventory)> {
+        let checkout = projected
+            .project_dir
+            .to_str()
+            .ok_or_else(|| fail("private projection path must be UTF-8"))?;
+        reject(
+            path_metadata(&projected.project_dir)?.is_some(),
+            "private projection already exists; preserve it for recovery",
+        )?;
+        git(
+            self.context,
+            None,
+            &[
+                "-c",
+                "worktree.useRelativePaths=false",
+                "-c",
+                "core.fsync=all",
+                "worktree",
+                "add",
+                "--detach",
+                "--no-checkout",
+                "--lock",
+                "--reason",
+                LOCK_REASON,
+                "--",
+                checkout,
+                &self.binding.base,
+            ],
+            &[],
+            MAX_GIT_OUTPUT,
+        )?;
+        let registration = self.registration(projected, &self.binding.base)?;
+        git(
+            projected,
+            None,
+            &[
+                "-c",
+                "core.sparseCheckout=false",
+                "-c",
+                "core.fsync=all",
+                "read-tree",
+                &self.binding.base,
+            ],
+            &[],
+            MAX_GIT_OUTPUT,
+        )?;
+        let expected = tree::materialize(self.context, &projected.project_dir, inventory)?;
+        sync_directory(&registration.admin)?;
+        sync_directory(parent_dir(&registration.admin)?)?;
+        sync_directory(&self.slot)?;
+        Ok((registration, expected))
+    }
+
     pub(super) fn begin(&self, phase: Phase) -> Result<Projection> {
         self.lock.revalidate()?;
         phase.validate()?;
@@ -596,51 +666,7 @@ impl<'a> Store<'a> {
         let (mut record, registration, expected) = match self.read()? {
             None => {
                 let record = self.reserve()?;
-                let checkout = projected
-                    .project_dir
-                    .to_str()
-                    .ok_or_else(|| fail("private projection path must be UTF-8"))?;
-                git(
-                    self.context,
-                    None,
-                    &[
-                        "-c",
-                        "worktree.useRelativePaths=false",
-                        "-c",
-                        "core.fsync=all",
-                        "worktree",
-                        "add",
-                        "--detach",
-                        "--no-checkout",
-                        "--lock",
-                        "--reason",
-                        LOCK_REASON,
-                        "--",
-                        checkout,
-                        &self.binding.base,
-                    ],
-                    &[],
-                    MAX_GIT_OUTPUT,
-                )?;
-                let registration = self.registration(&projected, &self.binding.base)?;
-                git(
-                    &projected,
-                    None,
-                    &[
-                        "-c",
-                        "core.sparseCheckout=false",
-                        "-c",
-                        "core.fsync=all",
-                        "read-tree",
-                        &self.binding.base,
-                    ],
-                    &[],
-                    MAX_GIT_OUTPUT,
-                )?;
-                let expected = tree::materialize(self.context, &projected.project_dir, &base)?;
-                sync_directory(&registration.admin)?;
-                sync_directory(parent_dir(&registration.admin)?)?;
-                sync_directory(&self.slot)?;
+                let (registration, expected) = self.materialize(&projected, &base)?;
                 (record, registration, expected)
             }
             Some(record) => {

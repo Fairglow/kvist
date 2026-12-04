@@ -12,6 +12,62 @@ pub(super) struct ReplayPlan {
 }
 
 impl Store<'_> {
+    pub(super) fn replay(
+        &self,
+        required_paths: &BTreeSet<String>,
+        verify: impl FnOnce(TaskSource<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let plan = self.plan_replay(required_paths)?;
+        let old = self
+            .read()?
+            .ok_or_else(|| fail("replay receipt disappeared"))?;
+        reject(
+            old.binding.base != plan.old_base
+                || self.saved_tree(&old)? != plan.parked_tree
+                || plan.new_base != self.binding.base
+                || plan.target != self.binding.branch,
+            "replay identity changed after planning",
+        )?;
+        let mut saved = old
+            .saved
+            .clone()
+            .ok_or_else(|| fail("replay needs a pinned shelf"))?;
+        let archived = self.slot.join(format!("receipt-{}.json", old.binding.base));
+        write_new_file_atomically(&archived, &self.authenticated_receipt(&old)?)?;
+        sync_directory(&self.slot)?;
+        let replaying = Record {
+            state: State::Replaying,
+            ..old.clone()
+        };
+        self.write(&replaying, Some(&old))?;
+        let projected = self.projected_context();
+        let (registration, expected) = self.materialize(&projected, &plan.inventory)?;
+        let base = tree::entries(self.context, &plan.new_base)?;
+        let effects = changes(&base, &plan.inventory)
+            .into_iter()
+            .map(|(path, _)| (path.to_owned(), expected.get(path).cloned()))
+            .collect();
+        let tree = self.write_tree(&projected, &plan.new_base, &expected, &effects)?;
+        self.pin_object(&tree)?;
+        self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
+        verify(TaskSource {
+            project_dir: &projected.project_dir,
+            component_dir: &projected.component_dir,
+        })?;
+        self.require_anchor()?;
+        self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
+        saved.tree = tree;
+        self.write(
+            &Record {
+                version: VERSION,
+                binding: self.binding.clone(),
+                state: State::Parked { registration },
+                saved: Some(saved),
+            },
+            Some(&replaying),
+        )
+    }
+
     pub(super) fn plan_replay(&self, required_paths: &BTreeSet<String>) -> Result<ReplayPlan> {
         self.lock.revalidate()?;
         self.require_anchor()?;
