@@ -1,4 +1,4 @@
-//! Standalone Markdown viewer with optional Skott session integration.
+//! Standalone document viewer with optional Skott session integration.
 
 #[cfg(feature = "sessions")]
 use blad::session;
@@ -16,7 +16,7 @@ mod theme_file;
 #[derive(Parser)]
 #[command(
     name = "blad",
-    about = "Terminal Markdown viewer and streaming pager",
+    about = "Terminal document viewer and streaming pager",
     version,
     propagate_version = true,
     subcommand_precedence_over_arg = true
@@ -34,6 +34,10 @@ pub struct Cli {
     /// Show line numbers in interactive viewer
     #[clap(long, global = true)]
     line_numbers: bool,
+
+    /// Override document syntax (e.g. rust, python, diff, log, markdown, text)
+    #[clap(long, global = true, value_name = "SYNTAX")]
+    syntax: Option<String>,
 
     /// Terminal appearance; auto uses environment hints without querying stdin
     #[clap(long, global = true, value_enum, default_value = "auto")]
@@ -214,7 +218,12 @@ fn main() {
     }
     report_io(
         "display markdown",
-        display::view_markdown_files_with_options(&cli.files, cli.line_numbers, &options),
+        display::view_files_with_options(
+            &cli.files,
+            cli.line_numbers,
+            &options,
+            cli.syntax.as_deref(),
+        ),
     );
 }
 

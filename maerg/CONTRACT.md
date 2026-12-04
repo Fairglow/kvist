@@ -99,6 +99,12 @@ all capitals.
   dispatch also leaves the task pending if no authoring write ran. A project
   run skips the affected component and continues eligible peers; uncertain
   effects and runner integrity failures still stop the run.
+  Bounded protected authoring leaves time for verification. If verification
+  passes but the task deadline expires before publishing completion, the task
+  is blocked without discarding its changes. Continuous runs continue
+  independent work after safe reconciliation. Explicit recovery to pending
+  allows a verification-only retry with the same inputs, approved policy,
+  and original run mode; the earlier pass never substitutes for a fresh run.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

@@ -328,7 +328,7 @@ impl AgentAttempt<'_> {
         prior: &str,
         log: &Path,
     ) -> Result<()> {
-        if let Err(error) = sequence.check() {
+        if let Err(error) = sequence.check_cancellation() {
             let reason = self.cause(
                 Some(prior),
                 &format!(

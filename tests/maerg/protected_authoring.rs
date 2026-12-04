@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
@@ -46,6 +46,255 @@ fn contract_protected_authoring_context_recovery() {
         );
         assert!(project.checked(&["task", "next", "src"]).contains("first"));
     }
+}
+
+#[test]
+fn contract_task_deadline_recovery_is_task_local() {
+    let target = "src/alder";
+    let peer = "src/birch";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = Project::with_setup(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        131_072,
+        |project| {
+            for component in [target, peer] {
+                project.checked(&["component", "new", component]);
+                let dir = project.root.join(component);
+                for artifact in ["IMPL.md", "TODOS.yaml"] {
+                    fs::copy(project.root.join("src").join(artifact), dir.join(artifact)).unwrap();
+                }
+                project.git(&["add", "."]);
+                project.checked(&["component", "accept", component]);
+                project.populate_queue(component);
+                let queue = dir.join("TODOS.yaml");
+                let contents = fs::read_to_string(&queue).unwrap();
+                let (first, second) = contents.split_once("  - id: second").unwrap();
+                let contents = if component == target {
+                    // Keep the dependent gated after recovery so the continuous
+                    // retry need not dispatch another author.
+                    let (_, prerequisite) = first.split_once("  - id: first").unwrap();
+                    let prerequisite = prerequisite
+                        .replace("status: pending", "status: blocked")
+                        .replace("blocked_reason: null", "blocked_reason: Operator hold");
+                    format!(
+                        "{first}  - id: prerequisite{prerequisite}  - id: second{}",
+                        second.replace("depends_on: []", "depends_on: [first, prerequisite]")
+                    )
+                } else {
+                    first.to_owned()
+                };
+                fs::write(queue, contents).unwrap();
+                fs::create_dir(dir.join("src")).unwrap();
+                fs::write(dir.join("src/input.txt"), "before\n").unwrap();
+            }
+            install_deadline_runner(project);
+        },
+    );
+    let queue = |component: &str| {
+        maerg::task_queue::parse(
+            &fs::read_to_string(project.root.join(component).join("TODOS.yaml")).unwrap(),
+        )
+        .unwrap()
+        .tasks
+    };
+    let log = || fs::read_to_string(project.scratch.path().join("verification.log"));
+    let retained = || fs::read_to_string(project.root.join(target).join("src/result.txt")).unwrap();
+    let before = queue(target);
+
+    let (stop, provider) = deadline_model(listener.try_clone().unwrap(), true);
+    let output = project.run(&["task", "run"]);
+    drop(stop);
+    let requests = provider.join().unwrap();
+    let diagnostic = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        log().as_deref().ok(),
+        Some("src/alder green\nsrc/birch green\n"),
+        "{diagnostic}\nmodel traffic: {requests:?}"
+    );
+    assert!(
+        diagnostic.lines().any(|line| {
+            let line = line.to_ascii_lowercase();
+            line.contains("task deadline")
+                && (line.contains("completion") || line.contains("verification"))
+        }),
+        "{diagnostic}"
+    );
+    let blocked = queue(target);
+    assert_eq!(
+        serde_json::to_value(&blocked[0]).unwrap()["status"],
+        "blocked"
+    );
+    assert_eq!(
+        blocked[1..],
+        before[1..],
+        "the dependent must stay pending and its other prerequisite must be unchanged"
+    );
+    assert_eq!(
+        serde_json::to_value(&queue(peer)[0]).unwrap()["status"],
+        "completed"
+    );
+    assert_eq!(retained(), "authored by fixture\n");
+
+    project.checked(&["task", "transition", target, "first", "pending"]);
+    assert_eq!(
+        serde_json::to_value(&queue(target)[0]).unwrap()["status"],
+        "pending"
+    );
+    let (stop, provider) = deadline_model(listener, false);
+    let retry = project.run(&["task", "run", target]);
+    drop(stop);
+    let requests = provider.join().unwrap();
+    assert!(
+        !requests.iter().any(|request| request.starts_with("POST ")),
+        "verification-only retry executed the model: {requests:?}"
+    );
+    assert!(retry.status.success(), "{retry:?}");
+    assert_eq!(
+        log().unwrap(),
+        "src/alder green\nsrc/birch green\nsrc/alder green\n",
+        "the retry must run verification again: {retry:?}"
+    );
+    assert_eq!(retained(), "authored by fixture\n");
+    let recovered = queue(target);
+    assert_eq!(
+        serde_json::to_value(&recovered[0]).unwrap()["status"],
+        "completed"
+    );
+    assert_eq!(recovered[1..], before[1..]);
+}
+
+fn install_deadline_runner(project: &Project) {
+    let scratch = project.scratch.path();
+    let role_timeout = 4;
+    let late_check = role_timeout + 1;
+    let verify = scratch.join("fixture-check");
+    write_executable(
+        &verify,
+        &format!(
+            r#"#!/bin/sh
+set -eu
+log='{log}'
+[ "$(cat '{root}/'"$1"/src/result.txt)" = 'authored by fixture' ]
+# The first check exceeds the role deadline but not the 10s approved check timeout.
+if [ "$1" = src/alder ] && ! grep -Fxq 'src/alder green' "$log" 2>/dev/null; then
+    sleep {late_check}
+fi
+printf '%s green\n' "$1" >> "$log"
+"#,
+            log = scratch.join("verification.log").display(),
+            root = project.root.display(),
+        ),
+    );
+    let runner = scratch.join("probe-only-runner");
+    let probe = fs::read_to_string(&runner).unwrap();
+    write_executable(
+        &runner,
+        &probe.replace(
+            "#!/bin/sh\n",
+            &format!(
+                r#"#!/bin/sh
+if [ "$1" = "--kvist-sandbox-request-v1" ]; then
+    request="$* $(cat)"
+    case "$request" in
+        */src/alder*) component=src/alder ;;
+        */src/birch*) component=src/birch ;;
+        *) printf 'unknown fixture component\n' >&2; exit 1 ;;
+    esac
+    case "$request" in
+        *fixture-check*) exec '{verify}' "$component" ;;
+        *'"phase":"authoring"'*)
+            dir='{root}/'"$component"
+            intent=$(printf '%s\n' "$request" | tr '{{}}' '\n' |
+                sed -n '\|"/workspace/authoring/intent.json"|s|.*"source":"\([^"]*\)".*|\1|p')
+            case "$intent" in
+                "$dir"/*) exec '{kvist}' authoring-apply --component "$dir" --intent-file "$intent" ;;
+                *) printf 'missing local authoring intent\n' >&2; exit 1 ;;
+            esac ;;
+        *) printf 'unexpected fixture command\n' >&2; exit 1 ;;
+    esac
+fi
+"#,
+                verify = verify.display(),
+                root = project.root.display(),
+                kvist = env!("CARGO_BIN_EXE_kvist"),
+            ),
+        ),
+    );
+    let config = project.root.join("kvist.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replacen(
+                "timeout_seconds = 10",
+                &format!("timeout_seconds = {role_timeout}"),
+                1,
+            )
+            .replace("/usr/bin/false", verify.to_str().unwrap()),
+    )
+    .unwrap();
+}
+
+fn deadline_model(
+    listener: TcpListener,
+    generate: bool,
+) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<String>>) {
+    model_server(listener, move |request, body| {
+        if request.starts_with("GET /models ") {
+            return model_capacity(131_072);
+        }
+        if !request.starts_with("POST ") || !generate {
+            return ("503 Unavailable", "application/json", "{}".into());
+        }
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let after_edit = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "tool");
+        let (name, arguments) = if after_edit {
+            (
+                "report_result",
+                serde_json::json!({
+                    "summary": "The fixture edit is ready.",
+                    "evidence": [{"path": "src/result.txt", "observation": "Contains the fixture output."}]
+                }),
+            )
+        } else {
+            (
+                "write_file",
+                serde_json::json!({
+                    "destination": "src/result.txt", "content": "authored by fixture\n"
+                }),
+            )
+        };
+        let message = serde_json::json!({
+            "role": "assistant",
+            "tool_calls": [{
+                "index": 0, "id": name, "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()}
+            }]
+        });
+        if body["stream"] == true {
+            let chunk = serde_json::json!({
+                "choices": [{"index": 0, "delta": message, "finish_reason": "tool_calls"}]
+            });
+            (
+                "200 OK",
+                "text/event-stream",
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        } else {
+            let response = serde_json::json!({
+                "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}]
+            });
+            ("200 OK", "application/json", response.to_string())
+        }
+    })
 }
 
 #[test]
@@ -555,6 +804,27 @@ fn observe_model(
     listener: TcpListener,
     advertised: bool,
 ) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<String>>) {
+    model_server(listener, move |request, _| {
+        if request.starts_with("GET /models ") && advertised {
+            model_capacity(65_535)
+        } else {
+            ("503 Unavailable", "application/json", "{}".into())
+        }
+    })
+}
+
+fn model_capacity(capacity: usize) -> (&'static str, &'static str, String) {
+    (
+        "200 OK",
+        "application/json",
+        format!(r#"{{"data":[{{"id":"{MODEL}","meta":{{"n_ctx":{capacity}}}}}]}}"#),
+    )
+}
+
+fn model_server(
+    listener: TcpListener,
+    mut reply: impl FnMut(&str, &[u8]) -> (&'static str, &'static str, String) + Send + 'static,
+) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<String>>) {
     listener.set_nonblocking(true).unwrap();
     let (stop, stopped) = mpsc::channel();
     let provider = thread::spawn(move || {
@@ -562,7 +832,7 @@ fn observe_model(
         let mut finished = false;
         loop {
             match listener.accept() {
-                Ok((socket, _)) => requests.push(answer(socket, advertised).unwrap_or_default()),
+                Ok((socket, _)) => requests.push(answer(socket, &mut reply).unwrap_or_default()),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     if finished {
                         return requests;
@@ -577,7 +847,10 @@ fn observe_model(
     (stop, provider)
 }
 
-fn answer(mut socket: TcpStream, advertised: bool) -> Option<String> {
+fn answer(
+    mut socket: TcpStream,
+    reply: &mut impl FnMut(&str, &[u8]) -> (&'static str, &'static str, String),
+) -> Option<String> {
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
@@ -590,23 +863,25 @@ fn answer(mut socket: TcpStream, advertised: bool) -> Option<String> {
         return None;
     }
     let mut line = String::new();
+    let mut length = 0;
     loop {
         line.clear();
         if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
             break;
         }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap();
+        }
     }
-    let (status, body) = if request.starts_with("GET /models ") && advertised {
-        (
-            "200 OK",
-            format!(r#"{{"data":[{{"id":"{MODEL}","meta":{{"n_ctx":65535}}}}]}}"#),
-        )
-    } else {
-        ("503 Unavailable", "{}".into())
-    };
+    assert!(length <= 128 * 1024, "oversized fixture model request");
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let (status, content_type, body) = reply(&request, &body);
     write!(
         socket,
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();

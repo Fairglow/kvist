@@ -8,6 +8,7 @@ use crossterm::{
 
 use crate::RenderOptions;
 use crate::markdown::MarkdownRenderer;
+use crate::syntax::DocumentSyntax;
 use crate::terminal_text::TerminalLine;
 
 pub(crate) struct Document {
@@ -15,6 +16,7 @@ pub(crate) struct Document {
     pub lines: Vec<TerminalLine>,
     pub content_width: usize,
     pub gutter: usize,
+    pub is_markdown: bool,
     max_width: usize,
     chrome: String,
     search: String,
@@ -45,6 +47,25 @@ impl Document {
         width_limit: Option<usize>,
         options: &RenderOptions,
     ) -> io::Result<Self> {
+        Self::render_typed(
+            source,
+            columns,
+            numbers,
+            width_limit,
+            options,
+            DocumentSyntax::Markdown,
+        )
+    }
+
+    pub fn render_typed(
+        source: &str,
+        columns: u16,
+        numbers: bool,
+        width_limit: Option<usize>,
+        options: &RenderOptions,
+        syntax: DocumentSyntax<'_>,
+    ) -> io::Result<Self> {
+        let is_markdown = matches!(syntax, DocumentSyntax::Markdown);
         let available = usize::from(columns.saturating_sub(1));
         let mut gutter = if numbers { 2 } else { 0 };
         loop {
@@ -54,10 +75,17 @@ impl Document {
             let mut output = Vec::new();
             let mut renderer = MarkdownRenderer::with_options(options.clone());
             renderer.set_width(Some(content_width));
-            let navigation = renderer.render_navigation(source, &mut output)?;
+            let navigation = renderer.render_document(source, syntax, &mut output)?;
             let rendered = String::from_utf8(output)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            let lines: Vec<_> = rendered.lines().map(TerminalLine::new).collect();
+            let lines: Vec<_> = if is_markdown {
+                rendered.lines().map(TerminalLine::new).collect()
+            } else {
+                rendered
+                    .lines()
+                    .flat_map(|line| TerminalLine::new(line).wrap(content_width))
+                    .collect()
+            };
             let required = if numbers {
                 lines.len().to_string().len() + 1
             } else {
@@ -70,6 +98,7 @@ impl Document {
                     lines,
                     content_width,
                     gutter,
+                    is_markdown,
                     max_width,
                     chrome: Self::style(options, options.palette().chrome, None)?,
                     search: Self::style(options, options.palette().search, Some(false))?,
@@ -167,7 +196,7 @@ fn compose(document: &Document, frame: &Frame<'_>) -> Vec<String> {
         "{}{}",
         document.chrome,
         TerminalLine::new(&crate::markdown::inert_source(frame.header))
-            .clip(0, usize::from(frame.columns))
+            .clip(0, usize::from(frame.columns.saturating_sub(1)))
     );
     let height = usize::from(frame.rows.saturating_sub(2));
     let mut match_index = frame.matches.partition_point(|span| span.row < frame.y);
@@ -196,7 +225,7 @@ fn compose(document: &Document, frame: &Frame<'_>) -> Vec<String> {
             "{}{}",
             document.chrome,
             TerminalLine::new(&crate::markdown::inert_source(frame.footer))
-                .clip(0, usize::from(frame.columns))
+                .clip(0, usize::from(frame.columns.saturating_sub(1)))
         );
     }
     for row in &mut rows {
@@ -252,15 +281,16 @@ mod tests {
                     active: &[],
                 },
             );
-            let height = usize::from(10u16.saturating_sub(2));
             assert_eq!(rows.len(), 10);
-            for row in &rows[1..=height] {
+            // The rightmost cell of every rendered line (header, body and
+            // footer) must terminate in natural whitespace, per R-007.
+            for row in &rows {
                 let line = TerminalLine::new(row);
                 let plain = line.plain().to_owned();
                 assert_eq!(line.width(), 30, "row width must fill the frame: {plain:?}");
                 assert!(
                     plain.ends_with(' '),
-                    "rightmost body cell must stay blank: {plain:?}"
+                    "rightmost cell must stay blank: {plain:?}"
                 );
                 assert!(
                     !plain.contains('█') && !plain.contains('░') && !plain.contains('│'),

@@ -3135,7 +3135,7 @@ tasks:
     purpose: "Establish syntax precedence before connecting it to document rendering."
     expected_outcome: "The local regression distinguishes an explicit Python selection from automatic Rust selection for the same path."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#R-006"
@@ -3146,8 +3146,8 @@ tasks:
       - "src/markdown.rs"
     timestamps:
       created_at: "2026-12-03T06:13:02Z"
-      updated_at: "2026-12-03T19:49:16Z"
-      completed_at: null
+      updated_at: "2026-12-03T22:32:39Z"
+      completed_at: "2026-12-03T22:32:39Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3159,7 +3159,7 @@ tasks:
     purpose: "Validate the selection precedence within one model budget."
     expected_outcome: "The named selector test passes with auto-detected Rust, extensionless Python and inert plain text, and proves both higher-priority selections win."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-polyglot-source-syntax-precedence"
     requirements:
@@ -3173,8 +3173,8 @@ tasks:
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-03T23:02:41Z"
-      completed_at: null
+      updated_at: "2026-12-04T06:39:14Z"
+      completed_at: "2026-12-04T06:39:14Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-polyglot-source-render-documents"
@@ -3199,7 +3199,7 @@ tasks:
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-04T06:19:54Z"
-      updated_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T07:09:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3310,10 +3310,11 @@ tasks:
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T22:34:42Z"
+      updated_at: "2026-12-04T10:20:38Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-diff-log-contract-tests"
     item: "diff-and-log-viewing"
     title: "Public contract: unified diff and log rendering"
@@ -3404,7 +3405,7 @@ tasks:
     purpose: "Remove scrollbar glyphs from terminal copy-paste."
     expected_outcome: "At the top and after scrolling, the rightmost body cell is whitespace and the preceding text cell stays visible."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#R-007"
@@ -3414,8 +3415,8 @@ tasks:
       - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-03T20:19:18Z"
-      completed_at: null
+      updated_at: "2026-12-03T23:12:47Z"
+      completed_at: "2026-12-03T23:12:47Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3427,7 +3428,7 @@ tasks:
     purpose: "Keep viewing coordinates visible without a scrollbar."
     expected_outcome: "A multi-page document shows the bracketed percentage, 1-based visible range and TOP, SCROLL or BOTTOM as applicable."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-clean-viewport-implement-code"
     requirements:
@@ -3438,8 +3439,8 @@ tasks:
       - "src/display.rs"
     timestamps:
       created_at: "2026-12-02T22:34:42Z"
-      updated_at: "2026-12-02T22:34:42Z"
-      completed_at: null
+      updated_at: "2026-12-03T23:20:38Z"
+      completed_at: "2026-12-03T23:20:38Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-clean-viewport-contract-tests"
@@ -3460,10 +3461,11 @@ tasks:
       - "test_clean_viewport_selection_and_location"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T06:35:58Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-clean-viewport-source-review"
     item: "clean-viewport-location"
     title: "Independent source review: clean-viewport-location"

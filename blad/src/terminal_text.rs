@@ -102,6 +102,61 @@ impl TerminalLine {
         self.width
     }
 
+    pub(crate) fn wrap(self, limit: usize) -> Vec<Self> {
+        if limit < 2 || self.width <= limit {
+            return vec![self];
+        }
+
+        let mut breaks = Vec::new();
+        let mut column = 0;
+        for (start, word) in self.text.split_word_bound_indices() {
+            let width = word.width();
+            if column > 0 && column + width > limit {
+                breaks.push((start, column));
+                column = 0;
+            }
+            if width <= limit {
+                column += width;
+                continue;
+            }
+            for (offset, grapheme) in word.grapheme_indices(true) {
+                let width = grapheme.width();
+                if column > 0 && column + width > limit {
+                    breaks.push((start + offset, column));
+                    column = 0;
+                }
+                column += width;
+            }
+        }
+        breaks.push((self.text.len(), column));
+
+        let mut start = 0;
+        let mut styles = self.styles.into_iter().peekable();
+        let mut state = SgrState::default();
+        breaks
+            .into_iter()
+            .map(|(end, width)| {
+                let mut row_styles: Vec<_> =
+                    state.0.values().map(|style| (0, style.clone())).collect();
+                while let Some((position, _)) = styles.peek()
+                    && *position < end
+                {
+                    if let Some((position, style)) = styles.next() {
+                        state.apply(&style);
+                        row_styles.push((position - start, style));
+                    }
+                }
+                let row = Self {
+                    text: self.text[start..end].to_owned(),
+                    styles: row_styles,
+                    width,
+                };
+                start = end;
+                row
+            })
+            .collect()
+    }
+
     pub fn column_ranges(&self, ranges: &[std::ops::Range<usize>]) -> Vec<std::ops::Range<usize>> {
         if ranges.is_empty() {
             return Vec::new();

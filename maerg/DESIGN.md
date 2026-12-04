@@ -321,8 +321,11 @@ Own one sequence state across authoring and verification-repair calls: original
 start/deadline, cumulative conservative model debit and known/unknown usage,
 shared tool/accepted-generation history and the nonrenewable generation
 correction budget.
-Clip each model invocation to remaining role resources, including elapsed
-verification time, without changing verification's independent approved ceiling.
+Clip each protected task's model work to the original deadline less a
+verification reserve of one tenth of the role wall budget, capped at five
+minutes. The reserve is shared across authoring and repair; it does not change
+verification's independent approved ceiling. Roles without a wall limit have
+no reserve.
 Hash complete verification outcome/status and source/test revisions for
 bounded recurring-repair detection. Repeated unchanged evidence stops with
 focused diagnostics; actual changes permit reverification, not a fresh budget.
@@ -336,8 +339,12 @@ Preserve the separate initial recursive source/test root hashes and final shallo
 test-file inventory; do not introduce an initial per-file array or a before/after
 diff. Reuse applicable bounded local inspection/hash limits, stable ordering
 and fallible reads; propagate selected-directory/entry/file observation errors
-instead of dropping them into successful evidence. Keep original interruption
-checks before/after slow collection and around required success appends/transition.
+instead of dropping them into successful evidence. Check for interruption
+before and after slow collection and check the wall deadline immediately before
+publishing success. Deadline expiry allows only bounded observation to retain
+a verification pause; cancellation and observation failures still fence
+publication. Once publication starts, keep checking for cancellation, but do
+not split publication across a wall-time check.
 Do not expand into peers, promise an atomic filesystem snapshot or roll back
 already completed effects/evidence.
 On Unix, open observed regular files nonblocking and no-follow, then validate
@@ -1282,18 +1289,21 @@ for the whole attempt and require the root lock file on use. Explicit
 provisioning can add missing quality components to the selected installation
 without updating an already installed channel.
 
-On a readiness error after successful authoring, retain a host-authenticated
-verification pause in the attempt journal before blocking the task. Bind the
-pause to the project, component, exact task definition, policy, attempt,
-observed changes, original human-finalization requirement, and ordinary
-verification scope digests. After explicit recovery to pending, verify only
-when those inputs and the run mode still match. If the root lock file was lost,
-require a copy matching its pre-authoring digest. Check for an outstanding pause
-under the operation lock before recording any pre-spawn failure for a new
-attempt. A completed human reset clears the handoff. A failed retry does not
-authorize rewriting the retained source or replaying the
-model. Successful verification publishes the normal completion evidence and
-still requires the usual human disposition where applicable.
+On a readiness error after successful authoring, or when the task deadline
+expires after passing verification but before publication, retain a
+host-authenticated verification pause in the attempt journal before blocking
+the task. Bind the pause to the project, component, exact task definition,
+policy, attempt, observed changes, original human-finalization requirement,
+and ordinary verification scope digests. After explicit recovery to pending,
+verify only when those inputs and the original disposition rules still match.
+If the root lock file was lost during Rust authoring, require a copy matching
+its pre-authoring digest. For a deadline pause, require an exact match against
+the passed verification scopes without substitutions; retain the stage
+evidence, but rerun the approved checks. Check for an outstanding pause under
+the operation lock before recording any pre-spawn failure for a new attempt.
+A completed human reset clears the handoff. A failed retry does not authorize
+rewriting the retained source or replaying the model. Successful verification
+publishes normal evidence and still requires the usual human disposition.
 
 **Authoring-phase topology.** The authoring phase cannot receive the
 offline Cargo topology under the current shared runner contract: the runner's

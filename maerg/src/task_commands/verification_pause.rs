@@ -62,10 +62,14 @@ impl Pause {
     ) -> Result<()> {
         let mut current = verification_source_scopes(attempt.context)?;
         let absent = scoped_digest(b"absent", b"");
-        if scopes["lockfile"] == absent || current["lockfile"] == absent {
-            let original = rust_lockfile_scope.ok_or_else(|| KvistError::AgentEvidenceFailed {
-                reason: "cannot authenticate recovery of the missing Rust lockfile: no original lockfile identity was captured".into(),
-            })?;
+        if let Some(original) = rust_lockfile_scope {
+            if original == absent {
+                return Err(KvistError::AgentEvidenceFailed {
+                    reason:
+                        "cannot authenticate recovery without the original Rust lockfile identity"
+                            .into(),
+                });
+            }
             for snapshot in [&mut scopes, &mut current] {
                 if snapshot["lockfile"] == absent {
                     snapshot["lockfile"] = Value::String(original.to_owned());
@@ -87,7 +91,7 @@ impl Pause {
             authentication_tag: String::new(),
         };
         pause.authentication_tag = pause.tag(attempt.context, secret)?;
-        append_json_attempt(attempt.journal, &pause, "retain paused Rust verification")
+        append_json_attempt(attempt.journal, &pause, "retain paused verification")
     }
 
     fn tag(&self, context: &TaskContext, secret: &[u8]) -> Result<String> {
@@ -112,7 +116,7 @@ impl Pause {
             &self.retained_changes,
         ))
         .map_err(|error| KvistError::AgentEvidenceFailed {
-            reason: format!("cannot authenticate paused Rust verification: {error}"),
+            reason: format!("cannot authenticate paused verification: {error}"),
         })?;
         Ok(hmac_sha256(secret, &bytes))
     }
@@ -189,7 +193,9 @@ impl Pause {
                 "task definition or execution policy changed; paused verification cannot resume",
             ));
         }
-        crate::rust_readiness::require_lockfile(&context.project_dir)?;
+        if pause.scopes["lockfile"] != scoped_digest(b"absent", b"") {
+            crate::rust_readiness::require_lockfile(&context.project_dir)?;
+        }
         require_current_verification_scopes(context, &pause.scopes)?;
         Ok(Some(pause))
     }

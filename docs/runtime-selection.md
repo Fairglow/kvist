@@ -176,8 +176,13 @@ this failure and may increase response bytes further.
 
 Protected authoring has no whole-task time limit unless the role specifies
 `timeout_seconds`. The former 7200-second default measured total elapsed time,
-not tool inactivity or file changes. Explicit timeouts remain hard and cover
-authoring and repair. Tool-free reviews still default to 7200 seconds.
+not tool inactivity or file changes. A bounded protected task reserves 10% of
+its wall budget, up to five minutes, for verification rather than model work.
+Verification keeps its separate policy timeout. If it passes after the task
+deadline, Kvist blocks only the safely reconciled task. After explicit recovery
+to pending, rerun with the original disposition mode and unchanged inputs to
+verify without invoking the model. Tool-free reviews still default to 7200
+seconds.
 Kvist guides stalled authoring toward a focused next step after 15 minutes
 without a confirmed change; if the pattern persists it can refresh model
 context without starting a new task. Working files and evidence remain in place.
@@ -194,7 +199,8 @@ effect and byte ceilings before inference.
 
 The separate shared native profile deadline defaults to 7200 seconds and
 accepts 1–86400. Requests use the smallest applicable limit: profile deadline,
-remaining approved task time, and transport ceiling. Explicit older values,
+remaining authoring time (excluding the verification reserve), and the
+transport ceiling. Explicit older values,
 including previously generated `timeout_seconds` values and
 `max_output_bytes = 65536`, are preserved. Remove an existing role timeout if
 you want authoring to use only the independent operation limits, then reapprove

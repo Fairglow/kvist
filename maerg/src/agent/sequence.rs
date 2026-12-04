@@ -9,7 +9,8 @@ use crate::{Result, config::AgentProfile};
 
 /// Unique task owner: verification may consume time, never renew model resources.
 pub(crate) struct AuthoringSequence {
-    pub(super) wall: TurnBudget,
+    wall: TurnBudget,
+    pub(super) model_wall: TurnBudget,
     pub(super) tokens: TokenBudget,
     pub(super) recovery: RecoveryBudget,
     pub(super) tools: ToolLoopTracker,
@@ -50,6 +51,15 @@ impl AuthoringSequence {
         Self::with_cancellation(profile, CancellationToken::new())
     }
 
+    pub(crate) fn for_task(profile: &AgentProfile) -> Result<Self> {
+        let mut sequence = Self::new(profile)?;
+        sequence.model_wall.total = sequence
+            .wall
+            .total
+            .map(|total| total - (total / 10).min(std::time::Duration::from_secs(300)));
+        Ok(sequence)
+    }
+
     pub(crate) fn with_cancellation(
         profile: &AgentProfile,
         cancellation: CancellationToken,
@@ -58,6 +68,10 @@ impl AuthoringSequence {
             TurnBudget::with_limit(profile.timeout_seconds.map(std::time::Duration::from_secs));
         let signals = SignalCancellation::start(&cancellation)?;
         Ok(Self {
+            model_wall: TurnBudget {
+                started: wall.started,
+                total: wall.total,
+            },
             wall,
             tokens: TokenBudget::new(profile.token_limit),
             recovery: RecoveryBudget::default(),
@@ -79,7 +93,15 @@ impl AuthoringSequence {
         })
     }
 
+    pub(crate) fn check_cancellation(&self) -> Result<()> {
+        if self.cancellation.is_cancelled() {
+            return Err(sav::runtime::Error::Cancelled.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
+        self.check_cancellation()?;
         if self.awaiting_decision {
             return Err(crate::KvistError::Runtime(sav::runtime::Error::InvalidModelTurn {
                 reason: "retained decision requires human resolution; this sequence cannot schedule more work".into(),
@@ -94,8 +116,26 @@ impl AuthoringSequence {
                 },
             ));
         }
-        self.wall.model_deadline(&self.cancellation)?;
+        if self.wall.remaining().is_zero() {
+            return Err(sav::runtime::Error::RunBudget {
+                resource: sav::runtime::BudgetResource::WallTime,
+                reason: "task deadline expired".into(),
+            }
+            .into());
+        }
         self.tokens.check()
+    }
+
+    pub(super) fn check_model(&self) -> Result<()> {
+        self.check()?;
+        if self.model_wall.remaining().is_zero() {
+            return Err(sav::runtime::Error::RunBudget {
+                resource: sav::runtime::BudgetResource::WallTime,
+                reason: "authoring reached the verification reserve".into(),
+            }
+            .into());
+        }
+        Ok(())
     }
 
     pub(crate) fn known_usage(&self) -> Option<sav::ModelUsage> {

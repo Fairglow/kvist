@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:6dc1ad089efe7ff8fec4d4ca3768d7f33a6f81b33f98336b215c8e79bc97f403"
-  contract_revision: "sha256:36b6ed90be6f02357bcd95dd8d35a084e07b724369686f51258a8da11ba057eb"
-  design_revision: "sha256:91326f80501bcd99be53152dfe0224fc17cc214087fbacd7422ef87a97cf8adb"
+  requirements_revision: "sha256:63d96b4f15cbb88a8982b1d9af724c642700a961f11ed122306848dd3e0c9163"
+  contract_revision: "sha256:afcc579648145f43afbd3de08f9df5232957011e6b37072d9338ef5b13d35eac"
+  design_revision: "sha256:09b565c2f5d49bd31ec0e01d70c2373f31fde78882a3ec0a9c289c26271682f5"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-03T22:25:40Z"
+    checked_at: "2026-12-04T10:02:29Z"
     stale_since: null
     causes: []
 tasks:
@@ -9656,6 +9656,104 @@ tasks:
     timestamps:
       created_at: "2026-12-04T06:19:54Z"
       updated_at: "2026-12-04T06:19:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-task-deadline-reconciliation-implementation"
+    item: "task-deadline-reconciliation"
+    title: "Reserve verification time and reconcile late green checks"
+    description: "Reserve part of the role wall budget for verification. Distinguish a task deadline from a transport timeout. Bind a late green run to its verified scopes before blocking locally."
+    context: "The Blad diff/log attempt retained clean verification but expired before publishing completion and stopped the batch."
+    purpose: "Preserve exact recovery evidence and keep safe task-local failures from halting independent work."
+    expected_outcome: "A late green run does not publish success; explicit verification-only recovery preserves the original human disposition."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "phase4::phase4_clean_verification_cannot_relabel_an_expired_sequence_completed"
+    timestamps:
+      created_at: "2026-12-04T09:28:32Z"
+      updated_at: "2026-12-04T10:00:23Z"
+      completed_at: "2026-12-04T10:00:23Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-task-deadline-reconciliation-contract-tests"
+    item: "task-deadline-reconciliation"
+    title: "Verify late-green recovery through the public CLI"
+    description: "Exercise a late successful check and explicit verification-only recovery using an isolated model and runner fixture."
+    context: "The first task writes source; a dependent and a task in a separate component expose the scheduling boundary."
+    purpose: "Verify the operator-visible diagnostic, continuation, and inference-free retry independently of implementation."
+    expected_outcome: "Independent work completes, the dependent stays pending, and retry runs checks again without a model request."
+    kind: contract-test
+    status: completed
+    depends_on:
+      - "maerg-task-deadline-reconciliation-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "protected_authoring::contract_task_deadline_recovery_is_task_local"
+    timestamps:
+      created_at: "2026-12-04T09:28:32Z"
+      updated_at: "2026-12-04T10:00:23Z"
+      completed_at: "2026-12-04T10:00:23Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-task-deadline-reconciliation-source-review"
+    item: "task-deadline-reconciliation"
+    title: "Independently review deadline and publication boundaries"
+    description: "Inspect the runner deadline, pause recording and resume paths alongside the named regressions."
+    context: "A wall-time stop is task-local only with reconciled effects and consistent journal state."
+    purpose: "Find defects in evidence publication, cancellation and retry handling."
+    expected_outcome: "Record actionable findings or their absence."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-task-deadline-reconciliation-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T09:28:32Z"
+      updated_at: "2026-12-04T09:28:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-task-deadline-reconciliation-security-audit"
+    item: "task-deadline-reconciliation"
+    title: "Audit verification-only recovery authority"
+    description: "Check that approved policy, observed scopes and human disposition bind recovery and that uncertain effects still halt."
+    context: "A retained handoff can skip inference, but cannot grant edit authority or approve a task."
+    purpose: "Verify that local reconciliation preserves execution and evidence boundaries."
+    expected_outcome: "Record trust-boundary findings and any needed follow-up."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-task-deadline-reconciliation-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T09:28:32Z"
+      updated_at: "2026-12-04T09:28:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-task-deadline-reconciliation-compliance-review"
+    item: "task-deadline-reconciliation"
+    title: "Compare observed deadline recovery with approved intent"
+    description: "Compare independently derived implementation observations and named test evidence with the local requirements, contract and design."
+    context: "Passing technical checks do not certify component intent."
+    purpose: "Preserve source-blind compliance review and human arbitration."
+    expected_outcome: "Record the correspondence or discrepancies without accepting the task automatically."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-task-deadline-reconciliation-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-04T09:28:32Z"
+      updated_at: "2026-12-04T09:28:32Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

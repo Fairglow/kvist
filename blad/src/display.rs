@@ -1,10 +1,9 @@
 //! Session and file display for Blad.
 //!
-//! Parses Markdown message bodies and applies syntax highlighting to fenced
-//! code blocks. Unsupported languages (e.g. hemlock) fall back to plain text
-//! without crashing.
+//! Renders Markdown, source files, diffs, and logs in the terminal.
 
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::RenderOptions;
@@ -16,6 +15,7 @@ pub use crate::session_display::{
     dump_session, export_session, list_sessions, show_session, show_session_with_options,
 };
 use crate::stream_input::{REFRESH_INTERVAL, Refresh, StdinStream};
+use crate::syntax::{DocumentSyntax, syntax_set};
 use crate::viewer_files::{OpenFile, Position, edit_file, load_files, tab_title};
 use crate::viewer_navigation::{HELP, follow_key, link_spans, reveal, spatial_link};
 use crate::viewer_reload::{FileWatch, read_document_source, read_reload_source};
@@ -76,6 +76,16 @@ pub fn view_markdown_files_with_options(
     line_numbers: bool,
     options: &RenderOptions,
 ) -> io::Result<()> {
+    view_files_with_options(paths, line_numbers, options, Some("markdown"))
+}
+
+/// View or dump files, selecting their syntax automatically unless overridden.
+pub fn view_files_with_options(
+    paths: &[std::path::PathBuf],
+    line_numbers: bool,
+    options: &RenderOptions,
+    syntax: Option<&str>,
+) -> io::Result<()> {
     let interactive = is_tty() && !options.plain;
     let keyboard = if interactive && !is_stdin_tty() {
         Some(require_controlling_terminal()?)
@@ -98,14 +108,37 @@ pub fn view_markdown_files_with_options(
         } else {
             None
         };
-        run_open_files(files, line_numbers, None, options, stream)
+        run_open_files(files, line_numbers, None, options, stream, syntax)
     } else {
         let renderer = MarkdownRenderer::with_options(options.clone());
         let mut stdout = io::stdout().lock();
         for file in files {
-            renderer.render_markdown(&file.content, &mut stdout)?;
+            let syntax = document_syntax(syntax, file.path.as_deref(), &file.content);
+            renderer.render_document(&file.content, syntax, &mut stdout)?;
+            if !matches!(syntax, DocumentSyntax::Markdown)
+                && !file.content.is_empty()
+                && !file.content.ends_with('\n')
+            {
+                writeln!(stdout)?;
+            }
         }
         Ok(())
+    }
+}
+
+fn document_syntax(
+    syntax: Option<&str>,
+    path: Option<&Path>,
+    source: &str,
+) -> DocumentSyntax<'static> {
+    DocumentSyntax::detect(syntax_set(), syntax, path, source)
+}
+
+fn document_links(document: &Document, source: &str, options: &RenderOptions) -> Vec<Link> {
+    if document.is_markdown {
+        extract_links_with_html(&inert_source(source), options.strip_html)
+    } else {
+        Vec::new()
     }
 }
 
@@ -196,7 +229,14 @@ fn run_viewer(
         content: content.to_string(),
         position: Position::default(),
     }];
-    run_open_files(files, line_numbers, width_limit, options, None)
+    run_open_files(
+        files,
+        line_numbers,
+        width_limit,
+        options,
+        None,
+        Some("markdown"),
+    )
 }
 
 fn run_open_files(
@@ -205,6 +245,7 @@ fn run_open_files(
     width_limit: Option<usize>,
     options: &RenderOptions,
     mut stream: Option<StdinStream>,
+    syntax: Option<&str>,
 ) -> io::Result<()> {
     let mut active = 0;
     let mut history = Vec::new();
@@ -229,6 +270,7 @@ fn run_open_files(
             &mut painter,
             &mut stream,
             file.descriptor.is_none(),
+            syntax,
         )?;
         match action {
             ViewerAction::Quit => {
@@ -330,6 +372,7 @@ fn viewer_session(
     painter: &mut Painter,
     stream: &mut Option<StdinStream>,
     can_stream: bool,
+    syntax: Option<&str>,
 ) -> io::Result<ViewerAction> {
     use crossterm::event::{
         self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -339,8 +382,17 @@ fn viewer_session(
     let (mut cols, mut rows) = crossterm::terminal::size()?;
     let stdin_tab = can_stream && path.is_none() && stream.is_some();
     let source = current_source(content, stream, stdin_tab);
-    let mut document =
-        Document::render_with_options(source, cols, line_numbers, width_limit, options)?;
+    let render = |source: &str, cols| {
+        Document::render_typed(
+            source,
+            cols,
+            line_numbers,
+            width_limit,
+            options,
+            document_syntax(syntax, path, source),
+        )
+    };
+    let mut document = render(source, cols)?;
 
     let mut scroll_offset = position.y;
     let mut scroll_x = position.x;
@@ -359,7 +411,7 @@ fn viewer_session(
     let mut help_document = Document::render_with_options(HELP, cols, false, width_limit, options)?;
 
     // Source offsets identify actual rendered link spans, including duplicates.
-    let mut links = extract_links_with_html(&inert_source(source), options.strip_html);
+    let mut links = document_links(&document, source, options);
     let mut spans: Vec<_> = links
         .iter()
         .map(|link| link_spans(&document, link))
@@ -377,14 +429,8 @@ fn viewer_session(
                 || (!stream.live() && refresh.pending(stream.revision)))
         {
             let started = Instant::now();
-            document = Document::render_with_options(
-                stream.source(),
-                cols,
-                line_numbers,
-                width_limit,
-                options,
-            )?;
-            links = extract_links_with_html(&inert_source(stream.source()), options.strip_html);
+            document = render(stream.source(), cols)?;
+            links = document_links(&document, stream.source(), options);
             spans = links
                 .iter()
                 .map(|link| link_spans(&document, link))
@@ -400,13 +446,7 @@ fn viewer_session(
                 if source == *content {
                     return Ok(None);
                 }
-                let updated = Document::render_with_options(
-                    &source,
-                    cols,
-                    line_numbers,
-                    width_limit,
-                    options,
-                )?;
+                let updated = render(&source, cols)?;
                 Ok(Some((source, updated)))
             });
             match candidate {
@@ -416,7 +456,7 @@ fn viewer_session(
                     scroll_offset =
                         scroll_offset.min(document.lines.len().saturating_sub(visible_lines));
                     scroll_x = scroll_x.min(document.max_x());
-                    links = extract_links_with_html(&inert_source(content), options.strip_html);
+                    links = document_links(&document, content, options);
                     spans = links
                         .iter()
                         .map(|link| link_spans(&document, link))
@@ -475,12 +515,6 @@ fn viewer_session(
             "".to_string()
         };
 
-        let line_info = format!(
-            " L{}-{} of {}",
-            if total_lines == 0 { 0 } else { start + 1 },
-            end,
-            total_lines
-        );
         let mut footer = if !status.is_empty() {
             status.clone()
         } else if !search_info.is_empty() {
@@ -489,16 +523,8 @@ fn viewer_session(
             context
         } else {
             format!(
-                "  [{:5.1}%]{}{}  h:help",
-                pct,
-                line_info,
-                if scroll_offset == 0 {
-                    " TOP"
-                } else if end >= total_lines {
-                    " BOTTOM"
-                } else {
-                    " SCROLL"
-                }
+                "  {}  h:help",
+                location_indicator(pct, start, end, total_lines)
             )
         };
         if let Some(stream) = stream.as_ref()
@@ -917,19 +943,12 @@ fn viewer_session(
                 cols = columns;
                 rows = height;
                 visible_lines = usize::from(rows.saturating_sub(2));
-                document = Document::render_with_options(
-                    current_source(content, stream, stdin_tab),
-                    cols,
-                    line_numbers,
-                    width_limit,
-                    options,
-                )?;
+                document = render(current_source(content, stream, stdin_tab), cols)?;
                 if stdin_tab
                     && let Some(stream) = stream.as_ref()
                     && refresh.pending(stream.revision)
                 {
-                    links =
-                        extract_links_with_html(&inert_source(stream.source()), options.strip_html);
+                    links = document_links(&document, stream.source(), options);
                     selected_link = None;
                     link_index = 0;
                 }
@@ -994,6 +1013,20 @@ fn viewer_session(
     }
 }
 
+/// Build the window location indicator per CONTRACT.md:
+/// `[ <percentage>%] L<start>-<end>/<total> <STATUS>`
+fn location_indicator(pct: f64, start: usize, end: usize, total_lines: usize) -> String {
+    let start_1 = if total_lines == 0 { 0 } else { start + 1 };
+    let status = if start == 0 {
+        "TOP"
+    } else if end >= total_lines {
+        "BOTTOM"
+    } else {
+        "SCROLL"
+    };
+    format!("[{:5.1}%] L{start_1}-{end}/{total_lines} {status}", pct)
+}
+
 fn anchor_row(document: &Document, anchor: &str) -> Option<usize> {
     if anchor.is_empty() {
         Some(0)
@@ -1011,5 +1044,100 @@ fn current_source<'a>(
         stream.source()
     } else {
         content
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_document_rendering_preserves_wrap_and_line_numbers() {
+        let render = |path, source| {
+            Document::render_typed(
+                source,
+                17,
+                true,
+                None,
+                &RenderOptions::default(),
+                document_syntax(None, Some(Path::new(path)), source),
+            )
+            .unwrap()
+        };
+        let rust = "fn main() { let greeting = \"界界\"; }";
+        let document = render("main.rs", rust);
+        assert!(document.lines.len() > 1);
+        assert_eq!(document.gutter, 2);
+        assert!(document.lines.iter().all(|line| line.width() <= 14));
+        assert!(document.lines[0].clip(0, 14).contains("\x1b[38;"));
+        assert_eq!(
+            document
+                .lines
+                .iter()
+                .map(|line| line.plain())
+                .collect::<String>(),
+            rust
+        );
+
+        let literal = "# *literal*";
+        let document = render("notes.unknown", literal);
+        let line = &document.lines[0];
+        assert_eq!(line.plain(), literal);
+        assert_eq!(line.clip(0, 14), format!("{literal}\x1b[0m"));
+    }
+
+    #[test]
+    fn footer_displays_top_middle_and_bottom_locations() {
+        // A multi-page document: 50 lines, viewport shows 10 at a time.
+        let total_lines = 50usize;
+        let visible_lines = 10usize;
+
+        // --- TOP: scroll_offset == 0 ---
+        let scroll_offset = 0usize;
+        let start = scroll_offset;
+        let end = scroll_offset.saturating_add(visible_lines).min(total_lines);
+        let pct = 0.0_f64;
+        let indicator = location_indicator(pct, start, end, total_lines);
+        assert!(
+            indicator.contains("[  0.0%]"),
+            "TOP percentage: {indicator}"
+        );
+        assert!(
+            indicator.contains("L1-10/50"),
+            "TOP line range: {indicator}"
+        );
+        assert!(indicator.ends_with("TOP"), "TOP status: {indicator}");
+
+        // --- SCROLL (middle): scroll_offset == 20 ---
+        let scroll_offset = 20usize;
+        let start = scroll_offset;
+        let end = scroll_offset.saturating_add(visible_lines).min(total_lines);
+        let pct = (scroll_offset as f64 / (total_lines - visible_lines) as f64) * 100.0;
+        let indicator = location_indicator(pct, start, end, total_lines);
+        assert!(
+            indicator.contains("[ 50.0%]"),
+            "SCROLL percentage: {indicator}"
+        );
+        assert!(
+            indicator.contains("L21-30/50"),
+            "SCROLL line range: {indicator}"
+        );
+        assert!(indicator.ends_with("SCROLL"), "SCROLL status: {indicator}");
+
+        // --- BOTTOM: scroll_offset at max ---
+        let scroll_offset = total_lines - visible_lines; // 40
+        let start = scroll_offset;
+        let end = scroll_offset.saturating_add(visible_lines).min(total_lines);
+        let pct = 100.0_f64;
+        let indicator = location_indicator(pct, start, end, total_lines);
+        assert!(
+            indicator.contains("[100.0%]"),
+            "BOTTOM percentage: {indicator}"
+        );
+        assert!(
+            indicator.contains("L41-50/50"),
+            "BOTTOM line range: {indicator}"
+        );
+        assert!(indicator.ends_with("BOTTOM"), "BOTTOM status: {indicator}");
     }
 }

@@ -53,10 +53,20 @@ fn fixture(mode: &'static str) -> (TempDir, MockGateway, Arc<AtomicUsize>) {
     track_project(&project);
     let runner = fake_galla_path(&project);
     let source = fs::read_to_string(&runner).expect("runner");
-    let delay = if matches!(mode, "wall" | "wall-clean") {
-        "sleep 16; "
-    } else {
-        ""
+    let delay = match mode {
+        "wall" => "sleep 16; ".to_owned(),
+        "wall-clean" => {
+            let stamp = project
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("phase4-delayed");
+            format!(
+                "if [ ! -f '{stamp}' ]; then touch '{stamp}' || exit 1; sleep 16; fi; ",
+                stamp = stamp.display()
+            )
+        }
+        _ => String::new(),
     };
     let exit = if matches!(mode, "wall-clean" | "inventory-clean") {
         0
@@ -210,16 +220,37 @@ fn phase4_changed_revisions_allow_four_repairs_without_new_resources() {
 
 #[test]
 fn phase4_clean_verification_cannot_relabel_an_expired_sequence_completed() {
+    use maerg::task_queue::TaskStatus;
+
     let (project, _gateway, calls) = fixture("wall-clean");
-    let output = run_kvist(&project, &["task", "run", ".", "implement-code"]);
-    fs::remove_file(fake_galla_path(&project)).expect("clean runner");
+    let path = project.path().join("src/TODOS.yaml");
+    let queue = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let run = || run_kvist(&project, &["task", "run", ".", "implement-code"]);
+    let output = run();
+    assert!(!output.status.success(), "{output:?}");
+    let tasks = queue();
+    assert_eq!(tasks.tasks[1].status, TaskStatus::Blocked);
+    let reason = tasks.tasks[1].blocked_reason.as_deref().unwrap();
     assert!(
-        !output.status.success(),
-        "clean verification refunded elapsed sequence time"
+        reason.contains("All checks passed, but the task deadline expired"),
+        "{reason}"
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!reason.contains("model transport timed out"), "{reason}");
     assert!(!evidence(&project).contains("\"phase\":\"verification-finished\""));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("clean verification completed after"));
+    assert!(evidence(&project).contains("\"phase\":\"verification-paused\""));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let recovery = run_kvist(
+        &project,
+        &["task", "transition", ".", "implement-code", "pending"],
+    );
+    assert!(recovery.status.success(), "{recovery:?}");
+    let output = run();
+    fs::remove_file(fake_galla_path(&project)).expect("clean runner");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(queue().tasks[1].status, TaskStatus::InProgress);
+    assert!(evidence(&project).contains("\"phase\":\"pending-human-disposition\""));
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "retry replayed inference");
 }
 
 #[test]

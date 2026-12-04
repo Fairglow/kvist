@@ -122,9 +122,10 @@ model = "Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL"
 profile = "tiel-coder-35b-q4"
 # For a first-edit trial with a reasoning-capable profile:
 # thinking_effort = "medium"
-# Optional hard whole-task limit, maximum 2592000 seconds (30 days).
+# Hard whole-task limit for this project's developer role (one hour).
+# Maximum: 2592000 seconds (30 days).
 # Omit to use independent operation limits without a task deadline.
-# timeout_seconds = 1800
+timeout_seconds = 3600
 # Optional cumulative token_limit remains independent of the wall budget.
 
 [agent.roles.architect]

@@ -326,6 +326,13 @@ strict structural templates:
    MUST NOT downgrade verification. Verify both the pre-dispatch and mid-attempt paths.
 7. **Verification Policy Readiness**: An unsupported verification working
    directory MUST be reported before a task attempt starts, not after authoring.
+8. **Task deadline reconciliation**: Reserve part of a bounded authoring
+   sequence for verification. If checks pass but the task deadline expires
+   before completion publication starts, report that outcome separately from a
+   model transport failure, retain the exact verified inputs, and allow an
+   explicit verification-only retry. Independent work MUST continue after
+   safe reconciliation; cancellation, scope drift, and unresolved evidence
+   MUST still stop dispatch.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

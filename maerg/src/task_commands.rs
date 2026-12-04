@@ -5503,7 +5503,7 @@ fn execute_task_under_lock(
                 &mut crate::sandbox::CargoParallelism::Normal,
                 None,
                 continuous,
-                true,
+                rust_verification,
                 || Ok(()),
             )?;
             require_current_verification_scopes(&context, &pause.scopes)?;
@@ -5843,7 +5843,7 @@ fn execute_task_under_lock(
         let mut sequence = if review {
             None
         } else {
-            Some(crate::agent::AuthoringSequence::new(agent_profile)?)
+            Some(crate::agent::AuthoringSequence::for_task(agent_profile)?)
         };
         agent_request.prompt = &prompt;
         agent_request.context_paths = &context_files;
@@ -5917,18 +5917,29 @@ fn execute_task_under_lock(
                 let mut parallelism = crate::sandbox::CargoParallelism::Normal;
                 let mut resource_recovery_started = false;
                 let mut environment_recovery_started = false;
+                let observe_changes = || match (suite.as_deref(), suite_before.as_deref()) {
+                    (Some(suite), Some(before)) => {
+                        completion::contract_changes(project_dir, suite, before)
+                    }
+                    _ => completion::changes(project_dir, &context.component_dir, None),
+                };
                 let verify_outcome = loop {
                     if let Err(error) = sequence.check() {
+                        let stop = crate::agent::error_stop(&error);
                         let reason = attempt.cause(
                             Some(&history.cause()),
-                            &format!(
-                                "{error}\n{}",
-                                sequence
-                                    .diagnostics(crate::agent::error_stop(&error))
-                                    .message()
-                            ),
+                            &format!("{error}\n{}", sequence.diagnostics(stop).message()),
                         );
-                        return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                        return Err(attempt.block_authoring(
+                            &reason,
+                            &run_result,
+                            Some(sequence),
+                            continuous
+                                && stop
+                                    == sav::runtime::StopReason::Limit(
+                                        sav::runtime::BudgetResource::WallTime,
+                                    ),
+                        )?);
                     }
                     tracing::info!(
                         task_id = %task_id,
@@ -5954,12 +5965,6 @@ fn execute_task_under_lock(
                         && !sequence.cancellation().is_cancelled()
                     {
                         let scopes = scopes_before?;
-                        let changes = match (suite.as_deref(), suite_before) {
-                            (Some(suite), Some(before)) => {
-                                completion::contract_changes(project_dir, suite, before)?
-                            }
-                            _ => completion::changes(project_dir, &context.component_dir, None)?,
-                        };
                         verification_pause::Pause::record(
                             &attempt,
                             &queue,
@@ -5969,7 +5974,7 @@ fn execute_task_under_lock(
                             needs_finalization,
                             rust_lockfile_scope.as_deref(),
                             scopes,
-                            changes,
+                            observe_changes()?,
                         )?;
                         let reason = attempt.cause(Some(&history.cause()), &format!(
                             "{error}\nAuthoring was retained. After repairing readiness and returning the task to pending, run it again to resume verification without inference."
@@ -6004,28 +6009,25 @@ fn execute_task_under_lock(
                     if task.kind == TaskKind::ContractTest
                         || (!process_limit && !agent_outcome::repairable(&verify_res))
                     {
-                        if verify_res.success
-                            && let Err(error) = sequence.check()
-                        {
-                            let reason = attempt.cause(Some(&history.cause()), &format!(
-                                "clean verification completed after sequence interruption: {error}\n{}",
-                                sequence.diagnostics(crate::agent::error_stop(&error)).message()
-                            ));
-                            return Err(attempt.block(&reason, Some(&run_result.log_path))?);
-                        }
                         break Ok((verify_res, scopes));
                     }
                     if let Err(error) = sequence.check() {
+                        let stop = crate::agent::error_stop(&error);
                         let reason = attempt.cause(
                             Some(&history.cause()),
-                            &format!(
-                                "{error}\n{}",
-                                sequence
-                                    .diagnostics(crate::agent::error_stop(&error))
-                                    .message()
-                            ),
+                            &format!("{error}\n{}", sequence.diagnostics(stop).message()),
                         );
-                        return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                        return Err(attempt.block_verification(
+                            &reason,
+                            &run_result.log_path,
+                            &verify_res,
+                            continuous
+                                && !sequence.cancellation().is_cancelled()
+                                && stop
+                                    == sav::runtime::StopReason::Limit(
+                                        sav::runtime::BudgetResource::WallTime,
+                                    ),
+                        )?);
                     }
                     let pre_digests = attempt.digests(&history.cause(), &run_result.log_path)?;
                     let serial = parallelism == crate::sandbox::CargoParallelism::Serial;
@@ -6225,21 +6227,11 @@ fn execute_task_under_lock(
                         if verify_res.success {
                             let collected = completion::collect(sequence, || {
                                 require_current_verification_scopes(&context, &verified_scopes)?;
-                                let changes = if let (Some(suite), Some(before)) =
-                                    (suite.as_deref(), suite_before)
-                                {
-                                    completion::contract_changes(project_dir, suite, before)
-                                } else {
-                                    completion::changes(project_dir, &context.component_dir, None)
-                                }
-                                .map_err(|error| {
-                                    KvistError::AgentEvidenceFailed {
-                                        reason: format!(
-                                            "final change-detail observation failed: {error}"
-                                        ),
-                                    }
-                                })?;
-                                Ok(changes)
+                                observe_changes().map_err(|error| KvistError::AgentEvidenceFailed {
+                                    reason: format!(
+                                        "final change-detail observation failed: {error}"
+                                    ),
+                                })
                             });
                             let changes = match collected {
                                 Ok(collected) => collected,
@@ -6289,6 +6281,44 @@ fn execute_task_under_lock(
                             let mut events = vec![exec_fin, verif_fin];
                             if needs_finalization {
                                 events.push(pend_disp);
+                            }
+                            match completion::deadline_expired(sequence) {
+                                Ok(false) => {}
+                                Ok(true) => {
+                                    if rust_verification {
+                                        crate::rust_readiness::require_lockfile(project_dir)?;
+                                    }
+                                    verification_pause::Pause::record(
+                                        &attempt,
+                                        &queue,
+                                        task,
+                                        &policy_identity,
+                                        &secret,
+                                        needs_finalization,
+                                        None,
+                                        verified_scopes,
+                                        changes,
+                                    )?;
+                                    let reason = attempt.cause(Some(&history.cause()), &format!(
+                                        "All checks passed, but the task deadline expired before completion was recorded. After explicit recovery to pending, run it again in the original mode to verify without inference.\n{}",
+                                        sequence.diagnostics(sav::runtime::StopReason::Limit(
+                                            sav::runtime::BudgetResource::WallTime,
+                                        )).message(),
+                                    ));
+                                    return Err(attempt.block_authoring(
+                                        &reason,
+                                        &run_result,
+                                        Some(sequence),
+                                        continuous,
+                                    )?);
+                                }
+                                Err(error) => {
+                                    let reason = attempt.cause(Some(&history.cause()), &format!(
+                                        "Verification passed, but completion was interrupted: {error}\n{}",
+                                        sequence.diagnostics(crate::agent::error_stop(&error)).message(),
+                                    ));
+                                    return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                                }
                             }
                             for event in events {
                                 attempt.completion_boundary(

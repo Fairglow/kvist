@@ -1704,7 +1704,7 @@ pub(crate) fn execute_agent_in_sequence(
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
-    sequence.check()?;
+    sequence.check_model()?;
     let cancellation = sequence.cancellation.clone();
     execute_agent_inner(
         profile,
@@ -1835,7 +1835,7 @@ fn execute_agent_inner(
     let mut current_turn: Option<RunTurn> = None;
     let mut information_blocked = false;
     let AuthoringSequence {
-        wall: budget,
+        model_wall: budget,
         tokens,
         recovery,
         tools: tool_tracker,

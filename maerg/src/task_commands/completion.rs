@@ -18,7 +18,7 @@ pub(super) fn changes(
 pub(super) fn contract_changes(
     project: &Path,
     suite: &Path,
-    before: Vec<serde_json::Value>,
+    before: &[serde_json::Value],
 ) -> Result<Vec<serde_json::Value>> {
     fn path(record: &serde_json::Value) -> Result<&str> {
         record["path"]
@@ -123,15 +123,26 @@ fn changes_with_read(
     Ok(changes)
 }
 
-/// A slow evidence collection must not hide a sequence stop.
+/// At expiry, collect only enough evidence to authenticate a verification pause.
 pub(super) fn collect<T>(
     sequence: &AuthoringSequence,
     collection: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    sequence.check()?;
+    deadline_expired(sequence)?;
     let collected = collection()?;
-    sequence.check()?;
+    deadline_expired(sequence)?;
     Ok(collected)
+}
+
+pub(super) fn deadline_expired(sequence: &AuthoringSequence) -> Result<bool> {
+    match sequence.check() {
+        Ok(()) => Ok(false),
+        Err(crate::KvistError::Runtime(sav::runtime::Error::RunBudget {
+            resource: sav::runtime::BudgetResource::WallTime,
+            ..
+        })) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -153,7 +164,7 @@ mod tests {
         fs::write(suite.join("child/contract.rs"), "child assertion").unwrap();
 
         assert_eq!(
-            contract_changes(project.path(), &suite, before).unwrap(),
+            contract_changes(project.path(), &suite, &before).unwrap(),
             vec![serde_json::json!({
                 "path": "tests/parent/contract.rs",
                 "operation": "modify",
@@ -191,15 +202,19 @@ mod tests {
             Ok(digests)
         });
         assert!(collected, "the initial resource check must pass");
-        let error = result.expect_err("late collection interruption must fence success");
-        assert_eq!(
-            crate::agent::error_stop(&error),
-            if expire {
-                sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::WallTime)
-            } else {
+        if expire {
+            assert!(result.is_ok(), "scope evidence is needed for the pause");
+            assert!(
+                deadline_expired(&sequence).unwrap(),
+                "success must be fenced"
+            );
+        } else {
+            let error = result.expect_err("late cancellation must fence success");
+            assert_eq!(
+                crate::agent::error_stop(&error),
                 sav::runtime::StopReason::Cancelled
-            }
-        );
+            );
+        }
         assert!(
             std::fs::read_to_string(fixture.path().join("completed-effects.log"))
                 .unwrap()

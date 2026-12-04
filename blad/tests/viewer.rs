@@ -717,7 +717,7 @@ fn live_stdin_follow_pause_resume_and_resize_retain_their_state() {
     assert!(viewer.screen.line(1).starts_with("row 000"));
     assert!(viewer.screen.line(11).contains("PAUSED"));
     viewer.send_input(b"row 060\n\n");
-    viewer.wait_for(|screen| screen.line(11).contains("of 121"));
+    viewer.wait_for(|screen| screen.line(11).contains("/121"));
     assert!(viewer.screen.line(1).starts_with("row 000"));
     viewer.resize(55, 14);
     assert!(viewer.screen.line(1).starts_with("row 000"));
@@ -2262,7 +2262,7 @@ fn resize_reflows_content_and_tiny_viewport_remains_quittable() {
     std::fs::write(&path, "").unwrap();
     let mut empty = Viewer::start(&path, 30, 10, false);
     assert_eq!(empty.screen.line(1), "");
-    assert!(empty.screen.line(9).contains("L0-0 of 0"));
+    assert!(empty.screen.line(9).contains("L0-0/0"));
     assert_eq!(empty.screen.scrolls, 0);
     empty.quit();
 }

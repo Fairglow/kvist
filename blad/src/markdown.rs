@@ -132,6 +132,59 @@ impl MarkdownRenderer {
         self.render_controlled(md, w, None)
     }
 
+    pub(crate) fn render_document(
+        &self,
+        source: &str,
+        syntax: crate::syntax::DocumentSyntax<'_>,
+        w: &mut impl Write,
+    ) -> std::io::Result<crate::render_writer::Navigation> {
+        use crate::syntax::DocumentSyntax;
+
+        if matches!(syntax, DocumentSyntax::Markdown) {
+            return self.render_navigation(source, w);
+        }
+        let source = inert_source(source);
+        if self.options.plain || matches!(syntax, DocumentSyntax::Plain) {
+            w.write_all(source.as_bytes())?;
+            return Ok(Default::default());
+        }
+        let (syntaxes, themes) = syntax_assets();
+        let mut highlighter = match syntax {
+            DocumentSyntax::Code(syntax) => get_terminal_theme(themes, self.options.color_depth)
+                .map(|theme| HighlightLines::new(syntax, theme)),
+            _ => None,
+        };
+        let mut output = crate::output::Output::new(w, &self.options);
+        for line in source.split_inclusive('\n') {
+            let text = line.strip_suffix('\n').unwrap_or(line);
+            let styled = match syntax {
+                DocumentSyntax::Structured(language) => {
+                    crate::syntax::highlight_structured_line(language, text)
+                        .map(|spans| structured_line_ansi(&spans, ""))
+                }
+                _ => highlighter.as_mut().and_then(|highlighter| {
+                    match highlighter.highlight_line(line, syntaxes) {
+                        Ok(ranges) => Some(to_ansi_line(&ranges, "")),
+                        Err(error) => {
+                            tracing::debug!(%error, "highlighting failed; displaying literal source");
+                            None
+                        }
+                    }
+                }),
+            };
+            if let Some(styled) = styled.filter(|_| !text.is_empty()) {
+                write!(output, "{styled}\x1b[0m")?;
+            } else {
+                output.write_all(text.as_bytes())?;
+            }
+            if line.ends_with('\n') {
+                writeln!(output)?;
+            }
+        }
+        output.flush()?;
+        Ok(Default::default())
+    }
+
     /// Render with host-controlled cooperative cancellation.
     ///
     /// Cancellation and deadlines return `Interrupted`; output may already
@@ -341,7 +394,17 @@ fn render_markdown_theme(
                         // added, so the padding is exact.
                         let content_width = crate::terminal_text::width_with_tabs(line);
                         write!(w, "{}", code_bg)?;
-                        if let Some(highlighter) = hl.as_mut() {
+                        // Unified diffs and structured logs have dedicated,
+                        // high-signal highlighting (R-003, R-004) that the
+                        // generic syntect path does not provide. The spans'
+                        // visible text exactly reproduces the source line.
+                        if let Some(spans) =
+                            crate::syntax::highlight_structured_line(&code_language, line)
+                        {
+                            let styled = structured_line_ansi(&spans, &code_bg);
+                            let padded = pad_code_line(&styled, content_width, terminal_width);
+                            write!(w, "{}", padded)?;
+                        } else if let Some(highlighter) = hl.as_mut() {
                             let syntax_line = format!("{line}\n");
                             match highlighter.highlight_line(&syntax_line, ss) {
                                 Ok(ranges) => {
@@ -1185,7 +1248,7 @@ fn cell_padding(cell: &str, width: usize, alignment: Alignment) -> (usize, usize
 /// so the selector sees the supplied tag alone (an empty path contributes no
 /// extension fallback).
 fn find_syntax<'a>(ss: &'a SyntaxSet, lang: &str) -> Option<&'a syntect::parsing::SyntaxReference> {
-    crate::syntax::select_syntax(ss, lang, "")
+    crate::syntax::select_syntax(ss, lang, "", "")
 }
 
 /// Choose the rule glyph and strength from the delimiter used in the source.
@@ -1385,6 +1448,34 @@ fn get_terminal_theme(ts: &ThemeSet, depth: ColorDepth) -> Option<&syntect::high
 
 fn syntect_color_to_ansi(c: SColor) -> String {
     format!("\x1b[38;2;{};{};{}m", c.r, c.g, c.b)
+}
+
+/// Emit one structured diff/log line as an ANSI string using Blad's own SGR
+/// roles rather than syntect's theme. Runs with an empty SGR (the plain
+/// message tail of a log line) are emitted unstyled so the panel background
+/// shows through. A full reset (`\x1b[0m`) is emitted between adjacent
+/// differing roles; the code-panel background (`code_bg`) is re-asserted
+/// after every reset so the panel stays solid.
+fn structured_line_ansi(spans: &[(crate::syntax::LineStyle, &str)], code_bg: &str) -> String {
+    let mut out = String::new();
+    let mut previous: Option<&crate::syntax::LineStyle> = None;
+    for (style, text) in spans {
+        if previous != Some(style) {
+            if previous.is_some() {
+                out.push_str("\x1b[0m");
+                out.push_str(code_bg);
+            }
+            if !style.sgr.is_empty() {
+                out.push('\x1b');
+                out.push('[');
+                out.push_str(style.sgr);
+                out.push('m');
+            }
+            previous = Some(style);
+        }
+        out.push_str(text.strip_suffix('\n').unwrap_or(text));
+    }
+    out
 }
 
 fn to_ansi_line(ranges: &[(SStyle, &str)], code_bg: &str) -> String {

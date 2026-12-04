@@ -32,7 +32,7 @@ pub(crate) fn events(
     )
 }
 
-fn prefix(source: &str) -> Option<Range<usize>> {
+pub(crate) fn prefix(source: &str) -> Option<Range<usize>> {
     let start = if source.starts_with('\u{feff}') {
         '\u{feff}'.len_utf8()
     } else {
