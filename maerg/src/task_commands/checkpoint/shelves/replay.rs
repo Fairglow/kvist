@@ -59,10 +59,10 @@ impl Store<'_> {
         saved.tree = tree;
         self.write(
             &Record {
-                version: VERSION,
                 binding: self.binding.clone(),
                 state: State::Parked { registration },
                 saved: Some(saved),
+                ..old
             },
             Some(&replaying),
         )

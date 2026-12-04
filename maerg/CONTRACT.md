@@ -128,11 +128,18 @@ all capitals.
 
 ### Detached task shelves (RFC-0001 delivery target)
 
-For projects that opt in, automatic item checkpoints use committed inputs
+Set `detached_shelves = true` in `[task_run]` of `kvist.toml` to opt in on
+Git projects using `commit = "item"`. This defaults to false and enabling
+it requires a new execution-policy approval. Keep `.kvist/task-shelves/`
+ignored. Finish retained shared-checkout work under its original policy
+before switching; disabling the option does not discard an active shelf.
+
+Automatic detached item checkpoints use committed inputs
 from the selected local target, not dirty files from the publishing checkout.
 If required inputs are not committed, the run reports that limitation. This
 mode applies to continuous and explicitly selected delivery-task runs only,
 not standalone phases or retained runs started in the shared checkout.
+Standalone execution cannot bypass an active shelf in the same component.
 
 The canonical queue and decision actions remain in the original project.
 Status distinguishes **parked**, **needs reconciliation**, and **fenced** work

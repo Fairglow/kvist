@@ -590,6 +590,9 @@ pub struct ProjectConfig {
 pub struct TaskRunConfig {
     /// Checkpoint complete items by default, never human acceptance.
     pub commit: CommitFrequency,
+    /// Use a private committed source projection per delivery item.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub detached_shelves: bool,
 }
 
 /// Component advisory review policy.
@@ -855,22 +858,32 @@ fn parse(config_path: &Path, project_root: &Path, contents: &str) -> Result<Proj
         }
     }
 
+    let task_run: TaskRunConfig = table
+        .get("task_run")
+        .map(|value| {
+            value.clone().try_into().map_err(|error| {
+                invalid_configuration(config_path, &format!("invalid task_run policy: {error}"))
+            })
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let vcs = parse_vcs_selection(config_path, table)?;
+    if task_run.detached_shelves
+        && (task_run.commit != CommitFrequency::Item || vcs != VcsSelection::Git)
+    {
+        return Err(invalid_configuration(
+            config_path,
+            "`task_run.detached_shelves` requires Git and `task_run.commit = \"item\"`",
+        ));
+    }
     Ok(ProjectConfig {
         component_root: normalize_component_root(config_path, component_root)?,
         discovery: parse_discovery_limits(config_path, table)?,
-        vcs: parse_vcs_selection(config_path, table)?,
+        vcs,
         agent: load_agent_config(project_root, config_path, contents, table)?,
         test_policy: parse_test_policy(config_path, table)?,
         sandbox: parse_sandbox_config(config_path, table)?,
-        task_run: table
-            .get("task_run")
-            .map(|value| {
-                value.clone().try_into().map_err(|error| {
-                    invalid_configuration(config_path, &format!("invalid task_run policy: {error}"))
-                })
-            })
-            .transpose()?
-            .unwrap_or_default(),
+        task_run,
         review: table
             .get("review")
             .map(|value| {

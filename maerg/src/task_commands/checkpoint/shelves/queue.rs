@@ -4,7 +4,7 @@ use crate::task_queue::{Task, TaskQueue, TaskStatus};
 use super::*;
 
 impl Store<'_> {
-    fn queue_path(&self) -> String {
+    pub(super) fn queue_path(&self) -> String {
         Snapshot {
             component: self.binding.component.clone(),
             entries: BTreeMap::new(),
@@ -12,7 +12,7 @@ impl Store<'_> {
         .repo_path("TODOS.yaml")
     }
 
-    fn committed_queue(&self, inventory: &tree::Tree) -> Result<TaskQueue> {
+    pub(super) fn committed_queue(&self, inventory: &tree::Tree) -> Result<TaskQueue> {
         let entry = inventory
             .get(&self.queue_path())
             .filter(|entry| entry.size <= MAX_SCOPE_FILE_BYTES)
@@ -119,7 +119,11 @@ fn parse_queue(bytes: &[u8]) -> Result<TaskQueue> {
         .map_err(|error| fail(format!("invalid task queue for shelves: {error}")))
 }
 
-fn compatible_queue(before: &TaskQueue, after: &TaskQueue, definition: &str) -> Result<()> {
+pub(super) fn compatible_queue(
+    before: &TaskQueue,
+    after: &TaskQueue,
+    definition: &str,
+) -> Result<()> {
     reject(
         before.schema_version != after.schema_version
             || before.component != after.component

@@ -788,19 +788,42 @@ fn parking_requires_the_confirmed_postimage_not_a_dirty_inventory() {
     fs::write(root.join(changed), b"unconfirmed").unwrap();
     assert!(
         store
-            .park_applied(&active, &proof)
+            .park_applied(&active, &proof, None)
             .unwrap_err()
             .to_string()
             .contains("confirmed write")
     );
     fs::write(root.join(changed), b"tool output").unwrap();
     fs::write(root.join("component/src/other.rs"), b"unowned").unwrap();
-    assert!(store.park_applied(&active, &proof).is_err());
+    assert!(store.park_applied(&active, &proof, None).is_err());
     fs::remove_file(root.join("component/src/other.rs")).unwrap();
-    store.park_applied(&active, &proof).unwrap();
+    store.park_applied(&active, &proof, None).unwrap();
     assert!(matches!(
         store.read().unwrap().unwrap().state,
         State::Parked { .. }
     ));
     lock.release().unwrap();
+}
+
+#[test]
+fn shelf_dependencies_require_the_whole_item_in_the_target_queue() {
+    let mut committed = fixture_queue();
+    let a = committed.tasks[0].id.clone();
+    let mut serial = committed.tasks[0].clone();
+    serial.id = "a-later-phase".into();
+    serial.depends_on = vec![a.clone()];
+    committed.tasks.insert(1, serial);
+    committed.tasks[2].depends_on = vec![a];
+    let mut live = committed.clone();
+    for task in &mut live.tasks[..2] {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    let dependent = &live.tasks[2];
+    assert!(crate::task_commands::task_is_ready(dependent, &live.tasks));
+    assert!(!dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
+    committed.tasks[0] = live.tasks[0].clone();
+    assert!(!dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
+    committed.tasks[1] = live.tasks[1].clone();
+    assert!(dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
 }

@@ -2180,6 +2180,11 @@ create a fresh worktree. Never invoke checkout hooks or filters to materialize
 inputs. Retain the prior shelf on failed reconciliation.
 
 Use a private slot under the canonical project's `.kvist/task-shelves`.
+Scope slots and refs by a hash of the project, Git administrative directory,
+and component, then by a hash of the item, so retired queue definitions cannot
+hide live shelves or missing receipts. Bind the opt-in to execution approval;
+omit the default false setting from serialized policy material to preserve
+existing non-shelving approvals.
 Require the runtime directory to be ignored by Git so an ordinary add cannot
 stage a shelf, and fence a missing slot if its Git pins still exist.
 Reserve it and persist the initial fence before registering a locked detached
@@ -2197,6 +2202,14 @@ Track the last sandbox-confirmed content revision for each applied path
 across the initial authoring and repair turns. Convert paths using the
 selected component or flat suite root. A snapshot only corroborates that
 provenance; a dirty file or a success-shaped model report cannot supply it.
+Admission compares the canonical local intent, parent contract and global
+contract with the committed source baseline before handing out a projection.
+Cross-item prerequisites are eligible only if all their phases are completed
+both in the canonical queue and in the committed target queue. Within an
+item, a completed phase can feed its successor after the exact effects park.
+Reconcile any pending landing before selecting another phase. In-flight
+materialization, replay or attempt receipts fence selection rather than
+permitting shared-worktree fallback.
 
 Compare exact changed paths (including ancestor/descendant collisions) and
 controlled inputs before a same-target rebase. Reapply disjoint work only
@@ -2229,6 +2242,12 @@ durable, and revalidate the worktree registration and saved projection
 before cleanup. The end-to-end fixture uses two independent
 items in one component and asserts that private state, unrelated checkout and
 index entries, and retained attempt history remain distinct.
+
+Give each landing preparation a private staging generation. An abandoned
+generation without a landing receipt is not a publication authority and
+does not block a new preparation. Retain the old generation for inspection.
+Record exact completed phase dispositions and attempt journal prefixes at
+parking; a queue edit alone does not authorize publishing a shelf.
 
 The live queue may include dispositions for another parked item. Bind those
 bytes for landing recovery, but commit only the published item's queue

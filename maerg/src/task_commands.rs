@@ -5368,8 +5368,15 @@ enum TaskRunMode<'a> {
     Standalone,
     Continuous {
         // Only the shelf owner may supply an authenticated private projection.
-        projected: Option<TaskSource<'a>>,
+        projected: Option<ProjectedRun<'a>>,
     },
+}
+
+#[derive(Clone, Copy)]
+struct ProjectedRun<'a> {
+    source: TaskSource<'a>,
+    expected_policy: &'a str,
+    attempt: Option<(&'a str, bool)>,
 }
 
 impl<'a> TaskRunMode<'a> {
@@ -5380,8 +5387,29 @@ impl<'a> TaskRunMode<'a> {
     fn projected(self) -> Option<TaskSource<'a>> {
         match self {
             Self::Standalone => None,
-            Self::Continuous { projected } => projected,
+            Self::Continuous { projected } => projected.map(|run| run.source),
         }
+    }
+
+    fn require_policy(self, current: &str) -> Result<()> {
+        if matches!(self, Self::Continuous { projected: Some(run) } if run.expected_policy != current)
+        {
+            return Err(KvistError::UnapprovedExecutionPolicy {
+                reason: "execution approval changed after detached projection admission".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn require_attempt(self, attempt: &str, verification_only: bool) -> Result<()> {
+        if matches!(self, Self::Continuous { projected: Some(run) } if run.attempt != Some((attempt, verification_only)))
+        {
+            return Err(KvistError::AgentEvidenceFailed {
+                reason: "detached phase no longer matches the admitted attempt and execution mode"
+                    .into(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -5492,17 +5520,20 @@ fn execute_task_under_lock(
                 secret,
                 error,
             } => {
-                fence_pre_spawn_failure(
-                    &context,
-                    task_id,
-                    inherited_lock,
-                    &approval,
-                    &secret,
-                    &error,
-                )?;
+                if mode.projected().is_none() {
+                    fence_pre_spawn_failure(
+                        &context,
+                        task_id,
+                        inherited_lock,
+                        &approval,
+                        &secret,
+                        &error,
+                    )?;
+                }
                 return Err(error);
             }
         };
+    mode.require_policy(&policy_identity)?;
 
     let sandbox_config = config
         .sandbox
@@ -5537,6 +5568,9 @@ fn execute_task_under_lock(
     let mut sequence = None;
     let result = (|| {
         let context = validate(project_dir, component_path)?;
+        if !continuous {
+            checkpoint::shelves::guard_shared(&context)?;
+        }
         let source = context.select_source(mode.projected())?;
         let mut queue = read_queue(&context.component_dir)?;
         guard_known_attempt_journals(&context.component_dir, &queue)?;
@@ -5595,6 +5629,7 @@ fn execute_task_under_lock(
             &policy_identity,
             &secret,
         )? {
+            mode.require_attempt(&pause.attempt_id, true)?;
             if pause.needs_finalization != needs_finalization {
                 let component = decisions::component_argument(component_path);
                 let command = if pause.needs_finalization {
@@ -5718,6 +5753,8 @@ fn execute_task_under_lock(
                 task.public_id()
             ));
         }
+        let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
+        mode.require_attempt(&attempt_id, false)?;
         if matches!(
             readiness,
             crate::rust_readiness::Readiness::NeedsOfflineAdmission
@@ -5893,7 +5930,6 @@ fn execute_task_under_lock(
             );
             if verification_interrupted(&result) || sav::take_interrupted() {
                 let journal = attempt_path(&context.component_dir, &task.id)?;
-                let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
                 let attempt = agent_outcome::AgentAttempt {
                     context: &context,
                     source,
@@ -5947,7 +5983,6 @@ fn execute_task_under_lock(
 
         // 4. Sliced context files gathering
         let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
-        let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
         let suite_before = suite
             .as_deref()
             .map(|suite| completion::changes(source.project_dir, source.component_dir, Some(suite)))
@@ -7617,6 +7652,7 @@ impl RunPolicyApproval {
              Galla runner: {:?} ({})\n\
              Bubblewrap backend: {:?} ({})\n\
              Local checkpoint mode: {}\n\
+             Detached task shelves: {}\n\
              Policy revision: {}\n\
              Approval persists for this project/worktree until the policy changes. \
              Only approve if you trust these executables and have reviewed the effective \
@@ -7629,6 +7665,11 @@ impl RunPolicyApproval {
             material.backend_path,
             material.backend_digest,
             material.task_run.commit.as_str(),
+            if material.task_run.detached_shelves {
+                "enabled"
+            } else {
+                "disabled"
+            },
             approval.approval_digest,
         ))
     }
@@ -8554,6 +8595,7 @@ fn verify_task_controlled(
     rust_verification_required: bool,
     check_retry: impl Fn() -> Result<()>,
 ) -> Result<VerificationResult> {
+    mode.require_policy(policy_identity)?;
     let (approval, approved_runner) = checked_execution_approval(project_dir, config)?;
     let backend = approval.backend();
     if approval.approval_digest != policy_identity

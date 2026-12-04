@@ -1,0 +1,276 @@
+use crate::config::ProjectConfig;
+use crate::task_commands::{
+    ProjectedRun, RunResources, TaskRunMode, continuous,
+    ensure_component_attempts_recovered_except, next_attempt_id, read_queue, run_task_under_lock,
+    task_by_id, task_is_ready, verification_pause::Pause,
+};
+use crate::task_queue::{Task, TaskQueue, TaskStatus};
+
+use super::*;
+
+#[derive(Debug)]
+pub(super) enum PhaseDisposition {
+    Completed(String),
+    Decision(String),
+    LocallyBlocked(KvistError),
+    Deferred(KvistError),
+}
+
+impl Store<'_> {
+    pub(super) fn require_inputs(
+        &self,
+        config: &ProjectConfig,
+        live: &TaskQueue,
+    ) -> Result<TaskQueue> {
+        self.require_anchor()?;
+        let inventory = tree::entries(self.context, &self.binding.base)?;
+        let committed = self.committed_queue(&inventory)?;
+        queue::compatible_queue(&committed, live, &self.binding.definition)?;
+        let mut paths = vec![self.binding.project.join("ROOT_CONTRACT.md")];
+        paths.extend(
+            ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"]
+                .map(|name| self.context.component_dir.join(name)),
+        );
+        if live.component.parent_contract.is_some() {
+            let (parent, _) = crate::discovery::find_parent_component_dir(
+                &self.binding.project.join(&config.component_root),
+                &self.context.component_path,
+            )?;
+            paths.push(parent.join("CONTRACT.md"));
+        }
+        for path in paths {
+            let relative = path
+                .strip_prefix(&self.binding.project)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or_else(|| fail("controlled input is outside the committed project"))?;
+            let entry = inventory
+                .get(relative)
+                .filter(|entry| entry.size <= MAX_SCOPE_FILE_BYTES)
+                .ok_or_else(|| fail(format!("required input is not committed at {relative:?}")))?;
+            let expected = git(
+                self.context,
+                None,
+                &["cat-file", "blob", &entry.oid],
+                &[],
+                MAX_SCOPE_FILE_BYTES,
+            )?;
+            let (state, actual) =
+                tree::image(&self.binding.project, relative, MAX_SCOPE_FILE_BYTES)?;
+            reject(
+                state.mode != entry.mode || actual != expected,
+                &format!("commit required input {relative:?} before starting a detached task"),
+            )?;
+        }
+        self.require_anchor()?;
+        Ok(committed)
+    }
+
+    pub(super) fn execute_phase(
+        &self,
+        config: &ProjectConfig,
+        task: &Task,
+        queue: &TaskQueue,
+        (stream, allow_control): (bool, bool),
+        baseline_cache: &mut crate::sandbox::RustBaselineCache,
+    ) -> Result<PhaseDisposition> {
+        self.lock.revalidate()?;
+        reject(
+            read_queue(&self.context.component_dir)? != *queue,
+            "canonical queue changed before detached phase admission",
+        )?;
+        let committed = self.require_inputs(config, queue)?;
+        reject(
+            !released_dependencies(&self.binding.item, task, queue, &committed)?,
+            "task phase is not ready or a dependency has not published",
+        )?;
+        let projected = self.projected_context();
+        let pause = Pause::load(
+            self.context,
+            projected.source(),
+            queue,
+            task,
+            &self.binding.policy,
+            self.secret,
+        )?;
+        let retained = if let Some(pause) = &pause {
+            reject(
+                pause.needs_finalization,
+                "detached scheduling cannot adopt a standalone verification",
+            )?;
+            let record = self.read()?.ok_or_else(|| {
+                fail("detached scheduling cannot adopt a shared verification handoff")
+            })?;
+            self.require_binding(&record)?;
+            Some(record)
+        } else {
+            None
+        };
+        let phase = Phase {
+            task_id: task.id.clone(),
+            kind: task.kind,
+            attempt: match &pause {
+                Some(pause) => pause.attempt_id.clone(),
+                None => next_attempt_id(&self.context.component_dir, task, &queue.tasks)?,
+            },
+        };
+        let before = self.journal(&phase)?;
+        let projection = self.start_phase(phase.clone(), pause.is_some())?;
+        let mut revisions = BTreeMap::new();
+        let outcome = run_task_under_lock(
+            &self.context.project_dir,
+            &self.context.component_path,
+            (&task.id, task.public_id()),
+            (stream, allow_control),
+            TaskRunMode::Continuous {
+                projected: Some(ProjectedRun {
+                    source: projection.source(),
+                    expected_policy: &self.binding.policy,
+                    attempt: Some((&phase.attempt, pause.is_some())),
+                }),
+            },
+            Some(self.lock),
+            RunResources {
+                baseline_cache,
+                projected_revisions: Some(&mut revisions),
+            },
+        );
+        let after = read_queue(&self.context.component_dir)?;
+        let executed = task_by_id(&after.tasks, &task.id)
+            .ok_or_else(|| fail("executed detached task disappeared from the queue"))?;
+        let disposition = match (outcome, executed.status) {
+            (Ok(output), TaskStatus::Completed) => PhaseDisposition::Completed(output),
+            (Ok(output), TaskStatus::AwaitingDecision) => PhaseDisposition::Decision(output),
+            (Err(error @ KvistError::TaskLocallyBlocked { .. }), TaskStatus::Blocked) => {
+                PhaseDisposition::LocallyBlocked(error)
+            }
+            (Err(error @ KvistError::TaskDeferred { .. }), TaskStatus::Pending) => {
+                PhaseDisposition::Deferred(error)
+            }
+            (Err(error), _) => {
+                if let Some(retained) = retained
+                    && after == *queue
+                    && self.journal(&phase)? == before
+                {
+                    let running = self
+                        .read()?
+                        .ok_or_else(|| fail("verification receipt disappeared"))?;
+                    if let State::Running {
+                        ref registration, ..
+                    } = running.state
+                    {
+                        let base = tree::entries(self.context, &self.binding.base)?;
+                        let pinned = tree::entries(self.context, &self.saved_tree(&retained)?)?;
+                        self.check_projection(registration, &self.binding.base, &base, &pinned)?;
+                        self.write(&retained, Some(&running))?;
+                    }
+                }
+                return Err(error);
+            }
+            (Ok(_), _) => {
+                return Err(fail(
+                    "detached attempt has no reconciled terminal disposition",
+                ));
+            }
+        };
+        if sav::take_interrupted() {
+            return Err(KvistError::TaskRunCancelled {
+                task_id: task.public_id().to_owned(),
+                reason: "Interrupted before parking; the private projection and attempt were retained for recovery.".into(),
+            });
+        }
+        queue::compatible_queue(queue, &after, &self.binding.definition)?;
+        reject(
+            queue
+                .tasks
+                .iter()
+                .zip(&after.tasks)
+                .any(|(before, after)| before.id != task.id && before != after),
+            "another task changed while the detached phase was running",
+        )?;
+        ensure_component_attempts_recovered_except(&self.context.component_dir, &after, None)?;
+        self.park_applied(
+            &phase,
+            &revisions,
+            (executed.status == TaskStatus::Completed).then_some(executed),
+        )?;
+        Ok(disposition)
+    }
+
+    pub(super) fn require_completions(
+        &self,
+        record: &Record,
+        phases: &[String],
+        live: &TaskQueue,
+        target: &TaskQueue,
+    ) -> Result<()> {
+        for id in phases {
+            let task =
+                task_by_id(&live.tasks, id).ok_or_else(|| fail("delivery phase disappeared"))?;
+            if task.status != TaskStatus::Completed || task_by_id(&target.tasks, id) == Some(task) {
+                continue;
+            }
+            let completion = record.completed.get(id).ok_or_else(|| {
+                fail(format!(
+                    "completed phase {id:?} has no authenticated private disposition"
+                ))
+            })?;
+            reject(
+                completion.task_digest != digest(&encode(task)?),
+                "completed private phase disposition changed; inspect shelf recovery",
+            )?;
+            completion
+                .journal
+                .suffix(&self.journal(&completion.phase)?)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn released_dependencies(
+    item: &str,
+    task: &Task,
+    live: &TaskQueue,
+    committed: &TaskQueue,
+) -> Result<bool> {
+    if !task_is_ready(task, &live.tasks) {
+        return Ok(false);
+    }
+    let groups = continuous::item_groups(&live.tasks)?;
+    let Some(own) = groups.get(item).filter(|ids| ids.contains(&task.id)) else {
+        return Err(fail("task is not a phase of this delivery item"));
+    };
+    let mut pending = task
+        .depends_on
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let mut visited = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if !own.iter().any(|own| own == id) {
+            let completed = |id: &str| {
+                task_by_id(&live.tasks, id).is_some_and(|task| task.status == TaskStatus::Completed)
+                    && task_by_id(&committed.tasks, id)
+                        .is_some_and(|task| task.status == TaskStatus::Completed)
+            };
+            let released = if let Some(group) = groups
+                .values()
+                .find(|ids| ids.iter().any(|phase| phase == id))
+            {
+                group.iter().all(|member| completed(member))
+            } else {
+                completed(id)
+            };
+            if !released {
+                return Ok(false);
+            }
+        }
+        if let Some(task) = task_by_id(&live.tasks, id) {
+            pending.extend(task.depends_on.iter().map(String::as_str));
+        }
+    }
+    Ok(true)
+}

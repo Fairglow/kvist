@@ -234,19 +234,13 @@ fn run_inner(
     let (approval, secret) = load_authenticated_execution_approval(project_dir, &config)?;
     let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let lock = TaskLock::for_context(&context, "continuous-run", &at)?;
-    let result = run_locked(
-        &context,
-        &config,
-        &approval,
-        &secret,
-        &lock,
-        Pass {
-            item,
-            stream,
-            allow_control,
-            deferred,
-        },
-    );
+    let pass = Pass {
+        item,
+        stream,
+        allow_control,
+        deferred,
+    };
+    let result = run_locked(&context, &config, &approval, &secret, &lock, pass);
     match (result, lock.release()) {
         (result, Ok(())) => result,
         (Err(original), Err(error)) if is_component_fence(&original) => Err(error),
@@ -300,11 +294,11 @@ pub(super) fn component_fence(source: KvistError) -> KvistError {
     }
 }
 
-struct Pass<'a> {
-    item: Option<&'a str>,
-    stream: bool,
-    allow_control: bool,
-    deferred: &'a mut BTreeSet<String>,
+pub(in crate::task_commands) struct Pass<'a> {
+    pub item: Option<&'a str>,
+    pub stream: bool,
+    pub allow_control: bool,
+    pub deferred: &'a mut BTreeSet<String>,
 }
 
 fn run_locked(
@@ -338,6 +332,34 @@ fn run_locked(
     let retained = load(context, secret)
         .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
     let retained = retained.filter(|ledger| !ledger.starts_new_run(&definition, &queue));
+    if config.task_run.detached_shelves {
+        if retained.is_some() {
+            return Err(component_fence(retained_run_error(
+                context,
+                "finish the retained shared-checkout run under its original policy before enabling detached shelves",
+            )));
+        }
+        return checkpoint::shelves::schedule::run(
+            context,
+            approval,
+            secret,
+            lock,
+            Pass {
+                item,
+                stream,
+                allow_control,
+                deferred,
+            },
+        )
+        .map_err(|error| {
+            if matches!(error, KvistError::TaskRunCancelled { .. }) {
+                error
+            } else {
+                component_fence(error)
+            }
+        });
+    }
+    checkpoint::shelves::guard_shared(context).map_err(component_fence)?;
     let manual_recovery = retained
         .as_ref()
         .is_some_and(|ledger| ledger.manual_recovery);
@@ -1303,7 +1325,7 @@ fn retained_run_error(context: &TaskContext, reason: &str) -> KvistError {
     )
 }
 
-fn record_final_state(
+pub(in crate::task_commands) fn record_final_state(
     context: &TaskContext,
     queue: &TaskQueue,
     config: &crate::config::ProjectConfig,

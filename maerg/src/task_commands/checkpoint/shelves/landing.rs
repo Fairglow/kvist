@@ -9,7 +9,7 @@ use nix::{
 use super::*;
 use crate::task_commands::checkpoint::make_commit;
 
-pub(super) const DIR: &str = "landing";
+const STAGE_PREFIX: &str = "landing-";
 const INDEX: &str = "index.post";
 
 pub(in crate::task_commands) struct QueueUpdate<'a> {
@@ -21,6 +21,7 @@ pub(in crate::task_commands) struct QueueUpdate<'a> {
 #[serde(deny_unknown_fields)]
 pub(super) struct PreparedLanding {
     commit: String,
+    directory: String,
     paths: BTreeMap<String, Images>,
     index_before: FileState,
     index_after: FileState,
@@ -184,13 +185,12 @@ impl Store<'_> {
             landed != expected,
             "prepared commit contains an unexpected delta",
         )?;
-        let stage = self.slot.join(DIR);
-        io(create_private(&stage)).map_err(|error| {
-            fail(format!(
-                "cannot reserve landing data; inspect retained slot: {error}"
-            ))
-        })?;
-        sync_directory(&self.slot)?;
+        let temporary = io(tempfile::Builder::new()
+            .prefix(STAGE_PREFIX)
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&self.slot))?;
+        let stage = temporary.path();
+        let directory = name(stage)?.to_owned();
         for (i, (path, images)) in paths.iter().enumerate() {
             if images.before != images.after
                 && let Some(expected) = &images.after
@@ -221,10 +221,11 @@ impl Store<'_> {
             .collect();
         verify_overlap(self.context, &post, &paths, &expected)?;
         io(io(File::open(&post))?.sync_all())?;
-        sync_directory(&stage)?;
+        sync_directory(stage)?;
         self.pin_object(&commit)?;
         let prepared = PreparedLanding {
             commit,
+            directory,
             paths,
             index_before,
             index_after,
@@ -233,6 +234,8 @@ impl Store<'_> {
             self.position(&record, &prepared)? != Position::Before,
             "target, index, queue or worktree changed during preparation",
         )?;
+        let _retained_stage = temporary.keep();
+        sync_directory(&self.slot)?;
         self.write(
             &Record {
                 state: State::Landing {
@@ -273,7 +276,7 @@ impl Store<'_> {
         )?;
         match self.position(&record, prepared)? {
             Position::Before => {
-                let stage = self.slot.join(DIR);
+                let stage = self.landing_stage(prepared)?;
                 let stage_dir = private_dir(&stage)?;
                 let root = open_dir(&self.binding.project)?;
                 let (state, index_after) = read_index(&stage.join(INDEX))?;
@@ -409,10 +412,23 @@ impl Store<'_> {
             return Ok(Position::Fenced);
         };
         let root = open_dir(&self.binding.project)?;
-        let stage = private_dir(&self.slot.join(DIR))?;
+        let stage = private_dir(&self.landing_stage(prepared)?)?;
         verify_live(&root, &prepared.paths, position)?;
         verify_stage(&stage, &prepared.paths, position)?;
         Ok(position)
+    }
+
+    fn landing_stage(&self, prepared: &PreparedLanding) -> Result<PathBuf> {
+        let generation = prepared.directory.strip_prefix(STAGE_PREFIX);
+        reject(
+            generation.is_none_or(|value| {
+                value.is_empty()
+                    || value.len() > 32
+                    || !value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            }),
+            "invalid retained landing generation",
+        )?;
+        Ok(self.slot.join(&prepared.directory))
     }
 }
 
