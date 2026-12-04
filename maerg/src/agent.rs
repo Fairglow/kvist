@@ -998,13 +998,19 @@ struct EffectRecord {
 fn record_projected_revisions(
     revisions: &mut BTreeMap<String, String>,
     project_relative_root: &Path,
+    policy: &BrokerPolicy,
     effects: &[EffectRecord],
 ) -> Result<()> {
     for effect in effects.iter().filter(|effect| effect.applied) {
         let (_, post) = effect.revisions.as_ref().ok_or_else(|| KvistError::AgentEvidenceFailed {
             reason: "a projected write lacks a verified post-write revision; retain the shelf for recovery".into(),
         })?;
-        let path = project_relative_root.join(&effect.destination);
+        let path =
+            authoring::normalize_destination(project_relative_root, &effect.destination, policy)
+                .map_err(|reason| KvistError::AuthoringEffectFailed {
+                    call_id: effect.call_id.clone(),
+                    reason,
+                })?;
         let path = path
             .to_str()
             .ok_or_else(|| KvistError::AgentEvidenceFailed {
@@ -3208,7 +3214,7 @@ fn execute_agent_inner(
             };
             let effects = &current.effects;
             if let Some(root) = projected_root {
-                record_projected_revisions(projected_revisions, root, effects)?;
+                record_projected_revisions(projected_revisions, root, &broker_policy, effects)?;
             }
 
             // Feed each effect's outcome back to the model as a tool result so it
@@ -3661,6 +3667,35 @@ fn truncate_utf8(value: &mut String, limit: usize) {
 mod tests {
     use super::*;
     use crate::config::Model;
+
+    #[test]
+    fn projected_revision_uses_the_same_flat_suite_path_as_the_applier() {
+        let effect = EffectRecord {
+            call_id: "fixture".into(),
+            tool: "write_file".into(),
+            destination: "tests/case.rs".into(),
+            applied: true,
+            changed: true,
+            revisions: Some((None, "postimage".into())),
+            uncertain: false,
+            detail: String::new(),
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let mut revisions = BTreeMap::new();
+        record_projected_revisions(
+            &mut revisions,
+            Path::new("tests/component"),
+            &BrokerPolicy::contract_suite(),
+            &[effect],
+        )
+        .unwrap();
+        assert_eq!(
+            revisions,
+            BTreeMap::from([("tests/component/case.rs".into(), "postimage".into())])
+        );
+    }
 
     #[test]
     fn same_timestamp_attempts_allocate_distinct_evidence_identities_without_overwrite() {
