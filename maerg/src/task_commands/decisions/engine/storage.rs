@@ -366,7 +366,7 @@ pub(super) fn replace_controlled(
     staged
         .write_all(after.as_bytes())
         .map_err(|error| fail(path, error.to_string()))?;
-    let access = stage_replacement_access(&parent.destination, staged.as_file())?;
+    let access = stage_replacement_access(&parent.destination, staged.as_file(), None)?;
     staged
         .as_file()
         .sync_all()

@@ -109,10 +109,15 @@ pub(super) fn ready_for_reverification(
                 .iter()
                 .any(|clause| task.requirements.contains(clause))
     }) {
-        return Err(journal_error(
-            &path,
-            "schedule and complete a separate implementation task linked to the failed contract requirement before retrying",
-        ));
+        let reason = "schedule and complete a separate implementation task linked to the failed contract requirement before retrying";
+        return Err(if private_phases.is_some() {
+            KvistError::TaskDeferred {
+                task_id: task.public_id().to_owned(),
+                reason: reason.into(),
+            }
+        } else {
+            journal_error(&path, reason)
+        });
     }
     Ok(true)
 }

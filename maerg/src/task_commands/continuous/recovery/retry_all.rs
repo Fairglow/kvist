@@ -440,7 +440,7 @@ fn publish_queue(
             "queue changed outside the approved bulk retry",
         ));
     }
-    replace_file_preserving_access(&path, text)
+    replace_queue_if_unchanged(&path, text, &pending.plan.queue_before)
 }
 
 fn journal_text(path: &Path) -> Result<String> {

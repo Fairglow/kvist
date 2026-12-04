@@ -229,6 +229,7 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
     project.checked(&["task", "approve-policy"]);
     fs::write(project.scratch.path().join("fail-first-contract"), "").unwrap();
     let baseline = project.head();
+    let operator = project.operator_state();
 
     let paused = project.checked(&["task", "run", "src", FIRST]);
     project.assert_phase(FIRST, "contract-tests", "blocked", &paused);
@@ -237,14 +238,48 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
     assert!(hold.contains("contract-assertion-failed"), "{paused}");
     assert_eq!(project.head(), baseline);
 
+    let pending = project.checked(&["task", "transition", "src", FIRST, "pending"]);
+    project.assert_phase(FIRST, "contract-tests", "pending", &pending);
+    let pending_journal = project.journal(FIRST, "contract-tests");
+    assert!(
+        pending_journal.starts_with(&hold),
+        "requesting pending must preserve the failed attempt evidence:\n{pending}"
+    );
+    let before_retry = project.snapshot();
+    let turns = gateway.turns();
+    let checks = project.checks();
+
+    let retry = output_text(&project.run(&["task", "run", "src", FIRST]));
+    let diagnostic = retry.to_ascii_lowercase();
+    assert!(
+        diagnostic.contains("separate") && diagnostic.contains("implementation"),
+        "retrying a confirmed assertion failure must request separate implementation:\n{retry}"
+    );
+    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    assert_eq!(
+        project.snapshot(),
+        before_retry,
+        "retry changed the publishing checkout or attempt evidence"
+    );
+    assert_eq!(project.operator_state(), operator);
+    assert_eq!(gateway.turns(), turns, "retry performed model inference");
+    assert_eq!(project.checks(), checks, "retry ran verification");
+
     let peer = project.checked(&["task", "run", "src", SECOND]);
     for (phase, _) in PHASES {
         project.assert_phase(SECOND, phase, "completed", &peer);
     }
-    project.assert_phase(FIRST, "contract-tests", "blocked", &peer);
-    assert_eq!(project.journal(FIRST, "contract-tests"), hold);
+    project.assert_phase(FIRST, "contract-tests", "pending", &peer);
+    assert_eq!(project.journal(FIRST, "contract-tests"), pending_journal);
+    assert_shelf_status(&project.run(&["status", "src"]), "parked");
     project.assert_unpublished_first(ORIGINAL);
+    project.assert_retained_edits();
+    assert_eq!(project.operator_state(), operator);
     assert_eq!(project.git(&["rev-parse", "HEAD^"]), baseline);
+    assert_eq!(
+        project.git(&["show", &format!("HEAD:{PEER}")]),
+        PEER_EDIT.trim_end()
+    );
 }
 
 fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {

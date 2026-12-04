@@ -26,6 +26,7 @@ pub(super) struct PreparedLanding {
     paths: BTreeMap<String, Images>,
     index_before: FileState,
     index_after: FileState,
+    index_access: AccessState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +55,7 @@ pub(super) struct LandingProof {
     head: String,
     branch: String,
     index: FileState,
+    index_access: AccessState,
     disposition: RecoveryDisposition,
 }
 
@@ -189,7 +191,7 @@ impl Store<'_> {
             Ok(bytes)
         })?;
         let index = index_path(self.context)?;
-        let (index_before, index_bytes) = read_index(&index)?;
+        let (index_before, index_access, index_bytes) = read_canonical_index(&index)?;
         let expected = paths
             .keys()
             .filter_map(|path| {
@@ -248,6 +250,7 @@ impl Store<'_> {
             paths,
             index_before,
             index_after,
+            index_access,
         };
         reject(
             self.position(&record, &prepared)? != Position::Before,
@@ -340,6 +343,7 @@ impl Store<'_> {
                     head,
                     branch: record.binding.branch.clone(),
                     index,
+                    index_access: prepared.index_access.clone(),
                     disposition,
                 })
             }
@@ -373,7 +377,15 @@ impl Store<'_> {
                     self.context,
                     &prepared.commit,
                     &record.binding.base,
-                    (&proof.head, &proof.branch),
+                    (
+                        &proof.head,
+                        &proof.branch,
+                        Some(IndexPlacement {
+                            before: &prepared.index_before,
+                            after: &prepared.index_after,
+                            access: &prepared.index_access,
+                        }),
+                    ),
                     "Kvist detached task checkpoint (UNACCEPTED)",
                     |index| {
                         reject(
@@ -465,7 +477,11 @@ impl Store<'_> {
             "return to the original target branch before recovering the landing",
         )?;
         let index_path = index_path(self.context)?;
-        let (index, _) = read_index(&index_path)?;
+        let (index, index_access, _) = read_canonical_index(&index_path)?;
+        reject(
+            !abandon && index_access != prepared.index_access,
+            "landing is fenced: canonical Git index access metadata changed",
+        )?;
         let stage = self.landing_stage(prepared)?;
         let stage_dir = private_dir(&stage)?;
         reject(
@@ -525,9 +541,11 @@ impl Store<'_> {
                 "landing ref, index or path placement is not a recorded state; preserve both copies",
             ));
         };
+        let (current_index, current_access, _) = read_canonical_index(&index_path)?;
         reject(
             head_branch(self.context)? != (head.clone(), branch.clone())
-                || read_index(&index_path)?.0 != index
+                || current_index != index
+                || current_access != index_access
                 || self.read()?.as_ref() != Some(record),
             "landing changed during recovery inspection",
         )?;
@@ -535,6 +553,7 @@ impl Store<'_> {
             head,
             branch,
             index,
+            index_access,
             disposition,
         })
     }
@@ -697,7 +716,10 @@ impl Store<'_> {
         if branch != record.binding.branch {
             return Ok(Position::Fenced);
         }
-        let index = read_index(&index_path(self.context)?)?.0;
+        let (index, access, _) = read_canonical_index(&index_path(self.context)?)?;
+        if access != prepared.index_access {
+            return Ok(Position::Fenced);
+        }
         let position = if head == record.binding.base && index == prepared.index_before {
             Position::Before
         } else if head == prepared.commit && index == prepared.index_after {
@@ -799,10 +821,24 @@ fn stage_paths(
 }
 
 fn read_index(path: &Path) -> Result<(FileState, Vec<u8>)> {
+    super::super::index_content(&mut open_index(path)?)
+}
+
+fn read_canonical_index(path: &Path) -> Result<(FileState, AccessState, Vec<u8>)> {
+    let mut file = open_index(path)?;
+    let metadata = regular(&file, MAX_INDEX)?;
+    let access = io(FileAccess::read(&file, &metadata))?.state();
+    let (content, bytes) = super::super::index_content(&mut file)?;
+    reject(
+        stamp(&metadata) != stamp(&io(file.metadata())?),
+        "index access metadata changed while reading its contents",
+    )?;
+    Ok((content, access, bytes))
+}
+
+fn open_index(path: &Path) -> Result<File> {
     let directory = open_dir(parent_dir(path)?)?;
-    let mut file =
-        open_child(&directory, name(path)?)?.ok_or_else(|| fail("publication index is missing"))?;
-    bounded_state(&mut file, MAX_INDEX)
+    open_child(&directory, name(path)?)?.ok_or_else(|| fail("publication index is missing"))
 }
 
 fn verify_overlap(

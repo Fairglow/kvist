@@ -2,11 +2,12 @@
 
 use std::{
     fs::{self, File, Metadata, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
 
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{KvistError, Result};
@@ -84,15 +85,34 @@ pub(crate) fn write_new_bytes_atomically(destination: &Path, contents: &[u8]) ->
 
 /// Replaces a file through a synchronized same-directory temporary file.
 pub(crate) fn replace_file_atomically(destination: &Path, contents: &str) -> Result<()> {
-    replace_file(destination, contents, false)
+    replace_file(destination, contents, Replacement::Ordinary)
 }
 
 /// Replaces an existing file without changing its supported access metadata.
 pub(crate) fn replace_file_preserving_access(destination: &Path, contents: &str) -> Result<()> {
-    replace_file(destination, contents, true)
+    replace_file(destination, contents, Replacement::PreserveAccess(None))
 }
 
-fn replace_file(destination: &Path, contents: &str, preserve_access: bool) -> Result<()> {
+/// Preserves access metadata and replaces only the previously observed content.
+pub(crate) fn replace_file_matching_digest(
+    destination: &Path,
+    contents: &str,
+    expected: &str,
+    limit: u64,
+) -> Result<()> {
+    replace_file(
+        destination,
+        contents,
+        Replacement::PreserveAccess(Some((expected, limit))),
+    )
+}
+
+enum Replacement<'a> {
+    Ordinary,
+    PreserveAccess(Option<(&'a str, u64)>),
+}
+
+fn replace_file(destination: &Path, contents: &str, replacement: Replacement<'_>) -> Result<()> {
     let Some(parent) = destination.parent() else {
         return Err(KvistError::Io {
             operation: "determine file parent",
@@ -112,9 +132,14 @@ fn replace_file(destination: &Path, contents: &str, preserve_access: bool) -> Re
             path: destination.to_path_buf(),
             source,
         })?;
-    let preimage = preserve_access
-        .then(|| stage_replacement_access(destination, temporary_file.as_file()))
-        .transpose()?;
+    let preimage = match replacement {
+        Replacement::Ordinary => None,
+        Replacement::PreserveAccess(expected) => Some(stage_replacement_access(
+            destination,
+            temporary_file.as_file(),
+            expected,
+        )?),
+    };
     temporary_file
         .as_file()
         .sync_all()
@@ -137,12 +162,16 @@ fn replace_file(destination: &Path, contents: &str, preserve_access: bool) -> Re
     sync_directory(parent)
 }
 
-pub(crate) struct ReplacementAccess {
+pub(crate) struct ReplacementAccess<'a> {
     metadata: Metadata,
     access: AccessState,
+    expected: Option<(&'a str, u64)>,
 }
 
-fn inspect_replaceable(path: &Path) -> io::Result<(Metadata, FileAccess)> {
+fn inspect_replaceable(
+    path: &Path,
+    expected: Option<(&str, u64)>,
+) -> io::Result<(Metadata, FileAccess)> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
@@ -154,19 +183,34 @@ fn inspect_replaceable(path: &Path) -> io::Result<(Metadata, FileAccess)> {
         ));
     }
     let access = FileAccess::read(&file, &metadata)?;
+    if let Some((digest, limit)) = expected {
+        let mut contents = Vec::new();
+        (&file)
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut contents)?;
+        if contents.len() as u64 > limit
+            || format!("sha256:{}", hex::encode(Sha256::digest(&contents))) != digest
+        {
+            return Err(io::Error::other(
+                "original file content no longer matches the observed revision",
+            ));
+        }
+    }
     Ok((metadata, access))
 }
 
-pub(crate) fn stage_replacement_access(
+pub(crate) fn stage_replacement_access<'a>(
     destination: &Path,
     staged: &File,
-) -> Result<ReplacementAccess> {
-    let prepare = || -> io::Result<ReplacementAccess> {
-        let (metadata, access) = inspect_replaceable(destination)?;
+    expected: Option<(&'a str, u64)>,
+) -> Result<ReplacementAccess<'a>> {
+    let prepare = || -> io::Result<ReplacementAccess<'a>> {
+        let (metadata, access) = inspect_replaceable(destination, expected)?;
         access.install(staged, &staged.metadata()?)?;
         Ok(ReplacementAccess {
             metadata,
             access: access.state(),
+            expected,
         })
     };
     prepare().map_err(|source| KvistError::Io {
@@ -206,7 +250,7 @@ pub(crate) fn publish_preserving_access(
     destination: &Path,
     display_destination: &Path,
     staged: NamedTempFile,
-    before: &ReplacementAccess,
+    before: &ReplacementAccess<'_>,
 ) -> Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
 
@@ -252,13 +296,13 @@ pub(crate) fn publish_preserving_access(
                 metadata.mtime_nsec(),
             )
         };
-        let (actual, access) = inspect_replaceable(&displaced)?;
+        let (actual, access) = inspect_replaceable(&displaced, before.expected)?;
         if identity(&actual) != identity(&before.metadata) || access.state() != before.access {
             return Err(io::Error::other(
                 "original file or its access metadata changed",
             ));
         }
-        let (installed, access) = inspect_replaceable(destination)?;
+        let (installed, access) = inspect_replaceable(destination, None)?;
         if identity(&installed) != identity(&expected) || access.state() != before.access {
             return Err(io::Error::other(
                 "installed file or its access metadata changed",
@@ -298,7 +342,7 @@ mod tests {
         fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
         let mut staged = NamedTempFile::new_in(directory.path()).unwrap();
         staged.write_all(b"replacement").unwrap();
-        let original = stage_replacement_access(&destination, staged.as_file()).unwrap();
+        let original = stage_replacement_access(&destination, staged.as_file(), None).unwrap();
         fs::set_permissions(&destination, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(publish_preserving_access(&destination, &destination, staged, &original).is_err());
         assert_eq!(fs::read_to_string(&destination).unwrap(), "original");
@@ -306,6 +350,19 @@ mod tests {
         replace_file_preserving_access(&destination, "replacement").unwrap();
         assert_eq!(fs::read_to_string(&destination).unwrap(), "replacement");
         assert_eq!(fs::metadata(&destination).unwrap().mode() & 0o7777, 0o600);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn replacement_preserves_an_edit_made_before_staging() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("queue");
+        fs::write(&destination, "operator edit").unwrap();
+        let before = format!("sha256:{}", hex::encode(Sha256::digest(b"original")));
+        let error =
+            replace_file_matching_digest(&destination, "replacement", &before, 64).unwrap_err();
+        assert!(error.to_string().contains("observed revision"));
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "operator edit");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 }

@@ -18,7 +18,10 @@ use super::{
     MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES,
     ScopeHashBudget, TaskContext, digest,
 };
-use crate::{KvistError, Result};
+use crate::{
+    KvistError, Result,
+    file_io::{AccessState, FileAccess},
+};
 
 pub(super) mod baseline;
 mod inspection;
@@ -323,6 +326,13 @@ fn bounded_state(file: &mut File, limit: u64) -> Result<(FileState, Vec<u8>)> {
         },
         bytes,
     ))
+}
+
+fn index_content(file: &mut File) -> Result<(FileState, Vec<u8>)> {
+    let (mut content, bytes) = bounded_state(file, MAX_INDEX)?;
+    // The administrative file's mode is separate from the index's contents.
+    content.mode = 0o100644;
+    Ok((content, bytes))
 }
 
 fn matches_blob(state: &FileState, blob: &[u8]) -> bool {
@@ -1452,18 +1462,24 @@ fn publish_index(
         context,
         commit,
         expected,
-        (head, branch),
+        (head, branch, None),
         reflog,
         update_index,
         (verify_worktree, || Ok(())),
     )
 }
 
+struct IndexPlacement<'a> {
+    before: &'a FileState,
+    after: &'a FileState,
+    access: &'a AccessState,
+}
+
 fn publish_index_with_ref_check(
     context: &TaskContext,
     commit: &str,
     expected: &str,
-    (head, branch): (&str, &str),
+    (head, branch, placement): (&str, &str, Option<IndexPlacement<'_>>),
     reflog: &str,
     update_index: impl FnOnce(&Path) -> Result<()>,
     (verify_worktree, verify_ref): (impl FnOnce() -> Result<()>, impl FnOnce() -> Result<()>),
@@ -1475,6 +1491,17 @@ fn publish_index_with_ref_check(
     let mut source = open_child(&held_parent, name(&index)?)?
         .ok_or_else(|| fail("Git index is missing; restore it explicitly before retrying"))?;
     let metadata = regular(&source, MAX_INDEX)?;
+    let access = placement
+        .as_ref()
+        .map(|expected| -> Result<_> {
+            let actual = io(FileAccess::read(&source, &metadata))?;
+            reject(
+                &actual.state() != expected.access,
+                "Git index access metadata changed before publication",
+            )?;
+            Ok(actual)
+        })
+        .transpose()?;
     let mut isolated = io(NamedTempFile::new_in(parent))?;
     let copied = io(std::io::copy(
         &mut (&mut source).take(MAX_INDEX + 1),
@@ -1487,21 +1514,46 @@ fn publish_index_with_ref_check(
     update_index(isolated.path())?;
     let mut staged_index = io(File::open(isolated.path()))?;
     io(std::io::copy(&mut staged_index, &mut lock.file))?;
-    io(lock.file.set_permissions(metadata.permissions()))?;
+    if let Some(access) = &access {
+        io(access.install(&lock.file, &io(lock.file.metadata())?))?;
+    } else {
+        io(lock.file.set_permissions(metadata.permissions()))?;
+    }
     io(lock.file.sync_all())?;
+    let require_same_index = |lock: &IndexLock| -> Result<()> {
+        let current = io(source.metadata())?;
+        reject(
+            !lock.owned() || !same_file(&source, &index) || stamp(&metadata) != stamp(&current),
+            "Git index changed before publication",
+        )?;
+        if let Some(expected) = &placement {
+            reject(
+                &io(FileAccess::read(&source, &current))?.state() != expected.access
+                    || &io(FileAccess::read(&lock.file, &io(lock.file.metadata())?))?.state()
+                        != expected.access,
+                "Git index or its lock changed access metadata before publication",
+            )?;
+        }
+        Ok(())
+    };
+    if placement.is_some() {
+        require_same_index(&lock)?;
+    }
     verify_worktree()?;
-    let current_index = io(source.metadata())?;
     let current = head_branch(context)?;
     reject(
-        current.0 != head
-            || current.1 != branch
-            || !lock.owned()
-            || !same_file(&source, &index)
-            || stamp(&metadata) != stamp(&current_index),
-        "worktree, branch or index lock changed before publication",
+        current.0 != head || current.1 != branch,
+        "worktree or branch changed before publication",
     )?;
+    require_same_index(&lock)?;
     if head == expected {
-        advance(context, commit, expected, branch, reflog, verify_ref)?;
+        advance(context, commit, expected, branch, reflog, || {
+            verify_ref()?;
+            if placement.is_some() {
+                require_same_index(&lock)?;
+            }
+            Ok(())
+        })?;
     }
     // HEAD may already have advanced on a prior attempt. Replacing only this
     // copied index's changed entries makes that recovery idempotent.
@@ -1510,9 +1562,60 @@ fn publish_index_with_ref_check(
         !lock.owned() || current.0 != commit || current.1 != branch,
         "index lock, HEAD or branch changed after ref advance; inspect/retry pending checkpoint",
     )?;
-    io(fs::rename(&lock.path, &index))?;
-    lock.installed = true;
+    if let Some(placement) = &placement {
+        require_same_index(&lock)?;
+        install_exact_index(&held_parent, &index, &source, &mut lock, placement)?;
+    } else {
+        io(fs::rename(&lock.path, &index))?;
+        lock.installed = true;
+    }
     crate::file_io::sync_directory(parent)
+}
+
+fn install_exact_index(
+    parent: &File,
+    index: &Path,
+    original: &File,
+    lock: &mut IndexLock,
+    placement: &IndexPlacement<'_>,
+) -> Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+
+    io(renameat_with(
+        parent,
+        name(&lock.path)?,
+        parent,
+        name(index)?,
+        RenameFlags::EXCHANGE,
+    )
+    .map_err(std::io::Error::from))?;
+    lock.installed = true;
+    let validate = || {
+        for (path, file, content) in [
+            (lock.path.as_path(), original, placement.before),
+            (index, &lock.file, placement.after),
+        ] {
+            let mut observed = open_child(parent, name(path)?)?
+                .ok_or_else(|| fail("an exchanged Git index image is missing"))?;
+            let metadata = regular(&observed, MAX_INDEX)?;
+            reject(
+                !same_file(file, path)
+                    || &io(FileAccess::read(&observed, &metadata))?.state() != placement.access
+                    || &index_content(&mut observed)?.0 != content,
+                "an exchanged Git index image or its access metadata changed",
+            )?;
+        }
+        io(fs::remove_file(&lock.path))
+    };
+    if let Err(error) = validate() {
+        // Keep the ownership marker too: the displaced image is not the owned lock.
+        lock.marker.take();
+        return Err(fail(format!(
+            "{error}; preserve the index and displaced copy at {} for recovery",
+            lock.path.display()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

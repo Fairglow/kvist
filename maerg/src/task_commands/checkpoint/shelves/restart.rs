@@ -1,10 +1,9 @@
 use crate::config::ProjectConfig;
-use crate::file_io::replace_file_preserving_access;
 use crate::task_commands::{
     ATTEMPT_SCHEMA_VERSION, MAX_ATTEMPT_EVENTS, RecoveryReport, assess_attempt_journal,
     continuous::item_groups, contract_gate, ensure_task_attempt_recovered,
-    legacy_trailing_prepared, read_attempt_journal, retry_all, task_by_id,
-    validate_finalization_identity, verification_pause,
+    legacy_trailing_prepared, read_attempt_journal, replace_queue_if_unchanged, retry_all,
+    task_by_id, validate_finalization_identity, verification_pause,
 };
 use crate::task_queue::{FinalizeDispositionArgument, Task, TaskQueue, TaskStatus, Timestamp};
 
@@ -388,11 +387,7 @@ impl Store<'_> {
         if let Some(after) = after {
             self.lock()?;
             self.require_anchor()?;
-            reject(
-                tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)? != current,
-                "queue changed during restart",
-            )?;
-            replace_file_preserving_access(&queue_path, &after)?;
+            replace_queue_if_unchanged(&queue_path, &after, &plan.queue_before)?;
         }
         let after = tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)?;
         reject(

@@ -221,6 +221,7 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
     let root = &repo.context.project_dir;
     let main = root.join("component/src/main.rs");
     let queue = root.join("component/TODOS.yaml");
+    let index = index_path(&repo.context).unwrap();
     let acl = |owner: u8, named_user: u8| {
         [
             2, 0, 0, 0, // Linux ACL version
@@ -241,6 +242,7 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
         .unwrap();
     };
     set_acl(&main, &acl(6, 4));
+    set_acl(&index, &acl(6, 4));
     let original = fs::metadata(&main).unwrap();
     assert_eq!(original.mode() & 0o777, 0o640);
     fs::set_permissions(&queue, fs::Permissions::from_mode(0o600)).unwrap();
@@ -256,6 +258,17 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
     assert!(store.landing_proof(&record, true).is_err());
     assert!(store.recover_landing(&approved_pre, || Ok(())).is_err());
     let current = store.landing_proof(&record, false).unwrap();
+    set_acl(&index, &acl(6, 0));
+    assert_eq!(fs::metadata(&index).unwrap().mode() & 0o777, 0o640);
+    let error = store.recover_landing(&current, || Ok(())).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Git index access metadata changed"),
+        "{error}"
+    );
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), record.binding.base);
+    set_acl(&index, &acl(6, 4));
     set_acl(&main, &acl(6, 0));
     assert_eq!(fs::metadata(&main).unwrap().mode() & 0o777, 0o640);
     let error = store.recover_landing(&current, || Ok(())).unwrap_err();
@@ -279,6 +292,13 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
     )
     .unwrap();
     assert_eq!(&actual_acl[..length], &acl(7, 4));
+    let length = rustix::fs::fgetxattr(
+        File::open(&index).unwrap(),
+        "system.posix_acl_access",
+        &mut actual_acl[..],
+    )
+    .unwrap();
+    assert_eq!(&actual_acl[..length], &acl(6, 4));
     assert_eq!(fs::metadata(queue).unwrap().mode() & 0o777, 0o600);
     assert_eq!(
         fs::metadata(root.join("component/src/new.rs"))

@@ -19,7 +19,7 @@ use crate::{
     context,
     discovery::{self, ComponentArtifact},
     file_io::{
-        replace_file_atomically, replace_file_preserving_access, sync_directory,
+        replace_file_atomically, replace_file_matching_digest, sync_directory,
         write_new_file_atomically,
     },
     filesystem::is_link_like,
@@ -190,7 +190,7 @@ fn transition_locked(
     timestamp: &Timestamp,
     permitted_attempt: Option<&str>,
 ) -> Result<String> {
-    let mut queue = read_queue(&context.component_dir)?;
+    let (mut queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
     ensure_component_attempts_recovered_except(
         &context.component_dir,
         &queue,
@@ -246,11 +246,12 @@ fn transition_locked(
         ),
     )?;
     lock.revalidate()?;
-    replace_file_preserving_access(
+    replace_queue_if_unchanged(
         &context
             .component_dir
             .join(ComponentArtifact::TaskQueue.filename()),
         &serialized,
+        &queue_digest,
     )?;
     append_attempt(
         &attempt_path,
@@ -605,6 +606,10 @@ fn validate_context_where(
 
 pub(crate) fn read_queue(component_dir: &Path) -> Result<TaskQueue> {
     read_queue_snapshot(component_dir).map(|(queue, _)| queue)
+}
+
+fn replace_queue_if_unchanged(path: &Path, contents: &str, expected: &str) -> Result<()> {
+    replace_file_matching_digest(path, contents, expected, MAX_ROOT_TEXT_ARTIFACT_BYTES)
 }
 
 fn public_phase<'a>(context: &TaskContext, queue: &'a TaskQueue, id: &str) -> Result<&'a Task> {
@@ -3132,7 +3137,11 @@ pub fn recover(
                     &context, task_id, attempt_id, &inputs, &lock,
                 )?;
                 lock.revalidate()?;
-                replace_file_preserving_access(&queue_path, &inputs.recovered_queue)?;
+                replace_queue_if_unchanged(
+                    &queue_path,
+                    &inputs.recovered_queue,
+                    &inputs.queue_digest,
+                )?;
                 append_recovered_attempt(
                     &inputs.journal_path,
                     task_id,
@@ -3174,7 +3183,11 @@ pub fn recover(
                     &context, task_id, attempt_id, &inputs, &lock,
                 )?;
                 lock.revalidate()?;
-                replace_file_preserving_access(&queue_path, &inputs.recovered_queue)?;
+                replace_queue_if_unchanged(
+                    &queue_path,
+                    &inputs.recovered_queue,
+                    &inputs.queue_digest,
+                )?;
                 append_recovered_attempt(
                     &inputs.journal_path,
                     task_id,
@@ -4002,7 +4015,7 @@ pub fn finalize(
                 });
                 let serialized =
                     serialize(&queue).map_err(|e| journal_error(&journal_path, &e.to_string()))?;
-                replace_file_preserving_access(&queue_path, &serialized)?;
+                replace_queue_if_unchanged(&queue_path, &serialized, &queue_digest)?;
             }
 
             return Err(journal_error(
@@ -4022,7 +4035,7 @@ pub fn finalize(
             completed_task.timestamps.completed_at = Some(started_at.clone());
             let serialized =
                 serialize(&queue).map_err(|e| journal_error(&journal_path, &e.to_string()))?;
-            replace_file_preserving_access(&queue_path, &serialized)?;
+            replace_queue_if_unchanged(&queue_path, &serialized, &queue_digest)?;
             digest(serialized.as_bytes())
         } else {
             queue_digest
@@ -4391,7 +4404,7 @@ fn block_attempt_locked(
         task.timestamps.completed_at = None;
         let serialized =
             serialize(&queue).map_err(|error| journal_error(&queue_path, &error.to_string()))?;
-        replace_file_preserving_access(&queue_path, &serialized)?;
+        replace_queue_if_unchanged(&queue_path, &serialized, &queue_digest)?;
         digest(serialized.as_bytes())
     } else {
         queue_digest
@@ -4530,7 +4543,7 @@ fn reset_attempt_locked(
         task.timestamps.completed_at = None;
         let serialized =
             serialize(&queue).map_err(|error| journal_error(&queue_path, &error.to_string()))?;
-        replace_file_preserving_access(&queue_path, &serialized)?;
+        replace_queue_if_unchanged(&queue_path, &serialized, &queue_digest)?;
         digest(serialized.as_bytes())
     } else {
         queue_digest
@@ -4939,7 +4952,7 @@ fn fence_pre_spawn_failure(
             ));
         }
         lock.revalidate()?;
-        replace_file_preserving_access(&queue_path, &intended_queue)?;
+        replace_queue_if_unchanged(&queue_path, &intended_queue, &pre_queue_digest)?;
 
         let mut failure = PreSpawnFailure {
             schema_version: ATTEMPT_SCHEMA_VERSION,
