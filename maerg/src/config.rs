@@ -18,6 +18,7 @@ pub const MAX_CONFIGURATION_BYTES: u64 = 64 * 1024;
 /// never reaches request construction.
 pub const MAX_SANDBOX_ENVIRONMENT_ENTRIES: usize = 256;
 pub const MAX_SANDBOX_ENVIRONMENT_NAME_BYTES: usize = 4096;
+pub(crate) const TASK_SHELF_DIRECTORY: &str = ".kvist/task-shelves";
 
 /// Bounded, deterministic limits applied while discovering components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

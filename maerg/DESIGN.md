@@ -2180,6 +2180,8 @@ create a fresh worktree. Never invoke checkout hooks or filters to materialize
 inputs. Retain the prior shelf on failed reconciliation.
 
 Use a private slot under the canonical project's `.kvist/task-shelves`.
+Exclude this runtime subtree from component discovery independently of how
+Git ignores it; the mirrored artifacts do not define additional components.
 Scope slots and refs by a hash of the project, Git administrative directory,
 and component, then by a hash of the item, so retired queue definitions cannot
 hide live shelves or missing receipts. Bind the opt-in to execution approval;

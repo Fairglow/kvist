@@ -164,6 +164,28 @@ fn ignores_known_non_component_directories() {
     assert_eq!(discovery.components.len(), 1);
 }
 
+#[test]
+fn shelf_projections_are_not_discovered_as_components() {
+    let workspace = TempDir::new().expect("create temporary workspace");
+    let root = workspace.path();
+    fs::write(
+        root.join("kvist.toml"),
+        "schema_version = 1\ncomponent_root = \".\"\n",
+    )
+    .expect("write workspace configuration");
+    for path in ["maerg", ".kvist/task-shelves/slot/checkout/maerg"] {
+        create_component(&root.join(path), &[ComponentArtifact::Requirements]);
+    }
+
+    let discovery = discover(root).expect("discover components");
+
+    assert_eq!(discovery.components.len(), 1);
+    assert_eq!(
+        discovery.components[0].relative_path,
+        std::path::Path::new("maerg")
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn rejects_link_like_descendants_without_following_them() {

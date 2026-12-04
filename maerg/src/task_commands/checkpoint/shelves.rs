@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use nix::fcntl::{RenameFlags, renameat2};
 
 use super::*;
+use crate::config::TASK_SHELF_DIRECTORY as STORAGE;
 use crate::file_io::{replace_file_atomically, sync_directory, write_new_file_atomically};
 use crate::sandbox::TaskSource;
 use crate::task_commands::{
@@ -30,7 +31,6 @@ pub(crate) use recovery::recover_task_shelf;
 pub(crate) use status::ShelfStatus;
 pub(in crate::task_commands) use status::{inspect, needs_attention};
 
-const STORAGE: &str = ".kvist/task-shelves";
 const RECEIPT: &str = "receipt.json";
 const LOCK_REASON: &str = "Kvist detached task shelf";
 const VERSION: u32 = 1;

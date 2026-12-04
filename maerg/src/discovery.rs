@@ -10,7 +10,7 @@ use std::{
 
 use crate::{KvistError, Result, artifacts::IMPLEMENTATION_RECORD_FILENAME};
 use crate::{
-    config::{DiscoveryLimits, load_component_root},
+    config::{DiscoveryLimits, TASK_SHELF_DIRECTORY, load_component_root},
     filesystem::is_link_like,
 };
 
@@ -482,7 +482,10 @@ fn scan_directory(
         let file_type = metadata.file_type();
         let is_dir = file_type.is_dir();
 
-        if is_ignored_directory(&name) || context.is_ignored(&child_relative_path, is_dir) {
+        if child_relative_path == Path::new(TASK_SHELF_DIRECTORY)
+            || is_ignored_directory(&name)
+            || context.is_ignored(&child_relative_path, is_dir)
+        {
             continue;
         }
 
