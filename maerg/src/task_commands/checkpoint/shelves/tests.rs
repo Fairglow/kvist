@@ -194,6 +194,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     )
     .unwrap();
     prepare_landing(&repo, &a);
+    assert!(a.retire_published().is_err());
     let prepared = a.read().unwrap().unwrap();
     let pin = prepared.saved.as_ref().unwrap();
     let commit = a.finish_landing().unwrap();
@@ -254,6 +255,22 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
         landing_store(&repo, &lock, "a").finish_landing().unwrap(),
         commit
     );
+    let published = landing_store(&repo, &lock, "a");
+    let checkout = published.projected_at(&prepared.binding.base).project_dir;
+    let operator_file = checkout.join("component/src/operator.rs");
+    fs::write(&operator_file, b"private operator edit\n").unwrap();
+    assert!(published.retire_published().is_err());
+    assert_eq!(
+        fs::read(&operator_file).unwrap(),
+        b"private operator edit\n"
+    );
+    fs::remove_file(operator_file).unwrap();
+    published.retire_published().unwrap();
+    published.retire_published().unwrap();
+    assert!(!checkout.exists());
+    assert!(private.is_dir());
+    assert!(published.existing_pin(&commit).unwrap());
+    assert!(published.existing_pin(&pin.tree).unwrap());
     lock.release().unwrap();
 }
 
@@ -755,4 +772,35 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
         );
         lock.release().unwrap();
     }
+}
+
+#[test]
+fn parking_requires_the_confirmed_postimage_not_a_dirty_inventory() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    let active = phase("implementation", "attempt-0001", TaskKind::Implementation);
+    let store = store(&repo, &lock, "delivery");
+    let projected = store.begin(active.clone()).unwrap();
+    let root = projected.source().project_dir;
+    let changed = "component/src/main.rs";
+    let proof = BTreeMap::from([(changed.to_owned(), digest(b"tool output")[7..].to_owned())]);
+    observe_attempt(&repo, &active);
+    fs::write(root.join(changed), b"unconfirmed").unwrap();
+    assert!(
+        store
+            .park_applied(&active, &proof)
+            .unwrap_err()
+            .to_string()
+            .contains("confirmed write")
+    );
+    fs::write(root.join(changed), b"tool output").unwrap();
+    fs::write(root.join("component/src/other.rs"), b"unowned").unwrap();
+    assert!(store.park_applied(&active, &proof).is_err());
+    fs::remove_file(root.join("component/src/other.rs")).unwrap();
+    store.park_applied(&active, &proof).unwrap();
+    assert!(matches!(
+        store.read().unwrap().unwrap().state,
+        State::Parked { .. }
+    ));
+    lock.release().unwrap();
 }

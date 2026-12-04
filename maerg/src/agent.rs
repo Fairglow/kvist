@@ -38,6 +38,7 @@ mod regression_tests;
 #[cfg(test)]
 use std::thread;
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -994,6 +995,33 @@ struct EffectRecord {
     cancelled: bool,
 }
 
+fn record_projected_revisions(
+    revisions: &mut BTreeMap<String, String>,
+    project_relative_root: &Path,
+    effects: &[EffectRecord],
+) -> Result<()> {
+    for effect in effects.iter().filter(|effect| effect.applied) {
+        let (_, post) = effect.revisions.as_ref().ok_or_else(|| KvistError::AgentEvidenceFailed {
+            reason: "a projected write lacks a verified post-write revision; retain the shelf for recovery".into(),
+        })?;
+        let path = project_relative_root.join(&effect.destination);
+        let path = path
+            .to_str()
+            .ok_or_else(|| KvistError::AgentEvidenceFailed {
+                reason: "a projected write path is not UTF-8".into(),
+            })?;
+        if !revisions.contains_key(path)
+            && revisions.len() == crate::task_commands::MAX_SCOPE_ENTRIES
+        {
+            return Err(KvistError::AgentEvidenceFailed {
+                reason: "applied projected writes exceed the shelf entry bound".into(),
+            });
+        }
+        revisions.insert(path.to_owned(), post.clone());
+    }
+    Ok(())
+}
+
 const EFFECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
 fn effect_command(config: &SandboxConfig, flat_suite: bool) -> Result<(String, Vec<String>)> {
@@ -1735,6 +1763,12 @@ fn execute_agent_inner(
     });
     let suite = workspace.suite;
     let authoring_root = workspace.root();
+    let projected_root = (workspace.source.project_dir != request.project_root)
+        .then(|| authoring_root.strip_prefix(workspace.source.project_dir))
+        .transpose()
+        .map_err(|_| KvistError::AgentEvidenceFailed {
+            reason: "authoring root is outside the selected source projection".into(),
+        })?;
     let mut tools = authoring::authoring_tool_definitions();
     let broker_policy = if suite.is_some() {
         tools.retain(|tool| tool.name != "request_dependency");
@@ -1847,6 +1881,7 @@ fn execute_agent_inner(
         context_corrections,
         proposal_corrections,
         tool_interventions,
+        projected_revisions,
         ..
     } = sequence;
     let outcome: Result<Option<TurnFailure>> = (|| {
@@ -3172,6 +3207,9 @@ fn execute_agent_inner(
                 result => result?,
             };
             let effects = &current.effects;
+            if let Some(root) = projected_root {
+                record_projected_revisions(projected_revisions, root, effects)?;
+            }
 
             // Feed each effect's outcome back to the model as a tool result so it
             // can react to a failed or skipped write on a later turn.

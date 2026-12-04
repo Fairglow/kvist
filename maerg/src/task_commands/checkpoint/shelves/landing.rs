@@ -281,7 +281,11 @@ impl Store<'_> {
                     state != prepared.index_after,
                     "retained index postimage changed",
                 )?;
-                super::super::publish_index(
+                let verify_installed = || {
+                    verify_live(&root, &prepared.paths, Position::After)?;
+                    verify_stage(&stage_dir, &prepared.paths, Position::After)
+                };
+                super::super::publish_index_with_ref_check(
                     self.context,
                     &prepared.commit,
                     &record.binding.base,
@@ -294,18 +298,20 @@ impl Store<'_> {
                         )?;
                         io(fs::write(index, index_after))
                     },
-                    || {
-                        reject(
-                            self.position(&record, prepared)? != Position::Before,
-                            "landing pre-state changed before moving paths",
-                        )?;
-                        before_move()?;
-                        for (i, (path, images)) in prepared.paths.iter().enumerate() {
-                            move_image(&root, &stage_dir, path, &i.to_string(), images)?;
-                        }
-                        verify_live(&root, &prepared.paths, Position::After)?;
-                        verify_stage(&stage_dir, &prepared.paths, Position::After)
-                    },
+                    (
+                        || {
+                            reject(
+                                self.position(&record, prepared)? != Position::Before,
+                                "landing pre-state changed before moving paths",
+                            )?;
+                            before_move()?;
+                            for (i, (path, images)) in prepared.paths.iter().enumerate() {
+                                move_image(&root, &stage_dir, path, &i.to_string(), images)?;
+                            }
+                            verify_installed()
+                        },
+                        verify_installed,
+                    ),
                 )?;
             }
             Position::After => {}
@@ -331,6 +337,62 @@ impl Store<'_> {
             Some(&record),
         )?;
         Ok(commit)
+    }
+
+    pub(in crate::task_commands) fn retire_published(&self) -> Result<()> {
+        self.lock.revalidate()?;
+        let record = self
+            .read()?
+            .ok_or_else(|| fail("no published shelf to retire"))?;
+        let State::Published {
+            registration,
+            commit,
+        } = &record.state
+        else {
+            return Err(fail(
+                "do not remove a projection before publication is reconciled",
+            ));
+        };
+        let (head, branch) = head_branch(self.context)?;
+        reject(
+            branch != record.binding.branch || !self.existing_pin(commit)?,
+            "cannot prove the published shelf still belongs to this target",
+        )?;
+        if head != *commit {
+            verify_descent(self.context, commit, &head)?;
+        }
+        let projected = self.projected_at(&record.binding.base);
+        if path_metadata(&projected.project_dir)?.is_none() {
+            return reject(
+                path_metadata(&registration.admin)?.is_some(),
+                "worktree administrator remains after incomplete retirement",
+            );
+        }
+        let base = tree::entries(self.context, &record.binding.base)?;
+        let pinned = tree::entries(self.context, &self.saved_tree(&record)?)?;
+        self.check_projection(registration, &record.binding.base, &base, &pinned)?;
+        self.lock.revalidate()?;
+        reject(
+            head_branch(self.context)? != (head, branch),
+            "target changed during worktree retirement",
+        )?;
+        let checkout = projected
+            .project_dir
+            .to_str()
+            .ok_or_else(|| fail("private projection path must be UTF-8"))?;
+        git(
+            self.context,
+            None,
+            &["worktree", "remove", "--force", "--force", "--", checkout],
+            &[],
+            MAX_GIT_OUTPUT,
+        )?;
+        sync_directory(&self.slot)?;
+        let worktrees = parent_dir(&registration.admin)?;
+        if path_metadata(worktrees)?.is_some() {
+            sync_directory(worktrees)?;
+        }
+        sync_directory(parent_dir(worktrees)?)
     }
 
     fn position(&self, record: &Record, prepared: &PreparedLanding) -> Result<Position> {

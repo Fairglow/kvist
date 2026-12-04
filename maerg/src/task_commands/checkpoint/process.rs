@@ -460,6 +460,7 @@ pub(super) fn advance(
     expected: &str,
     branch: &str,
     reflog: &str,
+    verify_ref: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let mut command = command(context, None);
     command.args([
@@ -476,7 +477,8 @@ pub(super) fn advance(
         reject(
             current.0 != expected || current.1 != branch,
             "attached branch changed before Git locked HEAD",
-        )
+        )?;
+        verify_ref()
     })
 }
 

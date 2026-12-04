@@ -739,7 +739,10 @@ fn run_locked(
             (stream, allow_control),
             TaskRunMode::Continuous { projected: None },
             Some(lock),
-            &mut baseline_cache,
+            RunResources {
+                baseline_cache: &mut baseline_cache,
+                projected_revisions: None,
+            },
         );
         ledger.expected_effects = effect_digest(context)?;
         let after = read_queue(&context.component_dir)?;

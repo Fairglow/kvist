@@ -741,6 +741,60 @@ impl<'a> Store<'a> {
         })
     }
 
+    pub(super) fn park_applied(
+        &self,
+        phase: &Phase,
+        revisions: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        self.lock.revalidate()?;
+        let record = self
+            .read()?
+            .ok_or_else(|| fail("shelf reservation is missing"))?;
+        self.require_binding(&record)?;
+        let prior = tree::entries(self.context, &self.saved_tree(&record)?)?;
+        let mut effects = BTreeMap::new();
+        let mut budget = ScopeHashBudget::default();
+        for (path, revision) in revisions {
+            reject(
+                !self.allowed_path(phase.kind, path)?,
+                &format!("confirmed effect is outside this phase's scope at {path:?}"),
+            )?;
+            budget.charge_entry(Path::new(path), path.len())?;
+            let (after, _) = tree::image(&self.checkout(), path, MAX_SCOPE_FILE_BYTES)?;
+            // Both effect appliers install regular files from fresh temporary
+            // files, so only their non-executable mode is authorized here.
+            reject(
+                after.digest != *revision || after.mode != 0o100644,
+                &format!("projected path does not match the confirmed write at {path:?}"),
+            )?;
+            budget.charge(Path::new(path), after.size as usize)?;
+            let changed = prior
+                .get(path)
+                .is_none_or(|entry| entry.mode != after.mode || entry.size != after.size);
+            let before = if !changed {
+                let entry = &prior[path];
+                let bytes = git(
+                    self.context,
+                    None,
+                    &["cat-file", "blob", &entry.oid],
+                    &[],
+                    MAX_SCOPE_FILE_BYTES,
+                )?;
+                Some(digest(&bytes))
+            } else {
+                None
+            };
+            if before
+                .as_deref()
+                .and_then(|value| value.strip_prefix("sha256:"))
+                != Some(revision)
+            {
+                effects.insert(path.clone(), Some(after));
+            }
+        }
+        self.park(phase, &effects)
+    }
+
     /// `effects` must come from the host's reconciled attempt, not a dirty-path
     /// scan. Its images are the exact expected writes/deletions for this phase.
     pub(super) fn park(

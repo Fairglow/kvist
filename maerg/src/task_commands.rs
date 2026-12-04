@@ -4575,7 +4575,7 @@ const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 1_048_576;
 const MAX_ATTEMPT_EVENTS: usize = 1_024;
 const MAX_TASK_LOCK_BYTES: u64 = 1_024;
 const MAX_SCOPE_DEPTH: usize = 64;
-const MAX_SCOPE_ENTRIES: usize = 4_096;
+pub(crate) const MAX_SCOPE_ENTRIES: usize = 4_096;
 const MAX_SCOPE_FILE_BYTES: u64 = 1_048_576;
 const MAX_SCOPE_TOTAL_BYTES: u64 = 8 * 1_048_576;
 
@@ -5392,7 +5392,7 @@ fn run_task_under_lock(
     (stream, allow_control): (bool, bool),
     mode: TaskRunMode<'_>,
     inherited_lock: Option<&TaskLock>,
-    baseline_cache: &mut crate::sandbox::RustBaselineCache,
+    resources: RunResources<'_>,
 ) -> Result<String> {
     let readiness = crate::rust_readiness::inspect(project_dir)?;
     let started = std::time::Instant::now();
@@ -5408,7 +5408,7 @@ fn run_task_under_lock(
             stream,
             allow_control,
             readiness,
-            baseline_cache,
+            resources,
         },
         mode,
         inherited_lock,
@@ -5437,7 +5437,12 @@ struct RunControls<'a> {
     stream: bool,
     allow_control: bool,
     readiness: crate::rust_readiness::Readiness,
+    resources: RunResources<'a>,
+}
+
+struct RunResources<'a> {
     baseline_cache: &'a mut crate::sandbox::RustBaselineCache,
+    projected_revisions: Option<&'a mut BTreeMap<String, String>>,
 }
 
 fn execute_task_under_lock(
@@ -5453,7 +5458,11 @@ fn execute_task_under_lock(
         stream,
         allow_control,
         readiness,
-        baseline_cache,
+        resources:
+            RunResources {
+                baseline_cache,
+                projected_revisions,
+            },
     } = controls;
     let continuous = mode.is_continuous();
     let validate = if continuous {
@@ -5525,6 +5534,7 @@ fn execute_task_under_lock(
     })?;
     lock.revalidate()?;
     let mut active_attempt = None;
+    let mut sequence = None;
     let result = (|| {
         let context = validate(project_dir, component_path)?;
         let source = context.select_source(mode.projected())?;
@@ -6025,7 +6035,7 @@ fn execute_task_under_lock(
             }
             prompt
         };
-        let mut sequence = if review {
+        sequence = if review {
             None
         } else {
             Some(crate::agent::AuthoringSequence::for_task(agent_profile)?)
@@ -6812,6 +6822,11 @@ fn execute_task_under_lock(
             )?)
         }
     })();
+    if let Some(revisions) = projected_revisions
+        && let Some(sequence) = sequence
+    {
+        *revisions = sequence.projected_revisions;
+    }
     let result = match (result, active_attempt) {
         (Err(error), Some((attempt_id, item)))
             if !matches!(
@@ -6966,7 +6981,10 @@ pub fn run_task_or_item_with_controls(
                     (stream, allow_control),
                     TaskRunMode::Standalone,
                     None,
-                    &mut crate::sandbox::RustBaselineCache::default(),
+                    RunResources {
+                        baseline_cache: &mut crate::sandbox::RustBaselineCache::default(),
+                        projected_revisions: None,
+                    },
                 )
             }
         }

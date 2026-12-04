@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use sav::{
     CancellationToken,
     loop_detection::{RecoveryBudget, StreamLoopDetector, ToolLoopTracker},
@@ -28,6 +30,7 @@ pub(crate) struct AuthoringSequence {
     pub(crate) repairs_started: usize,
     pub(super) awaiting_decision: bool,
     pub(super) information_blocked: bool,
+    pub(crate) projected_revisions: BTreeMap<String, String>,
     _signals: SignalCancellation,
 }
 
@@ -91,6 +94,7 @@ impl AuthoringSequence {
             repairs_started: 0,
             awaiting_decision: false,
             information_blocked: false,
+            projected_revisions: BTreeMap::new(),
             _signals: signals,
         })
     }

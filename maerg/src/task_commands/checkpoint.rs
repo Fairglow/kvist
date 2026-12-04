@@ -1455,6 +1455,26 @@ fn publish_index(
     update_index: impl FnOnce(&Path) -> Result<()>,
     verify_worktree: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    publish_index_with_ref_check(
+        context,
+        commit,
+        expected,
+        (head, branch),
+        reflog,
+        update_index,
+        (verify_worktree, || Ok(())),
+    )
+}
+
+fn publish_index_with_ref_check(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    (head, branch): (&str, &str),
+    reflog: &str,
+    update_index: impl FnOnce(&Path) -> Result<()>,
+    (verify_worktree, verify_ref): (impl FnOnce() -> Result<()>, impl FnOnce() -> Result<()>),
+) -> Result<()> {
     let index = index_path(context)?;
     let mut lock = IndexLock::acquire(&index, commit)?;
     let parent = parent_dir(&index)?;
@@ -1488,7 +1508,7 @@ fn publish_index(
         "worktree, branch or index lock changed before publication",
     )?;
     if head == expected {
-        advance(context, commit, expected, branch, reflog)?;
+        advance(context, commit, expected, branch, reflog, verify_ref)?;
     }
     // HEAD may already have advanced on a prior attempt. Replacing only this
     // copied index's changed entries makes that recovery idempotent.

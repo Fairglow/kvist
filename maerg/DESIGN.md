@@ -2193,6 +2193,10 @@ previous pin. Parking compares the complete projection delta to exact
 reconciled effects, not merely to writable directories. Pin the verified tree
 before replacing the in-flight receipt; neither an orphaned pin nor a missing
 or invalid receipt authorizes replay.
+Track the last sandbox-confirmed content revision for each applied path
+across the initial authoring and repair turns. Convert paths using the
+selected component or flat suite root. A snapshot only corroborates that
+provenance; a dirty file or a success-shaped model report cannot supply it.
 
 Compare exact changed paths (including ancestor/descendant collisions) and
 controlled inputs before a same-target rebase. Reapply disjoint work only
@@ -2219,8 +2223,10 @@ so a file raced by an operator is retained, not unlinked. Validate the
 displaced images before moving the ref. Resume only a wholly unchanged
 pre-state or recognize a wholly installed post-state; a mixed state or
 changed displaced image fences the operation and preserves both copies.
-Only retire an owned worktree after publication and
-queue reconciliation are durable. The end-to-end fixture uses two independent
+Recheck the installed paths and backups while Git holds the target ref lock.
+Only retire an owned worktree after publication and queue reconciliation are
+durable, and revalidate the worktree registration and saved projection
+before cleanup. The end-to-end fixture uses two independent
 items in one component and asserts that private state, unrelated checkout and
 index entries, and retained attempt history remain distinct.
 
