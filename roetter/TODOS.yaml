@@ -334,10 +334,11 @@ tasks:
       - "src/fs.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:39Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "roetter-xdg-cache-contract-tests"
     item: "roetter-xdg-cache-routing"
     title: "Public contract: Roetter XDG cache root resolution"

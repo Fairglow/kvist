@@ -173,32 +173,112 @@ pub(crate) fn required(project: &Path, component: &Path) -> Result<PathBuf> {
         .ok_or_else(|| invalid(component, format!("missing Cargo test target `{TARGET}`")))
 }
 
-fn read_manifest(path: &Path) -> Result<toml::Value> {
-    use std::io::Read;
-    if !metadata(path)?
-        .is_some_and(|meta| meta.is_file() && !crate::filesystem::is_link_like(&meta))
+pub(crate) fn harness_brief(project: &Path, component: &Path) -> Result<String> {
+    let manifest = read_manifest(&component.join("Cargo.toml"))?;
+    let workspace_path = project.join("Cargo.toml");
+    let workspace = (project != component && metadata(&workspace_path)?.is_some())
+        .then(|| read_manifest(&workspace_path))
+        .transpose()?;
+    let lock = read_manifest(&project.join("Cargo.lock"))?;
+    let package = manifest.get("package");
+    let package_name = package
+        .and_then(|table| table.get("name"))
+        .and_then(toml::Value::as_str);
+    let mut binaries = std::collections::BTreeSet::new();
+    for binary in manifest
+        .get("bin")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
     {
+        binaries.extend(binary.get("name").and_then(toml::Value::as_str));
+    }
+    if package
+        .and_then(|table| table.get("autobins"))
+        .and_then(toml::Value::as_bool)
+        != Some(false)
+        && metadata(&component.join("src/main.rs"))?.is_some_and(|meta| meta.is_file())
+    {
+        binaries.extend(package_name);
+    }
+    let implicit_library = (manifest.get("lib").is_some()
+        || metadata(&component.join("src/lib.rs"))?.is_some_and(|meta| meta.is_file()))
+    .then_some(package_name)
+    .flatten();
+    let library = manifest
+        .get("lib")
+        .and_then(|lib| lib.get("name"))
+        .and_then(toml::Value::as_str)
+        .or(implicit_library)
+        .map(|name| name.replace('-', "_"));
+    let inherited = workspace
+        .as_ref()
+        .unwrap_or(&manifest)
+        .get("workspace")
+        .and_then(|table| table.get("dependencies"));
+    let dependencies = |key| {
+        let mut entries = std::collections::BTreeMap::new();
+        for (alias, spec) in manifest
+            .get(key)
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            let spec = if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                inherited.and_then(|deps| deps.get(alias)).unwrap_or(spec)
+            } else {
+                spec
+            };
+            let name = spec
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(alias);
+            let versions: std::collections::BTreeSet<_> = lock
+                .get("package")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some(name))
+                .filter_map(|pkg| pkg.get("version").and_then(toml::Value::as_str))
+                .collect();
+            entries.insert(alias, versions);
+        }
+        entries
+    };
+    let brief = serde_json::json!({
+        "target": TARGET,
+        "broker_entry": ENTRY,
+        "library": library,
+        "binaries": binaries,
+        "dependencies": dependencies("dependencies"),
+        "dev_dependencies": dependencies("dev-dependencies"),
+        "note": "Versions are candidates from Cargo.lock, not feature availability or proof of a public API. Use only APIs established by the published contract and reached prerequisites.",
+    }).to_string();
+    if brief.len() > 8192 {
         return Err(invalid(
-            path,
-            "Cargo manifest must be a regular non-link file",
+            component,
+            "public-contract harness description exceeds 8 KiB",
         ));
     }
-    let result = (|| -> io::Result<String> {
-        let mut contents = String::new();
-        let file = fs::File::open(path)?;
-        file.take((1 << 20) + 1).read_to_string(&mut contents)?;
-        Ok(contents)
-    })();
-    let contents = result.map_err(|source| KvistError::Io {
-        operation: "read Cargo manifest for public-contract tests",
-        path: path.to_owned(),
-        source,
-    })?;
-    if contents.len() > 1 << 20 {
-        return Err(invalid(path, "Cargo manifest exceeds 1 MiB"));
-    }
-    toml::from_str(&contents)
-        .map_err(|error| invalid(path, format!("invalid Cargo manifest: {error}")))
+    Ok(brief)
+}
+
+fn read_manifest(path: &Path) -> Result<toml::Value> {
+    let contents =
+        crate::file_io::read_text_bounded(path, 1 << 20).map_err(|source| KvistError::Io {
+            operation: "read Cargo metadata for public-contract tests",
+            path: path.to_owned(),
+            source,
+        })?;
+    toml::from_str(&contents).map_err(|error| {
+        invalid(
+            path,
+            format!(
+                "invalid Cargo metadata near byte {}",
+                error.span().map_or(0, |span| span.start)
+            ),
+        )
+    })
 }
 
 fn invalid(path: &Path, reason: impl std::fmt::Display) -> KvistError {
@@ -210,6 +290,54 @@ fn invalid(path: &Path, reason: impl std::fmt::Display) -> KvistError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_gives_binary_and_dependency_metadata_without_origins() {
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("demo");
+        fs::create_dir_all(component.join("src")).unwrap();
+        fs::write(component.join("src/lib.rs"), "private implementation").unwrap();
+        fs::write(
+            component.join("Cargo.toml"),
+            r#"
+[package]
+name = "demo-app"
+[[bin]]
+name = "demo-cli"
+path = "src/private_entry.rs"
+[dev-dependencies]
+renamed.workspace = true
+"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("Cargo.toml"),
+            r#"
+[workspace.dependencies]
+renamed = { package = "common", git = "https://example.test/private.git" }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("Cargo.lock"),
+            r#"
+[[package]]
+name = "common"
+version = "1.2.3"
+source = "git+https://example.test/private.git"
+"#,
+        )
+        .unwrap();
+        let brief = harness_brief(project.path(), &component).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&brief).unwrap();
+        assert_eq!(json["library"], "demo_app");
+        assert_eq!(json["binaries"], serde_json::json!(["demo-cli"]));
+        assert_eq!(
+            json["dev_dependencies"]["renamed"],
+            serde_json::json!(["1.2.3"])
+        );
+        assert!(!brief.contains("private") && !brief.contains("example.test"));
+    }
 
     #[test]
     fn nested_contract_registration_preserves_full_path_and_refuses_root_package_overlap() {

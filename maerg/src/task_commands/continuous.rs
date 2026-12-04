@@ -196,7 +196,12 @@ pub(super) fn run(
         allow_control,
         &mut BTreeSet::new(),
     )
-    .map_err(|error| attention::failure(project_dir, component_path, None, error, None, None))
+    .map_err(|error| {
+        if matches!(error, KvistError::TaskRunCancelled { .. }) {
+            return error;
+        }
+        attention::failure(project_dir, component_path, None, error, None, None)
+    })
 }
 
 fn run_inner(
@@ -251,7 +256,7 @@ pub(super) fn run_workspace_component(
         deferred,
     )
     .map_err(|error| {
-        if is_component_fence(&error) {
+        if is_component_fence(&error) || matches!(error, KvistError::TaskRunCancelled { .. }) {
             return error;
         }
         attention::failure(
@@ -303,6 +308,7 @@ fn run_locked(
     }: Pass<'_>,
 ) -> Result<String> {
     let queue = read_queue(&context.component_dir).map_err(component_fence)?;
+    let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
     let admits = |task: &Task| item.is_none_or(|id| task.public_id() == id);
     if let Some(id) = item
         && crate::task_queue::current_phase(&queue.tasks, id).is_none()
@@ -716,10 +722,10 @@ fn run_locked(
             &context.project_dir,
             &context.component_path,
             (&task.id, task.public_id()),
-            stream,
-            allow_control,
+            (stream, allow_control),
             true,
             Some(lock),
+            &mut baseline_cache,
         );
         ledger.expected_effects = effect_digest(context)?;
         let after = read_queue(&context.component_dir)?;

@@ -1535,7 +1535,7 @@ fn check_manifest_decision(
         }
         None => content.to_owned(),
     };
-    if !existing.is_empty() && proposed.trim() == existing.trim() {
+    if !existing.is_empty() && proposed == existing {
         return Some(BrokerOutcome::Read(ReadRecord {
             outcome: ReadOutcome::Advisory,
             call_id: intent.id.clone(),
@@ -1613,7 +1613,7 @@ fn check_write_noop_or_destructive_overwrite(
         return None;
     }
     let existing = fs::read_to_string(&resolved).ok()?;
-    if existing.trim() == content.trim() {
+    if existing == content {
         return Some(BrokerOutcome::Read(ReadRecord {
             outcome: ReadOutcome::Advisory,
             call_id: intent.id.clone(),
@@ -3193,6 +3193,20 @@ mod tests {
         assert!(plan.reads[1].content.contains("name = \"galla\""));
         assert_eq!(plan.dropped_count(), 1);
         assert!(plan.dropped[0].reason.contains("excluded directory"));
+    }
+
+    #[test]
+    fn write_file_authorizes_an_eof_newline_change() {
+        let dir = tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/lib.rs"), "fn main() {}").unwrap();
+        let edit = write_intent("src/lib.rs", "fn main() {}\n");
+        let plan = authorize_intents(dir.path(), std::slice::from_ref(&edit), &policy());
+        assert_eq!(plan.effects.len(), 1);
+        fs::write(dir.path().join("src/lib.rs"), "fn main() {}\n").unwrap();
+        let plan = authorize_intents(dir.path(), &[edit], &policy());
+        assert!(plan.effects.is_empty());
+        assert_eq!(plan.reads[0].outcome, ReadOutcome::Advisory);
     }
 
     #[test]

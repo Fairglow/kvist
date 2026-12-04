@@ -315,7 +315,8 @@ strict structural templates:
    Revalidate at dispatch. Project-wide execution MUST continue checking
    independent components after a confirmed pre-dispatch failure if the
    attempt has not written; uncertain effects or unverified runner integrity
-   MUST still stop execution.
+   MUST still stop execution. Give source-blind writers a bounded test-harness
+   description without exposing implementation files or dependency origins.
 6. **Rust Verification Readiness**: Before dispatching work in a locked Rust
    workspace, validate the selected Cargo identity, executable Rust tools, and
    offline dependency readiness. A shared blocker MUST stop dispatch without inference
@@ -333,6 +334,10 @@ strict structural templates:
    explicit verification-only retry. Independent work MUST continue after
    safe reconciliation; cancellation, scope drift, and unresolved evidence
    MUST still stop dispatch.
+9. **Operator cancellation**: Cancelling authoring or verification MUST stop
+   scheduling, keep the task in progress, and retain its evidence for explicit
+   recovery. A cancellation is not a technical blocker and MUST NOT authorize
+   automatic replay of possible writes.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

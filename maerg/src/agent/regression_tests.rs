@@ -1032,6 +1032,93 @@ fn edit_batch_stale_revision_records_a_confirmed_no_write_for_every_call() {
 }
 
 #[test]
+fn edit_batch_uncertain_dispatch_retains_the_recovery_fence_for_every_call() {
+    let dir = tempfile::tempdir_in(".").expect("workspace");
+    let root = dir.path().canonicalize().expect("absolute workspace");
+    fs::create_dir(root.join("src")).expect("source");
+    ensure_logs_directory(&root).expect("state");
+    fs::write(root.join("src/batch.txt"), "alpha\nmid\nomega\n").expect("fixture");
+    let request = tests::test_execution_request(&root);
+    let live = LiveRun::create(
+        &root.join("events.jsonl"),
+        "edit-batch-uncertain",
+        "fixture",
+        "fixture",
+        &[],
+    )
+    .expect("live");
+    let controls = sav::runtime::ControlMailbox::default();
+    controls.begin_run().expect("begin");
+    let token = CancellationToken::new();
+    let steering = RunControls {
+        mailbox: &controls,
+        cancellation: &token,
+        live: &live,
+        redactions: &[],
+    };
+    let turn = edit_batch_turn();
+    let plan = authoring::authorize_turn(&root, &turn, &BrokerPolicy::default());
+    assert_eq!(plan.effects.len(), 1);
+    let mut tracker = sav::loop_detection::ToolLoopTracker::default();
+    let mut records = Vec::new();
+    let report = apply_authoring_effects_with(
+        &request,
+        request.target_dir,
+        &BrokerPolicy::default(),
+        &plan,
+        &turn,
+        "edit-batch-uncertain",
+        &live,
+        &steering,
+        &mut records,
+        Some(&mut tracker),
+        None,
+        |_| {
+            // The applier ran but its acknowledgment never reached the host:
+            // the write outcome is uncertain and must not be replayed.
+            let mut result = effect_result(false);
+            result.output.stdout = vec![];
+            Ok(result)
+        },
+    )
+    .expect("record uncertain batch outcome");
+    assert!(report.is_none(), "an uncertain batch is not a loop");
+    assert_eq!(records.len(), 2, "every participating call gets a result");
+    assert_eq!(records[0].call_id, "edit-first");
+    assert_eq!(records[1].call_id, "edit-second");
+    for record in &records {
+        assert!(!record.applied);
+        assert!(
+            record.uncertain,
+            "a missing acknowledgment leaves the write uncertain: {}",
+            record.detail
+        );
+        assert!(!record.changed);
+        assert!(
+            record.detail.contains("may have mutated"),
+            "uncertain dispatch keeps the fence: {}",
+            record.detail
+        );
+        assert!(
+            record.detail.contains("do not replay"),
+            "uncertain dispatch forbids replay: {}",
+            record.detail
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("src/batch.txt")).expect("unchanged"),
+        "alpha\nmid\nomega\n",
+        "the host must not re-stage or rewrite after an uncertain batch"
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".kvist/authoring"))
+            .expect("staging")
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn partial_effects_and_usage_survive_cancellation_and_later_dispatch_failure() {
     for interruption in [
         "between-effects",

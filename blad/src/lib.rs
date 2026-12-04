@@ -83,6 +83,7 @@ pub use theme::{
     Color, ColorDepth, DiagramCharset, MathMode, MermaidMode, MermaidTreeMode, Palette,
     RenderOptions, Theme,
 };
+pub use viewer::{DocumentViewer, EventOutcome, ViewerOptions, Viewport};
 
 mod browser;
 mod descriptor_input;
@@ -105,6 +106,7 @@ mod syntax;
 mod table;
 mod table_spans;
 mod terminal_text;
+mod viewer;
 mod viewer_files;
 mod viewer_navigation;
 mod viewer_reload;

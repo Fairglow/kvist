@@ -788,7 +788,11 @@ mod tests {
             "https://registry.example.invalid/index/crate",
             &[IpAddr::from([127, 0, 0, 1])]
         ));
-        assert!(!production.allow_url("http://127.0.0.1:8080/index/").is_ok());
+        assert!(
+            production
+                .allow_url("http://127.0.0.1:8080/index/")
+                .is_err()
+        );
 
         let mut fixture = OriginPolicy::test_loopback();
         fixture

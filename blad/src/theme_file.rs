@@ -9,15 +9,25 @@ use serde::Deserialize;
 #[serde(default, deny_unknown_fields)]
 pub(super) struct ThemeFile {
     pub theme: Option<Theme>,
-    palette: BTreeMap<String, serde_json::Value>,
+    pub palette: BTreeMap<String, serde_json::Value>,
 }
 
 impl ThemeFile {
     pub fn load(path: &Path) -> io::Result<Self> {
         let path = std::fs::canonicalize(path)?;
         let bytes = crate::file_input::read_regular_file(&path, 65_536)?;
-        serde_json::from_slice(&bytes)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        Self::parse(&bytes)
+    }
+
+    /// Parse a theme definition; both explicit JSON files (`--theme-file`)
+    /// and XDG custom themes (`kvist/themes/<theme>.toml`) use this schema.
+    pub fn parse(bytes: &[u8]) -> io::Result<Self> {
+        match std::str::from_utf8(bytes) {
+            Ok(text) if text.trim_start().starts_with('{') => serde_json::from_slice(bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            _ => toml::from_slice(bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        }
     }
 
     pub fn palette(&self, mut palette: Palette) -> io::Result<Palette> {

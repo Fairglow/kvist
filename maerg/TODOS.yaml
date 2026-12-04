@@ -18,16 +18,16 @@ tasks:
     purpose: "Let operators move from an idea to bounded and traceable pending tasks."
     expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "DESIGN.md#standalone-task-planning"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-02T23:17:47Z"
+      updated_at: "2026-12-04T13:01:18Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-planning-implement-code_2026-12-04T12-43-48Z.log\nCause: Protected read argument correction allowance exhausted: read_file: not executed: absolute path is not a broker-readable location for this tool. Supply a component-relative file `path` or an exact context path from the task brief."
     recovery_state: null
     disposition: reset
   - id: "task-planning-write-tests"
@@ -6010,7 +6010,7 @@ tasks:
     purpose: "Stop shared environment failures before inference and keep completed authoring available for verification."
     expected_outcome: "White-box and supervised fixture tests cover exact retained-input recovery and successful verification without model replay."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
@@ -6019,10 +6019,11 @@ tasks:
       - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-03T17:08:01Z"
+      updated_at: "2026-12-04T13:08:53Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/rust-readiness-implement-code_2026-12-04T13-01-20Z.log\nCause: Protected read argument correction allowance exhausted: search_files: not executed: `query` must be a nonblank single-line literal of at most 256 bytes. Supply a narrow component-relative `path` and a single-line literal `query`."
     recovery_state: null
+    disposition: reset
   - id: "rust-readiness-contract-tests"
     item: "rust-verification-readiness"
     title: "Public contract: shared Rust verification readiness"
@@ -7109,16 +7110,16 @@ tasks:
     purpose: "Keep interactive and non-interactive behavior consistent."
     expected_outcome: "Only verified task work completes; operators can see progress and choose checkpoints. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T13:39:15Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./maerg/.kvist/logs/task-run-quality-implement-code_2026-12-04T13-08-55Z.log\nCause: Protected read argument correction allowance exhausted: read_file: not executed: absolute path is not a broker-readable location for this tool. Supply a component-relative file `path` or an exact context path from the task brief."
     recovery_state: null
     disposition: reset
   - id: "task-run-quality-write-tests"
@@ -7355,15 +7356,15 @@ tasks:
     purpose: "Preserve the task and approved checks when a verifier is killed for concurrency."
     expected_outcome: "Verification uses 4096 tasks, keeps the exact commands and independently bounds resource recovery. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T13:52:07Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Protected read argument correction allowance exhausted: read_file: not executed: absolute path is not a broker-readable location for this tool. Supply a component-relative file `path` or an exact context path from the task brief.\nAuthoring sequence: elapsed 770.28s; remaining 2829.72s; model charge 15509454 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 0 interventions; repair rounds 3 remaining; stop Some(Stalled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.229\n   Compiling libc v0.2.191\n    Checking cfg-if v1.0.5\n    Checking memchr v2.8.3\n    Checking equivalent v1.0.3\n    Checking allocator-api2 v0.2.21\n    Checking foldhash v0.2.0\n   Compiling siphasher v1.0.4\n    Checking itoa v1.0.19\n   Compiling version_check v0.9.5\n   Compiling serde v1.0.229\n   Compiling zmij v1.0.23\n    Checking smallvec v1.16.6\n   Compiling fastrand v2.5.0\n    Checking stable_deref_trait v1.2.1\n   Compiling thiserror v2.0.21\n   Compiling parking_lot_core v0.9.12\n   Compiling serde_json v1.0.154\n    Checking unicode-width v0.2.3\n   Compiling heck v0.5.0\n   Compiling strsim v0.11.1\n    Checking scopeguard v1.2.0\n   Compiling ident_case v1.0.1\n    Checking unicode-segmentation v1.13.3\n   Compiling rustix v1.1.6\n    Checking log v0.4.35\n   Compiling phf_shared v0.13.1\n    Checking lock_api v0.4.14\n   Compiling autocfg v1.5.1\n    Checking litemap v0.8.3\n    Checking linux-raw-sys v0.12.1\n    Checking writeable v0.6.4\n    Checking utf_types v1.0.0\n   Compiling icu_properties_data v2.4.0\n    Checking hashbrown v0.17.1\n   Compiling uncased v0.9.10\n   Compiling icu_normalizer_data v2.4.0\n   Compiling rustversion v1.0.23\n   Compiling unicode-xid v0.2.6\n   Compiling phf_generator v0.13.1\n    Checking utf8_iter v1.1.0\n   Compilin\n[... middle omitted ...]\nccurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n107 |             options,\n    |             ------- value moved here\n...\n111 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n107 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nerror[E0382]: use of moved value: `options`\n   --> blad/src/viewer.rs:129:19\n    |\n118 |     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {\n    |                                   ------- move occurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n124 |             options,\n    |             ------- value moved here\n...\n129 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n124 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nSome errors have detailed explanations: E0308, E0382, E0599, E0631.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `kvist-blad` (lib) due to 7 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
     recovery_state: null
     disposition: reset
   - id: "verification-process-recovery-write-tests"
@@ -7454,15 +7455,15 @@ tasks:
     purpose: "Continue productively without weakening coverage or authority."
     expected_outcome: "Record one focused recovery; if it fails again, lead with the host prerequisite and retain evidence. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T13:56:21Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Information requested by the agent (advisory):\n\nNeed: Broker-readable access to the failing file /rust/project/blad/src/viewer.rs (or an in-scope maerg change) to fix the 7 compile errors breaking clippy.\n\nChecked: Read VERIFICATION\\_DIAGNOSTICS.txt and TASK\\_BRIEF.json; listed workspace root, src/, tests/; maerg has no viewer.rs and pulls blad via path dep ../blad; search\\_files in maerg found no failing symbols; absolute read of /rust/project/blad/src/viewer.rs rejected by broker.\n\nUnblocks: Repairing the blad viewer.rs compile errors (or applying an approved maerg-scoped fix) so cargo clippy --offline --locked --all-targets can pass on re-verification.\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.229\n   Compiling libc v0.2.191\n    Checking cfg-if v1.0.5\n    Checking memchr v2.8.3\n    Checking equivalent v1.0.3\n    Checking allocator-api2 v0.2.21\n    Checking foldhash v0.2.0\n   Compiling siphasher v1.0.4\n   Compiling version_check v0.9.5\n   Compiling serde v1.0.229\n    Checking itoa v1.0.19\n   Compiling zmij v1.0.23\n   Compiling fastrand v2.5.0\n    Checking smallvec v1.16.6\n   Compiling thiserror v2.0.21\n    Checking stable_deref_trait v1.2.1\n   Compiling serde_json v1.0.154\n   Compiling heck v0.5.0\n   Compiling parking_lot_core v0.9.12\n    Checking unicode-width v0.2.3\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n    Checking scopeguard v1.2.0\n    Checking unicode-segmentation v1.13.3\n   Compiling rustix v1.1.6\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n   Compiling phf_shared v0.13.1\n    Checking utf_types v1.0.0\n   Compiling autocfg v1.5.1\n    Checking linux-raw-sys v0.12.1\n    Checking writeable v0.6.4\n    Checking hashbrown v0.17.1\n    Checking litemap v0.8.3\n   Compiling uncased v0.9.10\n    Checking utf8_iter v1.1.0\n   Compiling rustversion v1.0.23\n   Compiling icu_normalizer_data v2.4.0\n   Compiling unicode-xid v0.2.6\n   Compiling icu_properties_data v2.4.0\n   Compiling phf_generator v0.13.1\n   Compilin\n[... middle omitted ...]\nccurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n107 |             options,\n    |             ------- value moved here\n...\n111 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n107 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nerror[E0382]: use of moved value: `options`\n   --> blad/src/viewer.rs:129:19\n    |\n118 |     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {\n    |                                   ------- move occurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n124 |             options,\n    |             ------- value moved here\n...\n129 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n124 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nSome errors have detailed explanations: E0308, E0382, E0599, E0631.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `kvist-blad` (lib) due to 7 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
     recovery_state: null
     disposition: reset
   - id: "verification-nesting-write-tests"
@@ -7553,15 +7554,15 @@ tasks:
     purpose: "Preserve atomic effects and model context without unsafe retries."
     expected_outcome: "A successful batch publishes one final revision. Rejection preserves the original bytes, and uncertain dispatch retains its recovery fence."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T14:00:02Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Information requested by the agent (advisory):\n\nNeed: Broker-readable access to the failing dependency source \\`/rust/project/blad/src/viewer.rs\\` (or an approved in-scope maerg artifact/change), so the 7 compile errors in \\`kvist-blad\\` that break \\`cargo clippy --offline --locked --all-targets\\` can actually be repaired.\n\nChecked: Read VERIFICATION\\_DIAGNOSTICS.txt (all 7 errors are in blad/src/viewer.rs lines 107–521: E0308 wrapped(document), E0631 peek().map(String::as\\_str), E0599 Color::Ansi x2, E0382 moved \\`options\\` x3). Read TASK\\_BRIEF.json (task targets maerg authoring batches; maerg sources like src/authoring/apply.rs implement this and show no defect). Read Cargo.toml: blad is a path dependency \\`../blad\\` (sibling crate, outside maerg scope). A direct read of ../blad/src/viewer.rs was refused by the broker (\"use a readable path named in the task brief\"). search\\_files across maerg for \\`viewer.rs\\` matched only TODOS.yaml notes, confirming no maerg-owned copy of the failing file. TODOS.yaml records the identical blockage in prior repair rounds.\n\nUnblocks: Fixing the blad viewer.rs compile errors (or authoring an approved maerg-scoped change that removes the breakage, e.g. a version/pin adjustment Kvist authorizes) so verification can be re-run and pass on maerg.\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.229\n   Compiling libc v0.2.191\n    Checking cfg-if v1.0.5\n    Checking memchr v2.8.3\n    Checking equivalent v1.0.3\n    Checking foldhash v0.2.0\n    Checking allocator-api2 v0.2.21\n   Compiling siphasher v1.0.4\n    Checking itoa v1.0.19\n   Compiling serde v1.0.229\n   Compiling version_check v0.9.5\n   Compiling zmij v1.0.23\n    Checking smallvec v1.16.6\n   Compiling fastrand v2.5.0\n    Checking stable_deref_trait v1.2.1\n   Compiling thiserror v2.0.21\n   Compiling heck v0.5.0\n   Compiling serde_json v1.0.154\n   Compiling parking_lot_core v0.9.12\n    Checking unicode-width v0.2.3\n   Compiling strsim v0.11.1\n    Checking scopeguard v1.2.0\n   Compiling ident_case v1.0.1\n    Checking unicode-segmentation v1.13.3\n    Checking lock_api v0.4.14\n   Compiling rustix v1.1.6\n    Checking log v0.4.35\n   Compiling phf_shared v0.13.1\n   Compiling autocfg v1.5.1\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n    Checking utf_types v1.0.0\n   Compiling uncased v0.9.10\n    Checking hashbrown v0.17.1\n    Checking linux-raw-sys v0.12.1\n   Compiling unicode-xid v0.2.6\n   Compiling rustversion v1.0.23\n   Compiling icu_properties_data v2.4.0\n   Compiling icu_normalizer_data v2.4.0\n   Compiling phf_generator v0.13.1\n    Checking utf8_iter v1.1.0\n    Checkin\n[... middle omitted ...]\nccurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n107 |             options,\n    |             ------- value moved here\n...\n111 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n107 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nerror[E0382]: use of moved value: `options`\n   --> blad/src/viewer.rs:129:19\n    |\n118 |     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {\n    |                                   ------- move occurs because `options` has type `viewer::ViewerOptions`, which does not implement the `Copy` trait\n...\n124 |             options,\n    |             ------- value moved here\n...\n129 |             wrap: options.wrap,\n    |                   ^^^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value if the performance cost is acceptable\n    |\n124 |             options: options.clone(),\n    |                    +++++++++++++++++\n\nSome errors have detailed explanations: E0308, E0382, E0599, E0631.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `kvist-blad` (lib) due to 7 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
     recovery_state: null
     disposition: reset
   - id: "atomic-edit-batches-write-tests"
@@ -7652,16 +7653,16 @@ tasks:
     purpose: "Give the model actionable feedback without repeatedly presenting the same stalled context."
     expected_outcome: "Rust delimiters reach normal verification and the second correction uses the existing handoff with the original correction and resource budgets."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T14:17:01Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "supervised command was cancelled\nAuthoring sequence: elapsed 1016.43s; remaining 2583.57s; model charge 29573185 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 6 interventions; repair rounds 4 remaining; stop Some(Cancelled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval."
     recovery_state: null
     disposition: reset
   - id: "verification-syntax-recovery-write-tests"
@@ -7761,7 +7762,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7861,7 +7862,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7965,7 +7966,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8069,7 +8070,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8173,7 +8174,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8274,7 +8275,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-11-30T19:47:07Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8373,10 +8374,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-28T10:51:56Z"
-      updated_at: "2026-11-28T10:51:56Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "scoped-review-choice-write-tests"
     item: "scoped-review-choice"
     title: "Public contract: scoped review choice"
@@ -8473,10 +8475,11 @@ tasks:
       - "continuous_review_only_pauses_for_a_scoped_final_choice"
     timestamps:
       created_at: "2026-11-28T12:32:23Z"
-      updated_at: "2026-11-28T12:32:23Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "lean-review-context-write-tests"
     item: "lean-review-context"
     title: "Public contract: lean review context"
@@ -8577,10 +8580,11 @@ tasks:
       - "workspace_finalization_fences_staged_overlap_without_replaying_completed_tasks"
     timestamps:
       created_at: "2026-11-28T20:46:08Z"
-      updated_at: "2026-11-28T20:46:08Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "retained-checkpoint-recovery-write-tests"
     item: "retained-checkpoint-recovery"
     title: "Public contract: retained checkpoint recovery"
@@ -8688,7 +8692,7 @@ tasks:
       - "unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history"
     timestamps:
       created_at: "2026-11-29T17:24:41Z"
-      updated_at: "2026-12-02T22:44:14Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8787,10 +8791,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
-      updated_at: "2026-11-29T22:49:15Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "authoring-information-write-tests"
     item: "authoring-information"
     title: "Independently verify information blockers"
@@ -8885,10 +8890,11 @@ tasks:
       - "src/task_queue.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "maerg-mcp-stdio-contract-tests"
     item: "maerg-mcp-stdio-adapter"
     title: "Public contract: Maerg stdio MCP server protocol"
@@ -8983,10 +8989,11 @@ tasks:
       - "src/task_commands/decisions.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sovra-decision-contract-tests"
     item: "sovra-decision-subsystem"
     title: "Public contract: Sovra decision engine and ActionDescriptor staging"
@@ -9081,10 +9088,11 @@ tasks:
       - "src/task_commands/decisions/planning.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "forma-proposal-contract-tests"
     item: "forma-proposal-subsystem"
     title: "Public contract: Forma proposal store and delivery slicing"
@@ -9179,10 +9187,11 @@ tasks:
       - "src/bark/state.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "bark-shell-contract-tests"
     item: "bark-deterministic-shell"
     title: "Public contract: Bark deterministic CLI shell and completions"
@@ -9277,10 +9286,11 @@ tasks:
       - "src/config.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "maerg-xdg-config-contract-tests"
     item: "unified-xdg-config-hierarchy"
     title: "Public contract: Maerg XDG configuration cascade"
@@ -9375,10 +9385,11 @@ tasks:
       - "src/logging.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "maerg-runtime-state-contract-tests"
     item: "scope-aware-runtime-routing"
     title: "Public contract: Maerg scope-aware log and session routing"
@@ -9472,10 +9483,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-03T20:53:37Z"
-      updated_at: "2026-12-03T20:53:37Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "maerg-run-preflight-contract-tests"
     item: "task-run-preflight"
     title: "Verify run-time approval and local dependency refusal from the public interface"
@@ -9576,10 +9588,11 @@ tasks:
       - "sandbox::tests::contract_authoring_preflight_and_dispatch_reject_the_same_invalid_request"
     timestamps:
       created_at: "2026-12-04T06:19:54Z"
-      updated_at: "2026-12-04T06:19:54Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "maerg-contract-writer-preflight-contract-tests"
     item: "contract-writer-preflight"
     title: "Verify suite-local preflight and safe continuation"
@@ -9715,10 +9728,11 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-04T09:28:32Z"
-      updated_at: "2026-12-04T09:28:32Z"
+      updated_at: "2026-12-04T11:03:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "maerg-task-deadline-reconciliation-security-audit"
     item: "task-deadline-reconciliation"
     title: "Audit verification-only recovery authority"

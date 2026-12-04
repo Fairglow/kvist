@@ -4,6 +4,59 @@ fn blad() -> Command {
     Command::new(env!("CARGO_BIN_EXE_blad"))
 }
 
+#[test]
+fn xdg_theme_resolution_preserves_defaults_and_explicit_override() {
+    let user = tempfile::tempdir().unwrap();
+    let system = tempfile::tempdir().unwrap();
+    let document = user.path().join("document.md");
+    std::fs::write(&document, "# Heading\n\n**bold** text\n").unwrap();
+    let render = |args: &[&str]| {
+        let output = blad()
+            .current_dir(user.path())
+            .env("XDG_CONFIG_HOME", user.path())
+            .env("KVIST_SYSTEM_CONFIG_DIR", system.path())
+            .env("COLORTERM", "truecolor")
+            .env_remove("NO_COLOR")
+            .args(["--color", "always"])
+            .args(args)
+            .arg(&document)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let defaults = render(&[]);
+    assert!(defaults.contains("Heading"), "{defaults:?}");
+    let themes = user.path().join("kvist/themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    std::fs::write(
+        themes.join("solarized.toml"),
+        "theme = \"light\"\n[palette]\nheading = \"#ffaa00\"\n",
+    )
+    .unwrap();
+    let config = user.path().join("kvist/config.toml");
+    let contents = "[agent]\nexample = true\n[ui]\ncustom_theme = \"solarized\"\n";
+    std::fs::write(&config, contents).unwrap();
+    let styled = render(&[]);
+    assert!(styled.contains("38;2;255;170;0"), "{styled:?}");
+    assert_ne!(styled, defaults);
+
+    let overridden = render(&["--theme", "terminal"]);
+    assert!(!overridden.contains("38;2;255;170;0"), "{overridden:?}");
+    std::fs::write(
+        user.path().join("explicit.json"),
+        r##"{"palette": {"heading": "#00aaff"}}"##,
+    )
+    .unwrap();
+    let explicit = render(&["--theme-file", "explicit.json"]);
+    assert!(explicit.contains("38;2;0;170;255"), "{explicit:?}");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), contents);
+    assert!(!user.path().join(".kvist").exists());
+    assert_eq!(system.path().read_dir().unwrap().count(), 0);
+    assert_eq!(user.path().read_dir().unwrap().count(), 3);
+}
+
 // Protected Cargo verification leaves system tools off PATH.
 const BASH: &str = "/usr/bin/bash";
 

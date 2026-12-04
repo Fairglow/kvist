@@ -1,253 +1,43 @@
 <!-- kvist-implementation-record-version: 1 -->
 # Component Implementation Record
 
-**Date:** 2026-01-15
-**Scope:** Source-only inspection of Blad's autolink recognition, navigation, and control-escape behavior. No runtime execution, fuzzing, or network interaction.
+## Observed public contract
 
-## 1. Recognition Bounds
+## Source-only observation
 
-### Recognized as bare autolinks
-- `http://` and `https://` URLs (any path, query, fragment, port)
-- Bare `www.` URLs where the host label after the prefix begins with an alphanumeric character
-- Email-like tokens: alphanumeric local part, `@`, nonempty domain; plus-sign and dot variants allowed
-- URLs containing balanced parentheses, Unicode characters, query strings, fragments, port numbers
+I only have 62 path entries, two prerequisite records, and partial excerpts. I did not execute the tests or inspect the full source.
 
-### Explicitly excluded
-- URLs inside fenced or indented code blocks
-- URLs inside inline code spans
-- URLs already inside an existing link destination (no double-extraction)
-- `mailto:` and `tel:` scheme strings (classified separately, not as bare autolinks)
-- Filenames containing colons (e.g., `notes:2024.md`, `C:foo`)
-- `www..example.com` (empty host label after prefix)
-- `www-example.com` (no host part after prefix)
-- Tokens where `@` appears without a preceding alphanumeric local part or following domain
+### Recorded verification
+- The record for blad-polyglot-source-contract-tests, attempt-0014, states success for cargo test --offline --locked --test kvist-contract, expected green, with regression test test_polyglot_source_detection_and_highlighting. Its source scopes are marked as matching the current snapshot.
+- The record for blad-polyglot-source-render-documents, attempt-0013, states success for cargo test --offline --locked, expected green, with regression display::tests::source_document_rendering_preserves_wrap_and_line_numbers. Its source scopes are marked as not matching the current snapshot; specifically, the contract_tests hash differs from the matching record, so this broad green result should not be treated as current full-suite evidence.
 
-### Boundary handling
-- Trailing sentence punctuation (`.`, `,`, `;`, `!`, `?`, `:`) is trimmed from URL matches
-- Unbalanced closing `)` terminates the URL; balanced `()` pairs are included
-- URLs at line start/end are recognized
-- Multiple bare URLs on one line are each captured
+### Observed excerpts
+- tests/blad/contract.rs, around lines 175-223, contains test_polyglot_source_detection_and_highlighting. It renders the same source content through Fixtures::new('polyglot') as a Rust path, an extensionless script, and a Rust path with explicit Python syntax. It compares role/style helpers: ordinary_name is checked separately from fn in the Rust rendering and from def in the Python rendering. For fn and def, it expects the Rust rendering styles to differ from the Python rendering styles, and the explicit Python rendering styles to equal the Python rendering styles. It then renders a literal line under an unknown extension and under a Rust extension with an unsupported syntax, and expects exactly one style for that literal. That is consistent with a plain/no-emphasis expectation, but the excerpt does not show the style value or fallback source.
+- The same file begins test_diff_and_log_highlighting near line 220 using a diff fixture. The supplied excerpt stops before the test assertions, so no diff or log behavior can be observed.
+- src/display.rs, around lines 1053-1101, contains source_document_rendering_preserves_wrap_and_line_numbers. It calls Document::render_typed with width 17, a line-number flag, default render options, and document_syntax(None, Some(path), source). For a Rust source string it asserts multiple wrapped lines, gutter 2 when numbers are on, width limit 14, a 38; ANSI sequence in the first clipped line, and that the concatenated plain line text equals the original source. With numbers off it asserts gutter 0, content width 16, width limit 16, a 38; sequence, and the same plain-text fidelity. It starts a notes.unknown literal case, but the excerpt ends before the assertion completes.
+- src/display.rs, around lines 384-392, shows production-looking code where current_source computes source from content, stream, and stdin_tab, then a render closure calls Document::render_typed with cols, line_numbers, width_limit, options, and document_syntax(syntax, path, source). This only shows that syntax is passed into typed rendering; it does not show how syntax is selected, whether shebangs are considered, or how unsupported syntax is handled.
+- src/markdown.rs: the requested literal was not found, so no Markdown-specific source behavior can be observed from the supplied material.
 
-**Evidence:** `blad/src/links.rs` (functions `bare_urls`, `scan_url`, `scan_email`, `is_possible_email_start`); test coverage in `blad/tests/autolink_extended.rs` (44 tests) and `blad/src/links.rs` inline tests.
+### Suspected but not source-verified
+- The contract test seems intended to pin polyglot syntax precedence: explicit syntax overrides extension, and extension overrides a foreign shebang. This is inferred only from test assertions, not from the implementation.
+- The display test seems intended to verify that source documents preserve wrapping, line numbers, syntect-style ANSI styling, and plain-text content. This is inferred from assertions, not from complete rendering source.
+- The unknown or unsupported syntax case seems intended to prevent syntax emphasis for ordinary text, but the fallback implementation and exact style meaning are not shown.
 
-## 2. Untrusted Destinations
+### Missing checks and discrepancies
+- No full source is available for document_syntax, current_source, Fixtures::render, styles_for, assert_distinct_roles, shebang detection, the syntax registry, unsupported-syntax fallback, or Markdown handling. The coverage note says only a prioritized path map is shown, so exact-line source conclusions are unavailable.
+- No full test bodies or per-test logs are available. The prerequisite records summarize green outcomes and list regression tests, but they do not prove that --test kvist-contract executed the named test against the current contract_tests content.
+- The broad cargo test record is not aligned with the current source scopes because its contract_tests hash differs from the record marked current. A current full-suite green result is missing.
+- src/markdown.rs content for the requested literal is missing, so Markdown or plain-text behavior in that path cannot be confirmed.
+- No evidence verifies that a style count of one means plain rather than a single non-syntax highlight; the assertion alone is insufficient.
 
-- No allowlist or domain validation: any recognized URL is navigable
-- Bare `www.` URLs are automatically prefixed with `https://` for navigation (label remains unchanged)
-- Email addresses are prefixed with `mailto:` for navigation (label remains unchanged)
-- `http://` and `https://` URLs retain their original scheme
-- No HTTPS enforcement for `http://` URLs
-- No length limits on URL or email tokens (except 64-char local part heuristic in `is_possible_email_start`)
+Without those checks, the supplied material supports only the recorded outcomes and the limited observed test/source excerpts above.
 
-**Evidence:** `blad/src/links.rs` function `normalize_bare_destination`.
+## Observed requirements and constraints
 
-## 3. Inert Control Escaping
+Only source/test evidence was supplied. This is observation, not acceptance.
 
-The `inert_source()` function in `blad/src/terminal_text.rs` is applied to all text before bare URL scanning:
+## Observed internal design and failure paths
 
-- Strips `\r` when followed by `\n`
-- Escapes all control characters (except `\n` and `\t`) as `\u{xxxx}`
-- Escapes Unicode bidirectional override characters: U+202A–U+202E and U+2066–U+2069
-- Returns borrowed string unchanged if no control characters are present (optimization)
+Source evidence digest: sha256:31a88b8e8bb9ffc77e89526dd1bf5186129cc8b0ba12bfce99a9508e045608e1
 
-This prevents injection of terminal control sequences or bidirectional text confusion into extracted link labels.
-
-**Evidence:** `blad/src/terminal_text.rs` function `inert_source`; called in `blad/src/links.rs` during bare URL scanning.
-
-## 4. Absence of Implicit Launches
-
-- No `open_url`, `exec`, or similar process-launching function found in the autolink code path
-- Link extraction is passive: `extract_links()` returns a `Vec<Link>`; navigation is caller-initiated
-- Module documentation states Tab/Shift+Tab/Enter navigation is user-driven
-- No automatic browser invocation or file open on extraction
-
-**Evidence:** Source inspection of `blad/src/links.rs`; grep for `open_url` returned no matches in the blad component.
-
-## 5. Evidence Limits
-
-- No runtime testing, fuzzing, or network interaction performed
-- No inspection of downstream navigation code (how links are actually followed after extraction)
-- No verification of URL encoding/decoding behavior for special characters
-- Tests reviewed but not executed
-- No inspection of HTML link parsing (only bare autolink scanning)
-
-## 6. Findings Summary
-
-| Area | Status | Notes |
-|------|--------|-------|
-| Recognition bounds | Well-defined | Clear inclusion/exclusion criteria; extensive test coverage |
-| Untrusted destinations | Open | No allowlist; any recognized URL is navigable |
-| Control escaping | Present | `inert_source()` escapes controls and bidi overrides |
-| Implicit launches | None found | Extraction is passive; navigation is caller-initiated |
-| Email recognition | Lenient | 64-char local part heuristic; no domain validation |
-| Scheme handling | Conservative | `www.` → `https://`; `http://` preserved; no enforcement |
-
-## 7. HTML Projection Security Audit
-
-**Date:** 2026-01-15
-**Scope:** Source-only inspection of `blad/src/html.rs` and `blad/tests/html.rs`. No runtime execution, fuzzing, or network interaction.
-
-### 7.1 Parser Bounds
-
-- Tag names validated: must start with ASCII alphabetic, followed by alphanumeric or hyphen
-- Attribute syntax validated: name, optional `=` and quoted/unquoted value
-- Malformed tags (missing `>`, invalid syntax) treated as literal text, not parsed
-- Stack depth bounded to 64 nested style tags
-- Raw elements (`script`, `style`, `textarea`) use case-insensitive close tag search
-- Comment handling: `<!--` ... `-->` recognized; incomplete comments treated as literal text
-- Tokenization handles quoted attributes with embedded `>` and `<`
-
-### 7.2 Malformed Input Handling
-
-- Unmatched closing tags: treated as literal text, do not pop stack
-- Unbalanced nesting: content preserved, extra closers become literal text
-- Missing attribute quotes: `attributes()` fails, tag becomes literal text
-- Incomplete tags: `token_end()` returns None, text becomes literal
-- Double `<` (`<<`) causes `token_end()` to return None, treated as literal
-- Empty or whitespace-only tag content: preserved as-is
-
-### 7.3 Active-Content Isolation
-
-- No script execution: `<script>` content kept as literal text
-- No style interpretation: `<style>` content kept as literal text
-- No DOM manipulation: pure text-to-terminal transformation
-- Style tags (`b`, `i`, `s`, `code`, etc.) map to terminal text attributes only
-- `<br>` and `<hr>` produce terminal newlines/rules, not HTML elements
-- No CSS parsing or application
-- No JavaScript evaluation
-
-### 7.4 Entity and Control Character Handling
-
-- Named entities: `amp`, `lt`, `gt`, `quot`, `apos`, `nbsp` decoded
-- Numeric entities: decimal (`&#65;`) and hex (`&#x41;`) decoded
-- Long zero-padded numeric entities handled (tested with 512 leading zeros)
-- Invalid entities: remain as source text
-- NUL character: filtered from decoded entities
-- Surrogate codepoints (U+D800–U+DFFF): filtered
-- Out-of-range codepoints (> U+10FFFF): filtered
-- Control characters in decoded entities: pass through (e.g., `&#27;` → ESC)
-
-### 7.5 Resource Fetching and Execution
-
-- No network calls: no HTTP requests, no URL fetching
-- No file operations: no file reads or writes
-- No process spawning: no `exec`, `spawn`, or similar
-- No external tool invocation
-- Pure in-memory text transformation
-
-### 7.6 Evidence Limits
-
-- No runtime testing, fuzzing, or network interaction performed
-- No inspection of downstream navigation code
-- Tests reviewed but not executed
-- No verification of terminal emulator behavior for decoded control characters
-- No inspection of browser rendering comparison
-
-### 7.7 Findings Summary
-
-| Area | Status | Notes |
-|------|--------|-------|
-| Parser bounds | Well-defined | Clear validation rules; malformed input becomes literal text |
-| Malformed input | Conservative | Content preserved; no silent dropping or crashes |
-| Active-content isolation | Strong | Script/style/textarea contents kept as literal text |
-| Entity handling | Robust | Wide range of entities decoded; invalid ones preserved |
-| Control characters | Permissive | Decoded entities can produce control characters (e.g., ESC) |
-| Resource fetching | None | Pure text transformation; no I/O or execution |
-| Stack depth | Bounded | 64-level limit prevents unbounded nesting |
-
-## 8. Definition List Handling Audit
-
-**Scope:** Source-only inspection of `blad/src/markdown.rs` definition list normalization and rendering. No runtime execution, fuzzing, or network interaction.
-
-### 8.1 Normalization Bounds
-
-The `normalize_definition_lists()` function preprocesses source before parsing:
-
-- Converts `term\n  definition` to `term\n  : definition` (adds colon separator required by pulldown-cmark)
-- Handles multiple consecutive terms before definitions
-- Handles multiple definitions per term (separated by blank lines)
-- Skips frontmatter blocks (between `---` delimiters)
-- Leaves 4+ space indented lines unchanged (code block detection)
-- Detects ordered list items via digit-dot prefix to avoid false positives
-
-### 8.2 Input Bounds
-
-- No explicit length limits on terms or definitions
-- No nesting depth limit (relies on pulldown-cmark's parser)
-- Blank lines between term and definition are consumed
-- Lines with 4+ spaces of indentation are excluded (treated as code)
-- Block element markers (`#`, `- `, `* `, `>`, etc.) exclude a line from being a term
-
-### 8.3 Resource Use
-
-- `normalize_definition_lists()` allocates a new `String` with capacity equal to input length
-- Lines are processed in a single pass with lookahead
-- No unbounded recursion or stack growth
-- Memory use is O(input size) for the normalized string
-
-### 8.4 Control Character Handling
-
-- Input is passed through `inert_source()` before normalization, which:
-  - Strips `\r` before `\n`
-  - Escapes control characters (except `\n`, `\t`) as `\u{xxxx}`
-  - Escapes bidirectional override characters (U+202A–U+202E, U+2066–U+2069)
-- Normalization operates on the inert source, so control characters are already escaped
-- No additional control character handling in the normalization step
-
-### 8.5 Source Range Handling
-
-- Parser events include byte ranges for each element
-- Definition list events (`DefinitionList`, `DefinitionListTitle`, `DefinitionListDefinition`) include ranges
-- Ranges are used for rule style detection but not specifically for definition list layout
-- No range validation specific to definition lists
-
-### 8.6 Rendering Behavior
-
-- `DefinitionList` start: blank line before (unless at document start), finish inline
-- `DefinitionListTitle`: bold styling, finish inline, newline after
-- `DefinitionListDefinition`: 2-space indent, finish inline, newline after
-- `DefinitionList` end: blank line after
-- Inline writer width tracking is reset at each definition list boundary
-
-### 8.7 Fallible Output
-
-- All write operations return `std::io::Result` and are propagated
-- No silent truncation or error suppression
-- Write failures abort rendering immediately
-
-### 8.8 Evidence Limits
-
-- No runtime testing, fuzzing, or network interaction performed
-- Tests reviewed but not executed
-- No inspection of pulldown-cmark's internal definition list parsing
-- No verification of edge cases in normalization (e.g., very long terms, Unicode in terms)
-- No inspection of downstream navigation code
-
-### 8.9 Findings Summary
-
-| Area | Status | Notes |
-|------|--------|-------|
-| Normalization bounds | Well-defined | Clear term/definition detection; frontmatter and code blocks excluded |
-| Input bounds | Open | No length limits; relies on parser for nesting depth |
-| Resource use | Linear | O(input size) memory; single-pass processing |
-| Control handling | Present | `inert_source()` applied before normalization |
-| Source ranges | Included | Parser provides ranges; not used for DL-specific layout |
-| Fallible output | Yes | All writes return Result; failures propagate |
-
-## 9. Mermaid Terminal Adapter
-
-**Scope:** Independent observation of `src/main.rs`, `src/mermaid.rs` and
-`tests/mermaid_backend.rs`, with a supplied targeted nextest result (78 passed).
-
-`render_bounded` applies lexical preflight, strict semantic parsing, typed
-admission and bounded, width-independent output under a 500 ms cooperative
-deadline. The default uses Blad projections or strict spatial output and rejects
-nonspatial summaries. `--mermaid-tree merman` skips production admission gates
-but retains backend budgets; its format is not stable. `ascii_error` reports
-routing and port-capacity misses as unsupported, separately from invalid input,
-resource failures and cancellation.
-
-The targeted tests cover labelled transitions in composite cycles, a valid graph
-with insufficient ports, native GitGraph/Gantt/Packet output confined to debug
-mode, cancellation, and the exact encoded-output byte boundary. The observation
-does not establish upstream behavior beyond that evidence.
+See the independent report for observations and evidence limitations.

@@ -105,12 +105,13 @@ impl AgentAttempt<'_> {
                     .as_ref()
                     .err()
                     .is_some_and(crate::agent::transient_model_failure)
-                    || (matches!(
-                        sequence.map(|sequence| sequence.last_stop),
-                        Some(sav::runtime::StopReason::Limit(
-                            sav::runtime::BudgetResource::Context
-                        ))
-                    ) && execution
+                    || (sequence.is_some_and(|sequence| {
+                        sequence.defer_malformed_reads
+                            || sequence.last_stop
+                                == sav::runtime::StopReason::Limit(
+                                    sav::runtime::BudgetResource::Context,
+                                )
+                    }) && execution
                         .as_ref()
                         .is_ok_and(|run| !run.success && !run.halt_scheduling)));
         let log_path = execution
@@ -193,6 +194,7 @@ impl AgentAttempt<'_> {
                     ),
                 })
             }
+            _ if cancelled => Err(self.interrupted(&reason, log_path)?),
             _ if deferred => {
                 self.disposition(TaskStatus::Pending, &reason)?;
                 Err(KvistError::TaskDeferred {
@@ -246,12 +248,13 @@ impl AgentAttempt<'_> {
         sequence: Option<&crate::agent::AuthoringSequence>,
         continue_independent: bool,
     ) -> Result<KvistError> {
+        if sequence.is_some_and(|sequence| sequence.cancellation().is_cancelled()) {
+            return self.interrupted(reason, Some(&run.log_path));
+        }
         self.block_with_disposition(
             reason,
             Some(&run.log_path),
-            continue_independent
-                && !run.halt_scheduling
-                && sequence.is_none_or(|sequence| !sequence.cancellation().is_cancelled()),
+            continue_independent && !run.halt_scheduling,
         )
     }
 
@@ -262,11 +265,41 @@ impl AgentAttempt<'_> {
         result: &VerificationResult,
         continue_independent: bool,
     ) -> Result<KvistError> {
+        if result.cancelled {
+            return self.interrupted(reason, Some(log));
+        }
         self.block_with_disposition(
             reason,
             Some(log),
             continue_independent && reconciled_verification_failure(result),
         )
+    }
+
+    pub fn interrupted(&self, cause: &str, log: Option<&Path>) -> Result<KvistError> {
+        self.lock.revalidate()?;
+        append_json_attempt(
+            self.journal,
+            &serde_json::json!({
+                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                "phase": "attempt-cancelled",
+                "attempt_id": self.attempt_id,
+                "task_id": self.task_id,
+                "reason": cause,
+                "log_path": log.map(|path| redact_bounded(path.display().to_string(), self.redactions, 4096)),
+            }),
+            "record interrupted task",
+        )
+        .map_err(|recording| {
+            unresolved_run_error(self.context, self.task_id, self.attempt_id, cause, &recording)
+        })?;
+        let component = decisions::component_argument(&self.context.component_path);
+        Ok(KvistError::TaskRunCancelled {
+            task_id: self.item.to_owned(),
+            reason: format!(
+                "Attempt `{}` remains in progress. No further work was scheduled; retained edits were not rolled back.\n{cause}\nInspect `kvist task log {component} {}` before previewing `kvist recover {component} task {}`.",
+                self.attempt_id, self.item, self.item,
+            ),
+        })
     }
 
     fn block_with_disposition(
@@ -338,7 +371,7 @@ impl AgentAttempt<'_> {
                         .message(),
                 ),
             );
-            return Err(self.block(&reason, Some(log))?);
+            return Err(self.interrupted(&reason, Some(log))?);
         }
         Ok(())
     }

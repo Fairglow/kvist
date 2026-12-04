@@ -41,6 +41,26 @@ pub(super) struct TaskContext {
 }
 
 impl TaskContext {
+    pub(super) fn add_contract_harness(
+        &mut self,
+        request: &AgentExecutionRequest<'_>,
+    ) -> Result<()> {
+        const HARNESS: &str = "CONTRACT_TEST_HARNESS.json";
+        self.documents.insert(
+            HARNESS,
+            crate::contract_tests::harness_brief(request.project_root, request.target_dir)?,
+        );
+        self.system.push_str(&format!(
+            "\nRead `{HARNESS}` for the test target, broker entry, dependency aliases, and executable names. \
+             For CLI contracts use `std::process::Command::new(env!(\"CARGO_BIN_EXE_<name>\"))` with an \
+             isolated temporary working directory and controlled inputs; assert exit status, output \
+             and observable files. Do not look for the CLI's implementation. A library API that \
+             belongs to a later prerequisite is not available merely because the contract describes it."
+        ));
+        self.message_bytes = check_message_size(&self.system, request.prompt)?;
+        Ok(())
+    }
+
     pub(super) fn add_verification_diagnostics(
         &mut self,
         repair: &super::VerificationRepair<'_>,
@@ -297,7 +317,9 @@ pub(super) fn system_context(
     }
     prompt.push_str(
         "Use focused `read_file` ranges at the starting location. To locate a needed symbol, \
-         use `search_files` with a literal query under a narrow path. When the change is ready, \
+         use `search_files` with a narrow broker-relative path and a single-line literal query \
+         (not a regex or alternation). For file paths, use `list_files` results or an exact \
+         artifact alias below, not a verifier's absolute workspace path. When the change is ready, \
          call `report_result` alone with a file changed in this run. Kvist runs verification. \
          If focused inspection leaves a missing prerequisite, call `request_information` alone \
          with the need, what you checked, and what it unblocks. For a material choice needing \

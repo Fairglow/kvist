@@ -167,7 +167,7 @@ tasks:
       - "REQUIREMENTS.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-30T19:46:28Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2258,7 +2258,7 @@ tasks:
       - "contract_sa_10"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-30T19:46:28Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2343,7 +2343,7 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-30T19:46:28Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2553,10 +2553,11 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-08-30T13:00:00Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-15-write-tests"
     item: "sa-15"
     title: "Public contract: sa 15"
@@ -2695,10 +2696,11 @@ tasks:
       - "contract_sa_16_registry_selection"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-16-source-review"
     item: "sa-16"
     title: "Independent source review: sa-16"
@@ -2820,10 +2822,11 @@ tasks:
       - "contract_sa_17_llama_catalog"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-17-source-review"
     item: "sa-17"
     title: "Independent source review: sa-17"
@@ -3068,10 +3071,11 @@ tasks:
       - "contract_sa_01_host_consent"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-01-reverification-source-review"
     item: "sa-01-reverification"
     title: "Independent source review: sa-01-reverification"
@@ -3148,10 +3152,11 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-09-15T13:15:00Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "msrv-195-docs-align-write-tests"
     item: "msrv-195-docs-align"
     title: "Verify a Sav consumer builds and runs at the supported Rust floor"
@@ -3249,10 +3254,11 @@ tasks:
       - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-11-27T10:59:04Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "provider-timings-write-tests"
     item: "provider-timings"
     title: "Public contract: provider timings"
@@ -3348,10 +3354,11 @@ tasks:
       - "src/registry.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-xdg-providers-contract-tests"
     item: "sav-xdg-providers"
     title: "Public contract: Sav decoupled XDG providers loading"
@@ -3446,10 +3453,11 @@ tasks:
       - "src/direct_transport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-concurrency-contract-tests"
     item: "sav-concurrency-budget"
     title: "Public contract: Sav provider concurrency queueing"
@@ -3544,10 +3552,11 @@ tasks:
       - "src/catalog.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-navigator-role-contract-tests"
     item: "sav-navigator-role"
     title: "Public contract: Sav navigator role configuration"
@@ -3642,10 +3651,11 @@ tasks:
       - "src/observation/mod.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-04T11:03:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-runtime-routing-contract-tests"
     item: "sav-runtime-routing"
     title: "Public contract: Sav standalone journal routing"

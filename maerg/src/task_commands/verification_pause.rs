@@ -59,6 +59,7 @@ impl Pause {
         rust_lockfile_scope: Option<&str>,
         mut scopes: Value,
         retained_changes: Vec<Value>,
+        allow_external_suite_repair: bool,
     ) -> Result<()> {
         let mut current = verification_source_scopes(attempt.context)?;
         let absent = scoped_digest(b"absent", b"");
@@ -77,6 +78,14 @@ impl Pause {
             }
         }
         require_matching_verification_scopes(&current, &scopes)?;
+        if task.kind != TaskKind::ContractTest && allow_external_suite_repair {
+            scopes
+                .as_object_mut()
+                .ok_or_else(|| {
+                    journal_error(attempt.journal, "verification scopes must be an object")
+                })?
+                .remove("contract_tests");
+        }
         attempt.lock.revalidate()?;
         let mut pause = Self {
             schema_version: ATTEMPT_SCHEMA_VERSION,
@@ -196,7 +205,18 @@ impl Pause {
         if pause.scopes["lockfile"] != scoped_digest(b"absent", b"") {
             crate::rust_readiness::require_lockfile(&context.project_dir)?;
         }
-        require_current_verification_scopes(context, &pause.scopes)?;
+        pause.require_retained_scopes(&verification_source_scopes(context)?, task.kind)?;
         Ok(Some(pause))
+    }
+
+    pub(super) fn require_retained_scopes(&self, current: &Value, kind: TaskKind) -> Result<()> {
+        let mut current = current.clone();
+        if kind != TaskKind::ContractTest
+            && self.scopes.get("contract_tests").is_none()
+            && let Some(fields) = current.as_object_mut()
+        {
+            fields.remove("contract_tests");
+        }
+        require_matching_verification_scopes(&current, &self.scopes)
     }
 }

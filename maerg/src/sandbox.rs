@@ -141,6 +141,7 @@ pub struct ExecutionOptions {
 }
 
 /// Bounded result returned by a sandbox runner request.
+#[derive(Clone)]
 pub struct ExecutionResult {
     pub output: std::process::Output,
     pub timed_out: bool,
@@ -2424,6 +2425,84 @@ pub fn run_offline_cargo_verification(
     )
 }
 
+#[derive(Default)]
+pub(crate) struct RustBaselineCache {
+    observed: Option<(BaselineInputs, ExecutionResult)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct BaselineInputs {
+    paths: Vec<(PathBuf, rust_environment::Fingerprint)>,
+    lock: String,
+    policy: String,
+    directory: String,
+    toolchain: PathBuf,
+}
+
+pub(crate) fn check_rust_verification_baseline(
+    config: &SandboxConfig,
+    project_root: &Path,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    component_dir: &Path,
+    options: ExecutionOptions,
+    contract_writer: bool,
+    cache: &mut RustBaselineCache,
+) -> Result<Option<ExecutionResult>> {
+    if !contract_writer
+        && !cargo_context::has_local_dependencies(config, project_root, component_dir)?
+    {
+        return Ok(None);
+    }
+    let cancellation = sav::CancellationToken::new();
+    with_offline_cargo_workspace(
+        config,
+        project_root,
+        scope,
+        component_dir,
+        Some(&cancellation),
+        |request, projection| {
+            if sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
+            let inputs = projection.map(|projection| BaselineInputs {
+                paths: projection.tracked.clone(),
+                lock: request.lockfile_digest.clone(),
+                policy: request.policy_identity.to_owned(),
+                directory: projection.directory.clone(),
+                toolchain: request.toolchain_root.to_owned(),
+            });
+            if let Some((previous, result)) = &cache.observed
+                && inputs.as_ref() == Some(previous)
+            {
+                return Ok(Some(result.clone()));
+            }
+            let result = execute_offline_cargo_request(
+                config,
+                request,
+                options,
+                native_cargo::OfflineCommand::Build,
+                projection,
+                CargoParallelism::Normal,
+                Some(&cancellation),
+            )?;
+            if let Some(inputs) = inputs
+                && !result.timed_out
+                && !result.output_limit_exceeded
+                && !result.cancelled
+                && !result.process_limit_exceeded()
+                && result.output.status.code() == Some(101)
+                && inputs.paths.iter().all(|(path, before)| {
+                    fs::symlink_metadata(path)
+                        .is_ok_and(|after| rust_environment::fingerprint(&after) == *before)
+                })
+            {
+                cache.observed = Some((inputs, result.clone()));
+            }
+            Ok(Some(result))
+        },
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_offline_cargo_quality_checks<T>(
     config: &SandboxConfig,
@@ -2483,6 +2562,10 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         ),
                     )?;
                     if *parallelism == CargoParallelism::Normal && result.process_limit_exceeded() {
+                        // The interrupted stage is already recorded by `record`
+                        // above; retry only after confirming a safe retry point,
+                        // then replay the exact command at the narrower
+                        // host-selected parallelism for this attempt.
                         check_retry()?;
                         reset_cargo_home_mountpoint(request.scratch_host_dir)?;
                         *parallelism = CargoParallelism::Serial;

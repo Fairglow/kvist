@@ -6,6 +6,17 @@ fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
+/// CONTRACT.md network invariant and "Data and schemas" publish the network
+/// profile as "`deny` with no allowed sources" being the only accepted policy
+/// (see also REQUIREMENTS.md SR-REQ-PROTOCOL-BOUNDARY: network capability is
+/// "`deny` with no sources"). This test holds a valid version-one request
+/// fixed and varies only the network declaration:
+///
+/// 1. `deny` with an empty `allowed_sources` list must be admitted.
+/// 2. Any other network mode must be rejected (unknown variants fail strict
+///    parsing per SR-REQ-PROTOCOL-BOUNDARY).
+/// 3. `deny` with a populated `allowed_sources` list must be rejected,
+///    even when the entry carries a correctly domain-separated identity.
 #[test]
 fn contract_deny_egress() -> Result<(), serde_json::Error> {
     let request = json!({
@@ -77,6 +88,10 @@ fn contract_deny_egress() -> Result<(), serde_json::Error> {
         "an unsupported network mode must be rejected"
     );
 
+    // Populated `allowed_sources` under `deny`: the entry is well-formed and
+    // carries the domain-separated `kvist/cargo-registry/v1` identity
+    // (CONTRACT.md "Data and schemas"), so rejection must come from the
+    // deny-only network profile itself, not from a malformed source.
     let name = "example";
     let index = "https://index.example.invalid";
     let download = "https://download.example.invalid";

@@ -234,12 +234,10 @@ fn fill_missing_timestamp_metadata(entry: &mut Value, id: &str, reasons: &mut Ve
     let missing_creation = timestamps.get("created_at").is_none_or(Value::is_null);
     let missing_update = timestamps.get("updated_at").is_none_or(Value::is_null);
     let unknown_completion = timestamps.get("completed_at").is_none_or(Value::is_null);
-    if !missing_creation
-        && !missing_update
-        && !(status == "completed"
-            && unknown_completion
-            && timestamps.get("recovered").and_then(Value::as_bool) != Some(true))
-    {
+    let recover_completion = status == "completed"
+        && unknown_completion
+        && timestamps.get("recovered").and_then(Value::as_bool) != Some(true);
+    if !(missing_creation || missing_update || recover_completion) {
         return;
     }
     let mut lower_bound = Timestamp::default_instant();

@@ -149,11 +149,11 @@ fn offline_cargo_verification_builds_tested_project_denied_network() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo").arg("--version").output().is_ok() {
+    if Command::new("cargo").arg("--version").output().is_err() {
         eprintln!("skip: cargo not on PATH");
         return;
     }
-    if !Command::new("rustup").arg("--version").output().is_ok() {
+    if Command::new("rustup").arg("--version").output().is_err() {
         eprintln!("skip: rustup not on PATH");
         return;
     }
@@ -273,11 +273,11 @@ fn configured_native_preparation_reuses_registry_before_offline_verification() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo").arg("--version").output().is_ok() {
+    if Command::new("cargo").arg("--version").output().is_err() {
         eprintln!("skip: cargo not on PATH");
         return;
     }
-    if !Command::new("rustup").arg("--version").output().is_ok() {
+    if Command::new("rustup").arg("--version").output().is_err() {
         eprintln!("skip: rustup not on PATH");
         return;
     }
@@ -450,11 +450,11 @@ fn offline_cargo_verification_uses_pinned_toolchain() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo").arg("--version").output().is_ok() {
+    if Command::new("cargo").arg("--version").output().is_err() {
         eprintln!("skip: cargo not on PATH");
         return;
     }
-    if !Command::new("rustup").arg("--version").output().is_ok() {
+    if Command::new("rustup").arg("--version").output().is_err() {
         eprintln!("skip: rustup not on PATH");
         return;
     }
@@ -625,11 +625,11 @@ fn offline_cargo_verification_uses_pinned_nightly_toolchain() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo").arg("--version").output().is_ok() {
+    if Command::new("cargo").arg("--version").output().is_err() {
         eprintln!("skip: cargo not on PATH");
         return;
     }
-    if !Command::new("rustup").arg("--version").output().is_ok() {
+    if Command::new("rustup").arg("--version").output().is_err() {
         eprintln!("skip: rustup not on PATH");
         return;
     }

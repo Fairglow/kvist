@@ -1,4 +1,184 @@
-use super::{VerificationResult, digest};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use super::{AttemptWriteScope, TaskContext, VerificationResult, digest};
+
+pub(super) struct FailureSites {
+    paths: BTreeSet<PathBuf>,
+    unknown: bool,
+}
+
+impl FailureSites {
+    pub(super) fn observe(
+        context: &TaskContext,
+        command: &str,
+        stdout: &str,
+        stderr: &str,
+    ) -> Self {
+        let mut sites = Self {
+            paths: BTreeSet::new(),
+            unknown: stdout.contains("[... middle omitted ...]")
+                || stderr.contains("[... middle omitted ...]"),
+        };
+        let mut add = |path| match project_path(context, path) {
+            Some(path) if sites.paths.len() < 32 || sites.paths.contains(&path) => {
+                sites.paths.insert(path);
+            }
+            _ => sites.unknown = true,
+        };
+        if command == "cargo fmt --check" {
+            for location in stdout
+                .lines()
+                .filter_map(|line| line.strip_prefix("Diff in "))
+            {
+                if let Some((path, _)) = location.trim_end_matches(':').rsplit_once(':') {
+                    add(path);
+                }
+            }
+            sites.unknown |= !stderr.trim().is_empty();
+        } else if command.starts_with("cargo clippy ") || command.starts_with("cargo build ") {
+            let mut lines = stderr.lines().peekable();
+            while let Some(line) = lines.next() {
+                let summary = line.starts_with("error: could not compile `")
+                    || line.starts_with("error: aborting due to");
+                if !summary && (line.starts_with("error[") || line.starts_with("error:")) {
+                    match lines
+                        .peek()
+                        .and_then(|line| line.trim_start().strip_prefix("--> "))
+                        .and_then(|location| location.rsplitn(3, ':').nth(2))
+                    {
+                        Some(path) => add(path),
+                        None => add(""),
+                    }
+                }
+            }
+        } else {
+            sites.unknown = true;
+        }
+        sites
+    }
+
+    fn writable(path: &Path, write_scope: &[AttemptWriteScope], flat: bool) -> bool {
+        write_scope.iter().any(|scope| {
+            path.strip_prefix(&scope.path).is_ok_and(|relative| {
+                !relative.as_os_str().is_empty()
+                    && (!flat || crate::contract_tests::only_name(relative).is_some())
+            })
+        })
+    }
+
+    pub(super) fn external_only(&self, write_scope: &[AttemptWriteScope], flat: bool) -> bool {
+        !self.unknown
+            && !self.paths.is_empty()
+            && self
+                .paths
+                .iter()
+                .all(|path| !Self::writable(path, write_scope, flat))
+    }
+
+    pub(super) fn describe(&self, write_scope: &[AttemptWriteScope], flat: bool) -> String {
+        self.paths
+            .iter()
+            .map(|path| {
+                let scope = if Self::writable(path, write_scope, flat) {
+                    "inside approved write scope"
+                } else {
+                    "outside approved write scope; fix in the owning component or suite"
+                };
+                format!("- `{}`: {scope}", path.display())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub(super) fn includes_suite(&self, suite: &Path) -> bool {
+        self.paths
+            .iter()
+            .any(|path| crate::contract_tests::immediate_file(suite, path))
+    }
+}
+
+fn project_path(context: &TaskContext, path: &str) -> Option<PathBuf> {
+    if path.is_empty() || path.len() > 4096 || path.chars().any(char::is_control) {
+        return None;
+    }
+    let path = Path::new(path);
+    if path.is_absolute() {
+        return rust_source_path(path.strip_prefix("/rust/project").ok()?);
+    }
+    let component = context
+        .component_dir
+        .strip_prefix(&context.project_dir)
+        .ok()?;
+    let present = |path: &PathBuf| context.project_dir.join(path).is_file();
+    let project_relative = rust_source_path(path).filter(present);
+    let component_relative = rust_source_path(&component.join(path)).filter(present);
+    match (project_relative, component_relative) {
+        (Some(project), Some(component)) if project != component => None,
+        (project, component) => project.or(component),
+    }
+}
+
+fn rust_source_path(path: &Path) -> Option<PathBuf> {
+    let mut relative = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if relative.pop() => {}
+            Component::Normal(name) if !name.to_string_lossy().starts_with('.') => {
+                relative.push(name);
+            }
+            _ => return None,
+        }
+    }
+    (relative.extension()? == "rs").then_some(relative)
+}
+
+pub(super) fn broker_diagnostics(
+    outcome: &VerificationResult,
+    context: &TaskContext,
+) -> VerificationResult {
+    let workspace_component = context
+        .component_dir
+        .strip_prefix(&context.project_dir)
+        .ok()
+        .and_then(Path::to_str)
+        .unwrap_or_default()
+        .trim_matches(['.', '/']);
+    let prefix = if workspace_component.is_empty() {
+        "/rust/project/".to_owned()
+    } else {
+        format!("/rust/project/{workspace_component}/")
+    };
+    let mut outcome = outcome.clone();
+    for stream in [&mut outcome.stdout, &mut outcome.stderr] {
+        let relative_prefix = format!("{workspace_component}/");
+        let mut rewritten = String::with_capacity(stream.len());
+        for line in stream.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            let location = ["--> ", "::: ", "Diff in "]
+                .into_iter()
+                .find_map(|marker| trimmed.strip_prefix(marker));
+            if let Some(location) = location
+                && let Some(local) = location.strip_prefix(&prefix).or_else(|| {
+                    if workspace_component.is_empty() {
+                        None
+                    } else {
+                        location.strip_prefix(&relative_prefix)
+                    }
+                })
+                && (local.starts_with("src/") || local.starts_with("tests/"))
+            {
+                rewritten.push_str(&line[..line.len() - location.len()]);
+                rewritten.push_str(local);
+            } else {
+                rewritten.push_str(line);
+            }
+        }
+        *stream = rewritten;
+    }
+    outcome
+}
 
 /// Bounded history for one attempt, not a global cache or a resource allowance.
 #[derive(Default)]
@@ -62,6 +242,11 @@ pub(super) const PROCESS_RECOVERY_ACTION: &str = "Use the preserved edits and in
 
 pub(super) const NESTING_RECOVERY_ACTION: &str = "Run portable assertions directly in the existing sandbox. Preserve assertions that genuinely launch Galla in an established, mandatory outer Linux host lane, if the approved scope permits. Do not skip, ignore, or weaken assertions to hide failures, change named regression expectations, remove the nesting marker, or change sandbox policy. If the required host lane is outside task scope, report that prerequisite.";
 
+/// Authoring steer for Rust components whose approved verification runs inside
+/// the Galla sandbox: teach the correct test lane before a nested refusal can
+/// occur. The runner's authority is unchanged; this is guidance, not a policy.
+pub(super) const AUTHORING_NESTING_GUIDANCE: &str = "Verification runs inside the approved Galla sandbox. Do not launch Galla from protected tests; run portable assertions directly, or report the required outer host-lane prerequisite instead of nesting another runner.";
+
 pub(super) fn reports_nesting(stdout: &[u8], stderr: &[u8]) -> bool {
     let diagnostic = galla::context::NESTING_DIAGNOSTIC.as_bytes();
     [stdout, stderr].into_iter().any(|stream| {
@@ -96,6 +281,70 @@ pub(super) fn failure_details(outcome: &VerificationResult, redactions: &[String
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_external_rust_error_is_not_a_local_repair() {
+        let project = tempfile::tempdir().unwrap();
+        let component_dir = project.path().join("maerg");
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir,
+            component_path: "maerg".into(),
+        };
+        let scope = [AttemptWriteScope {
+            path: "maerg/src".into(),
+            pre_digest: String::new(),
+        }];
+        let external = "error[E0308]: mismatched types\n --> /rust/project/blad/src/viewer.rs:12:8\nerror: could not compile `kvist-blad` (lib) due to 1 previous error\n";
+        let observe = |stderr: &str| {
+            FailureSites::observe(&context, "cargo build --offline --locked", "", stderr)
+        };
+        assert!(observe(external).external_only(&scope, false));
+        assert!(
+            observe(external)
+                .describe(&scope, false)
+                .contains("blad/src/viewer.rs")
+        );
+        assert!(
+            !observe(&format!(
+                "{external}\nerror[E0432]: bad import\n --> /rust/project/maerg/src/lib.rs:3:7"
+            ))
+            .external_only(&scope, false)
+        );
+        assert!(
+            !observe(&format!(
+                "{external}\nerror: failed to run custom build command"
+            ))
+            .external_only(&scope, false)
+        );
+        assert!(
+            !observe(&format!("{external}\n[... middle omitted ...]\n"))
+                .external_only(&scope, false)
+        );
+        let format = FailureSites::observe(
+            &context,
+            "cargo fmt --check",
+            "Diff in /rust/project/tests/maerg/contract.rs:43:\n",
+            "",
+        );
+        assert!(format.external_only(&scope, false));
+        assert!(format.includes_suite(Path::new("tests/maerg")));
+        assert!(!format.external_only(
+            &[AttemptWriteScope {
+                path: "tests/maerg".into(),
+                pre_digest: String::new(),
+            }],
+            true
+        ));
+        for root in [&context.project_dir, &context.component_dir] {
+            std::fs::create_dir_all(root.join("src")).unwrap();
+            std::fs::write(root.join("src/lib.rs"), "").unwrap();
+        }
+        assert!(
+            !observe("error: ambiguous relative location\n --> src/lib.rs:1:1")
+                .external_only(&scope, false)
+        );
+    }
+
     fn outcome() -> VerificationResult {
         VerificationResult {
             success: false,
@@ -110,6 +359,26 @@ mod tests {
             stdout: "failure".into(),
             stderr: String::new(),
         }
+    }
+
+    #[test]
+    fn broker_diagnostics_rebase_owned_locations_without_rewriting_external_paths() {
+        let context = TaskContext {
+            project_dir: "/project".into(),
+            component_dir: "/project/maerg".into(),
+            component_path: "maerg".into(),
+        };
+        let outcome = VerificationResult {
+            stdout: "Diff in /rust/project/maerg/tests/cli.rs:15:\n".into(),
+            stderr: " --> maerg/src/lib.rs:3:7\n ::: /rust/project/blad/src/lib.rs:4:2\n".into(),
+            ..outcome()
+        };
+        let rebased = broker_diagnostics(&outcome, &context);
+        assert_eq!(rebased.stdout, "Diff in tests/cli.rs:15:\n");
+        assert_eq!(
+            rebased.stderr,
+            " --> src/lib.rs:3:7\n ::: /rust/project/blad/src/lib.rs:4:2\n"
+        );
     }
 
     #[test]
@@ -175,6 +444,19 @@ mod tests {
             history.recurring(&original, &revisions),
             "cycling back is not progress"
         );
+    }
+
+    #[test]
+    fn authoring_guidance_steers_to_the_lane_without_weakening_authority() {
+        // Teach the correct lane before a nested refusal can occur.
+        assert!(AUTHORING_NESTING_GUIDANCE.contains("Do not launch Galla from protected tests"));
+        // Steer toward portable assertions in the existing sandbox.
+        assert!(AUTHORING_NESTING_GUIDANCE.contains("portable assertions"));
+        // A required host lane is a reported prerequisite, never an invitation to nest.
+        assert!(AUTHORING_NESTING_GUIDANCE.contains("outer host-lane prerequisite"));
+        // The steer never relaxes the recovery bounds: no skipping or weakening.
+        assert!(!AUTHORING_NESTING_GUIDANCE.contains("skip"));
+        assert!(!AUTHORING_NESTING_GUIDANCE.contains("ignore"));
     }
 
     #[test]

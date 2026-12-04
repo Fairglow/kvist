@@ -44,6 +44,7 @@ fn tab_spaces(column: usize) -> usize {
     8 - column % 8
 }
 
+#[derive(Clone)]
 pub(crate) struct TerminalLine {
     text: String,
     styles: Vec<(usize, String)>,
@@ -96,6 +97,27 @@ impl TerminalLine {
 
     pub fn plain(&self) -> &str {
         &self.text
+    }
+
+    /// Per-grapheme SGR state after applying the line's own styles, with
+    /// styles that remain active emitted before the first grapheme. This is
+    /// the projection the Ratatui buffer embedding consumes.
+    pub(crate) fn styled_cells(&self) -> impl Iterator<Item = (&str, String)> {
+        let mut styles = self.styles.iter().peekable();
+        let mut state = SgrState::default();
+        self.text
+            .grapheme_indices(true)
+            .map(move |(offset, grapheme)| {
+                while let Some((position, style)) = styles.peek()
+                    && *position <= offset
+                {
+                    state.apply(style);
+                    styles.next();
+                }
+                let mut sgr = String::new();
+                state.restore(&mut sgr);
+                (grapheme, sgr)
+            })
     }
 
     pub fn width(&self) -> usize {

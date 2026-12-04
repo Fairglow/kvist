@@ -1252,17 +1252,12 @@ impl App {
                 self.submit();
                 KeyAction::Submit
             }
-            (KeyCode::Enter, KeyModifiers::SHIFT) => {
+            (KeyCode::Enter, KeyModifiers::NONE) if self.submit_on_blank_line() => {
+                KeyAction::Submit
+            }
+            (KeyCode::Enter, KeyModifiers::SHIFT | KeyModifiers::NONE) => {
                 self.editor.input(key);
                 KeyAction::Idle
-            }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                if self.submit_on_blank_line() {
-                    KeyAction::Submit
-                } else {
-                    self.editor.input(key);
-                    KeyAction::Idle
-                }
             }
             (KeyCode::Tab, KeyModifiers::NONE) => {
                 self.cycle_model(true);

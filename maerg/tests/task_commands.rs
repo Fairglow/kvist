@@ -2495,8 +2495,8 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
             move |body| {
                 let body: serde_json::Value = serde_json::from_slice(body).unwrap();
                 let serialized = body.to_string();
-                if !serialized.contains("Selected component `src`")
-                    || !serialized.contains("`one-implement-code`")
+                if !serialized.contains("selected task `one-implement-code`")
+                    || !serialized.contains("Implement the selected task for `src`.")
                     || !body["tools"].is_array()
                 {
                     return gateway_text_body(
@@ -2592,15 +2592,17 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
                     })
             );
         } else {
-            assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
+            assert_eq!(queue.tasks[1].status, TaskStatus::Pending);
             assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
-            assert!(
-                queue.tasks[1]
-                    .blocked_reason
-                    .as_deref()
-                    .unwrap()
-                    .contains("read argument correction allowance exhausted")
-            );
+            assert!(queue.tasks[1].blocked_reason.is_none());
+            assert!(attempt.contains("read argument correction allowance exhausted"));
+            let messages = requests[2]["messages"].as_array().unwrap();
+            assert!(messages.iter().any(|message| {
+                message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Kvist refocus:"))
+            }));
+            assert!(messages.iter().all(|message| message["role"] != "tool"));
         }
     }
 }
@@ -5432,6 +5434,147 @@ fn rust_quality_project(endpoint: &str) -> TempDir {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let turns = Arc::new(AtomicUsize::new(0));
+    let observed = turns.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request: serde_json::Value = serde_json::from_slice(body).unwrap();
+            if request["tools"].is_array() && observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                return GATEWAY_WRITE_FILE_BODY.to_owned();
+            }
+            gateway_text_body("Authoring complete.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = rust_quality_project(&gateway.endpoint);
+    let root = project.path();
+    fs::create_dir_all(root.join("dependency/src")).unwrap();
+    fs::create_dir_all(root.join("tests/src")).unwrap();
+    let manifest = root.join("src/Cargo.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        format!(
+            "{original}\n[dependencies]\nbaseline-dependency = {{ path = '../dependency' }}\n\
+             [[test]]\nname = 'kvist-contract'\npath = '../tests/src/contract.rs'\n"
+        ),
+    )
+    .unwrap();
+    for (path, text) in [
+        (
+            "dependency/Cargo.toml",
+            "[package]\nname = 'baseline-dependency'\nversion = '0.1.0'\nedition = '2024'\n",
+        ),
+        (
+            "dependency/src/lib.rs",
+            "compile_error!(\"inherited build failure\");\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname = \"baseline-dependency\"\nversion = \"0.1.0\"\n[[package]]\nname = \"quality-fixture\"\nversion = \"0.1.0\"\ndependencies = [\"baseline-dependency\"]\n",
+        ),
+        ("tests/src/contract.rs", "#[test] fn declared_case() {}\n"),
+        (
+            "src/tests/result-evidence.txt",
+            "use the real fixture edit broker\n",
+        ),
+    ] {
+        fs::write(root.join(path), text).unwrap();
+    }
+
+    let runner = fake_galla_path(&project);
+    let script = fs::read_to_string(&runner).unwrap();
+    fs::write(
+        &runner,
+        script.replace(
+            r#"  *'"clippy","--offline","--locked"'*)"#,
+            r#"  *'"build","--offline","--locked"'*)
+    if grep -q compile_error dependency/src/lib.rs; then
+      printf 'error: inherited build failure\n --> dependency/src/lib.rs:1:1\n' >&2
+      exit 101
+    fi
+    ;;
+  *'"fmt","--check"'*)
+    if grep -q ' fn declared_case' tests/src/contract.rs; then
+      printf 'Diff in /rust/project/tests/src/contract.rs:1:\n'
+      exit 1
+    fi
+    ;;
+  *'"clippy","--offline","--locked"'*)"#,
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let queue = root.join("src/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+    let run = || run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    let deferred = run();
+    let diagnostic = String::from_utf8_lossy(&deferred.stderr);
+    assert!(!deferred.status.success(), "{deferred:?}");
+    assert!(diagnostic.contains("no inference ran"), "{diagnostic}");
+    assert!(diagnostic.contains("dependency/src/lib.rs"), "{diagnostic}");
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    assert_eq!(turns.load(Ordering::SeqCst), 0);
+    let attempt = root.join("src/.kvist-attempts/one-write-tests.jsonl");
+    assert!(!attempt.exists());
+
+    fs::write(root.join("dependency/src/lib.rs"), "pub fn ready() {}\n").unwrap();
+    let blocked = run();
+    assert!(!blocked.status.success(), "{blocked:?}");
+    let diagnostic = String::from_utf8_lossy(&blocked.stderr);
+    assert!(
+        diagnostic.contains("no repair model was dispatched"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("tests/src/contract.rs"), "{diagnostic}");
+    assert!(
+        fs::read_to_string(&attempt)
+            .unwrap()
+            .contains("\"phase\":\"verification-paused\"")
+    );
+    let retained = root.join("src/tests/generated.rs");
+    let generated = fs::read(&retained).unwrap();
+    let authoring_turns = turns.load(Ordering::SeqCst);
+    assert_eq!(authoring_turns, 2);
+
+    let recovery = run_kvist(
+        &project,
+        &["task", "transition", ".", "one-write-tests", "pending"],
+    );
+    assert!(recovery.status.success(), "{recovery:?}");
+    fs::write(
+        root.join("tests/src/contract.rs"),
+        "#[test]\nfn declared_case() {}\n",
+    )
+    .unwrap();
+    fs::write(&retained, "#[test]\nfn changed() {}\n").unwrap();
+    let changed = run();
+    assert!(!changed.status.success(), "{changed:?}");
+    assert!(
+        String::from_utf8_lossy(&changed.stderr).contains("changed since verification"),
+        "{changed:?}"
+    );
+    fs::write(&retained, &generated).unwrap();
+    let resumed = run();
+    fs::remove_file(runner).unwrap();
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(String::from_utf8_lossy(&resumed.stdout).contains("without replaying authoring"));
+    assert_eq!(turns.load(Ordering::SeqCst), authoring_turns);
+    assert_eq!(fs::read(retained).unwrap(), generated);
+    let queue = maerg::task_queue::parse(&fs::read_to_string(queue).unwrap()).unwrap();
+    assert_eq!(queue.tasks[0].status, TaskStatus::Completed);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn rust_task_checks_effect_staging_before_model_startup() {
     use std::sync::{
         Arc,
@@ -7174,8 +7317,12 @@ fn continuous_run_interrupt_cancels_quiet_inference_without_scheduling_later_tas
     .unwrap();
     assert_eq!(
         queue.tasks[0].status,
-        maerg::task_queue::TaskStatus::Blocked
+        maerg::task_queue::TaskStatus::InProgress
     );
+    assert!(queue.tasks[0].blocked_reason.is_none());
+    let rerun = run_kvist(&project, &["task", "run", "."]);
+    assert!(!rerun.status.success(), "{rerun:?}");
+    assert!(String::from_utf8_lossy(&rerun.stderr).contains("unresolved authenticated attempt"));
     assert!(
         queue.tasks[1..]
             .iter()
@@ -8395,10 +8542,19 @@ fn resilience_repair_fixture(mode: &'static str) -> (TempDir, MockGateway) {
     track_project(&project);
     let runner = fake_galla_path(&project);
     let source = fs::read_to_string(&runner).expect("runner");
-    fs::write(&runner, source.replace(
-        "case \"$request\" in",
-        "case \"$request\" in\n  *'repair-verification'*) printf 'original verification failure'; exit 1 ;;"
-    )).expect("failing verifier");
+    let verification = if mode == "verification-cancelled" {
+        ": > verification-started; sleep 6"
+    } else {
+        "printf 'original verification failure'"
+    };
+    fs::write(
+        &runner,
+        source.replace(
+            "case \"$request\" in",
+            &format!("case \"$request\" in\n  *'repair-verification'*) {verification}; exit 1 ;;"),
+        ),
+    )
+    .expect("fixture verifier");
     assert!(
         run_kvist(&project, &["task", "approve-policy"])
             .status
@@ -8501,12 +8657,19 @@ fn resilience_repair_digest_errors_are_explicit_evidence_failures() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn resilience_repair_cancellation_stops_without_another_verification() {
+fn resilience_cancellation_during_verification_or_repair_leaves_task_in_progress() {
+    check_resilience_cancellation("verification-cancelled", "verification-started");
+    check_resilience_cancellation("cancelled", "repair-started");
+}
+
+#[cfg(target_os = "linux")]
+fn check_resilience_cancellation(mode: &'static str, started: &str) {
+    use maerg::task_queue::TaskStatus;
     use std::{
         process::Stdio,
         time::{Duration, Instant},
     };
-    let (project, _gateway) = resilience_repair_fixture("cancelled");
+    let (project, _gateway) = resilience_repair_fixture(mode);
     let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args(["task", "run", ".", "implement-code"])
         .current_dir(project.path())
@@ -8515,7 +8678,7 @@ fn resilience_repair_cancellation_stops_without_another_verification() {
         .spawn()
         .expect("run");
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !project.path().join("repair-started").exists() {
+    while !project.path().join(started).exists() {
         let exited = child.try_wait().expect("check run status").is_some();
         if exited || Instant::now() >= deadline {
             if !exited {
@@ -8524,7 +8687,7 @@ fn resilience_repair_cancellation_stops_without_another_verification() {
             let output = child.wait_with_output().expect("collect failed fixture");
             fs::remove_file(fake_galla_path(&project)).expect("clean runner");
             panic!(
-                "repair did not start ({}): {}",
+                "{started} not observed ({}): {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -8535,26 +8698,38 @@ fn resilience_repair_cancellation_stops_without_another_verification() {
         nix::unistd::Pid::from_raw(i32::try_from(child.id()).expect("pid")),
         nix::sys::signal::Signal::SIGINT,
     )
-    .expect("cancel repair");
+    .expect("cancel task");
     let output = child.wait_with_output().expect("cancelled outcome");
+    fs::remove_file(fake_galla_path(&project)).expect("clean runner");
     assert!(!output.status.success());
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(diagnostic.contains("cancelled"), "{diagnostic}");
-    assert!(
-        diagnostic.contains("original verification failure"),
-        "{diagnostic}"
-    );
+    if mode == "cancelled" {
+        assert!(
+            diagnostic.contains("original verification failure"),
+            "{diagnostic}"
+        );
+    }
     let evidence = fs::read_to_string(
         project
             .path()
             .join("src/.kvist-attempts/implement-code.jsonl"),
     )
     .expect("evidence");
-    assert!(evidence.contains("\"phase\":\"verification-repair\""));
+    assert_eq!(
+        evidence.contains("\"phase\":\"verification-repair\""),
+        mode == "cancelled",
+        "{evidence}"
+    );
     let queue = fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("queue");
-    assert!(queue.contains("status: blocked"), "{queue}");
+    let queue = maerg::task_queue::parse(&queue).unwrap();
+    assert_eq!(queue.tasks[1].status, TaskStatus::InProgress);
+    assert!(queue.tasks[1].blocked_reason.is_none());
+    assert!(
+        evidence.contains("\"phase\":\"attempt-cancelled\""),
+        "{evidence}"
+    );
     assert_eq!(evidence.matches("\"phase\":\"verification\"").count(), 1);
-    fs::remove_file(fake_galla_path(&project)).expect("clean runner");
 }
 
 #[test]

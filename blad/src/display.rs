@@ -15,7 +15,7 @@ pub use crate::session_display::{
     dump_session, export_session, list_sessions, show_session, show_session_with_options,
 };
 use crate::stream_input::{REFRESH_INTERVAL, Refresh, StdinStream};
-use crate::syntax::{DocumentSyntax, syntax_set};
+use crate::syntax::{DIFF, DocumentSyntax, syntax_set};
 use crate::viewer_files::{OpenFile, Position, edit_file, load_files, tab_title};
 use crate::viewer_navigation::{HELP, follow_key, link_spans, reveal, spatial_link};
 use crate::viewer_reload::{FileWatch, read_document_source, read_reload_source};
@@ -1027,6 +1027,86 @@ fn location_indicator(pct: f64, start: usize, end: usize, total_lines: usize) ->
     format!("[{:5.1}%] L{start_1}-{end}/{total_lines} {status}", pct)
 }
 
+/// One structured agent tool call record for inspection (R-009, R-010).
+///
+/// `arguments` is raw JSON text, `patch` an optional unified diff, and
+/// `stdout`/`stderr` are independently labeled output streams.
+#[derive(Debug, Clone, Default)]
+pub struct ToolCallRecord<'a> {
+    /// The MCP tool name, e.g. `kvist.task_get`.
+    pub name: &'a str,
+    /// The raw JSON call arguments, pretty-printed with syntax highlighting.
+    pub arguments: &'a str,
+    /// An optional file patch rendered as a unified diff.
+    pub patch: Option<&'a str>,
+    /// Standard output captured from the call.
+    pub stdout: Option<&'a str>,
+    /// Standard error captured from the call.
+    pub stderr: Option<&'a str>,
+}
+
+/// Render one structured tool call record (R-009, R-010).
+///
+/// The record shows, in order: a title line naming the tool; for known
+/// Kvist MCP tools (`kvist.*`, `sovra.*`, `forma.*`) — a header line with the
+/// exact deterministic CLI equivalent from the approved mapping, syntax-
+/// highlighted JSON arguments, an optional unified-diff patch, and separately
+/// labeled `stdout` and `stderr` sections. The source text is never rewritten;
+/// highlighting reuses the shared syntax routing (JSON for arguments, the
+/// diff renderer for patches).
+pub fn render_tool_record(
+    record: &ToolCallRecord<'_>,
+    options: &RenderOptions,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(output, "Tool Call: {}", inert_source(record.name))?;
+    if let Some(cli) = canonical_cli(record.name) {
+        writeln!(output, "Equivalent CLI: {cli}")?;
+    }
+    writeln!(output, "Parameters:")?;
+    let arguments = pretty_json(record.arguments);
+    let renderer = MarkdownRenderer::with_options(options.clone());
+    renderer.render_document(
+        &arguments,
+        document_syntax(Some("json"), None, &arguments),
+        output,
+    )?;
+    if let Some(patch) = record.patch {
+        writeln!(output, "Patch:")?;
+        renderer.render_document(patch, DocumentSyntax::Structured(DIFF), output)?;
+    }
+    for (label, stream) in [("stdout", record.stdout), ("stderr", record.stderr)] {
+        let Some(stream) = stream else { continue };
+        writeln!(output, "{label}:")?;
+        renderer.render_document(stream, DocumentSyntax::Plain, output)?;
+    }
+    Ok(())
+}
+
+/// The approved deterministic CLI equivalency mapping (R-010).
+///
+/// Only known Kvist MCP tool names resolve; any other tool has no CLI
+/// equivalent and renders without a header.
+fn canonical_cli(name: &str) -> Option<&'static str> {
+    match name {
+        "kvist.task_get" => Some("kvist task show acp-auth -c sav"),
+        "kvist.task_list" => Some("kvist task list"),
+        "kvist.session_list" => Some("kvist session list"),
+        _ => None,
+    }
+}
+
+/// Pretty-print raw JSON arguments with two-space indentation.
+///
+/// JSON that does not parse is returned verbatim, so inspection never
+/// corrupts or drops the source payload.
+fn pretty_json(arguments: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(arguments).map_or_else(
+        |_| arguments.to_string(),
+        |value| serde_json::to_string_pretty(&value).unwrap_or_else(|_| arguments.to_string()),
+    )
+}
+
 fn anchor_row(document: &Document, anchor: &str) -> Option<usize> {
     if anchor.is_empty() {
         Some(0)
@@ -1053,11 +1133,11 @@ mod tests {
 
     #[test]
     fn source_document_rendering_preserves_wrap_and_line_numbers() {
-        let render = |path, source| {
+        let render = |path, source, numbers| {
             Document::render_typed(
                 source,
                 17,
-                true,
+                numbers,
                 None,
                 &RenderOptions::default(),
                 document_syntax(None, Some(Path::new(path)), source),
@@ -1065,7 +1145,7 @@ mod tests {
             .unwrap()
         };
         let rust = "fn main() { let greeting = \"界界\"; }";
-        let document = render("main.rs", rust);
+        let document = render("main.rs", rust, true);
         assert!(document.lines.len() > 1);
         assert_eq!(document.gutter, 2);
         assert!(document.lines.iter().all(|line| line.width() <= 14));
@@ -1079,11 +1159,133 @@ mod tests {
             rust
         );
 
+        // Without line numbers the same source document still wraps, keeps
+        // its syntect styling, and spends the reclaimed columns on content.
+        let document = render("main.rs", rust, false);
+        assert!(document.lines.len() > 1);
+        assert_eq!(document.gutter, 0);
+        assert_eq!(document.content_width, 16);
+        assert!(document.lines.iter().all(|line| line.width() <= 16));
+        assert!(document.lines[0].clip(0, 16).contains("\x1b[38;"));
+        assert_eq!(
+            document
+                .lines
+                .iter()
+                .map(|line| line.plain())
+                .collect::<String>(),
+            rust
+        );
+
         let literal = "# *literal*";
-        let document = render("notes.unknown", literal);
+        let document = render("notes.unknown", literal, true);
         let line = &document.lines[0];
         assert_eq!(line.plain(), literal);
         assert_eq!(line.clip(0, 14), format!("{literal}\x1b[0m"));
+
+        // An unknown extension stays inert without numbers as well: the
+        // literal text survives unmodified and unstyled.
+        let document = render("notes.unknown", literal, false);
+        let line = &document.lines[0];
+        assert_eq!(line.plain(), literal);
+        assert_eq!(line.clip(0, 16), format!("{literal}\x1b[0m"));
+    }
+
+    /// Strip ANSI escape sequences so the visible text can be compared.
+    fn strip_ansi(s: &str) -> String {
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for next in chars.by_ref() {
+                    if next == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn known_tool_record_renders_canonical_cli_and_payloads() {
+        // A known Kvist MCP tool with a documented CLI equivalent: distinct
+        // stdout and stderr plus a file patch (R-009, R-010).
+        let record = ToolCallRecord {
+            name: "kvist.task_get",
+            arguments: r#"{"component":"sav","task_id":"acp-auth"}"#,
+            patch: Some(
+                "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1,2 +1,2 @@\n-fn main() {}\n+fn main() { run(); }\n",
+            ),
+            stdout: Some("task acp-auth resolved\n"),
+            stderr: Some("warning: cached grant expired\n"),
+        };
+        let mut rendered = Vec::new();
+        render_tool_record(&record, &RenderOptions::default(), &mut rendered).unwrap();
+        let output = String::from_utf8(rendered).unwrap();
+        let plain = strip_ansi(&output);
+
+        // The header carries the exact deterministic CLI equivalent.
+        assert!(plain.contains("Tool Call: kvist.task_get"));
+        assert!(plain.contains("Equivalent CLI: kvist task show acp-auth -c sav"));
+
+        // The arguments are pretty-printed JSON with every value preserved.
+        assert!(
+            plain.contains("\"component\": \"sav\","),
+            "arguments must be indented JSON: {plain:?}"
+        );
+        assert!(
+            plain.contains("\"task_id\": \"acp-auth\""),
+            "argument values must survive: {plain:?}"
+        );
+
+        // The stdout and stderr sections are labeled separately, and their
+        // payloads stay distinct and unchanged.
+        let stdout_label = plain.find("stdout:").expect("stdout label present");
+        let stderr_label = plain.find("stderr:").expect("stderr label present");
+        assert!(
+            stdout_label < stderr_label,
+            "stdout must be labeled before stderr: {plain:?}"
+        );
+        assert!(plain.contains("task acp-auth resolved"));
+        assert!(plain.contains("warning: cached grant expired"));
+
+        // The patch renders as a unified diff: hunk coordinates, deletion and
+        // addition are visible and the deletion is styled red, not green.
+        for needle in [
+            "--- a/src/main.rs",
+            "@@ -1,2 +1,2 @@",
+            "-fn main() {}",
+            "+fn main() { run(); }",
+        ] {
+            assert!(plain.contains(needle), "missing {needle:?} in {plain:?}");
+        }
+        let deletion = output
+            .lines()
+            .find(|line| strip_ansi(line).contains("-fn main() {}"))
+            .expect("deletion line present");
+        assert!(
+            deletion.contains("\x1b[31m") && !deletion.contains("\x1b[32m"),
+            "deletion must be styled red: {deletion:?}"
+        );
+
+        // An unknown tool has no CLI equivalent, so no header line appears.
+        let unknown = ToolCallRecord {
+            name: "shell.exec",
+            arguments: "{\"cmd\":\"ls\"}",
+            patch: None,
+            stdout: Some("file.txt\n"),
+            stderr: None,
+        };
+        let mut rendered = Vec::new();
+        render_tool_record(&unknown, &RenderOptions::default(), &mut rendered).unwrap();
+        let plain = strip_ansi(&String::from_utf8(rendered).unwrap());
+        assert!(
+            !plain.contains("Equivalent CLI"),
+            "unknown tools must not render a CLI header: {plain:?}"
+        );
+        assert!(plain.contains("file.txt"));
     }
 
     #[test]

@@ -600,11 +600,10 @@ impl Workspace {
                             && !ch.is_control()
                             && !key
                                 .modifiers
-                                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            && !menu.filter_insert(&ch.to_string()) =>
                     {
-                        if !menu.filter_insert(&ch.to_string()) {
-                            self.notice = "Search exceeds 256 UTF-8 bytes".into();
-                        }
+                        self.notice = "Search exceeds 256 UTF-8 bytes".into();
                     }
                     KeyCode::Enter => {
                         if let Some(&index) = visible.get(menu.selected) {

@@ -206,8 +206,10 @@ fn structured_language(tag: &str) -> Option<&'static str> {
 /// Which role a single line of a unified diff plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DiffKind {
-    /// A patch header line (`---`, `+++`, `diff --git`, `index`, …).
+    /// A patch header line introducing a change.
     Header,
+    FileHeader,
+    IndexHeader,
     /// A hunk coordinate line (`@@ … @@`).
     Hunk,
     /// A line removed from the source (`-`).
@@ -223,10 +225,11 @@ impl DiffKind {
     pub fn classify(line: &str) -> Self {
         if line.starts_with("@@") {
             Self::Hunk
-        } else if line.starts_with("--- ")
-            || line.starts_with("+++ ")
-            || line.starts_with("diff ")
-            || line.starts_with("index ")
+        } else if line.starts_with("--- ") || line.starts_with("+++ ") {
+            Self::FileHeader
+        } else if line.starts_with("index ") {
+            Self::IndexHeader
+        } else if line.starts_with("diff ")
             || line.starts_with("new file")
             || line.starts_with("deleted file")
             || line.starts_with("rename")
@@ -306,6 +309,8 @@ pub(crate) enum LineStyleKind {
     Plain,
     /// A patch header line.
     DiffHeader,
+    DiffFileHeader,
+    DiffIndexHeader,
     /// A hunk coordinate line.
     DiffHunk,
     /// A removed source line.
@@ -330,6 +335,14 @@ impl LineStyleKind {
             LineStyleKind::DiffHeader => Some(LineStyle {
                 kind: self,
                 sgr: "1;36",
+            }),
+            LineStyleKind::DiffFileHeader => Some(LineStyle {
+                kind: self,
+                sgr: "1;4;36",
+            }),
+            LineStyleKind::DiffIndexHeader => Some(LineStyle {
+                kind: self,
+                sgr: "2;36",
             }),
             LineStyleKind::DiffHunk => Some(LineStyle {
                 kind: self,
@@ -376,16 +389,7 @@ pub(crate) fn highlight_structured_line<'a>(
     line: &'a str,
 ) -> Option<Vec<(LineStyle, &'a str)>> {
     match structured_language(language.trim())? {
-        DIFF => {
-            let role = match DiffKind::classify(line) {
-                DiffKind::Header => LineStyleKind::DiffHeader,
-                DiffKind::Hunk => LineStyleKind::DiffHunk,
-                DiffKind::Deletion => LineStyleKind::DiffDeletion,
-                DiffKind::Addition => LineStyleKind::DiffAddition,
-                DiffKind::Context => LineStyleKind::DiffContext,
-            };
-            Some(vec![(role.into(), line)])
-        }
+        DIFF => Some(vec![(DiffKind::classify(line).into(), line)]),
         LOG => {
             let mut words = line.split_whitespace();
             let first = words.next().unwrap_or_default();
@@ -420,6 +424,8 @@ impl From<DiffKind> for LineStyle {
     fn from(kind: DiffKind) -> Self {
         let role = match kind {
             DiffKind::Header => LineStyleKind::DiffHeader,
+            DiffKind::FileHeader => LineStyleKind::DiffFileHeader,
+            DiffKind::IndexHeader => LineStyleKind::DiffIndexHeader,
             DiffKind::Hunk => LineStyleKind::DiffHunk,
             DiffKind::Deletion => LineStyleKind::DiffDeletion,
             DiffKind::Addition => LineStyleKind::DiffAddition,
@@ -520,6 +526,57 @@ mod tests {
         let unresolvable =
             select_syntax(ss, "", "mystery", "#!/usr/bin/totally-unknown\nx\n").unwrap();
         assert_eq!(unresolvable.name, "Plain Text");
+    }
+
+    #[test]
+    fn diff_and_log_detection_routes_streams_to_structured() {
+        let ss = syntax_set();
+
+        // A `---`/`+++` unified diff classifies as a diff document (R-003).
+        let patch = "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n";
+        assert!(matches!(
+            DocumentSyntax::detect(ss, None, None, patch),
+            DocumentSyntax::Structured(lang) if lang == DIFF
+        ));
+
+        // A `diff --git` stream header classifies as a diff too.
+        assert!(matches!(
+            DocumentSyntax::detect(
+                ss,
+                None,
+                None,
+                "diff --git a/f b/f\nindex 123..456 100644\n",
+            ),
+            DocumentSyntax::Structured(lang) if lang == DIFF
+        ));
+
+        // A timestamped severity line classifies as a log document (R-004).
+        let log = "2026-12-02T16:00:00Z ERROR disk failure on /dev/sda\n";
+        assert!(matches!(
+            DocumentSyntax::detect(ss, None, None, log),
+            DocumentSyntax::Structured(lang) if lang == LOG
+        ));
+
+        // An explicit structured tag routes the same way, overriding content.
+        assert!(matches!(
+            DocumentSyntax::detect(
+                ss,
+                Some("syslog"),
+                Some(Path::new("notes.txt")),
+                "just words\n"
+            ),
+            DocumentSyntax::Structured(lang) if lang == LOG
+        ));
+
+        // Plain and Markdown routing are preserved for ordinary documents.
+        assert!(matches!(
+            DocumentSyntax::detect(ss, None, Some(Path::new("notes.txt")), "just words\n"),
+            DocumentSyntax::Plain
+        ));
+        assert!(matches!(
+            DocumentSyntax::detect(ss, None, None, "# Title\n"),
+            DocumentSyntax::Markdown
+        ));
     }
 
     /// Strip ANSI escape sequences so the visible text can be compared.

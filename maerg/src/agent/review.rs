@@ -1115,10 +1115,10 @@ fn parse_review_report(
                     });
                     if draft.disposition == crate::task_commands::decisions::Disposition::Resolve {
                         draft.tasks.retain(|edit| {
-                            !matches!(
+                            !(matches!(
                                 edit,
                                 crate::task_commands::decisions::TaskEdit::Retire { .. }
-                            ) && !(has_additions
+                            ) || has_additions
                                 && matches!(
                                     edit,
                                     crate::task_commands::decisions::TaskEdit::Update { .. }

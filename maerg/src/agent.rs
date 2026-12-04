@@ -1748,6 +1748,7 @@ fn execute_agent_inner(
         .map_or(request.prompt, |repair| repair.prompt);
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
+    sequence.defer_malformed_reads = false;
     let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     if repair.is_some()
         && suite.is_none()
@@ -1843,6 +1844,7 @@ fn execute_agent_inner(
         corrections_used,
         provider_grammar_corrected,
         read_argument_corrections,
+        defer_malformed_reads,
         context_corrections,
         proposal_corrections,
         tool_interventions,
@@ -1860,6 +1862,9 @@ fn execute_agent_inner(
             &request,
             choice.system_prompt.as_deref().unwrap_or_default(),
         )?;
+        if suite.is_some() {
+            task_context.add_contract_harness(&request)?;
+        }
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
         }
@@ -2529,6 +2534,7 @@ fn execute_agent_inner(
                     &mut conversation,
                 )?;
                 let exhausted = *read_argument_corrections == MAX_READ_ARGUMENT_CORRECTIONS;
+                let refocus = !exhausted && *read_argument_corrections != 0;
                 let notice = if exhausted {
                     format!(
                         "Protected read argument correction allowance exhausted: {}: {}",
@@ -2547,11 +2553,13 @@ fn execute_agent_inner(
                 live.record(
                     &serde_json::json!({"type":"tool_recovery","data":{
                         "kind":"read_argument_revision","notice":notice,
-                        "corrections_used":*read_argument_corrections,"exhausted":exhausted
+                        "corrections_used":*read_argument_corrections,"exhausted":exhausted,
+                        "fresh_context":refocus
                     }}),
                     true,
                 )?;
                 if exhausted {
+                    *defer_malformed_reads = repair.is_none() && history.edits == 0;
                     return Ok(Some(TurnFailure {
                         reason: notice,
                         stop_reason: sav::runtime::StopReason::Stalled,
@@ -2564,9 +2572,25 @@ fn execute_agent_inner(
                 if !live.presenting() {
                     eprintln!("{notice}");
                 }
-                conversation.push_user(
-                    "Use a listed broker path or one focused component-relative lookup. If the required artifact is not accessible, call `request_information` alone.",
-                );
+                if refocus {
+                    conversation.restart_context(execution_prompt, None);
+                    context.clear_history();
+                    conversation.push_user(format!(
+                        "Kvist refocus: {}",
+                        redact_bounded(&task_context.refocus_brief, &redactions, 4096)
+                    ));
+                }
+                let example = if suite.is_some() {
+                    "contract.rs"
+                } else {
+                    "src/lib.rs"
+                };
+                conversation.push_user(format!(
+                    "The rejected batch did not run. Use an actual path from `list_files` or an exact artifact alias. \
+                     Examples: `read_file` {{\"path\":\"{example}\",\"start_line\":1,\"end_line\":20}}, \
+                     `search_files` {{\"path\":\"{example}\",\"query\":\"fn \"}}. Use one literal query, not regex. \
+                     If a required artifact is inaccessible, call `request_information` alone."
+                ));
                 last_action_label = "read argument correction".into();
                 continue;
             }

@@ -54,6 +54,9 @@ fn quality_toolchain(project: &Path) -> Result<ResolvedCargoToolchain> {
 }
 
 fn dependency_error(project: &Path, source: KvistError) -> KvistError {
+    if matches!(source, KvistError::Sav(sav::Error::Cancelled)) {
+        return source;
+    }
     blocked(KvistError::VendoringUnavailable {
         path: project.to_string_lossy().into_owned(),
         reason: format!(

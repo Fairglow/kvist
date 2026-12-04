@@ -339,9 +339,12 @@ tasks:
      directory containing a queue out of place. Approval and backup do not
      override these safeguards.
 3. **Transactional Task Recovery**:
-   - If an agent task execution fails or terminates abruptly, the task state
-     transitions to `awaiting-decision` or reverts to `ready`, preserving the
-     retained log digest in an attempt record.
+   - Operator-cancelled authoring or verification stops the run and retains
+     the task in `in-progress` for explicit recovery, not `blocked`.
+     A clean cancellation of a read-only review instead returns it to
+     `pending`. If a verification-only handoff has not yet advanced the task
+     from `pending`, cancellation leaves that handoff available and changes no
+     queue status. Cancellation never restarts work in the same run.
    - If the complete protected Rust authoring sandbox request cannot be
      prepared or validated at startup, the task stays pending and no model
      request is made. A component run stops at that fence; a project run
@@ -353,6 +356,10 @@ tasks:
      registration or entry point, `kvist task run` leaves its status unchanged
      and reports the prerequisite. A scoped run stops; a project run skips
      that component for the pass and checks other components.
+   - A confirmed external Rust build failure before authoring defers the
+     selected task without agent execution. An external quality failure
+     after successful authoring can retain an authenticated verification-only
+     handoff, which requires explicit recovery and the original run mode.
 4. **Model Capacity**:
    - Native authoring and review always query the selected model. Two unavailable
      queries are required before using a configured context hint or, without a

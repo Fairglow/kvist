@@ -317,6 +317,25 @@ phase, independent of source and process-limit repair counters. Preserve
 the beginning and end of bounded failed streams after redaction; this keeps
 Cargo's context and libtest's final assertions without raising capture bounds.
 
+For malformed read batches, give a concrete broker-relative example, then
+allow one fresh-context refocus on repeated rejection without replaying calls.
+Exhaustion is deferred only for initial authoring with no observed writes
+or uncertain effects. Contract writers get a generated harness document
+containing Cargo target names and declared dependency aliases and matching
+lockfile versions; it exposes no source, dependency origins or new mounts.
+
+For observed Rust quality failures, interpret primary compiler locations and
+rustfmt diff paths as advisory attribution. Normalize locations within the
+project projection, not arbitrary host paths. Do not send an exclusively
+out-of-scope failure to a model for repair. Bind a verification-only handoff
+to the retained authoring inputs and original policy; fixing another owner's
+input does not authorize changing a retained public-contract assertion.
+Before model dispatch, use the approved offline build command to detect
+confirmed external dependency failures for packages with path dependencies.
+Reuse ordinary build-failure evidence within a component pass only for the
+same lockfile, policy, toolchain, working directory and projection fingerprints.
+Unknown or mixed diagnostics do not establish an external-only blocker.
+
 Own one sequence state across authoring and verification-repair calls: original
 start/deadline, cumulative conservative model debit and known/unknown usage,
 shared tool/accepted-generation history and the nonrenewable generation
@@ -2110,9 +2129,12 @@ A scoped 25 ms interrupt watcher bridges Ctrl-C into each attempt's token,
 including silent providers; it is stopped and joined on every return.
 The component loop checks interrupts before recovery and between tasks.
 Only a cancelled read-only review whose diagnostics were closed successfully
-records a cancellation-specific disposition back to pending. Do not schedule
-another task or retry automatically. A cancellation after a final result does
-not invalidate that result; recording errors still fence execution.
+records a cancellation-specific disposition back to pending. Interrupted
+authoring or verification retains the journal and leaves the task in progress
+for explicit recovery; it does not invent a technical blocker or replay
+effects. Do not schedule another task or retry automatically. A cancellation
+after a terminal disposition does not invalidate it; recording errors still
+fence execution.
 Task run and the `run` builtin require the visible component argument, so
 deleting a prefill never silently restores focus/cwd execution.
 Shell task dispatch resolves explicit component arguments against the shell's

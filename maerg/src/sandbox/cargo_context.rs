@@ -62,6 +62,44 @@ fn manifest(config: &SandboxConfig, root: &Path) -> Result<toml::Value> {
     })
 }
 
+pub(super) fn has_local_dependencies(
+    config: &SandboxConfig,
+    project: &Path,
+    component: &Path,
+) -> Result<bool> {
+    let package = manifest(config, component)?;
+    let root = if component != project && project.join("Cargo.toml").is_file() {
+        Some(manifest(config, project)?)
+    } else {
+        None
+    };
+    let inherited = root
+        .as_ref()
+        .unwrap_or(&package)
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"));
+    let targets = package.get("target").and_then(toml::Value::as_table);
+    for package in
+        std::iter::once(&package).chain(targets.into_iter().flat_map(|table| table.values()))
+    {
+        for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            if let Some(dependencies) = package.get(key).and_then(toml::Value::as_table) {
+                for (alias, spec) in dependencies {
+                    if spec.get("path").is_some()
+                        || (spec.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+                            && inherited
+                                .and_then(|table| table.get(alias))
+                                .is_some_and(|declared| declared.get("path").is_some()))
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn read_metadata(config: &SandboxConfig, path: &Path, expected: Fingerprint) -> Result<Vec<u8>> {
     read_metadata_bounded(config, path, expected, 1 << 20)
 }

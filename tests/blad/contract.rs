@@ -147,6 +147,18 @@ impl StyledOutput {
             .collect()
     }
 
+    /// Asserts that every rendered style of `marker` carries the given attribute
+    /// bit (bit `n` corresponds to SGR code `n`, e.g. bit 2 is dim/`2`).
+    fn assert_attribute(&self, marker: &str, bit: u16, label: &str) {
+        let styles = self.styles_for(marker);
+        for style in &styles {
+            assert!(
+                style.attributes & (1 << bit) != 0,
+                "{marker:?} should be {label}; got {styles:?}"
+            );
+        }
+    }
+
     fn assert_distinct_roles(&self, body: &str, markers: &[&str]) {
         let body = self.styles_for(body);
         let mut seen = Vec::new();
@@ -165,6 +177,14 @@ impl StyledOutput {
     }
 }
 
+/// Contract coverage:
+/// - R-002: language detection by file extension (`source.rs`) and by shebang
+///   line (extensionless `script`), each highlighted with distinct token styles.
+/// - R-005: plain-text fallback for unknown files and unrecognized syntax tags,
+///   with byte-exact visible text (no escape-sequence corruption).
+/// - R-006 / CONTRACT.md "Document highlighting" precedence
+///   (explicit flag > file extension > shebang > plain fallback), verified via
+///   `--syntax python` applied to the Rust path.
 #[test]
 fn test_polyglot_source_detection_and_highlighting() {
     let fixtures = Fixtures::new("polyglot");
@@ -206,19 +226,45 @@ fn test_polyglot_source_detection_and_highlighting() {
     }
 }
 
+/// Contract coverage:
+/// - R-003: unified diff tokenization gives added lines (`+`), deleted lines
+///   (`-`), hunk coordinates (`@@`), and patch headers each their own role,
+///   distinct from unchanged context lines.
+/// - R-004: log severity levels (error, warn, info, debug) are color-coded into
+///   distinct roles, and ISO timestamps are additionally dimmed.
+///
+/// Both paths assert byte-exact visible text via `Fixtures::render`, so
+/// tokenization never corrupts the rendered document.
 #[test]
 fn test_diff_and_log_highlighting() {
     let fixtures = Fixtures::new("diff-log");
     let patch = fixtures.render(
         "change.patch",
-        "diff --git a/demo.txt b/demo.txt\n--- a/demo.txt\n+++ b/demo.txt\n\
-         @@ -1,2 +1,2 @@\n-old value\n+new value\n context\n",
+        "diff --git a/demo.txt b/demo.txt\n\
+         index 1234abc..5678def 100644\n\
+         --- a/demo.txt\n\
+         +++ b/demo.txt\n\
+         @@ -1,2 +1,2 @@\n\
+         -old value\n\
+         +new value\n\
+         \x20context\n",
         None,
     );
+    // R-003: added, deleted, hunk coordinates, and patch headers must each be
+    // distinguishable from the unchanged context body. Running the check under
+    // both the `---` and `+++` baselines pins the roles as distinct from each
+    // other as well as from context.
     for header in ["--- a/demo.txt", "+++ b/demo.txt"] {
         patch.assert_distinct_roles(
             " context",
-            &[header, "@@ -1,2 +1,2 @@", "+new value", "-old value"],
+            &[
+                "diff --git a/demo.txt b/demo.txt",
+                "index 1234abc..5678def 100644",
+                header,
+                "@@ -1,2 +1,2 @@",
+                "+new value",
+                "-old value",
+            ],
         );
     }
 
@@ -230,8 +276,13 @@ fn test_diff_and_log_highlighting() {
          2026-02-13T10:20:33Z DEBUG service state changed\n",
         None,
     );
+    // R-004: severity levels are color-coded into mutually distinct roles.
     log.assert_distinct_roles(
         "service failed",
         &["2026-02-13T10:20:30Z", "ERROR", "WARN", "INFO", "DEBUG"],
     );
+    // R-004 additionally requires ISO timestamps to be *dimmed*, not merely
+    // colored. Attribute bit 2 is SGR `2` (dim/faint).
+    log.assert_attribute("2026-02-13T10:20:30Z", 2, "dimmed");
+    log.assert_attribute("2026-02-13T10:20:33Z", 2, "dimmed");
 }

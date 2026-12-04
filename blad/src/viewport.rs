@@ -127,6 +127,37 @@ impl Document {
     pub fn max_x(&self) -> usize {
         self.max_width.saturating_sub(self.content_width)
     }
+
+    /// Rebuild a document after reflowing its lines, keeping styling,
+    /// gutter and chrome, and recomputing horizontal reach. Navigation
+    /// spans refer to pre-reflow rows, so a reflowed document carries none.
+    pub fn reflowed(&self, lines: Vec<TerminalLine>) -> Self {
+        let max_width = lines.iter().map(TerminalLine::width).max().unwrap_or(0);
+        Self {
+            navigation: crate::render_writer::Navigation::default(),
+            lines,
+            content_width: self.content_width,
+            gutter: self.gutter,
+            is_markdown: self.is_markdown,
+            max_width,
+            chrome: self.chrome.clone(),
+            search: self.search.clone(),
+            selection: self.selection.clone(),
+        }
+    }
+}
+
+/// The canonical `<STATUS>` token for a visible window (CONTRACT.md
+/// "Window location indicator"), shared by the standalone viewer and the
+/// embedded [`crate::DocumentViewer`] location summary.
+pub(crate) fn status_for(start: usize, end: usize, total_lines: usize) -> &'static str {
+    if start == 0 {
+        "TOP"
+    } else if end >= total_lines {
+        "BOTTOM"
+    } else {
+        "SCROLL"
+    }
 }
 
 #[derive(Clone, Copy)]

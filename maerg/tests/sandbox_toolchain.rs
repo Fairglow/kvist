@@ -788,7 +788,7 @@ fn sandbox_rustc_version_is_available() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("rustc").arg("--version").output().is_ok() {
+    if Command::new("rustc").arg("--version").output().is_err() {
         eprintln!("skip: rustc not on PATH");
         return;
     }
@@ -862,7 +862,7 @@ fn sandbox_cargo_version_is_available() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo").arg("--version").output().is_ok() {
+    if Command::new("cargo").arg("--version").output().is_err() {
         eprintln!("skip: cargo not on PATH");
         return;
     }
@@ -936,11 +936,11 @@ fn sandbox_clippy_is_available() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo")
+    if Command::new("cargo")
         .arg("clippy")
         .arg("--version")
         .output()
-        .is_ok()
+        .is_err()
     {
         eprintln!("skip: cargo clippy not available");
         return;
@@ -1018,7 +1018,7 @@ fn sandbox_cargo_build_with_rustc() {
         eprintln!("skip: no bubblewrap backend on PATH");
         return;
     };
-    if !Command::new("cargo").arg("--version").output().is_ok() {
+    if Command::new("cargo").arg("--version").output().is_err() {
         eprintln!("skip: cargo not on PATH");
         return;
     }

@@ -403,6 +403,14 @@ pub enum KvistError {
         /// Retained attempt log.
         log: PathBuf,
     },
+    /// A task was interrupted and retains its in-progress recovery fence.
+    #[error("task `{task_id}` cancelled: {reason}")]
+    TaskRunCancelled {
+        /// Public task identifier.
+        task_id: String,
+        /// Retained attempt and explicit recovery guidance.
+        reason: String,
+    },
     /// A review returned unusable report content, independently of evidence persistence.
     #[error("review phase `{phase}` rejected the report: {reason}")]
     ReviewReportInvalid {

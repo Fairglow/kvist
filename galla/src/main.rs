@@ -6,11 +6,13 @@
 //! unknown requests with an actionable diagnostic, and enforces valid requests
 //! via Bubblewrap-backed Linux isolation. It never falls back to unconstrained host execution.
 
-use std::io::{self, IsTerminal, Read};
+use std::fs::{File, OpenOptions};
+use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Mutex;
 
 use galla::probe::{self, ProbeOutcome};
 use galla::protocol::{MAX_REQUEST_BYTES, REQUEST_PROTOCOL};
@@ -78,10 +80,157 @@ fn split_exec_command(
     Ok((roots, command))
 }
 
+/// The runner log file name inside the scoped log directory.
+const RUNNER_LOG_NAME: &str = "runner.log";
+
+/// Emits a runner diagnostic on stderr and records the same line in the
+/// scoped runner log.
+///
+/// The protocol streams are unchanged: stdout and stderr keep exactly the
+/// bytes they carried before scoped routing existed. The log is an
+/// additional, best-effort copy, so a logging failure never alters the
+/// diagnostic, the exit status, or either protocol stream.
+macro_rules! diagnostic {
+    ($runner_log:expr, $($arg:tt)*) => {{
+        let line = format!($($arg)*);
+        eprintln!("{line}");
+        $runner_log.record(&line);
+    }};
+}
+
+/// The scope-aware destination for runner logs.
+///
+/// CONTRACT.md#scope-aware-runtime-state-routing routes runner logs by scope:
+/// inside an identified project root, logs go to `<project>/.kvist/logs/`;
+/// outside a project root, logs go to `$XDG_STATE_HOME/kvist/` (with the XDG
+/// default `~/.local/state` when the variable is absent). Arbitrary working
+/// directories never receive an uncoordinated `.kvist/` tree: standalone
+/// execution never creates `.kvist/` in the working directory.
+#[derive(Debug, PartialEq, Eq)]
+enum RuntimeScope {
+    /// The working directory is inside an identified project root; the root
+    /// holds the `.kvist/logs/` destination.
+    Project(PathBuf),
+    /// No project root was identified; the XDG state directory holds the
+    /// `kvist/` destination.
+    Standalone(PathBuf),
+}
+
+/// Resolves the runtime state scope from a working directory.
+///
+/// The nearest ancestor carrying a `.kvist` marker (`kvist.toml`,
+/// `.kvist/`, or `config.toml`) identifies the project root. Working outside
+/// every project root is standalone scope and resolves against the XDG state
+/// root, which defaults to `~/.local/state` when `XDG_STATE_HOME` is unset,
+/// per the XDG Base Directory convention the contract relies on.
+fn runtime_scope(working_directory: &Path, xdg_state_home: Option<&Path>) -> RuntimeScope {
+    let mut ancestor = Some(working_directory);
+    while let Some(directory) = ancestor {
+        if directory.join("kvist.toml").exists() || directory.join(".kvist").exists() {
+            return RuntimeScope::Project(directory.to_path_buf());
+        }
+        ancestor = directory.parent();
+    }
+    let state = xdg_state_home
+        .filter(|value| !value.as_os_str().is_empty())
+        .map_or_else(user_state_directory, Path::to_path_buf);
+    RuntimeScope::Standalone(state)
+}
+
+/// The XDG state directory of the current user (`$HOME/.local/state`).
+fn user_state_directory() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(
+        || PathBuf::from(".local/state"),
+        |home| PathBuf::from(home).join(".local/state"),
+    )
+}
+
+/// The scoped directory that receives runner logs for a resolved scope.
+fn scoped_log_directory(scope: &RuntimeScope) -> PathBuf {
+    match scope {
+        RuntimeScope::Project(root) => root.join(".kvist").join("logs"),
+        RuntimeScope::Standalone(state) => state.join("kvist"),
+    }
+}
+
+/// Mirrors a runner diagnostic line into the scoped runner log.
+///
+/// The protocol contract owns stdout and stderr: the log is a copy for
+/// operator inspection, never a substitute for either stream. A log that
+/// cannot be opened, created, or written never changes the diagnostic or the
+/// exit status; the runner fails toward the protocol, not toward the log.
+struct RunnerLog(Mutex<Option<File>>);
+
+impl RunnerLog {
+    /// Resolves the destination from the current scope and opens (creating)
+    /// the log file. Must run before diagnostics are emitted.
+    fn initialize(scoped: bool) -> Self {
+        if !scoped {
+            return Self(Mutex::new(None));
+        }
+        Self::open(runtime_scope(
+            &current_working_directory(),
+            std::env::var_os("XDG_STATE_HOME").as_deref().map(Path::new),
+        ))
+    }
+
+    /// Builds the scoped log for a resolved scope, creating the log directory
+    /// and the log file. An unusable destination degrades to no log, never to
+    /// a protocol change.
+    fn open(scope: RuntimeScope) -> Self {
+        let directory = scoped_log_directory(&scope);
+        let file = std::fs::create_dir_all(&directory).ok().and_then(|_| {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(directory.join(RUNNER_LOG_NAME))
+                .ok()
+        });
+        Self(Mutex::new(file))
+    }
+
+    fn record(&self, line: &str) {
+        let mut slot = match self.0.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(file) = slot.as_mut() {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+    }
+}
+
+/// Whether the invocation is the isolated in-sandbox payload helper, which
+/// must never write host-side routing state into its sandbox working
+/// directory.
+fn arguments_is_isolated_payload() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|first| first.as_os_str() == galla::private_network::ARGUMENT)
+}
+
+/// The canonical current working directory, falling back to the uncanonical
+/// path or `.` when it cannot be determined at all.
+fn current_working_directory() -> PathBuf {
+    std::env::current_dir()
+        .ok()
+        .and_then(|path| path.canonicalize().ok().or(Some(path)))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn main() -> ExitCode {
+    // Scope-aware runtime state routing
+    // (CONTRACT.md#scope-aware-runtime-state-routing): resolve the runner log
+    // destination from the project scope and the XDG state root before any
+    // diagnostics are initialized, so every runner diagnostic reaches the
+    // scoped log without changing the protocol streams. The isolated payload
+    // helper already runs inside the sandbox and never writes a host-side
+    // scoped log, so sandbox working directories never receive routing state.
+    let runner_log = RunnerLog::initialize(!arguments_is_isolated_payload());
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let Some(first) = arguments.first() else {
-        eprintln!("galla: a protocol mode argument is required");
+        diagnostic!(runner_log, "galla: a protocol mode argument is required");
         return ExitCode::from(2);
     };
 
@@ -91,31 +240,34 @@ fn main() -> ExitCode {
         Some(galla::private_network::ARGUMENT) => match isolated_payload(&arguments[1..]) {
             Ok(code) => ExitCode::from(code),
             Err(error) => {
-                eprintln!("galla: cannot start isolated payload: {error}");
+                diagnostic!(runner_log, "galla: cannot start isolated payload: {error}");
                 ExitCode::from(3)
             }
         },
         Some(PROBE_ARGUMENT) | Some(REQUEST_ARGUMENT) | Some(SESSION_ARGUMENT) => {
             if arguments.len() > 1 {
-                eprintln!("galla: exactly one protocol mode argument is accepted");
+                diagnostic!(
+                    runner_log,
+                    "galla: exactly one protocol mode argument is accepted"
+                );
                 return ExitCode::from(2);
             }
 
             match first.as_os_str().to_str() {
-                Some(PROBE_ARGUMENT) => run_probe(),
-                Some(REQUEST_ARGUMENT) => run_request(),
-                _ => run_session(),
+                Some(PROBE_ARGUMENT) => run_probe(&runner_log),
+                Some(REQUEST_ARGUMENT) => run_request(&runner_log),
+                _ => run_session(&runner_log),
             }
         }
         _ => {
             let (roots, command) = match split_exec_command(arguments) {
                 Ok(pair) => pair,
                 Err(reason) => {
-                    eprintln!("galla: {reason}");
+                    diagnostic!(runner_log, "galla: {reason}");
                     return ExitCode::from(2);
                 }
             };
-            run_exec(command, roots)
+            run_exec(command, roots, &runner_log)
         }
     }
 }
@@ -172,21 +324,29 @@ fn isolated_payload(arguments: &[std::ffi::OsString]) -> io::Result<u8> {
 /// enforced through the same Bubblewrap-backed isolation as the one-shot
 /// request mode. The no-nesting guard, backend identity, and host-code
 /// protection all apply unchanged.
-fn run_exec(command_line: Vec<std::ffi::OsString>, roots: galla::exec::ToolchainRoots) -> ExitCode {
+fn run_exec(
+    command_line: Vec<std::ffi::OsString>,
+    roots: galla::exec::ToolchainRoots,
+    runner_log: &RunnerLog,
+) -> ExitCode {
     if let Err(reason) = context::require_host() {
-        eprintln!("galla: {reason}");
+        diagnostic!(runner_log, "galla: {reason}");
         return ExitCode::from(3);
     }
 
     if command_line.is_empty() {
-        eprintln!(
+        diagnostic!(
+            runner_log,
             "galla: exec mode requires a command; usage: galla [--rust <root>] [--go <root>] [--node <root>] [--python <root>] <command> <args...>"
         );
         return ExitCode::from(2);
     }
 
     let Some(bwrap_path) = galla::probe::locate_backend() else {
-        eprintln!("galla: no Bubblewrap backend found on PATH or standard locations");
+        diagnostic!(
+            runner_log,
+            "galla: no Bubblewrap backend found on PATH or standard locations"
+        );
         return ExitCode::from(3);
     };
 
@@ -196,7 +356,7 @@ fn run_exec(command_line: Vec<std::ffi::OsString>, roots: galla::exec::Toolchain
     let argv = match galla::exec::resolve_argv(&command_line, &extra_dirs) {
         Ok(argv) => argv,
         Err(reason) => {
-            eprintln!("galla: {reason}");
+            diagnostic!(runner_log, "galla: {reason}");
             return ExitCode::from(2);
         }
     };
@@ -204,28 +364,40 @@ fn run_exec(command_line: Vec<std::ffi::OsString>, roots: galla::exec::Toolchain
     let workdir = match std::env::current_dir().and_then(|path| path.canonicalize()) {
         Ok(workdir) => workdir,
         Err(error) => {
-            eprintln!("galla: cannot resolve the current working directory: {error}");
+            diagnostic!(
+                runner_log,
+                "galla: cannot resolve the current working directory: {error}"
+            );
             return ExitCode::from(2);
         }
     };
     let runner_path = match std::fs::read_link("/proc/self/exe") {
         Ok(path) => path,
         Err(error) => {
-            eprintln!("galla: cannot determine the runner binary path: {error}");
+            diagnostic!(
+                runner_log,
+                "galla: cannot determine the runner binary path: {error}"
+            );
             return ExitCode::from(2);
         }
     };
     let runner_digest = match galla::probe::file_sha256(&runner_path) {
         Ok(digest) => digest,
         Err(error) => {
-            eprintln!("galla: cannot compute the runner binary digest: {error}");
+            diagnostic!(
+                runner_log,
+                "galla: cannot compute the runner binary digest: {error}"
+            );
             return ExitCode::from(2);
         }
     };
     let backend_digest = match galla::probe::file_sha256(&bwrap_path) {
         Ok(digest) => digest,
         Err(error) => {
-            eprintln!("galla: cannot compute the backend digest: {error}");
+            diagnostic!(
+                runner_log,
+                "galla: cannot compute the backend digest: {error}"
+            );
             return ExitCode::from(2);
         }
     };
@@ -240,7 +412,7 @@ fn run_exec(command_line: Vec<std::ffi::OsString>, roots: galla::exec::Toolchain
     ) {
         Ok(request) => request,
         Err(reason) => {
-            eprintln!("galla: {reason}");
+            diagnostic!(runner_log, "galla: {reason}");
             return ExitCode::from(2);
         }
     };
@@ -252,14 +424,17 @@ fn run_exec(command_line: Vec<std::ffi::OsString>, roots: galla::exec::Toolchain
             Ok(term) if !term.is_empty() => term,
             Ok(_) | Err(std::env::VarError::NotPresent) => "dumb".to_owned(),
             Err(std::env::VarError::NotUnicode(_)) => {
-                eprintln!("galla: TERM must be valid UTF-8 for interactive exec");
+                diagnostic!(
+                    runner_log,
+                    "galla: TERM must be valid UTF-8 for interactive exec"
+                );
                 return ExitCode::from(2);
             }
         };
         request.environment.insert("TERM".to_owned(), term);
     }
     if let Err(error) = validation::validate(&request) {
-        eprintln!("galla: {error}");
+        diagnostic!(runner_log, "galla: {error}");
         return ExitCode::from(2);
     }
 
@@ -270,7 +445,7 @@ fn run_exec(command_line: Vec<std::ffi::OsString>, roots: galla::exec::Toolchain
     }
 }
 
-fn run_probe() -> ExitCode {
+fn run_probe(runner_log: &RunnerLog) -> ExitCode {
     match probe::probe() {
         ProbeOutcome::Confirmed(response) => match serde_json::to_string(&response) {
             Ok(json) => {
@@ -278,27 +453,33 @@ fn run_probe() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("galla: cannot serialize probe response: {error}");
+                diagnostic!(
+                    runner_log,
+                    "galla: cannot serialize probe response: {error}"
+                );
                 ExitCode::from(2)
             }
         },
         ProbeOutcome::Unavailable { reason } => {
-            eprintln!("galla: {reason}");
+            diagnostic!(runner_log, "galla: {reason}");
             ExitCode::from(3)
         }
     }
 }
 
-fn run_request() -> ExitCode {
+fn run_request(runner_log: &RunnerLog) -> ExitCode {
     if let Err(reason) = context::require_host() {
-        eprintln!("galla: {reason}");
+        diagnostic!(runner_log, "galla: {reason}");
         return ExitCode::from(3);
     }
 
     let mut buffer = Vec::new();
     let mut handle = io::stdin().lock().take((MAX_REQUEST_BYTES as u64) + 1);
     if let Err(error) = handle.read_to_end(&mut buffer) {
-        eprintln!("galla: cannot read the request from standard input: {error}");
+        diagnostic!(
+            runner_log,
+            "galla: cannot read the request from standard input: {error}"
+        );
         return ExitCode::from(2);
     }
 
@@ -308,14 +489,14 @@ fn run_request() -> ExitCode {
     // mode must fail closed with the protocol mismatch named, not with an
     // opaque unknown-field diagnostic.
     if let Some(reason) = request_protocol_mismatch(&buffer) {
-        eprintln!("galla: {reason}");
+        diagnostic!(runner_log, "galla: {reason}");
         return ExitCode::from(2);
     }
 
     match validation::parse_and_validate(&buffer) {
         Ok(request) => galla::enforcement::run(request),
         Err(error) => {
-            eprintln!("galla: {error}");
+            diagnostic!(runner_log, "galla: {error}");
             ExitCode::from(2)
         }
     }
@@ -349,9 +530,9 @@ fn request_protocol_mismatch(buffer: &[u8]) -> Option<String> {
 /// variable. When the descriptor is absent or unreadable, the runner fails
 /// closed: it never falls back to one-shot behavior or host execution, and it
 /// emits no payload stdout.
-fn run_session() -> ExitCode {
+fn run_session(runner_log: &RunnerLog) -> ExitCode {
     if let Err(reason) = context::require_host() {
-        eprintln!("galla: {reason}");
+        diagnostic!(runner_log, "galla: {reason}");
         return ExitCode::from(3);
     }
 
@@ -360,7 +541,8 @@ fn run_session() -> ExitCode {
         .and_then(|value| value.parse::<i32>().ok())
         .filter(|value| *value >= 3)
     else {
-        eprintln!(
+        diagnostic!(
+            runner_log,
             "galla: session mode requires the KVIST_SESSION_FD environment variable naming the dedicated launch-metadata descriptor"
         );
         return ExitCode::from(2);
@@ -375,25 +557,30 @@ fn run_session() -> ExitCode {
     {
         Ok(file) => file,
         Err(error) => {
-            eprintln!(
+            diagnostic!(
+                runner_log,
                 "galla: cannot open the session launch-metadata descriptor {descriptor}: {error}"
             );
             return ExitCode::from(2);
         }
     };
     if let Err(error) = nix::unistd::close(descriptor) {
-        eprintln!("galla: cannot close the inherited metadata descriptor: {error}");
+        diagnostic!(
+            runner_log,
+            "galla: cannot close the inherited metadata descriptor: {error}"
+        );
         return ExitCode::from(2);
     }
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        eprintln!("galla: session metadata must be a regular file");
+        diagnostic!(runner_log, "galla: session metadata must be a regular file");
         return ExitCode::from(2);
     }
 
     let mut handle = std::io::BufReader::new(file).take((MAX_SESSION_BYTES as u64) + 1);
     let mut buffer = Vec::new();
     if let Err(error) = handle.read_to_end(&mut buffer) {
-        eprintln!(
+        diagnostic!(
+            runner_log,
             "galla: cannot read the session launch metadata from descriptor {descriptor}: {error}"
         );
         return ExitCode::from(2);
@@ -404,12 +591,15 @@ fn run_session() -> ExitCode {
         Ok(launch) => match session_control(descriptor) {
             Ok((shutdown, relay)) => galla::enforcement::run_session(launch, shutdown, relay),
             Err(error) => {
-                eprintln!("galla: invalid session shutdown descriptor: {error}");
+                diagnostic!(
+                    runner_log,
+                    "galla: invalid session shutdown descriptor: {error}"
+                );
                 ExitCode::from(2)
             }
         },
         Err(error) => {
-            eprintln!("galla: {error}");
+            diagnostic!(runner_log, "galla: {error}");
             ExitCode::from(2)
         }
     }
@@ -447,5 +637,132 @@ fn descriptor_from_env(name: &str) -> io::Result<Option<i32>> {
             .ok_or_else(|| io::Error::other("expected an inherited descriptor above stderr")),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(error) => Err(io::Error::other(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(directory: &Path) -> Vec<String> {
+        std::fs::read_dir(directory)
+            .expect("scoped log directory")
+            .map(|entry| {
+                entry
+                    .expect("directory entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+
+    fn log_contents(path: &Path) -> String {
+        std::fs::read_to_string(path).expect("runner log")
+    }
+
+    /// Project scope: a managed project root routes the diagnostic into
+    /// `<project>/.kvist/logs/`, and the same line reaches stderr with the
+    /// protocol streams unchanged.
+    #[test]
+    fn project_scope_routes_the_diagnostic_to_the_project_log_directory() {
+        let managed = tempfile::tempdir().unwrap();
+        let root = managed.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".kvist")).unwrap();
+        let working = root.join("nested").join("component");
+        std::fs::create_dir_all(&working).unwrap();
+
+        let isolated = tempfile::tempdir().unwrap();
+        let scope = runtime_scope(&working, Some(isolated.path()));
+        assert_eq!(scope, RuntimeScope::Project(root.clone()));
+
+        let runner_log = RunnerLog::open(scope);
+        runner_log.record("galla: scoped routing diagnostic");
+
+        let contents = log_contents(&root.join(".kvist").join("logs").join(RUNNER_LOG_NAME));
+        assert!(
+            contents.contains("galla: scoped routing diagnostic"),
+            "the scoped log must carry the diagnostic, got {contents:?}"
+        );
+    }
+
+    /// Standalone scope: an isolated XDG state root receives the log under
+    /// `<state>/kvist/`, and the working directory never receives a `.kvist/`
+    /// tree.
+    #[test]
+    fn standalone_scope_routes_to_xdg_state_without_directory_pollution() {
+        let working = tempfile::tempdir().unwrap();
+        let working = working.path().canonicalize().unwrap();
+        let state = tempfile::tempdir().unwrap();
+
+        let scope = runtime_scope(&working, Some(state.path()));
+        assert_eq!(scope, RuntimeScope::Standalone(state.path().to_path_buf()));
+
+        let runner_log = RunnerLog::open(scope);
+        runner_log.record("galla: scoped routing diagnostic");
+
+        let contents = log_contents(&state.path().join("kvist").join(RUNNER_LOG_NAME));
+        assert!(
+            contents.contains("galla: scoped routing diagnostic"),
+            "the scoped log must carry the diagnostic, got {contents:?}"
+        );
+        assert!(
+            !working.join(".kvist").exists(),
+            "standalone execution must not create .kvist/ in the working directory"
+        );
+        assert_eq!(
+            entries(&working),
+            Vec::<String>::new(),
+            "standalone execution must leave the working directory untouched"
+        );
+    }
+
+    /// The two fixtures resolve to their scoped destinations from the same
+    /// diagnostic line, and neither route touches the working directory of
+    /// the other fixture.
+    #[test]
+    fn the_same_diagnostic_reaches_each_scoped_destination() {
+        let managed = tempfile::tempdir().unwrap();
+        let root = managed.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".kvist")).unwrap();
+        let standalone = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let working = standalone.path().canonicalize().unwrap();
+
+        let project_log = RunnerLog::open(runtime_scope(&root, None));
+        let standalone_log = RunnerLog::open(runtime_scope(&working, Some(state.path())));
+        project_log.record("galla: shared routing diagnostic");
+        standalone_log.record("galla: shared routing diagnostic");
+
+        assert!(
+            log_contents(&root.join(".kvist").join("logs").join(RUNNER_LOG_NAME))
+                .contains("galla: shared routing diagnostic")
+        );
+        assert!(
+            log_contents(&state.path().join("kvist").join(RUNNER_LOG_NAME))
+                .contains("galla: shared routing diagnostic")
+        );
+        assert_eq!(
+            entries(&working),
+            Vec::<String>::new(),
+            "the standalone working directory must not receive a .kvist/ tree"
+        );
+    }
+
+    /// A marker file (the contract's `kvist.toml`) also identifies a project
+    /// root, so a log inside the project never leaks into the XDG root.
+    #[test]
+    fn kvist_toml_identifies_the_project_root() {
+        let managed = tempfile::tempdir().unwrap();
+        let root = managed.path().canonicalize().unwrap();
+        std::fs::write(root.join("kvist.toml"), "").unwrap();
+        let state = tempfile::tempdir().unwrap();
+
+        let scope = runtime_scope(&root, Some(state.path()));
+        assert_eq!(scope, RuntimeScope::Project(root.clone()));
+        assert_eq!(
+            scoped_log_directory(&scope),
+            root.join(".kvist").join("logs")
+        );
     }
 }

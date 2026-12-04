@@ -2220,6 +2220,7 @@ fn assess_attempt_journal(
             | "verification-resource-recovery"
             | "verification-environment-recovery"
             | "review-cancelled"
+            | "attempt-cancelled"
             | "continuation" => {
                 attempt.execution_observed = true;
                 attempt.deferred = event.get("deferred").and_then(Value::as_bool) == Some(true)
@@ -5310,10 +5311,10 @@ fn run_task_under_lock(
     project_dir: &Path,
     component_path: &Path,
     (task_id, public_id): (&str, &str),
-    stream: bool,
-    allow_control: bool,
+    (stream, allow_control): (bool, bool),
     continuous: bool,
     inherited_lock: Option<&TaskLock>,
+    baseline_cache: &mut crate::sandbox::RustBaselineCache,
 ) -> Result<String> {
     let readiness = crate::rust_readiness::inspect(project_dir)?;
     let started = std::time::Instant::now();
@@ -5329,12 +5330,16 @@ fn run_task_under_lock(
             stream,
             allow_control,
             readiness,
+            baseline_cache,
         },
         continuous,
         inherited_lock,
         &mut explanation,
     );
     let result = result.map_err(|error| {
+        if matches!(error, KvistError::TaskRunCancelled { .. }) {
+            return error;
+        }
         attention::failure(
             project_dir,
             component_path,
@@ -5350,17 +5355,18 @@ fn run_task_under_lock(
     result
 }
 
-struct RunControls {
+struct RunControls<'a> {
     stream: bool,
     allow_control: bool,
     readiness: crate::rust_readiness::Readiness,
+    baseline_cache: &'a mut crate::sandbox::RustBaselineCache,
 }
 
 fn execute_task_under_lock(
     project_dir: &Path,
     component_path: &Path,
     task_id: &str,
-    controls: RunControls,
+    controls: RunControls<'_>,
     continuous: bool,
     inherited_lock: Option<&TaskLock>,
     explanation: &mut Option<String>,
@@ -5369,6 +5375,7 @@ fn execute_task_under_lock(
         stream,
         allow_control,
         readiness,
+        baseline_cache,
     } = controls;
     let validate = if continuous {
         validate_continuous_context
@@ -5459,6 +5466,17 @@ fn execute_task_under_lock(
 
         let task = &queue.tasks[task_index];
 
+        let cancelled_before_authoring = || KvistError::TaskRunCancelled {
+            task_id: task.public_id().to_owned(),
+            reason: "Interrupted before authoring; the queue was not changed.".into(),
+        };
+        let classify_admission_error = |error| {
+            if crate::agent::error_stop(&error) == sav::runtime::StopReason::Cancelled {
+                cancelled_before_authoring()
+            } else {
+                error
+            }
+        };
         if task.status != TaskStatus::InProgress {
             validate_transition(task, &queue.tasks, TaskStatus::InProgress, None)?;
         } else if !is_runnable_task(task, &queue.tasks) {
@@ -5493,6 +5511,8 @@ fn execute_task_under_lock(
                 "Resuming verification for `{}` without model execution...",
                 task.public_id()
             );
+            let scopes = verification_source_scopes(&context)?;
+            pause.require_retained_scopes(&scopes, task.kind)?;
             let result = verify_task_controlled(
                 component_path,
                 task,
@@ -5505,8 +5525,15 @@ fn execute_task_under_lock(
                 continuous,
                 rust_verification,
                 || Ok(()),
-            )?;
-            require_current_verification_scopes(&context, &pause.scopes)?;
+            );
+            if verification_interrupted(&result) || sav::take_interrupted() {
+                return Err(KvistError::TaskRunCancelled {
+                    task_id: task.public_id().to_owned(),
+                    reason: "Verification was cancelled; the verification-only handoff remains available.".into(),
+                });
+            }
+            let result = result?;
+            require_current_verification_scopes(&context, &scopes)?;
             let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
             let journal = existing_attempt_path(&context.component_dir, task_id);
             if task.kind == TaskKind::ContractTest && result.tests_failed {
@@ -5553,7 +5580,7 @@ fn execute_task_under_lock(
                     "command": result.command, "exit_code": result.exit_code,
                     "regression_tests": task.regression_tests,
                     "expected_test_result": (!task.regression_tests.is_empty()).then_some("green"),
-                    "source_scopes": pause.scopes,
+                    "source_scopes": scopes,
                     "stdout": redact_bounded(result.stdout, &redactions, 16384),
                     "stderr": redact_bounded(result.stderr, &redactions, 16384),
                 }),
@@ -5605,7 +5632,8 @@ fn execute_task_under_lock(
                     policy_identity: &policy_identity,
                 },
                 &sav::CancellationToken::new(),
-            )?;
+            )
+            .map_err(classify_admission_error)?;
         } else if rust_verification {
             crate::rust_readiness::require_lockfile(project_dir)?;
         }
@@ -5672,8 +5700,65 @@ fn execute_task_under_lock(
                 suite.as_deref(),
             )
             .map_err(continuous::component_fence)?;
+            if rust_verification {
+                let policy = task_verification_policy(&config)?;
+                let baseline = crate::sandbox::check_rust_verification_baseline(
+                    sandbox_config,
+                    project_dir,
+                    crate::vendor_command::ProtectedCargoAdmission {
+                        vcs: config.vcs,
+                        runner: &approved_runner,
+                        backend: &approved_backend,
+                        policy_identity: &policy_identity,
+                    },
+                    &context.component_dir,
+                    crate::sandbox::ExecutionOptions {
+                        timeout: Some(std::time::Duration::from_secs(policy.timeout_seconds)),
+                        output_limit: Some(policy.max_output_bytes),
+                        live_stdout: None,
+                    },
+                    suite.is_some(),
+                    baseline_cache,
+                )
+                .map_err(classify_admission_error)?;
+                if let Some(baseline) = baseline {
+                    if baseline.cancelled {
+                        return Err(cancelled_before_authoring());
+                    }
+                    if !baseline.timed_out
+                        && !baseline.output_limit_exceeded
+                        && !baseline.process_limit_exceeded()
+                        && baseline.output.status.code() == Some(101)
+                    {
+                        let sites = repair::FailureSites::observe(
+                            &context,
+                            "cargo build --offline --locked",
+                            "",
+                            &String::from_utf8_lossy(&baseline.output.stderr),
+                        );
+                        let write_scope = approved_write_scope(project_dir, &context, task.kind)?;
+                        if sites.external_only(&write_scope, suite.is_some()) {
+                            let reason = redact_bounded(
+                                format!(
+                                    "The approved offline build already fails outside this task's write scope; no inference ran.\n{}",
+                                    sites.describe(&write_scope, suite.is_some()),
+                                ),
+                                &evidence_redactions(&config),
+                                MAX_VERIFICATION_EVIDENCE_BYTES,
+                            );
+                            return Err(KvistError::TaskDeferred {
+                                task_id: task.public_id().to_owned(),
+                                reason,
+                            });
+                        }
+                    }
+                }
+            }
         }
 
+        if sav::take_interrupted() {
+            return Err(cancelled_before_authoring());
+        }
         // 2. Transition task status to InProgress atomically (if not already InProgress)
         let pre_status = task.status;
         if task.status != TaskStatus::InProgress {
@@ -5717,6 +5802,23 @@ fn execute_task_under_lock(
                 rust_verification,
                 || Ok(()),
             );
+            if verification_interrupted(&result) || sav::take_interrupted() {
+                let journal = attempt_path(&context.component_dir, &task.id)?;
+                let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
+                let attempt = agent_outcome::AgentAttempt {
+                    context: &context,
+                    lock,
+                    task_id: &task.id,
+                    item: task.public_id(),
+                    attempt_id: &attempt_id,
+                    journal: &journal,
+                    redactions: &evidence_redactions(&config),
+                };
+                return Err(attempt.interrupted(
+                    "Retained public-contract reverification was interrupted.",
+                    None,
+                )?);
+            }
             let mut observed_attempt = None;
             let verification = result.and_then(|result| {
                 require_current_verification_scopes(&context, &scopes)?;
@@ -5760,11 +5862,7 @@ fn execute_task_under_lock(
             .as_deref()
             .map(|suite| completion::changes(project_dir, &context.component_dir, Some(suite)))
             .transpose()?;
-        let write_scope = if let Some(suite) = &suite {
-            vec![contract_write_scope(project_dir, suite)?]
-        } else {
-            approved_write_scope(project_dir, &context, task.kind)?
-        };
+        let write_scope = approved_write_scope(project_dir, &context, task.kind)?;
         let pre_queue_digest = current_queue_digest(&context.component_dir)?;
 
         // Build the PreparedAttempt struct with all required fields.
@@ -5838,7 +5936,14 @@ fn execute_task_under_lock(
         } else {
             let lang = detect_language(&context.component_dir);
             context_files.extend(crate::agent::guidance_path(&context.component_dir, lang)?);
-            authoring_prompt(&context.component_path, &write_scope)
+            let mut prompt = authoring_prompt(&context.component_path, &write_scope);
+            if lang == "rust" {
+                // Teach the correct test lane so a nested Galla refusal stays a
+                // focused diagnostic instead of a first-time discovery.
+                prompt.push('\n');
+                prompt.push_str(repair::AUTHORING_NESTING_GUIDANCE);
+            }
+            prompt
         };
         let mut sequence = if review {
             None
@@ -5961,6 +6066,13 @@ fn execute_task_under_lock(
                         rust_verification,
                         || sequence.check(),
                     );
+                    if sequence.cancellation().is_cancelled() || verification_interrupted(&res) {
+                        let reason = attempt.cause(
+                            Some(&history.cause()),
+                            "Verification was interrupted; a passing result was not recorded.",
+                        );
+                        return Err(attempt.interrupted(&reason, Some(&run_result.log_path))?);
+                    }
                     if let Err(error @ KvistError::RustVerificationNotReady { .. }) = &res
                         && !sequence.cancellation().is_cancelled()
                     {
@@ -5975,11 +6087,17 @@ fn execute_task_under_lock(
                             rust_lockfile_scope.as_deref(),
                             scopes,
                             observe_changes()?,
+                            false,
                         )?;
                         let reason = attempt.cause(Some(&history.cause()), &format!(
                             "{error}\nAuthoring was retained. After repairing readiness and returning the task to pending, run it again to resume verification without inference."
                         ));
-                        return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                        return Err(attempt.block_authoring(
+                            &reason,
+                            &run_result,
+                            Some(sequence),
+                            false,
+                        )?);
                     }
                     let res = res.and_then(|verification| {
                         let scopes = scopes_before.and_then(|scopes| {
@@ -6006,6 +6124,45 @@ fn execute_task_under_lock(
                         history.remember(&verification_cause, &redactions);
                     }
                     let process_limit = verify_res.process_limit_exceeded;
+                    if rust_verification && agent_outcome::repairable(&verify_res) {
+                        let sites = repair::FailureSites::observe(
+                            &context,
+                            &verify_res.command,
+                            &verify_res.stdout,
+                            &verify_res.stderr,
+                        );
+                        let flat = task.kind == TaskKind::ContractTest;
+                        if sites.external_only(&write_scope, flat) {
+                            let external_suite = crate::contract_tests::relative_to_project(
+                                project_dir,
+                                &context.component_dir,
+                            )?
+                            .is_some_and(|suite| sites.includes_suite(&suite));
+                            verification_pause::Pause::record(
+                                &attempt,
+                                &queue,
+                                task,
+                                &policy_identity,
+                                &secret,
+                                needs_finalization,
+                                rust_lockfile_scope.as_deref(),
+                                scopes,
+                                observe_changes()?,
+                                external_suite,
+                            )?;
+                            let reason = attempt.cause(Some(&history.cause()), &format!(
+                                "Verification failed outside this task's write scope; no repair model was dispatched.\n{}\n\
+                                 Repair the owning input, recover this task to pending, then rerun the original mode to verify without inference.",
+                                sites.describe(&write_scope, flat)
+                            ));
+                            return Err(attempt.block_authoring(
+                                &reason,
+                                &run_result,
+                                Some(sequence),
+                                continuous,
+                            )?);
+                        }
+                    }
                     if task.kind == TaskKind::ContractTest
                         || (!process_limit && !agent_outcome::repairable(&verify_res))
                     {
@@ -6128,10 +6285,10 @@ fn execute_task_under_lock(
                             "{prompt}\n\n## Verification Failure (Repair Round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS})\n\
                          `{}` failed with exit code {:?}.\n\
                          {runtime_context}\n\
-                         Inspect the verification diagnostics, then use `read_file` with `search` (e.g. `{{\"path\": \"src/...\", \"search\": \"fn ...\"}}`) \
-                         or `start_line`/`end_line` to jump directly to the relevant code in `src/` or `tests/`, \
-                         fix the root cause using `edit_file` or `write_file`, then submit `report_result` alone \
-                         with file evidence so Kvist can re-run verification.",
+                         Inspect the diagnostics. For a path inside the approved scope, use `read_file` with a literal `search` \
+                         or a line range, e.g. `{{\"path\":\"src/lib.rs\",\"start_line\":1,\"end_line\":20}}`. \
+                         Resolve uncertain paths with `list_files`. Edit only owned files using `edit_file` \
+                         or `write_file`, then submit `report_result` alone with file evidence for reverification.",
                             verify_res.command, verify_res.exit_code
                         )
                     };
@@ -6154,7 +6311,10 @@ fn execute_task_under_lock(
                         },
                         Some(crate::agent::VerificationRepair {
                             prompt: &repair_prompt,
-                            diagnostics: &repair::failure_details(&verify_res, &redactions),
+                            diagnostics: &repair::failure_details(
+                                &repair::broker_diagnostics(&verify_res, &context),
+                                &redactions,
+                            ),
                         }),
                         None,
                         allow_control,
@@ -6245,7 +6405,9 @@ fn execute_task_under_lock(
                                                 .message()
                                         ),
                                     );
-                                    return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                                    return Err(
+                                        attempt.interrupted(&reason, Some(&run_result.log_path))?
+                                    );
                                 }
                             };
 
@@ -6298,6 +6460,7 @@ fn execute_task_under_lock(
                                         None,
                                         verified_scopes,
                                         changes,
+                                        false,
                                     )?;
                                     let reason = attempt.cause(Some(&history.cause()), &format!(
                                         "All checks passed, but the task deadline expired before completion was recorded. After explicit recovery to pending, run it again in the original mode to verify without inference.\n{}",
@@ -6317,7 +6480,12 @@ fn execute_task_under_lock(
                                         "Verification passed, but completion was interrupted: {error}\n{}",
                                         sequence.diagnostics(crate::agent::error_stop(&error)).message(),
                                     ));
-                                    return Err(attempt.block(&reason, Some(&run_result.log_path))?);
+                                    return Err(attempt.block_authoring(
+                                        &reason,
+                                        &run_result,
+                                        Some(sequence),
+                                        false,
+                                    )?);
                                 }
                             }
                             for event in events {
@@ -6567,6 +6735,7 @@ fn execute_task_under_lock(
             if !matches!(
                 error,
                 KvistError::TaskRunFailed { .. }
+                    | KvistError::TaskRunCancelled { .. }
                     | KvistError::TaskLocallyBlocked { .. }
                     | KvistError::TaskDeferred { .. }
                     | KvistError::ContinuousComponentFenced { .. }
@@ -6712,10 +6881,10 @@ pub fn run_task_or_item_with_controls(
                     project_dir,
                     component_path,
                     (&task_id, &task_id),
-                    stream,
-                    allow_control,
+                    (stream, allow_control),
                     false,
                     None,
+                    &mut crate::sandbox::RustBaselineCache::default(),
                 )
             }
         }
@@ -8264,6 +8433,13 @@ fn task_verification_policy(
     Ok(policy)
 }
 
+fn verification_interrupted(result: &Result<VerificationResult>) -> bool {
+    match result {
+        Ok(result) => result.cancelled,
+        Err(error) => crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn verify_task_controlled(
     component_path: &Path,
@@ -8757,6 +8933,7 @@ mod tests {
             None,
             verification_source_scopes(&context).unwrap(),
             vec![],
+            false,
         )
         .unwrap();
         let load = |task: &Task, secret: &[u8]| {
