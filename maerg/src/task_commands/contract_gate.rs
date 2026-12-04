@@ -48,7 +48,10 @@ pub(super) fn ready_for_reverification(
                 .into_values()
                 .find(|phases| phases.contains(&task.id))
                 .ok_or_else(|| {
-                    journal_error(&context.component_dir, "private contract task has no delivery item")
+                    journal_error(
+                        &context.component_dir,
+                        "private contract task has no delivery item",
+                    )
                 })
         })
         .transpose()?;
