@@ -13,6 +13,7 @@ use crate::task_commands::{
 };
 use crate::task_queue::valid_task_id;
 
+mod landing;
 mod replay;
 mod tree;
 
@@ -20,7 +21,7 @@ const STORAGE: &str = ".kvist/task-shelves";
 const RECEIPT: &str = "receipt.json";
 const LOCK_REASON: &str = "Kvist detached task shelf";
 const VERSION: u32 = 1;
-const MAX_RECEIPT_BYTES: u64 = 64 * 1024;
+const MAX_RECEIPT_BYTES: u64 = 2 * 1024 * 1024;
 const GIT_MARKER_BYTES: u64 = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +105,14 @@ enum State {
     },
     Parked {
         registration: Registration,
+    },
+    Landing {
+        registration: Registration,
+        prepared: landing::PreparedLanding,
+    },
+    Published {
+        registration: Registration,
+        commit: String,
     },
 }
 
@@ -469,6 +478,28 @@ impl<'a> Store<'a> {
         Ok(!value.is_empty())
     }
 
+    fn pin_object(&self, oid: &str) -> Result<()> {
+        if !self.existing_pin(oid)? {
+            let reference = self.pin_ref(oid);
+            git(
+                self.context,
+                None,
+                &[
+                    "-c",
+                    "core.fsync=all",
+                    "update-ref",
+                    "--no-deref",
+                    &reference,
+                    oid,
+                    &"0".repeat(oid.len()),
+                ],
+                &[],
+                8192,
+            )?;
+        }
+        reject(!self.existing_pin(oid)?, "shelf object could not be pinned")
+    }
+
     fn saved_tree(&self, record: &Record) -> Result<String> {
         if let Some(pin) = &record.saved {
             pin.phase.validate()?;
@@ -494,6 +525,26 @@ impl<'a> Store<'a> {
         reject(
             head_branch(self.context)? != (self.binding.base.clone(), self.binding.branch.clone()),
             "shelf target changed during admission",
+        )
+    }
+
+    fn check_projection(
+        &self,
+        registration: &Registration,
+        base_oid: &str,
+        base: &tree::Tree,
+        pinned: &tree::Tree,
+    ) -> Result<()> {
+        let projected = self.projected_context();
+        reject(
+            self.registration(&projected, base_oid)? != *registration,
+            "private projection is not its registered worktree",
+        )?;
+        self.require_index(&projected, base)?;
+        let expected = tree::from_objects(self.context, pinned)?;
+        reject(
+            tree::capture(&projected.project_dir, &expected, &BTreeSet::new())? != expected,
+            "private projection differs from the authenticated tree; preserve both copies",
         )
     }
 
@@ -528,6 +579,10 @@ impl<'a> Store<'a> {
         self.lock.revalidate()?;
         phase.validate()?;
         self.require_anchor()?;
+        reject(
+            path_metadata(&self.slot.join(landing::DIR))?.is_some(),
+            "retained landing data fences phase dispatch",
+        )?;
         let journal = self.journal(&phase)?;
         for event in Self::journal_events(&journal) {
             reject(
@@ -785,28 +840,7 @@ impl<'a> Store<'a> {
                 }
             }
         }
-        if !self.existing_pin(&tree_id)? {
-            let reference = self.pin_ref(&tree_id);
-            git(
-                self.context,
-                None,
-                &[
-                    "-c",
-                    "core.fsync=all",
-                    "update-ref",
-                    "--no-deref",
-                    &reference,
-                    &tree_id,
-                    &"0".repeat(tree_id.len()),
-                ],
-                &[],
-                8192,
-            )?;
-        }
-        reject(
-            !self.existing_pin(&tree_id)?,
-            "shelf tree could not be pinned",
-        )?;
+        self.pin_object(&tree_id)?;
         inspect()?;
         self.require_index(&projected, &base)?;
         reject(

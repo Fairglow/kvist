@@ -462,7 +462,14 @@ pub(super) fn advance(
     reflog: &str,
 ) -> Result<()> {
     let mut command = command(context, None);
-    command.args(["update-ref", "-m", reflog, "--stdin"]);
+    command.args([
+        "-c",
+        "core.fsync=all",
+        "update-ref",
+        "-m",
+        reflog,
+        "--stdin",
+    ]);
     transaction(command, commit, expected, || {
         // Validate the branch with HEAD and its referent locked.
         let current = head_branch(context)?;

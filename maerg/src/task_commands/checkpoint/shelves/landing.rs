@@ -1,0 +1,535 @@
+use std::os::unix::fs::PermissionsExt;
+
+use nix::{
+    errno::Errno,
+    fcntl::{RenameFlags, renameat2},
+    sys::stat::{Mode, mkdirat},
+};
+
+use super::*;
+use crate::task_commands::checkpoint::make_commit;
+
+pub(super) const DIR: &str = "landing";
+const INDEX: &str = "index.post";
+
+pub(in crate::task_commands) struct QueueUpdate<'a> {
+    pub before: &'a [u8],
+    pub live_after: &'a [u8],
+    pub committed_after: &'a [u8],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PreparedLanding {
+    commit: String,
+    paths: BTreeMap<String, Images>,
+    index_before: FileState,
+    index_after: FileState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Images {
+    before: Option<FileState>,
+    after: Option<FileState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Position {
+    Before,
+    After,
+    Fenced,
+}
+
+impl Store<'_> {
+    /// Prepare against a saved, verified projection. The queue's live image
+    /// can include other items' private dispositions; its commit image cannot.
+    pub(in crate::task_commands) fn prepare_landing(&self, queue: QueueUpdate<'_>) -> Result<()> {
+        self.lock.revalidate()?;
+        self.require_anchor()?;
+        let record = self.read()?.ok_or_else(|| fail("no shelf to publish"))?;
+        let State::Parked { registration } = &record.state else {
+            return Err(fail("publication needs a parked shelf"));
+        };
+        self.require_binding(&record)?;
+        let projected = self.projected_context();
+        let base = tree::entries(self.context, &record.binding.base)?;
+        let saved = self.saved_tree(&record)?;
+        let pinned = tree::entries(self.context, &saved)?;
+        self.check_projection(registration, &record.binding.base, &base, &pinned)?;
+        let before = tree::from_objects(self.context, &base)?;
+        let after = tree::from_objects(self.context, &pinned)?;
+        let scope = Snapshot {
+            component: self.binding.component.clone(),
+            entries: BTreeMap::new(),
+        };
+        let mut paths = BTreeMap::new();
+        let mut changes = BTreeMap::new();
+        for path in base
+            .keys()
+            .chain(pinned.keys().filter(|p| !base.contains_key(*p)))
+        {
+            if base.get(path) == pinned.get(path) {
+                continue;
+            }
+            reject(
+                !self.allowed_path(TaskKind::Implementation, path)?
+                    && !self.allowed_path(TaskKind::ContractTest, path)?,
+                "saved delta is outside source and contract test ownership",
+            )?;
+            paths.insert(
+                path.clone(),
+                Images {
+                    before: before.get(path).cloned(),
+                    after: after.get(path).cloned(),
+                },
+            );
+            changes.insert(
+                scope.local_path(path)?,
+                Change {
+                    before: base.get(path).map(|entry| entry.git_entry()),
+                    after: pinned.get(path).map(|entry| entry.git_entry()),
+                },
+            );
+        }
+        let queue_path = scope.repo_path("TODOS.yaml");
+        let queue_mode = base
+            .get(&queue_path)
+            .ok_or_else(|| fail("task queue must be committed before detached publication"))?
+            .mode;
+        reject(
+            [queue.before, queue.live_after, queue.committed_after]
+                .iter()
+                .any(|bytes| bytes.len() as u64 > MAX_SCOPE_FILE_BYTES),
+            "task queue exceeds the publication bound",
+        )?;
+        paths.insert(
+            queue_path.clone(),
+            Images {
+                before: Some(image(queue.before, queue_mode)),
+                after: Some(image(queue.live_after, queue_mode)),
+            },
+        );
+        let queue_oid = text(git(
+            self.context,
+            None,
+            &[
+                "-c",
+                "core.fsync=all",
+                "hash-object",
+                "-w",
+                "--no-filters",
+                "--stdin",
+            ],
+            queue.committed_after,
+            128,
+        )?)?;
+        let queue_entry = GitEntry {
+            mode: queue_mode,
+            oid: queue_oid,
+        };
+        let old_queue = base.get(&queue_path).map(|entry| entry.git_entry());
+        if old_queue.as_ref() != Some(&queue_entry) {
+            changes.insert(
+                "TODOS.yaml".to_owned(),
+                Change {
+                    before: old_queue,
+                    after: Some(queue_entry),
+                },
+            );
+        }
+        reject(
+            changes.is_empty() || paths.len() > MAX_SCOPE_ENTRIES,
+            "publication has no commit delta or too many paths",
+        )?;
+
+        let root = open_dir(&self.binding.project)?;
+        verify_live(&root, &paths, Position::Before)?;
+        let index = index_path(self.context)?;
+        let (index_before, index_bytes) = read_index(&index)?;
+        let expected = paths
+            .keys()
+            .filter_map(|path| {
+                base.get(path)
+                    .map(|entry| (path.as_str(), entry.git_entry()))
+            })
+            .collect();
+        verify_overlap(self.context, &index, &paths, &expected)?;
+        let commit = make_commit(
+            self.context,
+            &index,
+            &self.binding.base,
+            &scope,
+            &changes,
+            &format!(
+                "checkpoint({}): complete {} execution (unaccepted)",
+                self.binding.component, self.binding.item
+            ),
+        )?;
+        let landed = tree::entries(self.context, &commit)?;
+        let mut expected = base;
+        for (path, change) in &changes {
+            let path = scope.repo_path(path);
+            if let Some(entry) = &change.after {
+                let actual = landed
+                    .get(&path)
+                    .filter(|actual| actual.git_entry() == *entry)
+                    .ok_or_else(|| fail("prepared commit is missing an owned postimage"))?;
+                expected.insert(path, actual.clone());
+            } else {
+                expected.remove(&path);
+            }
+        }
+        reject(
+            landed != expected,
+            "prepared commit contains an unexpected delta",
+        )?;
+        let stage = self.slot.join(DIR);
+        io(create_private(&stage)).map_err(|error| {
+            fail(format!(
+                "cannot reserve landing data; inspect retained slot: {error}"
+            ))
+        })?;
+        sync_directory(&self.slot)?;
+        for (i, (path, images)) in paths.iter().enumerate() {
+            if images.before != images.after
+                && let Some(expected) = &images.after
+            {
+                let bytes = if path == &queue_path {
+                    queue.live_after.to_vec()
+                } else {
+                    tree::image(&projected.project_dir, path, MAX_SCOPE_FILE_BYTES)?.1
+                };
+                reject(
+                    image(&bytes, expected.mode) != *expected,
+                    "shelf changed while staging a postimage",
+                )?;
+                stage_file(&stage.join(i.to_string()), &bytes, expected.mode & 0o777)?;
+            }
+        }
+        let post = stage.join(INDEX);
+        stage_file(&post, &index_bytes, 0o600)?;
+        write_entries(self.context, &post, &scope, &changes)?;
+        let (index_after, _) = read_index(&post)?;
+        let expected = paths
+            .keys()
+            .filter_map(|path| {
+                landed
+                    .get(path)
+                    .map(|entry| (path.as_str(), entry.git_entry()))
+            })
+            .collect();
+        verify_overlap(self.context, &post, &paths, &expected)?;
+        io(io(File::open(&post))?.sync_all())?;
+        sync_directory(&stage)?;
+        self.pin_object(&commit)?;
+        let prepared = PreparedLanding {
+            commit,
+            paths,
+            index_before,
+            index_after,
+        };
+        reject(
+            self.position(&record, &prepared)? != Position::Before,
+            "target, index, queue or worktree changed during preparation",
+        )?;
+        self.write(
+            &Record {
+                state: State::Landing {
+                    registration: registration.clone(),
+                    prepared,
+                },
+                ..record.clone()
+            },
+            Some(&record),
+        )
+    }
+
+    pub(in crate::task_commands) fn finish_landing(&self) -> Result<String> {
+        self.finish_landing_with(|| Ok(()))
+    }
+
+    pub(super) fn finish_landing_with(
+        &self,
+        before_move: impl FnOnce() -> Result<()>,
+    ) -> Result<String> {
+        self.lock.revalidate()?;
+        let record = self.read()?.ok_or_else(|| fail("no retained landing"))?;
+        let State::Landing {
+            registration,
+            prepared,
+        } = &record.state
+        else {
+            if let State::Published { commit, .. } = record.state {
+                return Ok(commit);
+            }
+            return Err(fail("no prepared landing to recover"));
+        };
+        reject(
+            record.binding.definition != self.binding.definition
+                || record.binding.policy != self.binding.policy
+                || !self.existing_pin(&prepared.commit)?,
+            "landing approval or retained commit no longer matches",
+        )?;
+        match self.position(&record, prepared)? {
+            Position::Before => {
+                let stage = self.slot.join(DIR);
+                let stage_dir = private_dir(&stage)?;
+                let root = open_dir(&self.binding.project)?;
+                let (state, index_after) = read_index(&stage.join(INDEX))?;
+                reject(
+                    state != prepared.index_after,
+                    "retained index postimage changed",
+                )?;
+                super::super::publish_index(
+                    self.context,
+                    &prepared.commit,
+                    &record.binding.base,
+                    (&record.binding.base, &record.binding.branch),
+                    "Kvist detached task checkpoint (UNACCEPTED)",
+                    |index| {
+                        reject(
+                            read_index(index)?.0 != prepared.index_before,
+                            "Git index changed before landing",
+                        )?;
+                        io(fs::write(index, index_after))
+                    },
+                    || {
+                        reject(
+                            self.position(&record, prepared)? != Position::Before,
+                            "landing pre-state changed before moving paths",
+                        )?;
+                        before_move()?;
+                        for (i, (path, images)) in prepared.paths.iter().enumerate() {
+                            move_image(&root, &stage_dir, path, &i.to_string(), images)?;
+                        }
+                        verify_live(&root, &prepared.paths, Position::After)?;
+                        verify_stage(&stage_dir, &prepared.paths, Position::After)
+                    },
+                )?;
+            }
+            Position::After => {}
+            Position::Fenced => {
+                return Err(fail(
+                    "landing is fenced: ref, index, queue, worktree or backup diverged; preserve the private slot and inspect both copies",
+                ));
+            }
+        }
+        reject(
+            self.position(&record, prepared)? != Position::After,
+            "landing changed before queue reconciliation; preserve both copies",
+        )?;
+        let commit = prepared.commit.clone();
+        self.write(
+            &Record {
+                state: State::Published {
+                    registration: registration.clone(),
+                    commit: commit.clone(),
+                },
+                ..record.clone()
+            },
+            Some(&record),
+        )?;
+        Ok(commit)
+    }
+
+    fn position(&self, record: &Record, prepared: &PreparedLanding) -> Result<Position> {
+        let (head, branch) = head_branch(self.context)?;
+        if branch != record.binding.branch {
+            return Ok(Position::Fenced);
+        }
+        let index = read_index(&index_path(self.context)?)?.0;
+        let position = if head == record.binding.base && index == prepared.index_before {
+            Position::Before
+        } else if head == prepared.commit && index == prepared.index_after {
+            Position::After
+        } else {
+            return Ok(Position::Fenced);
+        };
+        let root = open_dir(&self.binding.project)?;
+        let stage = private_dir(&self.slot.join(DIR))?;
+        verify_live(&root, &prepared.paths, position)?;
+        verify_stage(&stage, &prepared.paths, position)?;
+        Ok(position)
+    }
+}
+
+impl tree::TreeEntry {
+    fn git_entry(&self) -> GitEntry {
+        GitEntry {
+            mode: self.mode,
+            oid: self.oid.clone(),
+        }
+    }
+}
+
+fn image(bytes: &[u8], mode: u32) -> FileState {
+    FileState {
+        digest: hex::encode(Sha256::digest(bytes)),
+        mode,
+        size: bytes.len() as u64,
+    }
+}
+
+fn stage_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    let mut file = io(OpenOptions::new().write(true).create_new(true).open(path))?;
+    io(file.set_permissions(fs::Permissions::from_mode(mode)))?;
+    io(file.write_all(bytes))?;
+    io(file.sync_all())
+}
+
+fn read_index(path: &Path) -> Result<(FileState, Vec<u8>)> {
+    let directory = open_dir(parent_dir(path)?)?;
+    let mut file =
+        open_child(&directory, name(path)?)?.ok_or_else(|| fail("publication index is missing"))?;
+    bounded_state(&mut file, MAX_INDEX)
+}
+
+fn verify_overlap(
+    context: &TaskContext,
+    index: &Path,
+    paths: &BTreeMap<String, Images>,
+    expected: &BTreeMap<&str, GitEntry>,
+) -> Result<()> {
+    let args = ["ls-files", "-v", "--stage", "-z"];
+    let output = git(context, Some(index), &args, &[], MAX_GIT_OUTPUT)?;
+    let mut seen = 0;
+    for row in output
+        .split(|byte| *byte == 0)
+        .filter(|row| !row.is_empty())
+    {
+        let row = std::str::from_utf8(row).map_err(|_| fail("non-UTF-8 Git index path"))?;
+        let (fields, path) = row
+            .split_once('\t')
+            .ok_or_else(|| fail("invalid Git index row"))?;
+        if let Some(entry) = expected.get(path) {
+            reject(
+                fields != format!("H {:o} {} 0", entry.mode, entry.oid),
+                &format!("staged or flagged overlap at {path:?}"),
+            )?;
+            seen += 1;
+            continue;
+        }
+        let prefix = format!("{path}/");
+        reject(
+            paths.contains_key(path)
+                || path
+                    .match_indices('/')
+                    .any(|(i, _)| paths.contains_key(&path[..i]))
+                || paths
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|(p, _)| p.starts_with(&prefix)),
+            &format!("staged path overlaps detached publication at {path:?}"),
+        )?;
+    }
+    reject(
+        seen != expected.len(),
+        "a publication path was removed from the Git index",
+    )
+}
+
+fn parent(root: &File, path: &str, create: bool) -> Result<Option<File>> {
+    reject(!tree::valid_path(path), "invalid landing path")?;
+    let mut directory = io(root.try_clone())?;
+    if let Some((parents, _)) = path.rsplit_once('/') {
+        for part in parents.split('/') {
+            if create {
+                match mkdirat(&directory, part, Mode::from_bits_truncate(0o755)) {
+                    Ok(()) => io(directory.sync_all())?,
+                    Err(Errno::EEXIST) => {}
+                    Err(error) => {
+                        return Err(fail(format!("cannot create landing directory: {error}")));
+                    }
+                }
+            }
+            let Some(child) = open_child(&directory, part)? else {
+                return Ok(None);
+            };
+            reject(
+                !io(child.metadata())?.is_dir(),
+                "landing ancestor is not a directory",
+            )?;
+            directory = child;
+        }
+    }
+    Ok(Some(directory))
+}
+
+fn read_image(directory: &File, file: &str) -> Result<Option<FileState>> {
+    open_child(directory, file)?
+        .map(|mut file| state(&mut file).map(|(image, _)| image))
+        .transpose()
+}
+
+fn verify_live(root: &File, paths: &BTreeMap<String, Images>, position: Position) -> Result<()> {
+    for (path, images) in paths {
+        let expected = if position == Position::Before {
+            &images.before
+        } else {
+            &images.after
+        };
+        let actual = match parent(root, path, false)? {
+            Some(directory) => read_image(&directory, name(Path::new(path))?)?,
+            None => None,
+        };
+        reject(
+            actual != *expected,
+            &format!(
+                "landing is fenced: queue or worktree differs at {path:?}; preserve both copies"
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn verify_stage(stage: &File, paths: &BTreeMap<String, Images>, position: Position) -> Result<()> {
+    for (i, (path, images)) in paths.iter().enumerate() {
+        let expected = if images.before == images.after {
+            &None
+        } else if position == Position::Before {
+            &images.after
+        } else {
+            &images.before
+        };
+        reject(
+            read_image(stage, &i.to_string())? != *expected,
+            &format!(
+                "landing is fenced: staged or displaced image at {path:?} differs; preserve both copies"
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn move_image(root: &File, stage: &File, path: &str, slot: &str, images: &Images) -> Result<()> {
+    if images.before == images.after {
+        return Ok(());
+    }
+    let directory = parent(root, path, images.before.is_none())?
+        .ok_or_else(|| fail("landing directory disappeared"))?;
+    let file = name(Path::new(path))?;
+    reject(
+        read_image(&directory, file)? != images.before,
+        &format!("worktree changed before landing {path:?}; preserve both copies"),
+    )?;
+    let moved = match (&images.before, &images.after) {
+        (None, Some(_)) => renameat2(stage, slot, &directory, file, RenameFlags::RENAME_NOREPLACE),
+        (Some(_), None) => renameat2(&directory, file, stage, slot, RenameFlags::RENAME_NOREPLACE),
+        (Some(_), Some(_)) => {
+            renameat2(stage, slot, &directory, file, RenameFlags::RENAME_EXCHANGE)
+        }
+        (None, None) => return Ok(()),
+    };
+    moved.map_err(|error| {
+        fail(format!(
+            "cannot move landing path {path:?}: {error}; preserve both copies"
+        ))
+    })?;
+    io(directory.sync_all())?;
+    io(stage.sync_all())?;
+    reject(
+        read_image(stage, slot)? != images.before || read_image(&directory, file)? != images.after,
+        &format!("file raced landing at {path:?}; its displaced image is retained"),
+    )
+}

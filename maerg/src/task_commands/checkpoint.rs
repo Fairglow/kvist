@@ -910,30 +910,7 @@ pub(super) fn prepare(
             || changes.keys().map(|p| p.len() as u64).sum::<u64>() > MAX_SCOPE_TOTAL_BYTES,
         "changed paths exceed checkpoint entry or byte bounds; split the work explicitly",
     )?;
-    let index = isolated_index(parent_dir(&real_index)?)?;
-    git(
-        context,
-        Some(&index),
-        &["read-tree", &head],
-        &[],
-        MAX_GIT_OUTPUT,
-    )?;
-    write_entries(context, &index, after, &changes)?;
-    let tree = git_text(context, Some(&index), &["write-tree"])?;
-    reject(!valid_oid(&tree), "Git produced an invalid tree ID")?;
-    let mut args = vec!["commit-tree", &tree, "-p", &head];
-    if signing_policy(context)? {
-        args.push("-S");
-    }
-    let message = format!("{}\n\n{COAUTHOR}\n", message.trim_end());
-    let commit_id = text(git(
-        context,
-        Some(&index),
-        &args,
-        message.as_bytes(),
-        MAX_GIT_OUTPUT,
-    )?)?;
-    reject(!valid_oid(&commit_id), "Git produced an invalid commit ID")?;
+    let commit_id = make_commit(context, &real_index, &head, after, &changes, message)?;
     if head_branch(context)? != (head.clone(), branch.clone())
         || capture(context)? != *after
         || entries(context, &before, None, None)? != baseline
@@ -949,6 +926,41 @@ pub(super) fn prepare(
         after: after.clone(),
         changes,
     })
+}
+
+fn make_commit(
+    context: &TaskContext,
+    real_index: &Path,
+    head: &str,
+    scope: &Snapshot,
+    changes: &BTreeMap<String, Change>,
+    message: &str,
+) -> Result<String> {
+    let index = isolated_index(parent_dir(real_index)?)?;
+    git(
+        context,
+        Some(&index),
+        &["read-tree", head],
+        &[],
+        MAX_GIT_OUTPUT,
+    )?;
+    write_entries(context, &index, scope, changes)?;
+    let tree = git_text(context, Some(&index), &["write-tree"])?;
+    reject(!valid_oid(&tree), "Git produced an invalid tree ID")?;
+    let mut args = vec!["-c", "core.fsync=all", "commit-tree", &tree, "-p", head];
+    if signing_policy(context)? {
+        args.push("-S");
+    }
+    let message = format!("{}\n\n{COAUTHOR}\n", message.trim_end());
+    let commit_id = text(git(
+        context,
+        Some(&index),
+        &args,
+        message.as_bytes(),
+        MAX_GIT_OUTPUT,
+    )?)?;
+    reject(!valid_oid(&commit_id), "Git produced an invalid commit ID")?;
+    Ok(commit_id)
 }
 
 impl PreparedCommit {

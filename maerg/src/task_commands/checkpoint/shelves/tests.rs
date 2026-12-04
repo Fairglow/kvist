@@ -47,6 +47,167 @@ fn observe_attempt(repo: &Repo, phase: &Phase) {
     .unwrap();
 }
 
+fn prepare_landing(repo: &Repo, store: &Store<'_>) {
+    let phase = phase("a-implement", "attempt-0001", TaskKind::Implementation);
+    let projection = store.begin(phase.clone()).unwrap();
+    let private = projection.source().project_dir;
+    let main = "component/src/main.rs";
+    let remove = "component/src/remove.rs";
+    let add = "component/src/new.rs";
+    fs::write(private.join(main), b"verified\n").unwrap();
+    fs::set_permissions(private.join(main), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_file(private.join(remove)).unwrap();
+    fs::write(private.join(add), b"new\n").unwrap();
+    let effects = BTreeMap::from([
+        (
+            main.to_owned(),
+            Some(tree::image(private, main, MAX_SCOPE_FILE_BYTES).unwrap().0),
+        ),
+        (remove.to_owned(), None),
+        (
+            add.to_owned(),
+            Some(tree::image(private, add, MAX_SCOPE_FILE_BYTES).unwrap().0),
+        ),
+    ]);
+    observe_attempt(repo, &phase);
+    store.park(&phase, &effects).unwrap();
+    store
+        .prepare_landing(landing::QueueUpdate {
+            before: b"item a prepublication, item b parked\n",
+            live_after: b"item a completed, item b parked\n",
+            committed_after: b"item a completed, item b pending\n",
+        })
+        .unwrap();
+}
+
+fn landing_fixture() -> Repo {
+    let repo = Repo::new();
+    repo.write("component/src/remove.rs", "old\n");
+    repo.write("component/src/other.rs", "original\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "base"]);
+    repo.write("unrelated", "older draft\n");
+    repo.git(&["stash", "push"]);
+    repo.write("component/src/other.rs", "staged edit\n");
+    repo.git(&["add", "component/src/other.rs"]);
+    repo.write("component/src/other.rs", "unstaged edit\n");
+    repo.write("component/src/untracked.rs", "untracked edit\n");
+    repo.write(
+        "component/TODOS.yaml",
+        "item a prepublication, item b parked\n",
+    );
+    repo
+}
+
+#[test]
+fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let a = store(&repo, &lock, "delivery-a");
+    let stash = repo.git(&["rev-parse", "refs/stash"]);
+    let staged = repo.git(&["rev-parse", ":component/src/other.rs"]);
+    prepare_landing(&repo, &a);
+    let prepared = a.read().unwrap().unwrap();
+    let pin = prepared.saved.as_ref().unwrap();
+    let commit = a.finish_landing().unwrap();
+    assert_eq!(
+        repo.git(&["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]),
+        "component/TODOS.yaml\ncomponent/src/main.rs\ncomponent/src/new.rs\ncomponent/src/remove.rs",
+    );
+    assert_eq!(
+        repo.git(&["show", "HEAD:component/TODOS.yaml"]),
+        "item a completed, item b pending"
+    );
+    assert_eq!(
+        fs::read(repo.directory.path().join("component/TODOS.yaml")).unwrap(),
+        b"item a completed, item b parked\n"
+    );
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-only"]),
+        "component/src/other.rs"
+    );
+    assert_eq!(repo.git(&["rev-parse", ":component/src/other.rs"]), staged);
+    assert_eq!(repo.git(&["rev-parse", "refs/stash"]), stash);
+    assert!(a.existing_pin(&pin.tree).unwrap());
+    assert_eq!(
+        fs::read(repo.directory.path().join("component/src/other.rs")).unwrap(),
+        b"unstaged edit\n"
+    );
+    assert!(
+        repo.directory
+            .path()
+            .join("component/src/untracked.rs")
+            .is_file()
+    );
+    assert!(
+        !repo
+            .directory
+            .path()
+            .join("component/src/remove.rs")
+            .exists()
+    );
+    assert_eq!(
+        tree::image(repo.directory.path(), "component/src/main.rs", 1024)
+            .unwrap()
+            .0
+            .mode,
+        0o100755
+    );
+
+    // Simulate process loss after index/ref/worktree installation but before
+    // the publication receipt could be written.
+    let published = a.read().unwrap().unwrap();
+    a.write(&prepared, Some(&published)).unwrap();
+    assert_eq!(
+        store(&repo, &lock, "delivery-a").finish_landing().unwrap(),
+        commit
+    );
+    lock.release().unwrap();
+}
+
+#[test]
+fn landing_never_retries_a_mixed_state_or_overwrites_a_concurrent_edit() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let a = store(&repo, &lock, "delivery-a");
+    let head = head_branch(&repo.context).unwrap();
+    let index = fs::read(repo.directory.path().join(".git/index")).unwrap();
+    prepare_landing(&repo, &a);
+    let path = "component/src/main.rs";
+    let error = a
+        .finish_landing_with(|| {
+            repo.write(path, "concurrent edit\n");
+            Ok(())
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("changed before landing"), "{error}");
+    assert_eq!(
+        fs::read(repo.directory.path().join(path)).unwrap(),
+        b"concurrent edit\n"
+    );
+    assert_eq!(fs::read(a.checkout().join(path)).unwrap(), b"verified\n");
+    assert_eq!(head_branch(&repo.context).unwrap(), head);
+    assert_eq!(
+        fs::read(repo.directory.path().join(".git/index")).unwrap(),
+        index
+    );
+
+    repo.write(path, "before\n");
+    let error = a.finish_landing().unwrap_err().to_string();
+    assert!(error.contains("fenced"), "{error}");
+    assert_eq!(head_branch(&repo.context).unwrap(), head);
+    assert!(
+        a.begin(phase(
+            "a-implement",
+            "attempt-0002",
+            TaskKind::Implementation
+        ))
+        .is_err()
+    );
+    lock.release().unwrap();
+}
+
 #[test]
 fn shelf_preserves_raw_content_effects_staging_and_other_task_baselines() {
     for format in ["sha1", "sha256"] {

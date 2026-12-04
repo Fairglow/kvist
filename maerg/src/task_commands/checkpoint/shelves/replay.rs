@@ -44,17 +44,7 @@ impl Store<'_> {
         let base = tree::entries(self.context, &current.base)?;
         let parked = tree::entries(self.context, &parked_tree)?;
         let target = tree::entries(self.context, &new_base)?;
-        let projected = self.projected_context();
-        reject(
-            self.registration(&projected, &current.base)? != *registration,
-            "private projection is not its registered worktree",
-        )?;
-        self.require_index(&projected, &base)?;
-        let expected = tree::from_objects(self.context, &parked)?;
-        reject(
-            tree::capture(&projected.project_dir, &expected, &BTreeSet::new())? != expected,
-            "private projection differs from the authenticated tree; preserve both copies",
-        )?;
+        self.check_projection(registration, &current.base, &base, &parked)?;
         let delta = changes(&base, &parked);
         let owned = delta.iter().map(|(path, _)| *path).collect::<BTreeSet<_>>();
         let required = required_paths

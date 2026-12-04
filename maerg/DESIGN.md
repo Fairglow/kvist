@@ -2210,9 +2210,13 @@ changes from changed intent before permitting that queue drift at dispatch.
 
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before
-writing and use the existing compare-and-swap boundary for the ref.
-Unexpected or mixed state after interruption fences the operation and
-preserves both copies. Only retire an owned worktree after publication and
+writing and use the existing compare-and-swap boundary for the ref. Stage
+postimages in the private slot and use no-replace moves or atomic exchange
+so a file raced by an operator is retained, not unlinked. Validate the
+displaced images before moving the ref. Resume only a wholly unchanged
+pre-state or recognize a wholly installed post-state; a mixed state or
+changed displaced image fences the operation and preserves both copies.
+Only retire an owned worktree after publication and
 queue reconciliation are durable. The end-to-end fixture uses two independent
 items in one component and asserts that private state, unrelated checkout and
 index entries, and retained attempt history remain distinct.
