@@ -1,4 +1,5 @@
 use super::*;
+use crate::task_commands::continuous::{REVIEW_PATH, review_artifact_key};
 use tree::{Tree, TreeEntry};
 
 /// A candidate for a new private worktree, not authority to execute it.
@@ -12,6 +13,58 @@ pub(super) struct ReplayPlan {
 }
 
 impl Store<'_> {
+    pub(super) fn require_replay_journal(
+        &self,
+        phase: &Phase,
+        before: &JournalBoundary,
+    ) -> Result<()> {
+        let journal = self.journal(phase)?;
+        for event in Self::journal_events(before.suffix(&journal)?) {
+            let event = event?;
+            reject(
+                event["phase"] != "verification"
+                    || event["task_id"] != phase.task_id
+                    || event.get("schema_version").is_some()
+                    || event.get("attempt_id").is_some(),
+                "the retained attempt lifecycle changed during replay",
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn replay_review_digest(
+        &self,
+        task_id: &str,
+        attempt: &str,
+        target: &str,
+    ) -> Result<String> {
+        let name = review_artifact_key(task_id, attempt, Some(target));
+        let path = self
+            .context
+            .component_dir
+            .join(REVIEW_PATH)
+            .join(format!("{name}.json"));
+        let text = tree::read_exact_marker(&path, MAX_SCOPE_FILE_BYTES)?;
+        Ok(digest(text.as_bytes()))
+    }
+
+    pub(super) fn require_replay_reviews(&self, record: &Record) -> Result<()> {
+        for evidence in &record.replay_verification {
+            if let Some(expected) = &evidence.review_digest {
+                let actual = self.replay_review_digest(
+                    &evidence.task_id,
+                    &evidence.attempt_id,
+                    &record.binding.base,
+                )?;
+                reject(
+                    actual != *expected,
+                    "replayed review report no longer matches authenticated shelf evidence",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn replay(
         &self,
         required_paths: &BTreeSet<String>,
@@ -83,6 +136,7 @@ impl Store<'_> {
                 "unfinished shelf operation is fenced; cannot plan replay",
             ));
         };
+        self.require_replay_reviews(&record)?;
         let mut current = self.binding.clone();
         let new_base = std::mem::replace(&mut current.base, record.binding.base.clone());
         require_reconciliation(

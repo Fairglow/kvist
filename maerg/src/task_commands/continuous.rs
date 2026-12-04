@@ -1368,9 +1368,17 @@ pub(in crate::task_commands) fn record_final_state(
 
 pub(super) struct ReviewOptions<'a> {
     pub(super) attempt_id: &'a str,
+    pub(super) replay_target: Option<&'a str>,
     pub(super) stream: bool,
     pub(super) allow_control: bool,
     pub(super) reverified: &'a [checkpoint::shelves::ReplayVerification],
+}
+
+pub(super) fn review_artifact_key(task_id: &str, attempt: &str, replay: Option<&str>) -> String {
+    match replay {
+        Some(target) => format!("{task_id}.{attempt}.replay-{target}"),
+        None => format!("{task_id}.{attempt}"),
+    }
 }
 
 pub(super) fn execute_review(
@@ -1393,6 +1401,7 @@ pub(super) fn execute_review(
         redactions.clone(),
     )?;
     let attempt_id = options.attempt_id;
+    let artifact = review_artifact_key(&task.id, attempt_id, options.replay_target);
     let mut retained_observation = None;
     let outcome = (|| {
         let scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
@@ -1421,13 +1430,16 @@ pub(super) fn execute_review(
             let observation_path = context
                 .component_dir
                 .join(REVIEW_PATH)
-                .join(format!("{}.{attempt_id}.observation.json", task.id));
-            let observation = serde_json::to_string_pretty(&serde_json::json!({
+                .join(format!("{artifact}.observation.json"));
+            let mut observed_evidence = serde_json::json!({
                 "schema_version":1, "source_digest":source_digest,
                 "phase":"source-only-observation", "observed":observed,
                 "human_acceptance":false,
-            }))
-            .map_err(|err| {
+            });
+            if let Some(target) = options.replay_target {
+                observed_evidence["replay_target"] = serde_json::json!(target);
+            }
+            let observation = serde_json::to_string_pretty(&observed_evidence).map_err(|err| {
                 review_evidence_error(format!("encode source-only observation: {err}"))
             })?;
             write_new_file_atomically(&observation_path, &observation)?;
@@ -1513,15 +1525,21 @@ pub(super) fn execute_review(
         let review_dir = context.component_dir.join(REVIEW_PATH);
         checked_directory(&review_dir)?;
         let latest = review_dir.join(format!("{}.json", task.id));
-        let attempt_json = format!("{}.{attempt_id}.json", task.id);
-        let attempt_markdown = format!("{}.{attempt_id}.md", task.id);
+        let attempt_json = format!("{artifact}.json");
+        let attempt_markdown = format!("{artifact}.md");
         let recorded_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
-        let encoded = serde_json::to_string_pretty(&serde_json::json!({
-        "schema_version":1, "task_id":task.id, "attempt_id":attempt_id, "source_digest":source_digest,
-        "recorded_at":recorded_at, "phase":phase, "item":task.public_id(),
-        "observed":observed, "comparison_or_audit":report,
-        "human_acceptance":false,
-    })).map_err(|err| review_evidence_error(format!("encode independent review report: {err}")))?;
+        let mut evidence = serde_json::json!({
+            "schema_version":1, "task_id":task.id, "attempt_id":attempt_id, "source_digest":source_digest,
+            "recorded_at":recorded_at, "phase":phase, "item":task.public_id(),
+            "observed":observed, "comparison_or_audit":report,
+            "human_acceptance":false,
+        });
+        if let Some(target) = options.replay_target {
+            evidence["replay_target"] = serde_json::json!(target);
+        }
+        let encoded = serde_json::to_string_pretty(&evidence).map_err(|err| {
+            review_evidence_error(format!("encode independent review report: {err}"))
+        })?;
         if encoded.len() as u64 > MAX_SCOPE_FILE_BYTES {
             return Err(review_evidence_error(format!(
                 "encoded independent review evidence is {} bytes, exceeding the {MAX_SCOPE_FILE_BYTES}-byte file limit",

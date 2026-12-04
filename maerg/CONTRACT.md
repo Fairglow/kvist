@@ -149,7 +149,8 @@ retained shelf. A safe pause can allow other tasks to run; cancellation or
 uncertain effects stop dispatch and require explicit recovery.
 
 A matching shelf can resume without consuming the saved copy. A proven
-disjoint advance of the same target requires fresh verification; changes to
+disjoint advance of the same target requires fresh verification and
+refreshes completed review evidence without rerunning authoring; changes to
 owned paths or controlled inputs, or a different target, require a
 revision-bound reconciliation or restart action. Bark, Krona, and headless
 invocation enforce the same approval. Restart previews earlier phases to

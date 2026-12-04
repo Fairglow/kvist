@@ -1,6 +1,8 @@
 //! Public Maerg contract integration cases.
 
 #[cfg(target_os = "linux")]
+mod detached_task_shelves;
+#[cfg(target_os = "linux")]
 mod protected_authoring;
 
 #[test]

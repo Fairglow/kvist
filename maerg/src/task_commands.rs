@@ -5511,6 +5511,17 @@ struct RunResources<'a> {
     projected_revisions: Option<&'a mut BTreeMap<String, String>>,
 }
 
+fn task_role(kind: TaskKind) -> crate::config::Role {
+    match kind {
+        TaskKind::Test
+        | TaskKind::Implementation
+        | TaskKind::ContractTest
+        | TaskKind::SourceReview => crate::config::Role::Developer,
+        TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
+        TaskKind::ComplianceReview => crate::config::Role::Architect,
+    }
+}
+
 fn execute_task_under_lock(
     project_dir: &Path,
     component_path: &Path,
@@ -5824,14 +5835,7 @@ fn execute_task_under_lock(
                 Ok(lockfile)
             })
             .transpose()?;
-        let role = match task.kind {
-            TaskKind::Test
-            | TaskKind::Implementation
-            | TaskKind::ContractTest
-            | TaskKind::SourceReview => crate::config::Role::Developer,
-            TaskKind::SecurityAudit => crate::config::Role::SecurityReviewer,
-            TaskKind::ComplianceReview => crate::config::Role::Architect,
-        };
+        let role = task_role(task.kind);
         let execution_profile = config.agent.execution_role(role);
         let agent_profile = &execution_profile;
         let mut read_only_mounts = vec![crate::sandbox::ReadOnlyMount::file(
@@ -6137,6 +6141,7 @@ fn execute_task_under_lock(
                 role,
                 continuous::ReviewOptions {
                     attempt_id: &attempt_id,
+                    replay_target: None,
                     reverified: mode.reverified(),
                     stream,
                     allow_control,

@@ -3,7 +3,7 @@ use crate::task_commands::{
     ExecutionApproval, ProjectedRun, TaskRunMode, checked_execution_approval,
     continuous::{self, Pass},
     evidence_redactions, read_queue, redact_bounded, require_current_verification_scopes,
-    require_green, verification_interrupted,
+    require_green, task_role, verification_interrupted,
     verification_pause::Pause,
     verification_source_scopes, verify_task_controlled,
 };
@@ -103,19 +103,19 @@ pub(in crate::task_commands) fn run(
         let mut needs_reconciliation = BTreeSet::new();
         for item in land {
             let store = store(item)?;
+            let committed = store.require_inputs(&current, &queue)?;
+            store.require_completions(&records[item], &groups[item], &queue, &committed)?;
             if !admit_replay(
                 &store,
                 &records[item],
                 &current,
                 &queue,
                 &groups[item],
-                pass.item.is_some(),
+                &pass,
             )? {
                 needs_reconciliation.insert(item);
                 continue;
             }
-            let committed = store.require_inputs(&current, &queue)?;
-            store.require_completions(&records[item], &groups[item], &queue, &committed)?;
             let queue_path = context.project_dir.join(store.queue_path());
             let before = tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)?;
             reject(
@@ -175,14 +175,7 @@ pub(in crate::task_commands) fn run(
             }
             if let Some(record) = records.get(item.as_str()) {
                 store.require_completions(record, phases, &queue, &committed)?;
-                if !admit_replay(
-                    &store,
-                    record,
-                    &current,
-                    &queue,
-                    phases,
-                    pass.item.is_some(),
-                )? {
+                if !admit_replay(&store, record, &current, &queue, phases, &pass)? {
                     continue;
                 }
             } else {
@@ -245,11 +238,18 @@ fn admit_replay(
     config: &ProjectConfig,
     queue: &TaskQueue,
     phases: &[String],
-    selected: bool,
+    pass: &Pass<'_>,
 ) -> Result<bool> {
-    match ensure_base(store, record, config, queue, phases) {
+    match ensure_base(
+        store,
+        record,
+        config,
+        queue,
+        phases,
+        (pass.stream, pass.allow_control),
+    ) {
         Ok(()) => Ok(true),
-        Err(error @ KvistError::DetachedShelfNeedsReconciliation { .. }) if !selected => {
+        Err(error @ KvistError::DetachedShelfNeedsReconciliation { .. }) if pass.item.is_none() => {
             eprintln!("{}: {error}", store.binding.item);
             Ok(false)
         }
@@ -263,6 +263,7 @@ fn ensure_base(
     config: &ProjectConfig,
     queue: &TaskQueue,
     phases: &[String],
+    controls: (bool, bool),
 ) -> Result<()> {
     if matches!(record.state, State::Fresh) {
         return store.require_fresh_binding(record);
@@ -306,13 +307,25 @@ fn ensure_base(
                     pause.attempt_id != phase.attempt || pause.needs_finalization,
                     "verification pause does not belong to this shelf",
                 )?;
-                Ok(Some((task, phase, pause, store.journal(phase)?)))
+                let before = JournalBoundary::at(&store.journal(phase)?);
+                Ok(Some((task, phase, pause, before)))
             } else {
                 Ok(None)
             }
         })
         .transpose()?
         .flatten();
+    let baseline = tree::entries(store.context, &store.binding.base)?;
+    let require_current_inputs = || {
+        store.require_anchor()?;
+        let config = store.require_current_policy()?;
+        reject(
+            read_queue(&store.context.component_dir)? != *queue,
+            "canonical queue changed during private replay",
+        )?;
+        store.require_controlled_inputs(&config, queue, &baseline)?;
+        Ok(config)
+    };
     store.replay(&required, |source| {
         let paused_task = paused
             .as_ref()
@@ -322,12 +335,17 @@ fn ensure_base(
             .copied()
             .chain(paused_task)
             .collect::<Vec<_>>();
-        let evidence = verify_replay(store, config, &tasks, source)?;
-        if let Some((_, phase, pause, journal)) = paused {
-            reject(
-                store.journal(phase)? != journal,
-                "the retained verification journal changed during replay",
-            )?;
+        let evidence = verify_replay(
+            store,
+            config,
+            &tasks,
+            source,
+            controls,
+            &require_current_inputs,
+        )?;
+        require_current_inputs()?;
+        if let Some((_, phase, pause, before)) = paused {
+            store.require_replay_journal(phase, &before)?;
             let scopes = evidence
                 .last()
                 .ok_or_else(|| fail("fresh verification evidence is missing"))?
@@ -356,10 +374,6 @@ pub(super) fn replay_inputs<'a>(
         .copied()
         .filter(|task| task.status == TaskStatus::Completed)
         .collect::<Vec<_>>();
-    require_reconciliation(
-        completed.iter().any(|task| task.kind.is_review()),
-        "completed review phases cannot be reused after target drift",
-    )?;
     let required = tasks
         .iter()
         .flat_map(|task| &task.required_read_paths)
@@ -379,6 +393,8 @@ fn verify_replay(
     config: &ProjectConfig,
     tasks: &[(&Task, &str)],
     source: TaskSource<'_>,
+    controls: (bool, bool),
+    require_current_inputs: &impl Fn() -> Result<ProjectConfig>,
 ) -> Result<Vec<ReplayVerification>> {
     if tasks.is_empty() {
         return Ok(Vec::new());
@@ -404,6 +420,25 @@ fn verify_replay(
     let redactions = evidence_redactions(config);
     for (task, attempt_id) in tasks {
         let scopes = verification_source_scopes(source)?;
+        let review_digest = task
+            .kind
+            .is_review()
+            .then(|| {
+                refresh_review(
+                    store,
+                    source,
+                    &require_current_inputs()?,
+                    task,
+                    continuous::ReviewOptions {
+                        attempt_id,
+                        replay_target: Some(&store.binding.base),
+                        stream: controls.0,
+                        allow_control: controls.1,
+                        reverified: &verified,
+                    },
+                )
+            })
+            .transpose()?;
         let result = verify_task_controlled(
             &store.context.component_path,
             task,
@@ -425,10 +460,7 @@ fn verify_replay(
             || store.require_anchor(),
         );
         if verification_interrupted(&result) || sav::take_interrupted() {
-            return Err(KvistError::TaskRunCancelled {
-                task_id: store.binding.item.clone(),
-                reason: "Private replay verification was interrupted; the original shelf and candidate were retained.".into(),
-            });
+            return Err(cancelled_replay(store));
         }
         let result = result?;
         require_green(config, &result)?;
@@ -438,7 +470,46 @@ fn verify_replay(
             attempt_id: (*attempt_id).to_owned(),
             command: redact_bounded(result.command, &redactions, 4096),
             source_scopes: scopes,
+            review_digest,
         });
     }
     Ok(verified)
+}
+
+fn refresh_review(
+    store: &Store<'_>,
+    source: TaskSource<'_>,
+    config: &ProjectConfig,
+    task: &Task,
+    options: continuous::ReviewOptions<'_>,
+) -> Result<String> {
+    let role = task_role(task.kind);
+    let attempt_id = options.attempt_id;
+    let result = continuous::execute_review(
+        store.context,
+        source,
+        config,
+        task,
+        &config.agent.execution_role(role),
+        role,
+        options,
+    );
+    if matches!(result, Err(KvistError::ReviewCancelled { .. })) || sav::take_interrupted() {
+        return Err(cancelled_replay(store));
+    }
+    reject(
+        !result?.success,
+        &format!(
+            "review {:?} did not finish cleanly on the replay candidate; inspect its retained evidence before restarting",
+            task.id
+        ),
+    )?;
+    store.replay_review_digest(&task.id, attempt_id, &store.binding.base)
+}
+
+fn cancelled_replay(store: &Store<'_>) -> KvistError {
+    KvistError::TaskRunCancelled {
+        task_id: store.binding.item.clone(),
+        reason: "Private replay verification was interrupted; the original shelf and candidate were retained.".into(),
+    }
 }

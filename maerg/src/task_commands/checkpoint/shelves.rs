@@ -111,6 +111,8 @@ pub(in crate::task_commands) struct ReplayVerification {
     pub attempt_id: String,
     pub command: String,
     pub source_scopes: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -788,7 +790,8 @@ impl<'a> Store<'a> {
         require_reconciliation(
             record.binding != self.binding,
             "approved definition, policy, target or base changed",
-        )
+        )?;
+        self.require_replay_reviews(record)
     }
 
     fn require_anchor(&self) -> Result<()> {

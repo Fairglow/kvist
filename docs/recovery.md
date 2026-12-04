@@ -114,8 +114,8 @@ by default; turning it off does not clear retained shelves.
 Commit the approved intent and required source and test inputs before
 dispatch. Independent items use committed source without seeing drafts in
 other private worktrees. A matching shelf can resume; a disjoint target
-advance is verified again before reuse. An already completed review cannot
-be reused after target drift; restart to review the new baseline.
+advance is verified again before reuse. Completed reviews run again against
+that candidate; their original reports stay in the attempt history.
 
 - `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
   landing. An exact approval can complete an interrupted placement only if

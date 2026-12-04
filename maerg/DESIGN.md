@@ -2228,11 +2228,18 @@ changes from changed intent before permitting that queue drift at dispatch.
 Materialize an approved replay in a separate locked projection and pin its
 candidate tree. Retain the old projection and authenticated receipt; fence
 phase dispatch and landing until verification against the new base passes.
+Repeat completed review phases against the candidate rather than treating
+their previous source observations as current. Keep each replay review
+distinct from the original attempt's reports and bind its digest to the
+candidate receipt. Check the bound reports before further dispatch or
+landing. An unsuccessful review or one that requests a decision fences
+replay; it does not change completed dispositions or resolve a decision.
 Store the new verification evidence with the candidate receipt, scoped to
 the verified inputs and original phase attempts. If a phase has an
 authenticated verification-only handoff, check that handoff against the
 old projection, then bind it to the reverified candidate with the same
-attempt identity. Do not retry authoring to recreate the handoff.
+attempt identity. Allow only append-only verification diagnostics between
+checking and rebinding the handoff. Do not retry authoring to recreate it.
 
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before

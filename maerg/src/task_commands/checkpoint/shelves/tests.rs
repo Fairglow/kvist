@@ -2,6 +2,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::super::tests::Repo;
 use super::*;
+use crate::task_commands::continuous;
 use crate::task_queue::{
     ComponentState, Revalidation, RevalidationState, Task, TaskQueue, TaskStatus, TaskTimestamps,
     Timestamp,
@@ -999,6 +1000,16 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
         repo.git(&["add", independent]);
         repo.git(&["commit", "-qm", "publish independent work"]);
         let advanced = store(&repo, &lock, "delivery");
+        let report_dir = repo.context.component_dir.join(continuous::REVIEW_PATH);
+        fs::create_dir_all(&report_dir).unwrap();
+        let review_task = "source-review";
+        let review_attempt = "attempt-0001";
+        let artifact = continuous::review_artifact_key(
+            review_task,
+            review_attempt,
+            Some(&advanced.binding.base),
+        );
+        let report = report_dir.join(format!("{artifact}.json"));
         let result = advanced.replay(&BTreeSet::new(), |projection| {
             assert_ne!(projection.project_dir, old);
             assert_eq!(
@@ -1010,7 +1021,14 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                 b"independent input\n"
             );
             if pass {
-                Ok(Vec::new())
+                fs::write(&report, "{}").unwrap();
+                Ok(vec![ReplayVerification {
+                    task_id: review_task.into(),
+                    attempt_id: review_attempt.into(),
+                    command: "fixture check".into(),
+                    source_scopes: serde_json::Value::Null,
+                    review_digest: Some(digest(b"{}")),
+                }])
             } else {
                 Err(KvistError::TaskRunCancelled {
                     task_id: "delivery".into(),
@@ -1025,6 +1043,21 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                 advanced.read().unwrap().unwrap().state,
                 State::Replaying
             ));
+        } else {
+            fs::write(&report, "{\"changed\":true}").unwrap();
+            let error = advanced
+                .begin(Phase {
+                    attempt: "attempt-0002".into(),
+                    ..phase.clone()
+                })
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("replayed review report"));
+            assert!(matches!(
+                advanced.read().unwrap().unwrap().state,
+                State::Parked { .. }
+            ));
+            fs::write(&report, "{}").unwrap();
         }
         let next = advanced.begin(Phase {
             attempt: "attempt-0002".into(),
@@ -1040,6 +1073,39 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
         );
         lock.release().unwrap();
     }
+}
+
+#[test]
+fn disjoint_replay_allows_verification_logs_but_not_changed_attempt_lineage() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    let store = store(&repo, &lock, "delivery");
+    let phase = phase("implementation", "attempt-0001", TaskKind::Implementation);
+    observe_attempt(&repo, &phase);
+    let original = store.journal(&phase).unwrap();
+    let before = JournalBoundary::at(&original);
+    let path = existing_attempt_path(&repo.context.component_dir, &phase.task_id);
+    let append = |event| {
+        crate::task_commands::append_json_attempt(&path, &event, "append fixture evidence").unwrap()
+    };
+    append(serde_json::json!({
+        "phase": "verification", "task_id": phase.task_id, "success": true
+    }));
+    store.require_replay_journal(&phase, &before).unwrap();
+    append(serde_json::json!({
+        "schema_version": 1, "phase": "human-finalized", "task_id": phase.task_id,
+        "attempt_id": phase.attempt, "disposition": "reset"
+    }));
+    assert!(
+        store
+            .require_replay_journal(&phase, &before)
+            .unwrap_err()
+            .to_string()
+            .contains("lifecycle changed")
+    );
+    fs::write(&path, original.replace("agent-execution", "verification")).unwrap();
+    assert!(store.require_replay_journal(&phase, &before).is_err());
+    lock.release().unwrap();
 }
 
 #[test]
