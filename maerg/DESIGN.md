@@ -2205,7 +2205,8 @@ provenance; a dirty file or a success-shaped model report cannot supply it.
 Admission compares the canonical local intent, parent contract and global
 contract with the committed source baseline before handing out a projection.
 Cross-item prerequisites are eligible only if all their phases are completed
-both in the canonical queue and in the committed target queue. Within an
+both in the canonical queue and in the committed target queue, and no
+unpublished shelf remains for the prerequisite. Within an
 item, a completed phase can feed its successor after the exact effects park.
 Reconcile any pending landing before selecting another phase. In-flight
 materialization, replay or attempt receipts fence selection rather than
@@ -2227,6 +2228,11 @@ changes from changed intent before permitting that queue drift at dispatch.
 Materialize an approved replay in a separate locked projection and pin its
 candidate tree. Retain the old projection and authenticated receipt; fence
 phase dispatch and landing until verification against the new base passes.
+Store the new verification evidence with the candidate receipt, scoped to
+the verified inputs and original phase attempts. If a phase has an
+authenticated verification-only handoff, check that handoff against the
+old projection, then bind it to the reverified candidate with the same
+attempt identity. Do not retry authoring to recreate the handoff.
 
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before
@@ -2248,6 +2254,19 @@ generation without a landing receipt is not a publication authority and
 does not block a new preparation. Retain the old generation for inspection.
 Record exact completed phase dispositions and attempt journal prefixes at
 parking; a queue edit alone does not authorize publishing a shelf.
+Explicit landing recovery binds the receipt, approved policy, ref, index,
+and per-path placement. It may finish an interruption only when every path
+and its backup form an exact authorized pair; unknown images stay fenced.
+Abandoning a preparation leaves all copies intact and requires proof that
+no publication took place and every path is still in its pre-state.
+Restart validates current committed inputs and refuses published phases,
+completed dependants, and unresolved decisions. Authenticate the old receipt
+and exact queue and attempt boundaries before writing a restart record;
+finish only from its listed pre/post images. Append reset dispositions
+without deleting attempt events, then authorize a fresh private generation.
+Inspect shelf receipts without executing or changing state. Keep queue
+readiness separate from cross-item publication eligibility, and show a
+reconciliation requirement without blocking otherwise independent items.
 
 The live queue may include dispositions for another parked item. Bind those
 bytes for landing recovery, but commit only the published item's queue

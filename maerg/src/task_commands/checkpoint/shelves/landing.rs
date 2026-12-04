@@ -41,11 +41,27 @@ enum Position {
     Fenced,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct LandingProof {
+    head: String,
+    branch: String,
+    index: FileState,
+    disposition: RecoveryDisposition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+enum RecoveryDisposition {
+    Move { remaining: BTreeSet<usize> },
+    InstallIndex,
+    Installed,
+    Abandon,
+}
+
 impl Store<'_> {
     /// Prepare against a saved, verified projection. The queue's live image
     /// can include other items' private dispositions; its commit image cannot.
     pub(in crate::task_commands) fn prepare_landing(&self, queue: QueueUpdate<'_>) -> Result<()> {
-        self.lock.revalidate()?;
+        self.lock()?;
         self.require_anchor()?;
         let record = self.read()?.ok_or_else(|| fail("no shelf to publish"))?;
         let State::Parked { registration } = &record.state else {
@@ -248,15 +264,38 @@ impl Store<'_> {
         )
     }
 
-    pub(in crate::task_commands) fn finish_landing(&self) -> Result<String> {
+    #[cfg(test)]
+    pub(super) fn finish_landing(&self) -> Result<String> {
         self.finish_landing_with(|| Ok(()))
     }
 
+    #[cfg(test)]
     pub(super) fn finish_landing_with(
         &self,
         before_move: impl FnOnce() -> Result<()>,
     ) -> Result<String> {
-        self.lock.revalidate()?;
+        self.finish_landing_inner(None, before_move, || Ok(()))
+    }
+
+    pub(super) fn publish_landing(&self, revalidate: impl Fn() -> Result<()>) -> Result<String> {
+        self.finish_landing_inner(None, || Ok(()), revalidate)
+    }
+
+    pub(super) fn recover_landing(
+        &self,
+        proof: &LandingProof,
+        require_policy: impl Fn() -> Result<()>,
+    ) -> Result<String> {
+        self.finish_landing_inner(Some(proof), || Ok(()), require_policy)
+    }
+
+    fn finish_landing_inner(
+        &self,
+        recovery: Option<&LandingProof>,
+        before_move: impl FnOnce() -> Result<()>,
+        require_policy: impl Fn() -> Result<()>,
+    ) -> Result<String> {
+        self.lock()?;
         let record = self.read()?.ok_or_else(|| fail("no retained landing"))?;
         let State::Landing {
             registration,
@@ -268,14 +307,47 @@ impl Store<'_> {
             }
             return Err(fail("no prepared landing to recover"));
         };
+        self.require_landing(&record, prepared)?;
+        require_policy()?;
+        let current = || -> Result<LandingProof> {
+            if recovery.is_some() {
+                self.landing_proof(&record, false)
+            } else {
+                let position = self.position(&record, prepared)?;
+                let (head, index, disposition) = match position {
+                    Position::Before => (
+                        record.binding.base.clone(),
+                        prepared.index_before.clone(),
+                        RecoveryDisposition::Move {
+                            remaining: (0..prepared.paths.len()).collect(),
+                        },
+                    ),
+                    Position::After => (
+                        prepared.commit.clone(),
+                        prepared.index_after.clone(),
+                        RecoveryDisposition::Installed,
+                    ),
+                    Position::Fenced => {
+                        return Err(fail(
+                            "landing is fenced: ref, index, queue, worktree or backup diverged; preserve the private slot and preview shelf recovery",
+                        ));
+                    }
+                };
+                Ok(LandingProof {
+                    head,
+                    branch: record.binding.branch.clone(),
+                    index,
+                    disposition,
+                })
+            }
+        };
+        let proof = current()?;
         reject(
-            record.binding.definition != self.binding.definition
-                || record.binding.policy != self.binding.policy
-                || !self.existing_pin(&prepared.commit)?,
-            "landing approval or retained commit no longer matches",
+            recovery.is_some_and(|approved| approved != &proof),
+            "landing placement changed since recovery preview",
         )?;
-        match self.position(&record, prepared)? {
-            Position::Before => {
+        match &proof.disposition {
+            RecoveryDisposition::Move { .. } | RecoveryDisposition::InstallIndex => {
                 let stage = self.landing_stage(prepared)?;
                 let stage_dir = private_dir(&stage)?;
                 let root = open_dir(&self.binding.project)?;
@@ -285,6 +357,12 @@ impl Store<'_> {
                     "retained index postimage changed",
                 )?;
                 let verify_installed = || {
+                    self.lock()?;
+                    require_policy()?;
+                    reject(
+                        self.read()?.as_ref() != Some(&record),
+                        "landing receipt changed during publication",
+                    )?;
                     verify_live(&root, &prepared.paths, Position::After)?;
                     verify_stage(&stage_dir, &prepared.paths, Position::After)
                 };
@@ -292,7 +370,7 @@ impl Store<'_> {
                     self.context,
                     &prepared.commit,
                     &record.binding.base,
-                    (&record.binding.base, &record.binding.branch),
+                    (&proof.head, &proof.branch),
                     "Kvist detached task checkpoint (UNACCEPTED)",
                     |index| {
                         reject(
@@ -304,12 +382,23 @@ impl Store<'_> {
                     (
                         || {
                             reject(
-                                self.position(&record, prepared)? != Position::Before,
-                                "landing pre-state changed before moving paths",
+                                current()? != proof,
+                                "landing placement changed before moving paths",
                             )?;
+                            require_policy()?;
                             before_move()?;
-                            for (i, (path, images)) in prepared.paths.iter().enumerate() {
-                                move_image(&root, &stage_dir, path, &i.to_string(), images)?;
+                            if let RecoveryDisposition::Move { remaining } = &proof.disposition {
+                                for (i, (path, images)) in prepared.paths.iter().enumerate() {
+                                    if remaining.contains(&i) {
+                                        move_image(
+                                            &root,
+                                            &stage_dir,
+                                            path,
+                                            &i.to_string(),
+                                            images,
+                                        )?;
+                                    }
+                                }
                             }
                             verify_installed()
                         },
@@ -317,15 +406,13 @@ impl Store<'_> {
                     ),
                 )?;
             }
-            Position::After => {}
-            Position::Fenced => {
-                return Err(fail(
-                    "landing is fenced: ref, index, queue, worktree or backup diverged; preserve the private slot and inspect both copies",
-                ));
+            RecoveryDisposition::Installed => self.clear_landing_lock(prepared)?,
+            RecoveryDisposition::Abandon => {
+                return Err(fail("abandonment does not authorize publication"));
             }
         }
         reject(
-            self.position(&record, prepared)? != Position::After,
+            current()?.disposition != RecoveryDisposition::Installed,
             "landing changed before queue reconciliation; preserve both copies",
         )?;
         let commit = prepared.commit.clone();
@@ -342,8 +429,136 @@ impl Store<'_> {
         Ok(commit)
     }
 
+    fn require_landing(&self, record: &Record, prepared: &PreparedLanding) -> Result<()> {
+        reject(
+            record.binding.definition != self.binding.definition
+                || record.binding.policy != self.binding.policy
+                || !valid_oid(&prepared.commit)
+                || !self.existing_pin(&prepared.commit)?,
+            "landing approval or retained commit no longer matches",
+        )
+    }
+
+    pub(super) fn landing_proof(&self, record: &Record, abandon: bool) -> Result<LandingProof> {
+        let State::Landing { prepared, .. } = &record.state else {
+            return Err(fail("there is no prepared landing for this item"));
+        };
+        self.require_landing(record, prepared)?;
+        let (head, branch) = head_branch(self.context)?;
+        reject(
+            branch != record.binding.branch,
+            "return to the original target branch before recovering the landing",
+        )?;
+        let index_path = index_path(self.context)?;
+        let (index, _) = read_index(&index_path)?;
+        let stage = self.landing_stage(prepared)?;
+        let stage_dir = private_dir(&stage)?;
+        reject(
+            read_index(&stage.join(INDEX))?.0 != prepared.index_after,
+            "retained index postimage changed",
+        )?;
+        let root = open_dir(&self.binding.project)?;
+        let remaining = uninstalled_paths(&root, &stage_dir, &prepared.paths)?;
+        let disposition = if abandon {
+            reject(
+                remaining.len()
+                    != prepared
+                        .paths
+                        .values()
+                        .filter(|images| images.before != images.after)
+                        .count()
+                    || head == prepared.commit,
+                "cannot abandon a landing once paths or the target ref moved",
+            )?;
+            if head != record.binding.base {
+                verify_descent(self.context, &record.binding.base, &head)?;
+                reject(
+                    git_text(self.context, None, &["merge-base", &head, &prepared.commit])?
+                        == prepared.commit,
+                    "the prepared commit already belongs to the target history",
+                )?;
+            }
+            RecoveryDisposition::Abandon
+        } else if head == record.binding.base && index == prepared.index_before {
+            RecoveryDisposition::Move { remaining }
+        } else if head == prepared.commit
+            && remaining.is_empty()
+            && index == prepared.index_before
+            && index != prepared.index_after
+        {
+            RecoveryDisposition::InstallIndex
+        } else if remaining.is_empty() {
+            if head != prepared.commit {
+                verify_descent(self.context, &prepared.commit, &head).map_err(|error| {
+                    fail(format!("landing ref or index changed before installation: {error}; preserve the private slot"))
+                })?;
+            }
+            let landed = tree::entries(self.context, &prepared.commit)?;
+            let expected = prepared
+                .paths
+                .keys()
+                .filter_map(|path| {
+                    landed
+                        .get(path)
+                        .map(|entry| (path.as_str(), entry.git_entry()))
+                })
+                .collect();
+            verify_overlap(self.context, &index_path, &prepared.paths, &expected)?;
+            RecoveryDisposition::Installed
+        } else {
+            return Err(fail(
+                "landing ref, index or path placement is not a recorded state; preserve both copies",
+            ));
+        };
+        reject(
+            head_branch(self.context)? != (head.clone(), branch.clone())
+                || read_index(&index_path)?.0 != index
+                || self.read()?.as_ref() != Some(record),
+            "landing changed during recovery inspection",
+        )?;
+        Ok(LandingProof {
+            head,
+            branch,
+            index,
+            disposition,
+        })
+    }
+
+    pub(super) fn abandon_landing(&self, record: &Record, proof: &LandingProof) -> Result<()> {
+        self.lock()?;
+        reject(
+            &self.landing_proof(record, true)? != proof,
+            "landing changed since recovery preview",
+        )?;
+        let State::Landing {
+            registration,
+            prepared,
+        } = &record.state
+        else {
+            return Err(fail("no landing to abandon"));
+        };
+        self.clear_landing_lock(prepared)?;
+        self.archive("landing", record)?;
+        self.write(
+            &Record {
+                state: State::Parked {
+                    registration: registration.clone(),
+                },
+                ..record.clone()
+            },
+            Some(record),
+        )
+    }
+
+    fn clear_landing_lock(&self, prepared: &PreparedLanding) -> Result<()> {
+        let index = index_path(self.context)?;
+        let owner = parent_dir(&index)?.join(format!("kvist-checkpoint-{}.owner", prepared.commit));
+        let lock = PathBuf::from(format!("{}.lock", index.display()));
+        IndexLock::recover(&lock, &owner, &prepared.commit)
+    }
+
     pub(in crate::task_commands) fn retire_published(&self) -> Result<()> {
-        self.lock.revalidate()?;
+        self.lock()?;
         let record = self
             .read()?
             .ok_or_else(|| fail("no published shelf to retire"))?;
@@ -374,7 +589,7 @@ impl Store<'_> {
         let base = tree::entries(self.context, &record.binding.base)?;
         let pinned = tree::entries(self.context, &self.saved_tree(&record)?)?;
         self.check_projection(registration, &record.binding.base, &base, &pinned)?;
-        self.lock.revalidate()?;
+        self.lock()?;
         reject(
             head_branch(self.context)? != (head, branch),
             "target changed during worktree retirement",
@@ -418,7 +633,7 @@ impl Store<'_> {
         Ok(position)
     }
 
-    fn landing_stage(&self, prepared: &PreparedLanding) -> Result<PathBuf> {
+    pub(super) fn landing_stage(&self, prepared: &PreparedLanding) -> Result<PathBuf> {
         let generation = prepared.directory.strip_prefix(STAGE_PREFIX);
         reject(
             generation.is_none_or(|value| {
@@ -578,6 +793,32 @@ fn verify_stage(stage: &File, paths: &BTreeMap<String, Images>, position: Positi
         )?;
     }
     Ok(())
+}
+
+fn uninstalled_paths(
+    root: &File,
+    stage: &File,
+    paths: &BTreeMap<String, Images>,
+) -> Result<BTreeSet<usize>> {
+    let mut remaining = BTreeSet::new();
+    for (i, (path, images)) in paths.iter().enumerate() {
+        let live = match parent(root, path, false)? {
+            Some(directory) => read_image(&directory, name(Path::new(path))?)?,
+            None => None,
+        };
+        let backup = read_image(stage, &i.to_string())?;
+        if images.before == images.after && live == images.before && backup.is_none() {
+            continue;
+        }
+        if images.before != images.after && live == images.before && backup == images.after {
+            remaining.insert(i);
+        } else if images.before == images.after || live != images.after || backup != images.before {
+            return Err(fail(format!(
+                "landing is fenced: live or retained image differs at {path:?}; preserve both copies"
+            )));
+        }
+    }
+    Ok(remaining)
 }
 
 fn move_image(root: &File, stage: &File, path: &str, slot: &str, images: &Images) -> Result<()> {

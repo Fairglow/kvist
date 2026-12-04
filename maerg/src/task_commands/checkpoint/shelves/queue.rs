@@ -133,7 +133,7 @@ pub(super) fn compatible_queue(
     )
 }
 
-fn depends_on(tasks: &BTreeMap<&str, &Task>, from: &Task, active: &[String]) -> bool {
+pub(super) fn depends_on(tasks: &BTreeMap<&str, &Task>, from: &Task, active: &[String]) -> bool {
     let mut dependencies = from
         .depends_on
         .iter()

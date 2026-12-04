@@ -141,6 +141,15 @@ pub enum RecoveryCommand {
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
     },
+    /// Preview or recover an authenticated detached delivery shelf.
+    Shelf {
+        item: String,
+        #[arg(value_enum)]
+        action: ShelfRecoveryAction,
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
     /// Preview or return unfinished tasks to pending without rolling back files.
     Task {
         #[arg(required_unless_present = "all", conflicts_with = "all")]
@@ -154,6 +163,17 @@ pub enum RecoveryCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShelfRecoveryAction {
+    /// Complete a prepared landing without rerunning the task.
+    Finish,
+    /// Abandon a preparation that did not install any paths.
+    Abort,
+    /// Archive the shelf and return its unpublished phases to pending.
+    Restart,
+}
+
 impl RecoveryCommand {
     pub(crate) fn is_preview(&self) -> bool {
         matches!(
@@ -161,6 +181,7 @@ impl RecoveryCommand {
             Self::Run { approve: None, .. }
                 | Self::Baseline { approve: None }
                 | Self::Attempts { approve: None }
+                | Self::Shelf { approve: None, .. }
                 | Self::Task { approve: None, .. }
         )
     }
@@ -200,6 +221,17 @@ pub(crate) fn recover_in_project(
         RecoveryCommand::Attempts { approve } => task_commands::recover_retired_attempts(
             &project.project_dir,
             &component,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Shelf {
+            item,
+            action,
+            approve,
+        } => task_commands::recover_task_shelf(
+            &project.project_dir,
+            &component,
+            item,
+            *action,
             approve.as_deref(),
         ),
         RecoveryCommand::Task {

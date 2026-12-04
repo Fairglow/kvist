@@ -16,9 +16,16 @@ use crate::task_queue::valid_task_id;
 mod dispatch;
 mod landing;
 mod queue;
+mod recovery;
 mod replay;
+mod restart;
 pub(in crate::task_commands) mod schedule;
+mod status;
 mod tree;
+
+pub(crate) use recovery::recover_task_shelf;
+pub(crate) use status::ShelfStatus;
+pub(in crate::task_commands) use status::{inspect, needs_attention};
 
 const STORAGE: &str = ".kvist/task-shelves";
 const RECEIPT: &str = "receipt.json";
@@ -99,6 +106,15 @@ struct CompletedPhase {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(in crate::task_commands) struct ReplayVerification {
+    pub task_id: String,
+    pub attempt_id: String,
+    pub command: String,
+    pub source_scopes: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Registration {
     admin: PathBuf,
     device: u64,
@@ -108,8 +124,12 @@ struct Registration {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 enum State {
+    Fresh,
     Materializing,
     Replaying,
+    Restarting {
+        plan: restart::RestartPlan,
+    },
     Running {
         registration: Registration,
         phase: Phase,
@@ -137,6 +157,9 @@ struct Record {
     saved: Option<Pin>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     completed: BTreeMap<String, CompletedPhase>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replay_verification: Vec<ReplayVerification>,
+    generation: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,11 +171,12 @@ struct Receipt {
 
 pub(super) struct Store<'a> {
     context: &'a TaskContext,
-    lock: &'a TaskLock,
+    lock: Option<&'a TaskLock>,
     secret: &'a [u8],
     slot: PathBuf,
     key: String,
     scope: String,
+    generation: u64,
     binding: Binding,
 }
 
@@ -292,12 +316,18 @@ fn retained(context: &TaskContext) -> Result<BTreeMap<String, Record>> {
         .records(context, crate::task_commands::load_existing_recovery_secret)
 }
 
+fn unpublished(records: &BTreeMap<String, Record>) -> BTreeSet<&str> {
+    records
+        .iter()
+        .filter_map(|(item, record)| {
+            (!matches!(record.state, State::Published { .. })).then_some(item.as_str())
+        })
+        .collect()
+}
+
 pub(in crate::task_commands) fn guard_shared(context: &TaskContext) -> Result<()> {
     let records = retained(context)?;
-    if let Some((item, _)) = records
-        .iter()
-        .find(|(_, record)| !matches!(record.state, State::Published { .. }))
-    {
+    if let Some(item) = unpublished(&records).first() {
         return Err(fail(format!(
             "delivery task {item:?} has an active shelf; continue under its approved detached policy or inspect shelf recovery"
         )));
@@ -327,6 +357,16 @@ fn fail(reason: impl AsRef<str>) -> KvistError {
 
 fn reject(invalid: bool, reason: &str) -> Result<()> {
     if invalid { Err(fail(reason)) } else { Ok(()) }
+}
+
+fn require_reconciliation(changed: bool, reason: impl AsRef<str>) -> Result<()> {
+    if changed {
+        Err(KvistError::DetachedShelfNeedsReconciliation {
+            reason: reason.as_ref().to_owned(),
+        })
+    } else {
+        Ok(())
+    }
 }
 
 fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
@@ -395,29 +435,36 @@ impl<'a> Store<'a> {
     ) -> Result<Self> {
         Self::at_target(
             context,
-            lock,
+            Some(lock),
             secret,
             (item, definition, policy),
             &Target::attached(context)?,
+            0,
         )
     }
 
     fn at_target(
         context: &'a TaskContext,
-        lock: &'a TaskLock,
+        lock: Option<&'a TaskLock>,
         secret: &'a [u8],
         (item, definition, policy): (&str, &str, &str),
         target: &Target,
+        generation: u64,
     ) -> Result<Self> {
         reject(
             !valid_task_id(item)
                 || !valid_digest(definition)
                 || !valid_digest(policy)
-                || secret.is_empty()
-                || lock.path != TaskLock::task_lock_path(context)?,
+                || secret.is_empty(),
             "invalid shelf operation lock or task, definition, or policy identity",
         )?;
-        lock.revalidate()?;
+        if let Some(lock) = lock {
+            reject(
+                lock.path != TaskLock::task_lock_path(context)?,
+                "shelf operation lock belongs to a different component",
+            )?;
+            lock.revalidate()?;
+        }
         let key = hash_key(&item)?;
         let scope = &target.scope;
         Ok(Self {
@@ -427,6 +474,7 @@ impl<'a> Store<'a> {
             slot: scope.directory.join(&key),
             key,
             scope: scope.namespace.clone(),
+            generation,
             binding: Binding {
                 project: context.project_dir.clone(),
                 git_dir: scope.git_dir.clone(),
@@ -440,12 +488,21 @@ impl<'a> Store<'a> {
         })
     }
 
+    fn lock(&self) -> Result<&TaskLock> {
+        let lock = self
+            .lock
+            .ok_or_else(|| fail("mutating a shelf requires the component operation lock"))?;
+        lock.revalidate()?;
+        Ok(lock)
+    }
+
     fn checkout(&self) -> PathBuf {
         self.checkout_at(&self.binding.base)
     }
 
     fn checkout_at(&self, base: &str) -> PathBuf {
-        self.slot.join(format!("worktree-{base}"))
+        self.slot
+            .join(format!("worktree-{}-{base}", self.generation))
     }
 
     fn projected_context(&self) -> TaskContext {
@@ -473,11 +530,15 @@ impl<'a> Store<'a> {
         }
         let record = read_record(&self.slot, self.secret)?;
         scope.require_owner(self.context, &record, &self.key)?;
+        reject(
+            record.generation != self.generation,
+            "active shelf generation changed during the operation",
+        )?;
         Ok(Some(record))
     }
 
     fn write(&self, record: &Record, prior: Option<&Record>) -> Result<()> {
-        self.lock.revalidate()?;
+        self.lock()?;
         private_dir(parent_dir(&self.slot)?)?;
         private_dir(&self.slot)?;
         let path = self.slot.join(RECEIPT);
@@ -506,8 +567,24 @@ impl<'a> Store<'a> {
         .map_err(|error| fail(format!("cannot serialize shelf receipt: {error}")))
     }
 
+    fn archive(&self, label: &str, record: &Record) -> Result<()> {
+        self.lock()?;
+        let text = self.authenticated_receipt(record)?;
+        let path = self
+            .slot
+            .join(format!("{label}-{}.json", &digest(text.as_bytes())[7..]));
+        if path_metadata(&path)?.is_none() {
+            write_new_file_atomically(&path, &text)?;
+            sync_directory(&self.slot)?;
+        }
+        reject(
+            tree::read_exact_marker(&path, MAX_RECEIPT_BYTES)? != text,
+            "archive already exists with different bytes",
+        )
+    }
+
     fn reserve(&self) -> Result<Record> {
-        self.lock.revalidate()?;
+        self.lock()?;
         reject(
             self.has_pins()?,
             "shelf slot is missing but Git pins remain; preserve them for recovery",
@@ -558,6 +635,8 @@ impl<'a> Store<'a> {
             state: State::Materializing,
             saved: None,
             completed: BTreeMap::new(),
+            replay_verification: Vec::new(),
+            generation: self.generation,
         };
         self.write(&record, None)?;
         Ok(record)
@@ -703,9 +782,9 @@ impl<'a> Store<'a> {
     }
 
     fn require_binding(&self, record: &Record) -> Result<()> {
-        reject(
+        require_reconciliation(
             record.binding != self.binding,
-            "shelf needs reconciliation: approved definition, policy, target or base changed",
+            "approved definition, policy, target or base changed",
         )
     }
 
@@ -826,7 +905,7 @@ impl<'a> Store<'a> {
     }
 
     fn start_phase(&self, phase: Phase, verification_only: bool) -> Result<Projection> {
-        self.lock.revalidate()?;
+        self.lock()?;
         phase.validate()?;
         self.require_anchor()?;
         let journal = self.journal(&phase)?;
@@ -838,7 +917,6 @@ impl<'a> Store<'a> {
                 )?;
             }
         }
-        let journal_before = JournalBoundary::at(&journal);
         let projected = self.projected_context();
         let base = tree::entries(self.context, &self.binding.base)?;
         let (mut record, registration, expected) = match self.read()? {
@@ -850,6 +928,21 @@ impl<'a> Store<'a> {
                 let record = self.reserve()?;
                 let (registration, expected) = self.materialize(&projected, &base)?;
                 (record, registration, expected)
+            }
+            Some(record) if matches!(record.state, State::Fresh) => {
+                reject(
+                    verification_only,
+                    "a restarted item has no verification handoff",
+                )?;
+                self.require_fresh_binding(&record)?;
+                let fresh = Record {
+                    binding: self.binding.clone(),
+                    state: State::Materializing,
+                    ..record.clone()
+                };
+                self.write(&fresh, Some(&record))?;
+                let (registration, expected) = self.materialize(&projected, &base)?;
+                (fresh, registration, expected)
             }
             Some(record) => {
                 let State::Parked { registration } = &record.state else {
@@ -893,13 +986,24 @@ impl<'a> Store<'a> {
         record.state = State::Running {
             registration,
             phase,
-            journal_before,
+            journal_before: JournalBoundary::at(&journal),
         };
         self.write(&record, Some(&prior))?;
         Ok(Projection {
             project: projected.project_dir,
             component: projected.component_dir,
         })
+    }
+
+    fn require_fresh_binding(&self, record: &Record) -> Result<()> {
+        let current = Binding {
+            base: record.binding.base.clone(),
+            ..self.binding.clone()
+        };
+        require_reconciliation(
+            current != record.binding,
+            "approved definition, policy or target changed after restart",
+        )
     }
 
     fn allowed_path(&self, kind: TaskKind, path: &str) -> Result<bool> {
@@ -929,7 +1033,7 @@ impl<'a> Store<'a> {
         revisions: &BTreeMap<String, String>,
         completed: Option<&crate::task_queue::Task>,
     ) -> Result<()> {
-        self.lock.revalidate()?;
+        self.lock()?;
         let record = self
             .read()?
             .ok_or_else(|| fail("shelf reservation is missing"))?;
@@ -995,7 +1099,7 @@ impl<'a> Store<'a> {
         effects: &BTreeMap<String, Option<FileState>>,
         completed: Option<&crate::task_queue::Task>,
     ) -> Result<()> {
-        self.lock.revalidate()?;
+        self.lock()?;
         let record = self
             .read()?
             .ok_or_else(|| fail("shelf reservation is missing"))?;

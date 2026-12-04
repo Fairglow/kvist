@@ -15,8 +15,9 @@ impl Store<'_> {
     pub(super) fn replay(
         &self,
         required_paths: &BTreeSet<String>,
-        verify: impl FnOnce(TaskSource<'_>) -> Result<()>,
+        verify: impl FnOnce(TaskSource<'_>) -> Result<Vec<ReplayVerification>>,
     ) -> Result<()> {
+        self.lock()?;
         let plan = self.plan_replay(required_paths)?;
         let old = self
             .read()?
@@ -32,9 +33,7 @@ impl Store<'_> {
             .saved
             .clone()
             .ok_or_else(|| fail("replay needs a pinned shelf"))?;
-        let archived = self.slot.join(format!("receipt-{}.json", old.binding.base));
-        write_new_file_atomically(&archived, &self.authenticated_receipt(&old)?)?;
-        sync_directory(&self.slot)?;
+        self.archive("replay", &old)?;
         let replaying = Record {
             state: State::Replaying,
             ..old.clone()
@@ -50,7 +49,7 @@ impl Store<'_> {
         let tree = self.write_tree(&projected, &plan.new_base, &expected, &effects)?;
         self.pin_object(&tree)?;
         self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
-        verify(TaskSource {
+        let replay_verification = verify(TaskSource {
             project_dir: &projected.project_dir,
             component_dir: &projected.component_dir,
         })?;
@@ -62,6 +61,7 @@ impl Store<'_> {
                 binding: self.binding.clone(),
                 state: State::Parked { registration },
                 saved: Some(saved),
+                replay_verification,
                 ..old
             },
             Some(&replaying),
@@ -69,7 +69,6 @@ impl Store<'_> {
     }
 
     pub(super) fn plan_replay(&self, required_paths: &BTreeSet<String>) -> Result<ReplayPlan> {
-        self.lock.revalidate()?;
         self.require_anchor()?;
         reject(
             required_paths.len() > MAX_SCOPE_ENTRIES
@@ -86,12 +85,16 @@ impl Store<'_> {
         };
         let mut current = self.binding.clone();
         let new_base = std::mem::replace(&mut current.base, record.binding.base.clone());
-        reject(
+        require_reconciliation(
             current != record.binding,
-            "shelf needs reconciliation: approved definition, policy or target changed",
+            "approved definition, policy or target changed",
         )?;
         reject(new_base == current.base, "replay requires a target advance")?;
-        verify_descent(self.context, &current.base, &new_base)?;
+        verify_descent(self.context, &current.base, &new_base).map_err(|error| {
+            KvistError::DetachedShelfNeedsReconciliation {
+                reason: format!("cannot prove the same target advanced: {error}"),
+            }
+        })?;
         reject(
             record.saved.is_none(),
             "parked shelf has no authenticated pin",
@@ -108,17 +111,15 @@ impl Store<'_> {
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
         for (path, _) in changes(&base, &target) {
-            reject(
+            require_reconciliation(
                 overlaps(path, &owned),
-                &format!("shelf needs reconciliation: target overlaps a shelved path at {path:?}"),
+                format!("target overlaps a shelved path at {path:?}"),
             )?;
-            reject(
+            require_reconciliation(
                 overlaps(path, &required)
                     || (!self.is_disjoint_source_input(path)?
                         && !self.independent_queue_advance(path, &base, &target)?),
-                &format!(
-                    "shelf needs reconciliation: target changed a controlled input at {path:?}"
-                ),
+                format!("target changed a controlled input at {path:?}"),
             )?;
         }
         let mut inventory = target;
@@ -131,7 +132,6 @@ impl Store<'_> {
         }
         tree::validate_inventory(&inventory)?;
         self.require_anchor()?;
-        self.lock.revalidate()?;
         reject(
             self.read()?.as_ref() != Some(&record) || self.saved_tree(&record)? != parked_tree,
             "shelf identity changed during replay planning",

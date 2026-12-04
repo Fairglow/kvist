@@ -102,6 +102,35 @@ task deferred at preflight needs no task reset. If the failure arose after
 authoring, follow the retained attempt's recovery instructions instead. These
 checks do not park work or isolate the shared checkout.
 
+## Detached task shelves
+
+On a Git project, set `detached_shelves = true` and `commit = "item"` in
+`[task_run]`. Keep `.kvist/task-shelves/` ignored. Finish any retained
+shared-checkout run under its original policy before switching, then review
+and reapprove the execution policy. The option is off by default; turning
+it off does not clear retained shelves.
+
+`kvist status COMPONENT` shows parked, reconciliation, and fenced states.
+Commit the approved inputs before dispatch. Independent items use committed
+source without seeing drafts in other private worktrees. A matching shelf
+can resume; a disjoint target advance is verified again before reuse.
+
+- `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
+  landing. An exact approval can complete an interrupted placement only if
+  the target, queue, index and both copies of every touched path match
+  authorized states. Do not remove stale Git locks by hand or edit receipts.
+- `kvist recover COMPONENT shelf ITEM abort` previews returning a prepared
+  landing to parked state if no path has moved and its commit was not
+  published. The original preparation is retained.
+- `kvist recover COMPONENT shelf ITEM restart` identifies the phases to rerun
+  from the current approved committed baseline when the shelf cannot safely
+  replay. Restart keeps the old projection, pins and attempt evidence. It
+  refuses already-published work, completed dependants or unresolved
+  decisions; resolve those through the ordinary workflow.
+
+Apply the exact `--approve SHA256` from the preview, or approve that preview
+in the workspace. Recovery starts no task and never accepts or pushes work.
+
 ## Attempt journals for removed tasks
 
 When project status reports unmatched retained attempt journals, preview

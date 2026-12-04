@@ -1,6 +1,6 @@
 use crate::config::ProjectConfig;
 use crate::task_commands::{
-    ProjectedRun, RunResources, TaskRunMode, continuous,
+    ProjectedRun, RunResources, TaskRunMode, checked_execution_approval, continuous,
     ensure_component_attempts_recovered_except, next_attempt_id, read_queue, run_task_under_lock,
     task_by_id, task_is_ready, verification_pause::Pause,
 };
@@ -26,6 +26,27 @@ impl Store<'_> {
         let inventory = tree::entries(self.context, &self.binding.base)?;
         let committed = self.committed_queue(&inventory)?;
         queue::compatible_queue(&committed, live, &self.binding.definition)?;
+        self.require_controlled_inputs(config, live, &inventory)?;
+        self.require_anchor()?;
+        Ok(committed)
+    }
+
+    pub(super) fn require_current_policy(&self) -> Result<ProjectConfig> {
+        let current = crate::config::load(&self.binding.project)?;
+        let (approval, _) = checked_execution_approval(&self.binding.project, &current)?;
+        reject(
+            !current.task_run.detached_shelves || approval.approval_digest != self.binding.policy,
+            "detached execution approval changed; inspect the retained operation",
+        )?;
+        Ok(current)
+    }
+
+    pub(super) fn require_controlled_inputs(
+        &self,
+        config: &ProjectConfig,
+        live: &TaskQueue,
+        inventory: &tree::Tree,
+    ) -> Result<()> {
         let mut paths = vec![self.binding.project.join("ROOT_CONTRACT.md")];
         paths.extend(
             ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"]
@@ -59,11 +80,10 @@ impl Store<'_> {
                 tree::image(&self.binding.project, relative, MAX_SCOPE_FILE_BYTES)?;
             reject(
                 state.mode != entry.mode || actual != expected,
-                &format!("commit required input {relative:?} before starting a detached task"),
+                &format!("required input {relative:?} differs from the detached baseline"),
             )?;
         }
-        self.require_anchor()?;
-        Ok(committed)
+        Ok(())
     }
 
     pub(super) fn execute_phase(
@@ -74,17 +94,29 @@ impl Store<'_> {
         (stream, allow_control): (bool, bool),
         baseline_cache: &mut crate::sandbox::RustBaselineCache,
     ) -> Result<PhaseDisposition> {
-        self.lock.revalidate()?;
+        let lock = self.lock()?;
         reject(
             read_queue(&self.context.component_dir)? != *queue,
             "canonical queue changed before detached phase admission",
         )?;
         let committed = self.require_inputs(config, queue)?;
+        let scope = Target::attached(self.context)?.scope;
+        let records = scope.records(self.context, || Ok(self.secret.to_vec()))?;
         reject(
-            !released_dependencies(&self.binding.item, task, queue, &committed)?,
+            !released_dependencies(
+                &self.binding.item,
+                task,
+                queue,
+                &committed,
+                &unpublished(&records),
+            )?,
             "task phase is not ready or a dependency has not published",
         )?;
         let projected = self.projected_context();
+        let shelf = self.read()?;
+        let reverified = shelf
+            .as_ref()
+            .map_or(&[][..], |record| record.replay_verification.as_slice());
         let pause = Pause::load(
             self.context,
             projected.source(),
@@ -98,7 +130,7 @@ impl Store<'_> {
                 pause.needs_finalization,
                 "detached scheduling cannot adopt a standalone verification",
             )?;
-            let record = self.read()?.ok_or_else(|| {
+            let record = shelf.clone().ok_or_else(|| {
                 fail("detached scheduling cannot adopt a shared verification handoff")
             })?;
             self.require_binding(&record)?;
@@ -127,9 +159,10 @@ impl Store<'_> {
                     source: projection.source(),
                     expected_policy: &self.binding.policy,
                     attempt: Some((&phase.attempt, pause.is_some())),
+                    reverified,
                 }),
             },
-            Some(self.lock),
+            Some(lock),
             RunResources {
                 baseline_cache,
                 projected_revisions: Some(&mut revisions),
@@ -232,6 +265,7 @@ pub(super) fn released_dependencies(
     task: &Task,
     live: &TaskQueue,
     committed: &TaskQueue,
+    unpublished: &BTreeSet<&str>,
 ) -> Result<bool> {
     if !task_is_ready(task, &live.tasks) {
         return Ok(false);
@@ -256,11 +290,12 @@ pub(super) fn released_dependencies(
                     && task_by_id(&committed.tasks, id)
                         .is_some_and(|task| task.status == TaskStatus::Completed)
             };
-            let released = if let Some(group) = groups
-                .values()
-                .find(|ids| ids.iter().any(|phase| phase == id))
+            let released = if let Some((group, phases)) = groups
+                .iter()
+                .find(|(_, ids)| ids.iter().any(|phase| phase == id))
             {
-                group.iter().all(|member| completed(member))
+                !unpublished.contains(group.as_str())
+                    && phases.iter().all(|member| completed(member))
             } else {
                 completed(id)
             };

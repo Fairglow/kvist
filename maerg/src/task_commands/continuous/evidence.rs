@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::agent::review::ReviewEvidence;
+use crate::task_commands::checkpoint::shelves::ReplayVerification;
 use crate::task_commands::task_brief::LocatorIndex;
 
 pub(super) struct Scope {
@@ -11,7 +12,12 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    pub(super) fn load(context: &TaskContext, source: TaskSource<'_>, task: &Task) -> Result<Self> {
+    pub(super) fn load(
+        context: &TaskContext,
+        source: TaskSource<'_>,
+        task: &Task,
+        reverified: &[ReplayVerification],
+    ) -> Result<Self> {
         let queue = read_queue(&context.component_dir)?;
         let mut visited = BTreeSet::new();
         let mut pending = VecDeque::from_iter(task.depends_on.iter().map(String::as_str));
@@ -90,13 +96,19 @@ impl Scope {
                 }
                 match event["phase"].as_str() {
                     Some("verification-finished") if !has_verification => {
+                        let fresh = reverified.iter().find(|fresh| {
+                            fresh.task_id == prior.id
+                                && fresh.attempt_id == id
+                                && fresh.source_scopes == current_scopes
+                        });
                         verification.push(serde_json::json!({
                             "task_id":prior.id, "attempt_id":id, "result":event["result"],
-                            "command":event["command"],
+                            "command":fresh.map_or_else(|| event["command"].clone(), |fresh| serde_json::json!(fresh.command)),
                             "expected_test_result":event["expected_test_result"],
                             "regression_tests":event["regression_tests"],
-                            "source_scopes":event["source_scopes"],
-                            "matches_current_source_scopes":event.get("source_scopes").map(|scopes| scopes == &current_scopes),
+                            "source_scopes":fresh.map_or_else(|| &event["source_scopes"], |fresh| &fresh.source_scopes),
+                            "reverified_after_replay":fresh.is_some(),
+                            "matches_current_source_scopes":if fresh.is_some() { Some(true) } else { event.get("source_scopes").map(|scopes| scopes == &current_scopes) },
                         }));
                         has_verification = true;
                     }

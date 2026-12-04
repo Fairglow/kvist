@@ -2,7 +2,10 @@ use crate::config::ProjectConfig;
 use crate::task_commands::{
     ExecutionApproval, ProjectedRun, TaskRunMode, checked_execution_approval,
     continuous::{self, Pass},
-    read_queue, require_green, verify_task_controlled,
+    evidence_redactions, read_queue, redact_bounded, require_current_verification_scopes,
+    require_green,
+    verification_pause::Pause,
+    verification_source_scopes, verify_task_controlled,
 };
 use crate::task_queue::{Task, TaskQueue, TaskStatus};
 
@@ -40,16 +43,18 @@ pub(in crate::task_commands) fn run(
         let groups = continuous::item_groups(&queue.tasks)?;
         let target = Target::attached(context)?;
         let records = target.scope.records(context, || Ok(secret.to_vec()))?;
+        let unpublished = unpublished(&records);
         let store = |item: &str| {
             Store::at_target(
                 context,
-                lock,
+                Some(lock),
                 secret,
                 (item, &definition, &approval.approval_digest),
                 &target,
+                records.get(item).map_or(0, |record| record.generation),
             )
         };
-        let mut land = None;
+        let mut land = Vec::new();
         for (item, record) in &records {
             match &record.state {
                 State::Landing { .. } => {
@@ -64,16 +69,21 @@ pub(in crate::task_commands) fn run(
                             "published work cannot be reopened by detached scheduling",
                         )?;
                     }
+                    if record.binding.branch == target.branch
+                        && path_metadata(&store(item)?.checkout_at(&record.binding.base))?.is_some()
+                    {
+                        store(item)?.retire_published()?;
+                    }
                 }
-                State::Parked { .. } => {
+                State::Parked { .. } | State::Fresh => {
                     let phases = groups.get(item).ok_or_else(|| fail(format!(
                         "delivery task {item:?} was removed from the queue with a retained shelf"
                     )))?;
-                    if land.is_none()
+                    if matches!(record.state, State::Parked { .. })
                         && pass.item.is_none_or(|selected| selected == item)
                         && completed(&queue, phases)
                     {
-                        land = Some(item.as_str());
+                        land.push(item.as_str());
                     }
                 }
                 _ => {
@@ -83,9 +93,20 @@ pub(in crate::task_commands) fn run(
                 }
             }
         }
-        if let Some(item) = land {
+        let mut needs_reconciliation = BTreeSet::new();
+        for item in land {
             let store = store(item)?;
-            ensure_base(&store, &records[item], &current, &queue, &groups[item])?;
+            if !admit_replay(
+                &store,
+                &records[item],
+                &current,
+                &queue,
+                &groups[item],
+                pass.item.is_some(),
+            )? {
+                needs_reconciliation.insert(item);
+                continue;
+            }
             let committed = store.require_inputs(&current, &queue)?;
             store.require_completions(&records[item], &groups[item], &queue, &committed)?;
             let queue_path = context.project_dir.join(store.queue_path());
@@ -99,14 +120,16 @@ pub(in crate::task_commands) fn run(
                 before: before.as_bytes(),
                 live_after: before.as_bytes(),
             })?;
-            let commit = store.finish_landing()?;
+            let baseline = tree::entries(context, &store.binding.base)?;
+            let commit = store.publish_landing(|| {
+                let config = store.require_current_policy()?;
+                store.require_controlled_inputs(&config, &queue, &baseline)
+            })?;
             store.retire_published()?;
             eprintln!("Local unaccepted detached checkpoint for `{item}`: {commit}");
-            continue;
+            continue 'dispatch;
         }
-        if !records
-            .values()
-            .any(|record| matches!(record.state, State::Parked { .. }))
+        if unpublished.is_empty()
             && queue
                 .tasks
                 .iter()
@@ -135,14 +158,26 @@ pub(in crate::task_commands) fn run(
             {
                 continue;
             }
+            if needs_reconciliation.contains(item.as_str()) {
+                continue;
+            }
             let store = store(item)?;
             let committed = store.require_inputs(&current, &queue)?;
-            if !dispatch::released_dependencies(item, task, &queue, &committed)? {
+            if !dispatch::released_dependencies(item, task, &queue, &committed, &unpublished)? {
                 continue;
             }
             if let Some(record) = records.get(item.as_str()) {
                 store.require_completions(record, phases, &queue, &committed)?;
-                ensure_base(&store, record, &current, &queue, phases)?;
+                if !admit_replay(
+                    &store,
+                    record,
+                    &current,
+                    &queue,
+                    phases,
+                    pass.item.is_some(),
+                )? {
+                    continue;
+                }
             } else {
                 reject(
                     phases.iter().any(|id| {
@@ -190,11 +225,29 @@ pub(in crate::task_commands) fn run(
     }
 }
 
-fn completed(queue: &TaskQueue, phases: &[String]) -> bool {
+pub(super) fn completed(queue: &TaskQueue, phases: &[String]) -> bool {
     phases.iter().all(|phase| {
         crate::task_commands::task_by_id(&queue.tasks, phase)
             .is_some_and(|task| task.status == TaskStatus::Completed)
     })
+}
+
+fn admit_replay(
+    store: &Store<'_>,
+    record: &Record,
+    config: &ProjectConfig,
+    queue: &TaskQueue,
+    phases: &[String],
+    selected: bool,
+) -> Result<bool> {
+    match ensure_base(store, record, config, queue, phases) {
+        Ok(()) => Ok(true),
+        Err(error @ KvistError::DetachedShelfNeedsReconciliation { .. }) if !selected => {
+            eprintln!("{}: {error}", store.binding.item);
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn ensure_base(
@@ -204,9 +257,86 @@ fn ensure_base(
     queue: &TaskQueue,
     phases: &[String],
 ) -> Result<()> {
+    if matches!(record.state, State::Fresh) {
+        return store.require_fresh_binding(record);
+    }
     if record.binding.base == store.binding.base {
         return store.require_binding(record);
     }
+    let (completed, required) = replay_inputs(store, queue, phases)?;
+    let completed = completed
+        .into_iter()
+        .map(|task| {
+            let done = record.completed.get(&task.id).ok_or_else(|| {
+                KvistError::DetachedShelfNeedsReconciliation {
+                    reason: format!(
+                        "phase {:?} has no private completion evidence to reverify",
+                        task.id
+                    ),
+                }
+            })?;
+            Ok((task, done.phase.attempt.as_str()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let old = store.projected_at(&record.binding.base);
+    let parked_phase = record.saved.as_ref().map(|pin| &pin.phase);
+    let paused = parked_phase
+        .and_then(|phase| {
+            crate::task_commands::task_by_id(&queue.tasks, &phase.task_id).map(|task| (phase, task))
+        })
+        .filter(|(_, task)| task.status == TaskStatus::Pending)
+        .map(|(phase, task)| -> Result<_> {
+            let pause = Pause::load(
+                store.context,
+                old.source(),
+                queue,
+                task,
+                &store.binding.policy,
+                store.secret,
+            )?;
+            if let Some(pause) = pause {
+                reject(
+                    pause.attempt_id != phase.attempt || pause.needs_finalization,
+                    "verification pause does not belong to this shelf",
+                )?;
+                Ok(Some((task, phase, pause, store.journal(phase)?)))
+            } else {
+                Ok(None)
+            }
+        })
+        .transpose()?
+        .flatten();
+    store.replay(&required, |source| {
+        let paused_task = paused
+            .as_ref()
+            .map(|(task, phase, _, _)| (*task, phase.attempt.as_str()));
+        let tasks = completed
+            .iter()
+            .copied()
+            .chain(paused_task)
+            .collect::<Vec<_>>();
+        let evidence = verify_replay(store, config, &tasks, source)?;
+        if let Some((_, phase, pause, journal)) = paused {
+            reject(
+                store.journal(phase)? != journal,
+                "the retained verification journal changed during replay",
+            )?;
+            let scopes = evidence
+                .last()
+                .ok_or_else(|| fail("fresh verification evidence is missing"))?
+                .source_scopes
+                .clone();
+            pause.bind_reverified_projection(store.context, store.lock()?, store.secret, scopes)?;
+        }
+        Ok(evidence)
+    })
+}
+
+pub(super) fn replay_inputs<'a>(
+    store: &Store<'_>,
+    queue: &'a TaskQueue,
+    phases: &[String],
+) -> Result<(Vec<&'a Task>, BTreeSet<String>)> {
     let tasks = phases
         .iter()
         .map(|id| {
@@ -219,9 +349,9 @@ fn ensure_base(
         .copied()
         .filter(|task| task.status == TaskStatus::Completed)
         .collect::<Vec<_>>();
-    reject(
+    require_reconciliation(
         completed.iter().any(|task| task.kind.is_review()),
-        "shelf needs reconciliation: completed review phases cannot be reused after target drift",
+        "completed review phases cannot be reused after target drift",
     )?;
     let required = tasks
         .iter()
@@ -234,19 +364,17 @@ fn ensure_base(
                 .ok_or_else(|| fail("required replay input is not UTF-8"))
         })
         .collect::<Result<BTreeSet<_>>>()?;
-    store.replay(&required, |source| {
-        verify_replay(store, config, &completed, source)
-    })
+    Ok((completed, required))
 }
 
 fn verify_replay(
     store: &Store<'_>,
     config: &ProjectConfig,
-    tasks: &[&Task],
+    tasks: &[(&Task, &str)],
     source: TaskSource<'_>,
-) -> Result<()> {
+) -> Result<Vec<ReplayVerification>> {
     if tasks.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let project = &store.binding.project;
     let (approval, runner) = checked_execution_approval(project, config)?;
@@ -265,7 +393,10 @@ fn verify_replay(
         &runner,
         &approval.backend(),
     )?;
-    for task in tasks {
+    let mut verified = Vec::new();
+    let redactions = evidence_redactions(config);
+    for (task, attempt_id) in tasks {
+        let scopes = verification_source_scopes(source)?;
         let result = verify_task_controlled(
             &store.context.component_path,
             task,
@@ -280,12 +411,20 @@ fn verify_replay(
                     source,
                     expected_policy: &store.binding.policy,
                     attempt: None,
+                    reverified: &[],
                 }),
             },
             crate::task_commands::is_rust_verification(project),
             || store.require_anchor(),
         )?;
         require_green(config, &result)?;
+        require_current_verification_scopes(source, &scopes)?;
+        verified.push(ReplayVerification {
+            task_id: task.id.clone(),
+            attempt_id: (*attempt_id).to_owned(),
+            command: redact_bounded(result.command, &redactions, 4096),
+            source_scopes: scopes,
+        });
     }
-    Ok(())
+    Ok(verified)
 }

@@ -172,12 +172,208 @@ fn landing_fixture() -> Repo {
 }
 
 #[test]
+fn approved_landing_recovery_finishes_an_exact_partial_installation() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    prepare_landing(&repo, &store);
+    let record = store.read().unwrap().unwrap();
+    let State::Landing { prepared, .. } = &record.state else {
+        panic!("expected prepared landing");
+    };
+    let approved_pre = store.landing_proof(&record, false).unwrap();
+    let stage = store.landing_stage(prepared).unwrap();
+    let root = &repo.context.project_dir;
+    fs::rename(stage.join("2"), root.join("component/src/new.rs")).unwrap();
+    assert!(store.finish_landing().is_err());
+    assert!(store.landing_proof(&record, true).is_err());
+    assert!(store.recover_landing(&approved_pre, || Ok(())).is_err());
+    let current = store.landing_proof(&record, false).unwrap();
+    let commit = store.recover_landing(&current, || Ok(())).unwrap();
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), commit);
+    assert_eq!(
+        fs::read(root.join("component/src/main.rs")).unwrap(),
+        b"verified\n"
+    );
+    assert_eq!(
+        fs::read(root.join("component/src/other.rs")).unwrap(),
+        b"unstaged edit\n"
+    );
+    assert_eq!(
+        repo.git(&["show", ":component/src/other.rs"]),
+        "staged edit"
+    );
+    assert!(!root.join("component/src/remove.rs").exists());
+    lock.release().unwrap();
+}
+
+#[test]
+fn abandoned_landing_keeps_the_stage_and_can_be_prepared_again() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    prepare_landing(&repo, &store);
+    let record = store.read().unwrap().unwrap();
+    let State::Landing { prepared, .. } = &record.state else {
+        panic!("expected prepared landing");
+    };
+    let stage = store.landing_stage(prepared).unwrap();
+    let proof = store.landing_proof(&record, true).unwrap();
+    store.abandon_landing(&record, &proof).unwrap();
+    assert!(stage.exists());
+    let before = fs::read(repo.context.component_dir.join("TODOS.yaml")).unwrap();
+    let mut queue = crate::task_queue::parse(std::str::from_utf8(&before).unwrap()).unwrap();
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    let after = crate::task_queue::serialize(&queue).unwrap();
+    store
+        .prepare_landing(landing::QueueUpdate {
+            before: &before,
+            live_after: after.as_bytes(),
+        })
+        .unwrap();
+    store.finish_landing().unwrap();
+    assert!(stage.exists());
+    lock.release().unwrap();
+}
+
+#[test]
+fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
+    let repo = Repo::new();
+    let mut queue = fixture_queue();
+    for (name, text) in [
+        ("ROOT_CONTRACT.md", "root"),
+        ("component/REQUIREMENTS.md", "requirements"),
+        ("component/CONTRACT.md", "contract"),
+        ("component/DESIGN.md", "design"),
+        (
+            "kvist.toml",
+            "schema_version = 1\ncomponent_root = \".\"\n[vcs]\nkind = \"git\"\n[task_run]\ndetached_shelves = true\n",
+        ),
+    ] {
+        repo.write(name, text);
+    }
+    let queue_path = "component/TODOS.yaml";
+    repo.write(queue_path, &crate::task_queue::serialize(&queue).unwrap());
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "approved baseline"]);
+    let config = crate::config::load(&repo.context.project_dir).unwrap();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    let active = phase("a-implement-code", "attempt-0001", TaskKind::Implementation);
+    let projection = store.begin(active.clone()).unwrap();
+    fs::write(projection.component.join("src/main.rs"), "private draft\n").unwrap();
+    let path =
+        crate::task_commands::attempt_path(&repo.context.component_dir, &active.task_id).unwrap();
+    let mut prepared = crate::task_commands::PreparedAttempt {
+        schema_version: crate::task_commands::ATTEMPT_SCHEMA_VERSION,
+        attempt_id: active.attempt.clone(),
+        task_id: active.task_id.clone(),
+        phase: "prepared".into(),
+        pre_status: "pending".into(),
+        pre_queue_digest: digest(b"pre queue"),
+        intended_post_queue_digest: digest(b"intended queue"),
+        policy_identity: store.binding.policy.clone(),
+        runner_identity: digest(b"runner"),
+        approved_write_scope: crate::task_commands::approved_write_scope(
+            projection.source(),
+            active.kind,
+        )
+        .unwrap(),
+        timestamp: queue.tasks[0].timestamps.created_at.clone(),
+        operation_lock_digest: lock.contents_digest(),
+        authentication_tag: String::new(),
+    };
+    prepared.authentication_tag =
+        crate::task_commands::prepared_attempt_tag(SECRET, &prepared).unwrap();
+    crate::task_commands::append_json_attempt(
+        &path,
+        &prepared,
+        "record prepared shelf fixture attempt",
+    )
+    .unwrap();
+    observe_attempt(&repo, &active);
+    queue.tasks[0].status = TaskStatus::Completed;
+    queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
+    let done = crate::task_queue::serialize(&queue).unwrap();
+    repo.write(queue_path, &done);
+    store
+        .park_applied(
+            &active,
+            &BTreeMap::from([(
+                "component/src/main.rs".into(),
+                digest(b"private draft\n")[7..].to_owned(),
+            )]),
+            Some(&queue.tasks[0]),
+        )
+        .unwrap();
+    let record = store.read().unwrap().unwrap();
+    let refresh = || Ok(config.clone());
+    let preview = store
+        .restart(&record, &config, "recover shelf", None, refresh)
+        .unwrap();
+    assert!(preview.message.contains("a-implement-code"));
+    assert!(preview.message.contains("completed"));
+    assert_eq!(
+        fs::read_to_string(repo.context.project_dir.join(queue_path)).unwrap(),
+        done
+    );
+    let approval = preview.approval.unwrap();
+    repo.write(queue_path, &format!("{done}\n"));
+    assert!(
+        store
+            .restart(&record, &config, "recover shelf", Some(&approval), refresh)
+            .is_err()
+    );
+    repo.write(queue_path, &done);
+    store
+        .restart(&record, &config, "recover shelf", Some(&approval), refresh)
+        .unwrap();
+    let retained = read_record(&store.slot, SECRET).unwrap();
+    assert!(matches!(retained.state, State::Fresh));
+    assert_eq!(retained.generation, record.generation + 1);
+    let reset = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
+    assert_eq!(reset.tasks[0].status, TaskStatus::Pending);
+    assert_eq!(reset.tasks[1], queue.tasks[1]);
+    let evidence = store.journal(&active).unwrap();
+    assert!(evidence.contains("agent-execution") && evidence.contains("human-finalized"));
+    assert_eq!(
+        fs::read(projection.component.join("src/main.rs")).unwrap(),
+        b"private draft\n"
+    );
+    let next = Store::at_target(
+        &repo.context,
+        Some(&lock),
+        SECRET,
+        ("a", &store.binding.definition, &store.binding.policy),
+        &Target::attached(&repo.context).unwrap(),
+        retained.generation,
+    )
+    .unwrap();
+    let fresh = next
+        .begin(phase(
+            "a-implement-code",
+            "attempt-0002",
+            TaskKind::Implementation,
+        ))
+        .unwrap();
+    assert_ne!(fresh.project, projection.project);
+    assert_ne!(
+        fs::read(fresh.component.join("src/main.rs")).unwrap(),
+        b"private draft\n"
+    );
+    lock.release().unwrap();
+}
+
+#[test]
 fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     let repo = landing_fixture();
     let lock = lock(&repo);
     let a = landing_store(&repo, &lock, "a");
     let stash = repo.git(&["rev-parse", "refs/stash"]);
     let staged = repo.git(&["rev-parse", ":component/src/other.rs"]);
+    let index = repo.context.project_dir.join(".git/index");
+    let index_before = fs::read(&index).unwrap();
     let b = landing_store(&repo, &lock, "b");
     let phase_b = phase("b-implement-code", "attempt-0001", TaskKind::Implementation);
     let projection = b.begin(phase_b.clone()).unwrap();
@@ -247,14 +443,22 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
         0o100755
     );
 
-    // Simulate process loss after index/ref/worktree installation but before
-    // the publication receipt could be written.
+    // Simulate process loss after the ref advances, before index installation.
     let published = a.read().unwrap().unwrap();
     a.write(&prepared, Some(&published)).unwrap();
-    assert_eq!(
-        landing_store(&repo, &lock, "a").finish_landing().unwrap(),
-        commit
-    );
+    let index_after = fs::read(&index).unwrap();
+    fs::write(&index, index_before).unwrap();
+    let current = landing_store(&repo, &lock, "a");
+    assert!(current.finish_landing().is_err());
+    let proof = current.landing_proof(&prepared, false).unwrap();
+    assert_eq!(current.recover_landing(&proof, || Ok(())).unwrap(), commit);
+    assert_eq!(fs::read(&index).unwrap(), index_after);
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), commit);
+
+    // Process loss after the index rename only needs receipt reconciliation.
+    let published = a.read().unwrap().unwrap();
+    a.write(&prepared, Some(&published)).unwrap();
+    assert_eq!(current.finish_landing().unwrap(), commit);
     let published = landing_store(&repo, &lock, "a");
     let checkout = published.projected_at(&prepared.binding.base).project_dir;
     let operator_file = checkout.join("component/src/operator.rs");
@@ -271,6 +475,24 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     assert!(private.is_dir());
     assert!(published.existing_pin(&commit).unwrap());
     assert!(published.existing_pin(&pin.tree).unwrap());
+    lock.release().unwrap();
+}
+
+#[test]
+fn landing_rechecks_policy_before_moving_paths() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    prepare_landing(&repo, &store);
+    let saved = store.read().unwrap().unwrap();
+    let before = store.landing_proof(&saved, false).unwrap();
+    let checked = std::cell::Cell::new(false);
+    let error = store
+        .publish_landing(|| reject(checked.replace(true), "approval changed during publication"))
+        .unwrap_err();
+    assert!(error.to_string().contains("approval changed"));
+    assert_eq!(store.landing_proof(&saved, false).unwrap(), before);
+    assert_eq!(store.read().unwrap().unwrap(), saved);
     lock.release().unwrap();
 }
 
@@ -752,7 +974,7 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                 b"independent input\n"
             );
             if pass {
-                Ok(())
+                Ok(Vec::new())
             } else {
                 Err(fail("fixture verification failed"))
             }
@@ -821,9 +1043,20 @@ fn shelf_dependencies_require_the_whole_item_in_the_target_queue() {
     }
     let dependent = &live.tasks[2];
     assert!(crate::task_commands::task_is_ready(dependent, &live.tasks));
-    assert!(!dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
+    let no_shelves = BTreeSet::new();
+    assert!(
+        !dispatch::released_dependencies("b", dependent, &live, &committed, &no_shelves).unwrap()
+    );
     committed.tasks[0] = live.tasks[0].clone();
-    assert!(!dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
+    assert!(
+        !dispatch::released_dependencies("b", dependent, &live, &committed, &no_shelves).unwrap()
+    );
     committed.tasks[1] = live.tasks[1].clone();
-    assert!(dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
+    assert!(
+        !dispatch::released_dependencies("b", dependent, &live, &committed, &BTreeSet::from(["a"]))
+            .unwrap()
+    );
+    assert!(
+        dispatch::released_dependencies("b", dependent, &live, &committed, &no_shelves).unwrap()
+    );
 }

@@ -235,7 +235,7 @@ fn render_details(
                         );
                     } else if checkpoint
                         .as_ref()
-                        .is_some_and(CheckpointBlocker::blocks_run)
+                        .is_some_and(|checkpoint| checkpoint.blocks_task(&next))
                     {
                         output.push_str("\n**Continuous run:** see the checkpoint diagnostic below before starting work.\n");
                     } else if let Some(command) = ready_command(inspection, component, &next) {
@@ -509,6 +509,19 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
         }
         CheckpointBlocker::PendingCheckpoint { commit } => {
             let _ = writeln!(output, "**Prepared commit:** {}", literal(commit));
+        }
+        CheckpointBlocker::Detached { shelves, .. } => {
+            for shelf in shelves {
+                let _ = writeln!(
+                    output,
+                    "- **{}**: {}",
+                    literal(&shelf.label()),
+                    literal(&shelf.reason)
+                );
+                if let Some(command) = &shelf.recovery {
+                    let _ = writeln!(output, "\n  Preview: {}", literal(command));
+                }
+            }
         }
         CheckpointBlocker::DisabledByRecovery | CheckpointBlocker::Deferred => {}
     }

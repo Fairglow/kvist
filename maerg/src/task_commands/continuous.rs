@@ -1370,6 +1370,7 @@ pub(super) struct ReviewOptions<'a> {
     pub(super) attempt_id: &'a str,
     pub(super) stream: bool,
     pub(super) allow_control: bool,
+    pub(super) reverified: &'a [checkpoint::shelves::ReplayVerification],
 }
 
 pub(super) fn execute_review(
@@ -1394,7 +1395,7 @@ pub(super) fn execute_review(
     let attempt_id = options.attempt_id;
     let mut retained_observation = None;
     let outcome = (|| {
-        let scope = evidence::Scope::load(context, source_tree, task)?;
+        let scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
         let SourceSnapshot {
             digest: source_digest,
             files,

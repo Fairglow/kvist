@@ -129,7 +129,7 @@ all capitals.
 ### Detached task shelves (RFC-0001 delivery target)
 
 Set `detached_shelves = true` in `[task_run]` of `kvist.toml` to opt in on
-Git projects using `commit = "item"`. This defaults to false and enabling
+projects selecting `[vcs] kind = "git"` and `commit = "item"`. This defaults to false and enabling
 it requires a new execution-policy approval. Keep `.kvist/task-shelves/`
 ignored. Finish retained shared-checkout work under its original policy
 before switching; disabling the option does not discard an active shelf.
@@ -155,6 +155,14 @@ revision-bound reconciliation or restart action. Bark, Krona, and headless
 invocation enforce the same approval. Restart previews earlier phases to
 rerun and preserves the shelf and attempt chain. Neither action resolves
 decisions, waives checks, or changes execution-policy approval.
+
+`kvist recover COMPONENT shelf ITEM finish` previews a retained landing;
+pass `--approve SHA256` to finish that exact placement. `abort` abandons an
+uninstalled preparation without discarding it. Unknown or conflicting
+images remain fenced and are never overwritten by recovery.
+`kvist recover COMPONENT shelf ITEM restart` previews the earlier phases
+that will return to pending. It requires the exact approval from that
+preview, preserves the private copies and journal history, and starts no work.
 
 An item releases its dependants only after its validated delta has been
 published and the queue reconciled. Publication is local: it does not push,

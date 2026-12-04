@@ -228,6 +228,18 @@ fn render_text(
                     output.push_str("\n    prepared commit: ");
                     output.push_str(&escape_text(commit));
                 }
+                CheckpointBlocker::Detached { shelves, .. } => {
+                    for shelf in shelves {
+                        output.push_str("\n    ");
+                        output.push_str(&escape_text(&shelf.label()));
+                        output.push_str(": ");
+                        output.push_str(&escape_text(&shelf.reason));
+                        if let Some(command) = &shelf.recovery {
+                            output.push_str("\n    Preview: ");
+                            output.push_str(&escape_text(command));
+                        }
+                    }
+                }
                 CheckpointBlocker::DisabledByRecovery | CheckpointBlocker::Deferred => {}
             }
             if blocker.blocks_run() {
@@ -437,6 +449,7 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
         }
         CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
         CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
+        CheckpointBlocker::Detached { .. } => "Detached task shelves",
         CheckpointBlocker::RetainedRecovery { .. } => "Retained run needs checkpoint recovery",
         CheckpointBlocker::DisabledByRecovery => "Auto-commit disabled by keep-work recovery",
         CheckpointBlocker::Deferred => "Auto-commit deferred until component completion",
@@ -467,6 +480,9 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
             task_commands::run_recovery_command(component)
         ),
+        CheckpointBlocker::Detached { .. } => {
+            "Queue readiness is not publication eligibility. Inspect the listed shelf states before resuming.".to_owned()
+        }
         CheckpointBlocker::RetainedRecovery { .. } => format!(
             "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work without automatic checkpoints.",
             task_commands::run_recovery_command(component),

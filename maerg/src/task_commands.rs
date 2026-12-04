@@ -34,6 +34,7 @@ mod attention;
 mod checkpoint;
 pub(crate) use checkpoint::baseline::{command as baseline_recovery_command, recover_baseline};
 pub(crate) use checkpoint::publish_accepted_index;
+pub(crate) use checkpoint::shelves::recover_task_shelf;
 mod completion;
 mod continuous;
 use continuous::recovery::retry_all;
@@ -373,6 +374,10 @@ pub(crate) enum CheckpointBlocker {
     RetainedRecovery {
         reason: String,
     },
+    Detached {
+        shelves: Vec<checkpoint::shelves::ShelfStatus>,
+        blocks_run: bool,
+    },
     DisabledByRecovery,
     Deferred,
     Unavailable {
@@ -382,7 +387,18 @@ pub(crate) enum CheckpointBlocker {
 
 impl CheckpointBlocker {
     pub(crate) fn blocks_run(&self) -> bool {
-        !matches!(self, Self::DisabledByRecovery | Self::Deferred)
+        match self {
+            Self::Detached { blocks_run, .. } => *blocks_run,
+            Self::DisabledByRecovery | Self::Deferred => false,
+            _ => true,
+        }
+    }
+
+    pub(crate) fn blocks_task(&self, item: &str) -> bool {
+        self.blocks_run()
+            || matches!(self, Self::Detached { shelves, .. } if shelves.iter().any(|shelf| {
+                shelf.item.as_deref() == Some(item) && shelf.state != "parked"
+            }))
     }
 }
 
@@ -392,7 +408,15 @@ pub(crate) fn inspect_checkpoint(
     check_baseline: bool,
 ) -> Option<CheckpointBlocker> {
     match crate::config::load(&context.project_dir).and_then(|config| {
-        continuous::inspect_checkpoint(context, queue, &config.task_run, check_baseline)
+        if let Some(shelves) = checkpoint::shelves::inspect(context, queue, &config)? {
+            return Ok(Some(shelves));
+        }
+        continuous::inspect_checkpoint(
+            context,
+            queue,
+            &config.task_run,
+            check_baseline && !config.task_run.detached_shelves,
+        )
     }) {
         Ok(report) => report,
         Err(error) => Some(CheckpointBlocker::Unavailable {
@@ -2585,6 +2609,9 @@ pub fn accept(
 
     let result = (|| -> Result<String> {
         let mut queue = read_queue(&context.component_dir)?;
+        if commit {
+            checkpoint::shelves::guard_shared(&context)?;
+        }
         ensure_component_attempts_recovered(&context.component_dir)?;
 
         let requirements = read_validated_document(
@@ -3763,6 +3790,7 @@ pub fn finalize(
                 is_json,
             );
         }
+        checkpoint::shelves::guard_shared(&context)?;
         let journal_path = existing_attempt_path(&context.component_dir, task_id);
         let journal = read_attempt_journal(&journal_path)?;
         validate_finalization_identity(&journal_path, &journal, task_id, attempt_id)?;
@@ -5377,6 +5405,7 @@ struct ProjectedRun<'a> {
     source: TaskSource<'a>,
     expected_policy: &'a str,
     attempt: Option<(&'a str, bool)>,
+    reverified: &'a [checkpoint::shelves::ReplayVerification],
 }
 
 impl<'a> TaskRunMode<'a> {
@@ -5410,6 +5439,15 @@ impl<'a> TaskRunMode<'a> {
             });
         }
         Ok(())
+    }
+
+    fn reverified(self) -> &'a [checkpoint::shelves::ReplayVerification] {
+        match self {
+            Self::Continuous {
+                projected: Some(run),
+            } => run.reverified,
+            _ => &[],
+        }
     }
 }
 
@@ -6099,6 +6137,7 @@ fn execute_task_under_lock(
                 role,
                 continuous::ReviewOptions {
                     attempt_id: &attempt_id,
+                    reverified: mode.reverified(),
                     stream,
                     allow_control,
                 },
@@ -7049,6 +7088,10 @@ pub(crate) fn run_selection(
     sav::install_handler();
     let mut reports = Vec::new();
     let mut skipped = BTreeSet::new();
+    let detached = crate::config::load(&project.project_dir)?
+        .task_run
+        .detached_shelves;
+    let mut settled = BTreeSet::new();
     let mut deferred = BTreeMap::<PathBuf, BTreeSet<String>>::new();
     let (awaiting, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
@@ -7071,9 +7114,20 @@ pub(crate) fn run_selection(
                 }
             };
             let deferred_tasks = deferred.entry(context.component_path.clone()).or_default();
-            if !skipped.contains(&context.component_path)
-                && has_workspace_work(context, &queue, deferred_tasks)?
+            let has_work = if skipped.contains(&context.component_path)
+                || settled.contains(&context.component_path)
             {
+                false
+            } else {
+                match has_workspace_work(context, &queue, deferred_tasks) {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        report_workspace_skip(context, &error, &mut skipped, &mut reports);
+                        false
+                    }
+                }
+            };
+            if has_work {
                 match continuous::run_workspace_component(
                     context,
                     stream,
@@ -7083,6 +7137,9 @@ pub(crate) fn run_selection(
                     Ok(report) => {
                         reports.push(report);
                         ran = true;
+                        if detached {
+                            settled.insert(context.component_path.clone());
+                        }
                         continue;
                     }
                     Err(error) if continuous::is_component_fence(&error) => {
@@ -7129,7 +7186,8 @@ fn has_workspace_work(
     Ok(crate::task_queue::current_phases(&queue.tasks)
         .into_iter()
         .any(|task| task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id))
-        || continuous::needs_finalization(context, queue)?)
+        || continuous::needs_finalization(context, queue)?
+        || checkpoint::shelves::needs_attention(context, queue)?)
 }
 
 fn selection_needs_execution_policy(
