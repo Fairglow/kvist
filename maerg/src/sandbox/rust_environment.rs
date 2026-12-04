@@ -201,6 +201,7 @@ impl RustEnvironment {
     pub(super) fn prepare(
         config: &SandboxConfig,
         project: &Path,
+        intent_dir: &Path,
         component: &Path,
         context: super::cargo_context::CargoContext,
         started: Instant,
@@ -228,8 +229,8 @@ impl RustEnvironment {
             ));
         }
         let mut pin = crate::toolchain::read_toolchain_pin(project)?;
-        if !pin.pinned && component != project {
-            pin = crate::toolchain::read_toolchain_pin(component)?;
+        if !pin.pinned && intent_dir != project {
+            pin = crate::toolchain::read_toolchain_pin(intent_dir)?;
         }
         let requested = if pin.pinned {
             pin.channel.clone()

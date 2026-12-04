@@ -1,0 +1,372 @@
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+use super::super::tests::Repo;
+use super::*;
+use crate::task_queue::Timestamp;
+
+const SECRET: &[u8] = b"detached shelf fixture";
+
+fn lock(repo: &Repo) -> TaskLock {
+    repo.write(".git/info/exclude", ".kvist/task-shelves/\n");
+    TaskLock::for_context(&repo.context, "shelf-fixture", &Timestamp::now().unwrap()).unwrap()
+}
+
+fn store<'a>(repo: &'a Repo, lock: &'a TaskLock, id: &str) -> Store<'a> {
+    Store::for_item(
+        &repo.context,
+        lock,
+        SECRET,
+        id,
+        &digest(b"definition"),
+        &digest(b"policy"),
+    )
+    .unwrap()
+}
+
+fn phase(id: &str, attempt: &str, kind: TaskKind) -> Phase {
+    Phase {
+        task_id: id.into(),
+        kind,
+        attempt: attempt.into(),
+    }
+}
+
+fn observe_attempt(repo: &Repo, phase: &Phase) {
+    let path =
+        crate::task_commands::attempt_path(&repo.context.component_dir, &phase.task_id).unwrap();
+    crate::task_commands::append_json_attempt(
+        &path,
+        &serde_json::json!({
+            "schema_version": 1,
+            "task_id": phase.task_id,
+            "attempt_id": phase.attempt,
+            "phase": "agent-execution",
+        }),
+        "record shelf fixture attempt",
+    )
+    .unwrap();
+}
+
+#[test]
+fn shelf_preserves_raw_content_effects_staging_and_other_task_baselines() {
+    for format in ["sha1", "sha256"] {
+        let repo = Repo::with_format(format);
+        repo.write(".gitignore", ".kvist/\nignored\n");
+        repo.write(".gitattributes", "component/src/main.rs filter=local\n");
+        repo.write("component/src/remove.rs", "remove me\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        let hook = repo.directory.path().join(".git/hooks/post-checkout");
+        fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+
+        repo.write("unrelated", "old saved draft\n");
+        repo.git(&["stash", "push"]);
+        let stash = repo.git(&["rev-parse", "refs/stash"]);
+        repo.write("unrelated", "staged edit\n");
+        repo.git(&["add", "unrelated"]);
+        repo.write("unrelated", "working edit\n");
+        repo.write("component/src/main.rs", "host-only edit\n");
+        repo.write("ignored", "do not copy\n");
+        repo.git(&["config", "filter.local.clean", "false"]);
+        repo.git(&["config", "filter.local.smudge", "false"]);
+        repo.git(&["config", "filter.local.required", "true"]);
+        let index = fs::read(repo.directory.path().join(".git/index")).unwrap();
+        let head = head_branch(&repo.context).unwrap();
+        let lock = lock(&repo);
+        let a = store(&repo, &lock, "delivery-a");
+        let b = store(&repo, &lock, "delivery-b");
+        let first = phase("a-implement", "attempt-0001", TaskKind::Implementation);
+        let projection = a.begin(first.clone()).unwrap();
+        let private = projection.source().project_dir;
+        let main = "component/src/main.rs";
+        let remove = "component/src/remove.rs";
+        let added = "component/src/new.rs";
+        assert_eq!(fs::read(private.join(main)).unwrap(), b"before\n");
+        assert!(!private.join("ignored").exists());
+        fs::write(private.join(main), b"private unfinished code\n").unwrap();
+        fs::set_permissions(private.join(main), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_file(private.join(remove)).unwrap();
+        fs::write(private.join(added), b"private addition\n").unwrap();
+        let effects = BTreeMap::from([
+            (
+                main.to_owned(),
+                Some(tree::image(private, main, MAX_SCOPE_FILE_BYTES).unwrap().0),
+            ),
+            (remove.to_owned(), None),
+            (
+                added.to_owned(),
+                Some(tree::image(private, added, MAX_SCOPE_FILE_BYTES).unwrap().0),
+            ),
+        ]);
+        observe_attempt(&repo, &first);
+        a.park(&first, &effects).unwrap();
+        let pin = a.read().unwrap().unwrap().saved.unwrap().tree;
+        assert!(a.existing_pin(&pin).unwrap());
+
+        let other = b
+            .begin(phase(
+                "b-implement",
+                "attempt-0001",
+                TaskKind::Implementation,
+            ))
+            .unwrap();
+        assert_eq!(
+            fs::read(other.source().project_dir.join(main)).unwrap(),
+            b"before\n"
+        );
+        assert!(other.source().project_dir.join(remove).exists());
+        assert!(!other.source().project_dir.join(added).exists());
+
+        let same_attempt = a.begin(first).err().unwrap().to_string();
+        assert!(same_attempt.contains("distinct attempt"), "{same_attempt}");
+        let resumed = a
+            .begin(phase(
+                "a-implement",
+                "attempt-0002",
+                TaskKind::Implementation,
+            ))
+            .unwrap();
+        assert_eq!(resumed.source().project_dir, private);
+        assert_eq!(
+            fs::read(private.join(main)).unwrap(),
+            b"private unfinished code\n"
+        );
+        assert_eq!(
+            tree::image(private, main, MAX_SCOPE_FILE_BYTES)
+                .unwrap()
+                .0
+                .mode,
+            0o100755
+        );
+        assert!(!private.join(remove).exists());
+        assert!(a.existing_pin(&pin).unwrap());
+        assert_eq!(
+            fs::read(repo.directory.path().join(".git/index")).unwrap(),
+            index
+        );
+        assert_eq!(head_branch(&repo.context).unwrap(), head);
+        assert_eq!(repo.git(&["rev-parse", "refs/stash"]), stash);
+        assert_eq!(
+            fs::read(repo.directory.path().join(main)).unwrap(),
+            b"host-only edit\n"
+        );
+        assert_eq!(
+            fs::read(repo.directory.path().join("unrelated")).unwrap(),
+            b"working edit\n"
+        );
+        lock.release().unwrap();
+    }
+}
+
+#[test]
+fn interrupted_or_tampered_shelves_do_not_authorize_replay() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    let empty = store(&repo, &lock, "empty-slot");
+    empty.reserve().unwrap();
+    let first = phase("a-implement", "attempt-0001", TaskKind::Implementation);
+    assert!(
+        empty
+            .begin(first.clone())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("fenced")
+    );
+    let a = store(&repo, &lock, "delivery-a");
+    let projection = a.begin(first.clone()).unwrap();
+    let private = projection.source().project_dir;
+    let main = "component/src/main.rs";
+    fs::write(private.join(main), b"unknown contents\n").unwrap();
+    assert!(
+        a.park(&first, &BTreeMap::new())
+            .unwrap_err()
+            .to_string()
+            .contains("requires versioned evidence")
+    );
+    observe_attempt(&repo, &first);
+    assert!(
+        a.park(&first, &BTreeMap::new())
+            .unwrap_err()
+            .to_string()
+            .contains("exact reconciled effects")
+    );
+    assert!(
+        a.begin(phase(
+            "a-implement",
+            "attempt-0002",
+            TaskKind::Implementation
+        ))
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("fenced")
+    );
+    assert_eq!(fs::read(private.join(main)).unwrap(), b"unknown contents\n");
+    assert!(a.read().unwrap().unwrap().saved.is_none());
+
+    let b = store(&repo, &lock, "delivery-b");
+    let second = phase("b-implement", "attempt-0001", TaskKind::Implementation);
+    let projected_b = b.begin(second.clone()).unwrap();
+    observe_attempt(&repo, &second);
+    b.park(&second, &BTreeMap::new()).unwrap();
+    let next = phase("b-implement", "attempt-0002", TaskKind::Implementation);
+    let stale = Store::for_item(
+        &repo.context,
+        &lock,
+        SECRET,
+        "delivery-b",
+        &digest(b"definition"),
+        &digest(b"changed policy"),
+    )
+    .unwrap();
+    assert!(
+        stale
+            .begin(next.clone())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("needs reconciliation")
+    );
+    fs::write(
+        projected_b.source().project_dir.join(main),
+        b"tampered working copy\n",
+    )
+    .unwrap();
+    assert!(
+        b.begin(next.clone())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("authenticated tree")
+    );
+    let pin = b.read().unwrap().unwrap().saved.unwrap().tree;
+    assert!(b.existing_pin(&pin).unwrap());
+    let journal = existing_attempt_path(&repo.context.component_dir, &second.task_id);
+    fs::write(journal, "").unwrap();
+    assert!(
+        b.begin(next.clone())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("recorded lineage")
+    );
+    let receipt_path = b.slot.join(RECEIPT);
+    let receipt = fs::read_to_string(&receipt_path)
+        .unwrap()
+        .replace("delivery-b", "delivery-a");
+    fs::write(&receipt_path, receipt).unwrap();
+    assert!(
+        b.begin(next)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("does not authenticate")
+    );
+    assert!(b.existing_pin(&pin).unwrap());
+    lock.release().unwrap();
+}
+
+#[test]
+fn even_named_effects_cannot_shelf_ignored_linked_or_out_of_scope_paths() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "ignored\n");
+    repo.git(&["add", ".gitignore"]);
+    repo.git(&["commit", "-qm", "ignore rules"]);
+    let lock = lock(&repo);
+    for (item, path) in [
+        ("ignored-effect", "component/src/ignored"),
+        ("linked-effect", "component/src/link"),
+        ("foreign-effect", "unrelated"),
+    ] {
+        let active = phase(item, "attempt-0001", TaskKind::Implementation);
+        let store = store(&repo, &lock, item);
+        let projection = store.begin(active.clone()).unwrap();
+        let root = projection.source().project_dir;
+        let effect = match item {
+            "linked-effect" => {
+                let state = tree::image(root, "unrelated", MAX_SCOPE_FILE_BYTES)
+                    .unwrap()
+                    .0;
+                symlink(repo.directory.path().join("unrelated"), root.join(path)).unwrap();
+                state
+            }
+            _ => {
+                fs::write(root.join(path), b"effect\n").unwrap();
+                tree::image(root, path, MAX_SCOPE_FILE_BYTES).unwrap().0
+            }
+        };
+        observe_attempt(&repo, &active);
+        let problem = store
+            .park(&active, &BTreeMap::from([(path.to_owned(), Some(effect))]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            problem.contains(match item {
+                "ignored-effect" => "ignored material",
+                "linked-effect" => "without following links",
+                _ => "unapproved",
+            }),
+            "{problem}",
+        );
+        assert!(store.read().unwrap().unwrap().saved.is_none());
+    }
+    lock.release().unwrap();
+}
+
+#[test]
+fn a_pin_survives_interrupted_parking_without_authorizing_resume() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    let store = store(&repo, &lock, "delivery");
+    let active = phase("implement", "attempt-0001", TaskKind::Implementation);
+    let projection = store.begin(active.clone()).unwrap();
+    observe_attempt(&repo, &active);
+    let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
+    let reference = store.pin_ref(&tree);
+    repo.git(&["update-ref", &reference, &tree]);
+    let next = phase("implement", "attempt-0002", TaskKind::Implementation);
+    assert!(
+        store
+            .begin(next)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("fenced")
+    );
+    assert!(projection.source().project_dir.is_dir());
+    assert_eq!(repo.git(&["rev-parse", &reference]), tree);
+
+    crate::task_commands::append_json_attempt(
+        &existing_attempt_path(&repo.context.component_dir, &active.task_id),
+        &serde_json::json!({
+            "schema_version": 1,
+            "task_id": active.task_id,
+            "attempt_id": active.attempt,
+            "phase": "attempt-cancelled",
+        }),
+        "record cancelled shelf fixture attempt",
+    )
+    .unwrap();
+    assert!(
+        store
+            .park(&active, &BTreeMap::new())
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled attempts")
+    );
+    assert_eq!(repo.git(&["rev-parse", &reference]), tree);
+    assert!(store.read().unwrap().unwrap().saved.is_none());
+    fs::rename(&store.slot, store.slot.with_extension("retained")).unwrap();
+    assert!(
+        store
+            .begin(phase("implement", "attempt-0002", TaskKind::Implementation))
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Git pins remain")
+    );
+    assert!(!store.slot.exists());
+    lock.release().unwrap();
+}

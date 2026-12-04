@@ -737,7 +737,7 @@ fn run_locked(
             &context.component_path,
             (&task.id, task.public_id()),
             (stream, allow_control),
-            true,
+            TaskRunMode::Continuous { projected: None },
             Some(lock),
             &mut baseline_cache,
         );
@@ -1317,7 +1317,7 @@ fn record_final_state(
         "human_acceptance":false,
         "task_definition_digest":definition_digest(queue)?,
         "queue_digest":current_queue_digest(&context.component_dir)?,
-        "source_evidence_digest":source_snapshot(context)?.digest,
+        "source_evidence_digest":source_snapshot(context.source())?.digest,
         "review_report_paths":reports,
         "notice":"Execution and checkpoint commits are not human acceptance. Inspect observed evidence and resolve any discrepancies before approval."
     })).map_err(|err| error(context, &err.to_string()))?;
@@ -1347,6 +1347,7 @@ pub(super) struct ReviewOptions<'a> {
 
 pub(super) fn execute_review(
     context: &TaskContext,
+    source_tree: TaskSource<'_>,
     config: &crate::config::ProjectConfig,
     task: &Task,
     profile: &crate::config::AgentProfile,
@@ -1366,11 +1367,11 @@ pub(super) fn execute_review(
     let attempt_id = options.attempt_id;
     let mut retained_observation = None;
     let outcome = (|| {
-        let scope = evidence::Scope::load(context, task)?;
+        let scope = evidence::Scope::load(context, source_tree, task)?;
         let SourceSnapshot {
             digest: source_digest,
             files,
-        } = source_snapshot(context)?;
+        } = source_snapshot(source_tree)?;
         let mut source = scope.source(files);
         let source_phase = match task.kind {
             TaskKind::SourceReview => Some("source-only-quality"),
@@ -1475,7 +1476,7 @@ pub(super) fn execute_review(
         };
         let phase = source_phase.unwrap_or("independent-comparison");
         report.redact_for_evidence(phase, &redactions)?;
-        if source_snapshot(context)?.digest != source_digest {
+        if source_snapshot(source_tree)?.digest != source_digest {
             return Err(review_evidence_error(
                 "source/test evidence changed during independent review; retained reports are not current and work must be reviewed again",
             ));
@@ -1630,13 +1631,13 @@ struct SourceSnapshot {
     files: BTreeMap<String, String>,
 }
 
-fn source_snapshot(context: &TaskContext) -> Result<SourceSnapshot> {
+fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
     let mut budget = ScopeHashBudget::default();
     let mut pending = vec![
-        (context.component_dir.join("src"), 0),
-        (context.component_dir.join("tests"), 0),
+        (source.component_dir.join("src"), 0),
+        (source.component_dir.join("tests"), 0),
     ];
-    let suite = crate::contract_tests::root(&context.project_dir, &context.component_dir)?;
+    let suite = crate::contract_tests::root(source.project_dir, source.component_dir)?;
     if let Some(suite) = &suite {
         pending.push((suite.clone(), 0));
     }
@@ -1697,9 +1698,9 @@ fn source_snapshot(context: &TaskContext) -> Result<SourceSnapshot> {
                 .as_ref()
                 .is_some_and(|suite| crate::contract_tests::immediate_file(suite, &path))
             {
-                &context.project_dir
+                source.project_dir
             } else {
-                &context.component_dir
+                source.component_dir
             };
             let relative = path.strip_prefix(root).map_err(|err| {
                 review_evidence_error(format!("resolve component-relative review source: {err}"))

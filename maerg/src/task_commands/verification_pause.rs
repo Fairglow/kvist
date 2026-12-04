@@ -61,7 +61,7 @@ impl Pause {
         retained_changes: Vec<Value>,
         allow_external_suite_repair: bool,
     ) -> Result<()> {
-        let mut current = verification_source_scopes(attempt.context)?;
+        let mut current = verification_source_scopes(attempt.source)?;
         let absent = scoped_digest(b"absent", b"");
         if let Some(original) = rust_lockfile_scope {
             if original == absent {
@@ -170,6 +170,7 @@ impl Pause {
 
     pub(super) fn load(
         context: &TaskContext,
+        source: TaskSource<'_>,
         queue: &TaskQueue,
         task: &Task,
         policy_identity: &str,
@@ -203,9 +204,9 @@ impl Pause {
             ));
         }
         if pause.scopes["lockfile"] != scoped_digest(b"absent", b"") {
-            crate::rust_readiness::require_lockfile(&context.project_dir)?;
+            crate::rust_readiness::require_lockfile(source.project_dir)?;
         }
-        pause.require_retained_scopes(&verification_source_scopes(context)?, task.kind)?;
+        pause.require_retained_scopes(&verification_source_scopes(source)?, task.kind)?;
         Ok(Some(pause))
     }
 

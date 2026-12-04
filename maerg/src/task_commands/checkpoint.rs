@@ -23,6 +23,14 @@ use crate::{KvistError, Result};
 pub(super) mod baseline;
 mod inspection;
 mod process;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "RFC-0001 storage is not dispatched before guarded landing"
+    )
+)]
+mod shelves;
 pub(super) use inspection::inspect_scope;
 pub(super) use inspection::{DirtyPath, inspect_changes};
 use process::{advance, git};
@@ -298,9 +306,13 @@ fn open_child(parent: &File, name: &str) -> Result<Option<File>> {
 }
 
 fn state(file: &mut File) -> Result<(FileState, Vec<u8>)> {
-    let before = regular(file, MAX_SCOPE_FILE_BYTES)?;
+    bounded_state(file, MAX_SCOPE_FILE_BYTES)
+}
+
+fn bounded_state(file: &mut File, limit: u64) -> Result<(FileState, Vec<u8>)> {
+    let before = regular(file, limit)?;
     let mut bytes = Vec::new();
-    io(file.take(MAX_SCOPE_FILE_BYTES + 1).read_to_end(&mut bytes))?;
+    io(file.take(limit + 1).read_to_end(&mut bytes))?;
     let after = io(file.metadata())?;
     reject(
         before.len() != bytes.len() as u64 || stamp(&before) != stamp(&after),

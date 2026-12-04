@@ -2144,6 +2144,78 @@ work, but parent traversal is never resolved or accepted.
 Editor suspension preserves the buffer and cursor but resets earlier undo
 history; per-submission tracking prevents reinsertion after deletion/undo.
 
+### Detached task shelves
+
+RFC-0001 is bootstrap-approved; keep dispatch in the publishing worktree
+until storage and landing recovery are available. First split the source
+projection from canonical task authority:
+
+- The executor passes a pair of project-shaped source paths separately from
+  the canonical task context. Use the projected component for tool reads and
+  writes and source observation; use the projected project for workspace
+  manifests, path dependencies, verification inputs, and the external
+  contract suite. Scope paths in evidence remain project-relative. A
+  source digest from one projection must not be used to verify another
+  projection's bytes.
+- Load policy, runner/backend identities, installed toolchain and approved
+  dependency resources using the canonical project and worktree. Read the
+  component's controlled documents and stage effects, queues, journals, and
+  review reports at their existing canonical locations. Read-only context
+  grants remain explicit; projected writable grants do not include canonical
+  state. The contract test writer gets only its flat projected suite and
+  bounded harness metadata. The independent comparison gets observed
+  evidence and canonical intent, not the source projection.
+- A projected Rust lockfile must match the canonical approved dependency
+  inputs; do not silently fall back to the shared checkout. A new private
+  projection can later be selected only by the authenticated shelf lifecycle,
+  not by accepting an alternate path as a CLI argument or project setting.
+
+The shelf owner binds a detached worktree to the canonical project/worktree,
+target ref and base, delivery-task definition, policy, and exact attempt
+lineage. Before acknowledging a park, verify the bounded path, mode and blob
+inventory against authorized effects, pin it under an owned local ref and
+persist an authenticated receipt. Reject links, ignored or unowned material,
+and uncertain writes. A retained in-flight record is a fence, not authority to
+create a fresh worktree. Never invoke checkout hooks or filters to materialize
+inputs. Retain the prior shelf on failed reconciliation.
+
+Use a private slot under the canonical project's `.kvist/task-shelves`.
+Require the runtime directory to be ignored by Git so an ordinary add cannot
+stage a shelf, and fence a missing slot if its Git pins still exist.
+Reserve it and persist the initial fence before registering a locked detached
+worktree without checkout. Populate its index from the base tree and its
+files from raw Git blobs, not checkout conversion. Validate the worktree
+registration and compare an exact filesystem inventory with the expected Git
+tree before returning a resumed projection. Bound materialization separately
+from the smaller task delta; unsupported trees fail before dispatch.
+Before starting a phase, durably record its attempt binding and retain any
+previous pin. Parking compares the complete projection delta to exact
+reconciled effects, not merely to writable directories. Pin the verified tree
+before replacing the in-flight receipt; neither an orphaned pin nor a missing
+or invalid receipt authorizes replay.
+
+Compare exact changed paths (including ancestor/descendant collisions) and
+controlled inputs before a same-target rebase. Reapply disjoint work only
+privately and invalidate superseded verification. Bind explicit reconciliation
+and restart to the exact shelf, target and input revisions, including the
+phases whose results are being archived. Gate dependent dispatch on durable
+publication, not just completion of a private phase.
+
+Extend checkpoint preparation with a landing record for the pre- and
+post-state of the exact paths, queue, index and ref. Validate them before
+writing and use the existing compare-and-swap boundary for the ref.
+Unexpected or mixed state after interruption fences the operation and
+preserves both copies. Only retire an owned worktree after publication and
+queue reconciliation are durable. The end-to-end fixture uses two independent
+items in one component and asserts that private state, unrelated checkout and
+index entries, and retained attempt history remain distinct.
+
+The live queue may include dispositions for another parked item. Bind those
+bytes for landing recovery, but commit only the published item's queue
+changes relative to the committed queue; an unrelated private phase must
+not become a published prerequisite. Treat unresolved landing and unproven
+attempt effects as execution fences, not as clean park states.
+
 ### Continuous-run recovery
 
 Use the ordinary component lock and exact checkpoint publisher. Preview

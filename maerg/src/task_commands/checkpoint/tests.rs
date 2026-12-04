@@ -6,9 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Repo {
-    directory: tempfile::TempDir,
-    context: TaskContext,
+pub(super) struct Repo {
+    pub(super) directory: tempfile::TempDir,
+    pub(super) context: TaskContext,
 }
 
 #[test]
@@ -42,11 +42,11 @@ fn checkpoint_keeps_component_local_tests_and_external_suite_distinct_from_child
 }
 
 impl Repo {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with_format("sha1")
     }
 
-    fn with_format(format: &str) -> Self {
+    pub(super) fn with_format(format: &str) -> Self {
         let directory = tempfile::Builder::new()
             .prefix(".checkpoint-test-")
             .tempdir_in(std::env::current_dir().unwrap())
@@ -76,7 +76,7 @@ impl Repo {
         repo
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(super) fn git(&self, args: &[&str]) -> String {
         let output = Command::new("git")
             .args(args)
             .current_dir(self.directory.path())
@@ -86,7 +86,7 @@ impl Repo {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    fn write(&self, path: &str, content: &str) {
+    pub(super) fn write(&self, path: &str, content: &str) {
         fs::write(self.directory.path().join(path), content).unwrap();
     }
 

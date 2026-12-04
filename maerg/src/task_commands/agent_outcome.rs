@@ -5,6 +5,7 @@ use crate::agent::AgentRunResult;
 
 pub(super) struct AgentAttempt<'a> {
     pub context: &'a TaskContext,
+    pub source: TaskSource<'a>,
     pub lock: &'a TaskLock,
     pub task_id: &'a str,
     pub item: &'a str,
@@ -343,7 +344,7 @@ impl AgentAttempt<'_> {
     }
 
     pub fn digests(&self, prior: &str, log: &Path) -> Result<(String, String)> {
-        match source_test_digests(&self.context.component_dir) {
+        match source_test_digests(self.source.component_dir) {
             Ok(digests) => Ok(digests),
             Err(error) => {
                 let reason = self.cause(

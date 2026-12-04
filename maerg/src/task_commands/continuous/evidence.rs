@@ -11,14 +11,14 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    pub(super) fn load(context: &TaskContext, task: &Task) -> Result<Self> {
+    pub(super) fn load(context: &TaskContext, source: TaskSource<'_>, task: &Task) -> Result<Self> {
         let queue = read_queue(&context.component_dir)?;
         let mut visited = BTreeSet::new();
         let mut pending = VecDeque::from_iter(task.depends_on.iter().map(String::as_str));
         let mut hints = task_hints(task);
         let mut verification = Vec::new();
         let mut changed_paths = BTreeSet::new();
-        let current_scopes = verification_source_scopes(context)?;
+        let current_scopes = verification_source_scopes(source)?;
         let suite_prefix = crate::contract_tests::relative_to_project(
             &context.project_dir,
             &context.component_dir,

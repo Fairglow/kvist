@@ -290,6 +290,42 @@ strict structural templates:
    distinguish keep-work recovery from deferred checkpointing without
    misreporting schedulable work as blocked.
 
+### REQ-DETACHED-TASK-SHELVES
+
+1. **Isolation by delivery task**: With explicit project opt-in to item
+   checkpoints, continuous and selected delivery-task runs MUST use private
+   detached worktrees initialized from committed inputs. Serial phases of one
+   delivery task MUST share its workspace; independent tasks MUST NOT see its
+   unfinished changes. Standalone phases, other checkpoint modes and retained
+   shared-worktree runs MUST NOT be migrated.
+2. **Authority separation**: Authoring, build verification and source
+   observation MUST use the selected source projection. Intent, approved
+   dependency access, the canonical queue and decisions, and attempt and
+   review evidence MUST remain under the original project's authority.
+   Contract writers and source-blind reviewers MUST retain their existing
+   context restrictions. Execution approval MUST bind the projection policy.
+3. **Durable parking**: Before continuing past a decision or a safely
+   reconciled blocker, the engine MUST pin and authenticate the exact owned
+   effects and their provenance. A cancellation, uncertain effect, or
+   incomplete park MUST NOT be treated as a successful pause. Status MUST
+   distinguish parked work, reconciliation needs, and execution fences.
+4. **Safe resume**: Automatic resume MUST require matching identity,
+   definitions and policy. A disjoint advance of the same target MAY be
+   replayed privately with fresh verification against the new base. Overlap
+   or drift in a controlled input MUST require an exact, explicitly approved
+   resolution or restart. Restart MUST preserve prior evidence and MUST NOT
+   invalidate already published work or completed dependants.
+5. **Guarded publication**: Dependants MUST wait for successful local
+   publication of the validated task delta. Publication MUST preserve
+   unrelated files, staging, refs and stash entries, and any uncertainty MUST
+   fence retries without discarding either copy. The task workspace MUST NOT
+   be removed before publication and queue reconciliation are durable.
+
+Verification MUST cover same-component park/continue/resume, additions,
+deletions, executable modes, overlapping and disjoint drift, explicit restart
+with prior phases, stale approvals, tampering, cancellation, interrupted
+parking and publication, and concurrent landing edits.
+
 ### REQ-SANDBOX-EXECUTION-BOUNDARY
 
 1. **Galla Runner Delegation**: `kvist task run` MUST delegate all command
@@ -400,5 +436,6 @@ strict structural templates:
 | `REQ-ARTIFACT-MODEL`              | Architecture Integrity | Component Docs (`src/component_documents.rs`) | `tests/maerg/contract.rs`               |
 | `REQ-DISCOVERY-STATUS`            | Workspace Visibility   | Discovery Engine (`src/discovery.rs`)         | `tests/maerg/status_test.rs`            |
 | `REQ-TASK-LIFECYCLE`              | Deterministic Workflow | Task Engine (`src/task_queue.rs`)             | `tests/maerg/task_queue_test.rs`        |
+| `REQ-DETACHED-TASK-SHELVES`       | Isolated Task Effects  | Task Execution and Checkpoints               | `contract_detached_task_shelves` (planned) |
 | `REQ-SANDBOX-EXECUTION-BOUNDARY`  | Isolation Boundary     | Galla Connector (`src/sandbox/`)              | `tests/maerg/sandbox_test.rs`           |
 | `REQ-OFFLINE-LANGUAGE-SUPPORT`    | Reproducibility        | Language Strategies (`src/languages/`)        | `tests/maerg/offline_languages_test.rs` |

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use super::{AttemptWriteScope, TaskContext, VerificationResult, digest};
+use super::{AttemptWriteScope, TaskContext, TaskSource, VerificationResult, digest};
 
 pub(super) struct FailureSites {
     paths: BTreeSet<PathBuf>,
@@ -10,7 +10,7 @@ pub(super) struct FailureSites {
 
 impl FailureSites {
     pub(super) fn observe(
-        context: &TaskContext,
+        source: TaskSource<'_>,
         command: &str,
         stdout: &str,
         stderr: &str,
@@ -20,7 +20,7 @@ impl FailureSites {
             unknown: stdout.contains("[... middle omitted ...]")
                 || stderr.contains("[... middle omitted ...]"),
         };
-        let mut add = |path| match project_path(context, path) {
+        let mut add = |path| match project_path(source, path) {
             Some(path) if sites.paths.len() < 32 || sites.paths.contains(&path) => {
                 sites.paths.insert(path);
             }
@@ -116,7 +116,7 @@ fn path_before_coordinate(location: &str) -> Option<&str> {
     (coordinate.parse::<usize>().ok()? > 0).then_some(path)
 }
 
-fn project_path(context: &TaskContext, path: &str) -> Option<PathBuf> {
+fn project_path(source: TaskSource<'_>, path: &str) -> Option<PathBuf> {
     if path.is_empty() || path.len() > 4096 || path.chars().any(char::is_control) {
         return None;
     }
@@ -124,11 +124,8 @@ fn project_path(context: &TaskContext, path: &str) -> Option<PathBuf> {
     if path.is_absolute() {
         return rust_source_path(path.strip_prefix("/rust/project").ok()?);
     }
-    let component = context
-        .component_dir
-        .strip_prefix(&context.project_dir)
-        .ok()?;
-    let present = |path: &PathBuf| context.project_dir.join(path).is_file();
+    let component = source.component_dir.strip_prefix(source.project_dir).ok()?;
+    let present = |path: &PathBuf| source.project_dir.join(path).is_file();
     let project_relative = rust_source_path(path).filter(present);
     let component_relative = rust_source_path(&component.join(path)).filter(present);
     match (project_relative, component_relative) {
@@ -314,7 +311,12 @@ mod tests {
         }];
         let external = "error[E0308]: mismatched types\n --> /rust/project/blad/src/viewer.rs:12:8\nerror: could not compile `kvist-blad` (lib) due to 1 previous error\n";
         let observe = |stderr: &str| {
-            FailureSites::observe(&context, "cargo build --offline --locked", "", stderr)
+            FailureSites::observe(
+                context.source(),
+                "cargo build --offline --locked",
+                "",
+                stderr,
+            )
         };
         assert!(observe(external).external_only(&scope, false));
         assert!(
@@ -339,7 +341,7 @@ mod tests {
                 .external_only(&scope, false)
         );
         let format = FailureSites::observe(
-            &context,
+            context.source(),
             "cargo fmt --check",
             "Diff in /rust/project/tests/maerg/contract.rs:43:\n",
             "",
@@ -376,7 +378,7 @@ mod tests {
         }];
         let parse = "error: this file contains an unclosed delimiter\n   --> /rust/project/tests/maerg/contract.rs:317:2\n";
         let observe = |stdout: &str, stderr: &str| {
-            FailureSites::observe(&context, "cargo fmt --check", stdout, stderr)
+            FailureSites::observe(context.source(), "cargo fmt --check", stdout, stderr)
         };
         assert!(observe("", parse).external_only(&scope, false));
         assert!(observe("", parse).includes_suite(Path::new("tests/maerg")));

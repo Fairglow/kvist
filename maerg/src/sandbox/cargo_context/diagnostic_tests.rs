@@ -14,6 +14,25 @@ fn diagnostic_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn projected_lockfile_must_match_approved_dependencies() {
+    let project = diagnostic_project();
+    let lock = project.path().join("Cargo.lock");
+    let identity = crate::language_vendoring::lockfile_digest(b"version=4\n");
+    require_lockfile_identity(&config(), project.path(), &identity).unwrap();
+    fs::write(&lock, "version=3\n").unwrap();
+    let error = require_lockfile_identity(&config(), project.path(), &identity).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("reconcile the committed baseline")
+    );
+
+    fs::write(&lock, "version=4\n").unwrap();
+    fs::hard_link(&lock, project.path().join("linked")).unwrap();
+    assert!(require_lockfile_identity(&config(), project.path(), &identity).is_err());
+}
+
+#[test]
 fn diagnostic_special_sources_name_path_type_and_safe_action() {
     for kind in ["Unix socket", "FIFO"] {
         let project = diagnostic_project();

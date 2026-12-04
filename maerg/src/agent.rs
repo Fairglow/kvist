@@ -967,7 +967,7 @@ struct EffectSandbox<'a> {
     probe: &'a crate::sandbox::SandboxProbe,
     steering: &'a RunControls<'a>,
     budget: &'a TurnBudget,
-    suite: Option<&'a Path>,
+    workspace: sandbox::AuthoringWorkspace<'a>,
 }
 
 /// Bounded outcome of one authorized effect dispatch, for evidence.
@@ -1071,15 +1071,16 @@ pub(crate) fn preflight_authoring_effect(
     probe: &sandbox::SandboxProbe,
     request: &AgentExecutionRequest<'_>,
     at: &Timestamp,
-    suite: Option<&Path>,
+    workspace: sandbox::AuthoringWorkspace<'_>,
 ) -> Result<()> {
-    if suite.is_none()
-        && fs::symlink_metadata(request.target_dir.join("Cargo.toml"))
+    if workspace.suite.is_none()
+        && workspace.source.component_dir == request.target_dir
+        && fs::symlink_metadata(workspace.source.component_dir.join("Cargo.toml"))
             .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     {
         return Ok(());
     }
-    let (program, arguments) = effect_command(config, suite.is_some())?;
+    let (program, arguments) = effect_command(config, workspace.suite.is_some())?;
     // Include the longest session suffix used when a run log already exists.
     let session_id = format!("{}_0000", session_stem(request.task_id, at));
     let staged = authoring::apply::stage_preflight_intent(request.target_dir, &session_id)?;
@@ -1093,7 +1094,7 @@ pub(crate) fn preflight_authoring_effect(
             &program,
             &arguments,
             &mounts,
-            suite.is_some(),
+            workspace.suite.is_some(),
         ),
         &sandbox::ExecutionOptions {
             timeout: Some(EFFECT_DEADLINE),
@@ -1101,7 +1102,7 @@ pub(crate) fn preflight_authoring_effect(
             live_stdout: None,
         },
         expected_runner,
-        suite,
+        Some(workspace),
     )
 }
 
@@ -1125,7 +1126,7 @@ fn dispatch_effect(
         program,
         arguments,
         &mounts,
-        sandbox.suite.is_some(),
+        sandbox.workspace.suite.is_some(),
     );
     let options = crate::sandbox::ExecutionOptions {
         timeout: Some(
@@ -1136,24 +1137,14 @@ fn dispatch_effect(
         output_limit: Some(profile.max_output_bytes),
         live_stdout: None,
     };
-    if let Some(suite) = sandbox.suite {
-        crate::sandbox::execute_contract_test_effect(
-            sandbox.config,
-            execution_request,
-            options,
-            sandbox.expected_runner,
-            sandbox.steering.cancellation,
-            suite,
-        )
-    } else {
-        crate::sandbox::execute_with_cancellation(
-            sandbox.config,
-            execution_request,
-            options,
-            sandbox.expected_runner,
-            sandbox.steering.cancellation,
-        )
-    }
+    crate::sandbox::execute_task_effect(
+        sandbox.config,
+        execution_request,
+        options,
+        sandbox.expected_runner,
+        sandbox.steering.cancellation,
+        sandbox.workspace,
+    )
 }
 
 /// Stages and applies every authorized effect, one sandbox request per effect.
@@ -1175,8 +1166,8 @@ fn apply_authoring_effects(
     tracker: &mut sav::loop_detection::ToolLoopTracker,
     accepted_generation: &mut sav::loop_detection::StreamLoopDetector,
 ) -> Result<Option<sav::loop_detection::ToolLoopReport>> {
-    let (program, arguments) = effect_command(sandbox.config, sandbox.suite.is_some())?;
-    let broker_policy = if sandbox.suite.is_some() {
+    let (program, arguments) = effect_command(sandbox.config, sandbox.workspace.suite.is_some())?;
+    let broker_policy = if sandbox.workspace.suite.is_some() {
         BrokerPolicy::contract_suite()
     } else {
         BrokerPolicy::default()
@@ -1184,7 +1175,7 @@ fn apply_authoring_effects(
 
     apply_authoring_effects_with(
         request,
-        sandbox.suite.unwrap_or(request.target_dir),
+        sandbox.workspace.root(),
         &broker_policy,
         plan,
         turn,
@@ -1700,7 +1691,7 @@ pub(crate) fn execute_agent_in_sequence(
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
     repair: Option<VerificationRepair<'_>>,
-    suite: Option<&Path>,
+    workspace: Option<sandbox::AuthoringWorkspace<'_>>,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
@@ -1713,7 +1704,7 @@ pub(crate) fn execute_agent_in_sequence(
         probe,
         request,
         repair,
-        suite,
+        workspace,
         &sav::runtime::ControlMailbox::default(),
         &cancellation,
         allow_control,
@@ -1729,13 +1720,21 @@ fn execute_agent_inner(
     probe: Option<&crate::sandbox::SandboxProbe>,
     request: AgentExecutionRequest<'_>,
     repair: Option<VerificationRepair<'_>>,
-    suite: Option<&Path>,
+    workspace: Option<sandbox::AuthoringWorkspace<'_>>,
     controls: &sav::runtime::ControlMailbox,
     cancellation: &CancellationToken,
     allow_control: bool,
     sequence: &mut AuthoringSequence,
 ) -> Result<AgentRunResult> {
-    let authoring_root = suite.unwrap_or(request.target_dir);
+    let workspace = workspace.unwrap_or(sandbox::AuthoringWorkspace {
+        source: sandbox::TaskSource {
+            project_dir: request.project_root,
+            component_dir: request.target_dir,
+        },
+        suite: None,
+    });
+    let suite = workspace.suite;
+    let authoring_root = workspace.root();
     let mut tools = authoring::authoring_tool_definitions();
     let broker_policy = if suite.is_some() {
         tools.retain(|tool| tool.name != "request_dependency");
@@ -1761,7 +1760,7 @@ fn execute_agent_inner(
             probe,
             &request,
             &timestamp,
-            None,
+            workspace,
         )?;
     }
     let choice = select_model_choice(profile, request.role, None)?;
@@ -1863,7 +1862,7 @@ fn execute_agent_inner(
             choice.system_prompt.as_deref().unwrap_or_default(),
         )?;
         if suite.is_some() {
-            task_context.add_contract_harness(&request)?;
+            task_context.add_contract_harness(workspace.source, request.prompt)?;
         }
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
@@ -3143,7 +3142,7 @@ fn execute_agent_inner(
                 probe,
                 steering: &steering,
                 budget,
-                suite,
+                workspace,
             };
             let effect_report = match apply_authoring_effects(
                 profile,

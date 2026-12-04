@@ -423,7 +423,7 @@ fn pinned_contract_reverification_precedes_remediation_test_authoring() {
     let context = context_for(fixture.project.path(), Path::new(".")).unwrap();
     let contract = &queue.tasks[1];
     let journal = attempt_path(&context.component_dir, &contract.id).unwrap();
-    contract_gate::retain(&context, &journal, contract, "attempt-0001", &queue).unwrap();
+    contract_gate::retain(context.source(), &journal, contract, "attempt-0001", &queue).unwrap();
     append_json_attempt(
         &journal,
         &serde_json::json!({

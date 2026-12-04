@@ -320,6 +320,25 @@ pub fn backend_identity(
     })
 }
 
+/// Filesystem inputs only; this does not select policy, a runner, or runtime state.
+#[derive(Clone, Copy)]
+pub(crate) struct TaskSource<'a> {
+    pub(crate) project_dir: &'a Path,
+    pub(crate) component_dir: &'a Path,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AuthoringWorkspace<'a> {
+    pub(crate) source: TaskSource<'a>,
+    pub(crate) suite: Option<&'a Path>,
+}
+
+impl<'a> AuthoringWorkspace<'a> {
+    pub(crate) fn root(self) -> &'a Path {
+        self.suite.unwrap_or(self.source.component_dir)
+    }
+}
+
 /// Values that describe one program invocation inside the component sandbox.
 pub struct ExecutionRequest<'a> {
     pub project_root: &'a Path,
@@ -929,11 +948,12 @@ fn bounded_output_bytes(config: &SandboxConfig, limit: usize) -> Result<u64> {
 /// component root.
 fn append_authoring_grants(
     config: &SandboxConfig,
-    component_dir: &Path,
+    intent_dir: &Path,
+    source_dir: &Path,
     grants: &mut Vec<SandboxGrant>,
 ) -> Result<()> {
     for document in COMPONENT_INTENT_DOCUMENTS {
-        let source = component_dir.join(document);
+        let source = intent_dir.join(document);
         match fs::symlink_metadata(&source) {
             Ok(metadata) if metadata.file_type().is_file() => {
                 let source_str = canonical_source_str(
@@ -979,7 +999,7 @@ fn append_authoring_grants(
 
     let mut writable_roots = 0_usize;
     for root in AUTHORING_WRITABLE_ROOTS {
-        let source = component_dir.join(root);
+        let source = source_dir.join(root);
         match fs::symlink_metadata(&source) {
             Ok(metadata) if metadata.file_type().is_dir() => {
                 let source_str = canonical_source_str(
@@ -1225,13 +1245,13 @@ pub fn execute_with_cancellation(
     )
 }
 
-pub(crate) fn execute_contract_test_effect(
+pub(crate) fn execute_task_effect(
     config: &SandboxConfig,
     request: ExecutionRequest<'_>,
     options: ExecutionOptions,
     expected_runner: &RunnerIdentity,
     cancellation: &sav::CancellationToken,
-    suite: &Path,
+    workspace: AuthoringWorkspace<'_>,
 ) -> Result<ExecutionResult> {
     execute_with_timeout_inner(
         config,
@@ -1239,7 +1259,7 @@ pub(crate) fn execute_contract_test_effect(
         options,
         expected_runner,
         Some(cancellation),
-        Some(suite),
+        Some(workspace),
     )
 }
 
@@ -1276,9 +1296,9 @@ pub(crate) fn preflight_authoring_request(
     request: ExecutionRequest<'_>,
     options: &ExecutionOptions,
     expected_runner: &RunnerIdentity,
-    suite: Option<&Path>,
+    workspace: Option<AuthoringWorkspace<'_>>,
 ) -> Result<()> {
-    prepare_execution_request(config, &request, options, expected_runner, suite)?
+    prepare_execution_request(config, &request, options, expected_runner, workspace)?
         .validate_authoring(request.component_dir)
 }
 
@@ -1288,13 +1308,18 @@ fn execute_with_timeout_inner(
     options: ExecutionOptions,
     expected_runner: &RunnerIdentity,
     cancellation: Option<&sav::CancellationToken>,
-    suite: Option<&Path>,
+    workspace: Option<AuthoringWorkspace<'_>>,
 ) -> Result<ExecutionResult> {
     if cancellation.is_some_and(sav::CancellationToken::is_cancelled) {
         return Err(KvistError::Sav(sav::Error::Cancelled));
     }
-    let prepared = prepare_execution_request(config, &request, &options, expected_runner, suite)?;
-    if prepared.rust.is_some() || suite.is_some() {
+    let prepared =
+        prepare_execution_request(config, &request, &options, expected_runner, workspace)?;
+    if prepared.rust.is_some()
+        || workspace.is_some_and(|workspace| {
+            workspace.suite.is_some() || workspace.source.component_dir != request.component_dir
+        })
+    {
         prepared.validate_authoring(request.component_dir)?;
     }
 
@@ -1363,22 +1388,31 @@ fn prepare_execution_request(
     request: &ExecutionRequest<'_>,
     options: &ExecutionOptions,
     expected_runner: &RunnerIdentity,
-    suite: Option<&Path>,
+    workspace: Option<AuthoringWorkspace<'_>>,
 ) -> Result<PreparedExecution> {
-    let Some(suite) = suite else {
-        return build_execution_request(config, request, options, expected_runner, None);
+    let workspace = workspace.unwrap_or(AuthoringWorkspace {
+        source: TaskSource {
+            project_dir: request.project_root,
+            component_dir: request.component_dir,
+        },
+        suite: None,
+    });
+    let Some(suite) = workspace.suite else {
+        return build_execution_request(config, request, options, expected_runner, workspace);
     };
     let prepare = || {
         if request.phase != ExecutionPhase::Authoring
-            || crate::contract_tests::required(request.project_root, request.component_dir)?
-                != suite
+            || crate::contract_tests::required(
+                workspace.source.project_dir,
+                workspace.source.component_dir,
+            )? != suite
         {
             return Err(invalid_request_input(
                 config,
                 "invalid public-contract authoring scope",
             ));
         }
-        build_execution_request(config, request, options, expected_runner, Some(suite))
+        build_execution_request(config, request, options, expected_runner, workspace)
     };
     prepare().map_err(|source| KvistError::AuthoringContractRequestUnavailable {
         component: request.component_dir.to_owned(),
@@ -1391,9 +1425,10 @@ fn build_execution_request(
     request: &ExecutionRequest<'_>,
     options: &ExecutionOptions,
     expected_runner: &RunnerIdentity,
-    suite: Option<&Path>,
+    workspace: AuthoringWorkspace<'_>,
 ) -> Result<PreparedExecution> {
     let project_root = request.project_root;
+    let AuthoringWorkspace { source, suite } = workspace;
 
     validate_request_inputs(
         config,
@@ -1403,12 +1438,13 @@ fn build_execution_request(
     )?;
     let rust = if request.phase == ExecutionPhase::Authoring && suite.is_none() {
         let started = Instant::now();
-        authoring_cargo_context(config, project_root, request.component_dir, started)?
+        authoring_cargo_context(config, source.project_dir, source.component_dir, started)?
             .map(|context| {
                 rust_environment::RustEnvironment::prepare(
                     config,
                     project_root,
                     request.component_dir,
+                    source.component_dir,
                     context,
                     started,
                 )
@@ -1466,7 +1502,12 @@ fn build_execution_request(
                     purpose: "authoring",
                 });
             } else {
-                append_authoring_grants(config, request.component_dir, &mut grants)?;
+                append_authoring_grants(
+                    config,
+                    request.component_dir,
+                    source.component_dir,
+                    &mut grants,
+                )?;
             }
         }
         ExecutionPhase::Verification => {
@@ -2419,7 +2460,10 @@ pub fn run_offline_cargo_verification(
             backend: &probe.backend,
             policy_identity,
         },
-        component_dir,
+        TaskSource {
+            project_dir: project_root,
+            component_dir,
+        },
         None,
         |request, _| execute_offline_cargo_verification(config, request, options),
     )
@@ -2444,7 +2488,7 @@ pub(crate) fn check_rust_verification_baseline(
     config: &SandboxConfig,
     project_root: &Path,
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
-    component_dir: &Path,
+    source: TaskSource<'_>,
     timeout: Duration,
     output_limit: usize,
     contract_writer: bool,
@@ -2452,13 +2496,13 @@ pub(crate) fn check_rust_verification_baseline(
     mut inspect: impl FnMut(&str, &ExecutionResult) -> Result<()>,
 ) -> Result<()> {
     let check_build = contract_writer
-        || cargo_context::has_local_dependencies(config, project_root, component_dir)?;
+        || cargo_context::has_local_dependencies(config, source.project_dir, source.component_dir)?;
     let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
         config,
         project_root,
         scope,
-        component_dir,
+        source,
         Some(&cancellation),
         |request, projection| {
             if sav::take_interrupted() {
@@ -2553,7 +2597,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
     config: &SandboxConfig,
     project_root: &Path,
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
-    component_dir: &Path,
+    source: TaskSource<'_>,
     timeout: Duration,
     output_limit: usize,
     parallelism: &mut CargoParallelism,
@@ -2567,7 +2611,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
         config,
         project_root,
         scope,
-        component_dir,
+        source,
         Some(cancellation.unwrap_or(&fallback)),
         |request, projection| {
             let started = Instant::now();
@@ -2667,7 +2711,7 @@ fn with_offline_cargo_workspace<T>(
     config: &SandboxConfig,
     project_root: &Path,
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
-    component_dir: &Path,
+    source: TaskSource<'_>,
     protected_cancellation: Option<&sav::CancellationToken>,
     run: impl FnOnce(&OfflineCargoVerification<'_>, Option<&cargo_context::CargoContext>) -> Result<T>,
 ) -> Result<T> {
@@ -2690,6 +2734,14 @@ fn with_offline_cargo_workspace<T>(
                 .to_owned(),
         });
     }
+    if source.project_dir != project_root {
+        cargo_context::require_lockfile_identity(
+            config,
+            source.project_dir,
+            &enforcement.lockfile_digest,
+        )?;
+    }
+    let component_dir = source.component_dir;
 
     // The read-only vendored registry and sandbox cargo configuration are the
     // mounts an offline build needs; their host sources come from the enforced
@@ -2727,11 +2779,16 @@ fn with_offline_cargo_workspace<T>(
     })?;
     let projection = project_workspace
         .then(|| {
-            cargo_context::prepare_verification(config, project_root, component_dir, Instant::now())
-                .or_else(|error| {
-                    crate::rust_readiness::require_lockfile(project_root)?;
-                    Err(error)
-                })
+            cargo_context::prepare_verification(
+                config,
+                source.project_dir,
+                component_dir,
+                Instant::now(),
+            )
+            .or_else(|error| {
+                crate::rust_readiness::require_lockfile(project_root)?;
+                Err(error)
+            })
         })
         .transpose()?;
     let staged_component = if projection.is_some() {
@@ -3889,16 +3946,57 @@ mod tests {
     }
 
     #[test]
+    fn projected_authoring_mounts_only_private_source_and_canonical_intent() {
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("component");
+        let projected = tempfile::tempdir().unwrap();
+        let projected_component = projected.path().join("component");
+        fs::create_dir_all(component.join("src")).unwrap();
+        fs::create_dir_all(projected_component.join("src")).unwrap();
+        for document in COMPONENT_INTENT_DOCUMENTS {
+            fs::write(component.join(document), "canonical").unwrap();
+            fs::write(projected_component.join(document), "committed").unwrap();
+        }
+        let config = SandboxConfig {
+            runner: "/runner-not-invoked".into(),
+            backend: "/backend-not-invoked".into(),
+            environment_allowlist: Vec::new(),
+            acquisition: crate::config::AcquisitionConfig::default(),
+        };
+        let mut grants = Vec::new();
+        append_authoring_grants(&config, &component, &projected_component, &mut grants).unwrap();
+        for grant in &grants {
+            let source = Path::new(&grant.source);
+            if grant.access == "read-write" {
+                assert_eq!(source, projected_component.join("src"));
+            } else {
+                assert_eq!(grant.access, "read-only");
+                assert!(source.starts_with(&component));
+            }
+        }
+        assert_eq!(
+            grants
+                .iter()
+                .filter(|grant| grant.access == "read-write")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn contract_authoring_preflight_and_dispatch_reject_the_same_invalid_request() {
         let project = tempfile::tempdir().unwrap();
         let component = project.path().join("component");
-        let suite = project.path().join("tests/component");
+        let projected = tempfile::tempdir().unwrap();
+        let projected_component = projected.path().join("component");
+        let suite = projected.path().join("tests/component");
         let entry = suite.join("contract.rs");
         fs::create_dir(&component).unwrap();
+        fs::create_dir_all(projected_component.join("src")).unwrap();
         fs::create_dir_all(&suite).unwrap();
         fs::write(&entry, "").unwrap();
         fs::write(
-            component.join("Cargo.toml"),
+            projected_component.join("Cargo.toml"),
             "[[test]]\nname = 'kvist-contract'\npath = '../tests/component/contract.rs'\n",
         )
         .unwrap();
@@ -3920,6 +4018,13 @@ mod tests {
         };
         let backend = sample_backend();
         let policy = digest_label(b"policy");
+        let workspace = AuthoringWorkspace {
+            source: TaskSource {
+                project_dir: projected.path(),
+                component_dir: &projected_component,
+            },
+            suite: Some(&suite),
+        };
         let request = |path: Option<&str>| ExecutionRequest {
             project_root: project.path(),
             vcs_selection: VcsSelection::Auto,
@@ -3942,17 +4047,17 @@ mod tests {
                 request(path),
                 &ExecutionOptions::default(),
                 &runner,
-                Some(&suite),
+                Some(workspace),
             )
         };
         let dispatch = |path| {
-            execute_contract_test_effect(
+            execute_task_effect(
                 &config,
                 request(path),
                 ExecutionOptions::default(),
                 &runner,
                 &sav::CancellationToken::new(),
-                &suite,
+                workspace,
             )
         };
         for path in ["/usr/bin:", "relative:/usr/bin"] {
@@ -3969,6 +4074,23 @@ mod tests {
             }
         }
         preflight(None).unwrap();
+        let prepared = prepare_execution_request(
+            &config,
+            &request(None),
+            &ExecutionOptions::default(),
+            &runner,
+            Some(workspace),
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&prepared.encoded).unwrap();
+        let grants = json["grants"].as_array().unwrap();
+        let sources = grants
+            .iter()
+            .filter_map(|grant| grant["source"].as_str())
+            .filter(|path| Path::new(path).starts_with(projected.path()))
+            .map(Path::new)
+            .collect::<Vec<_>>();
+        assert_eq!(sources, vec![suite.as_path()]);
         let error = dispatch(None).err().expect("unavailable backend");
         assert!(matches!(error, KvistError::SandboxUnavailable { .. }));
         assert!(!error.is_authoring_pre_dispatch_failure());

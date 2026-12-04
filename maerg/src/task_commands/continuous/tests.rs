@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn projected_review_observes_private_source_and_contract_tests() {
+    let projected = tempfile::tempdir().unwrap();
+    let component = projected.path().join("demo");
+    let suite = projected.path().join("tests/demo");
+    fs::create_dir_all(component.join("src")).unwrap();
+    fs::create_dir_all(suite.join("child")).unwrap();
+    fs::write(component.join("src/lib.rs"), "private implementation").unwrap();
+    fs::write(component.join("DESIGN.md"), "do not observe intent").unwrap();
+    fs::write(suite.join("contract.rs"), "private contract case").unwrap();
+    fs::write(suite.join("child/contract.rs"), "child contract case").unwrap();
+
+    let source = TaskSource {
+        project_dir: projected.path(),
+        component_dir: &component,
+    };
+    let snapshot = source_snapshot(source).unwrap();
+    assert_eq!(
+        snapshot.files,
+        BTreeMap::from([
+            ("src/lib.rs".into(), "private implementation".into()),
+            (
+                "tests/demo/contract.rs".into(),
+                "private contract case".into()
+            ),
+        ])
+    );
+}
+
+#[test]
 fn keep_work_pages_hundreds_of_paths_but_approves_the_entire_snapshot() {
     let (_project, context, _) = recovery_fixture();
     let directory = context.component_dir.join(REVIEW_PATH);

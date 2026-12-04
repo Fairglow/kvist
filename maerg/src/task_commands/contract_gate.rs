@@ -10,14 +10,14 @@ struct Hold {
 }
 
 pub(super) fn retain(
-    context: &TaskContext,
+    source: TaskSource<'_>,
     journal: &Path,
     task: &Task,
     attempt_id: &str,
     queue: &TaskQueue,
 ) -> Result<()> {
     let hold = Hold {
-        suite_digest: contract_suite_digest(context)?,
+        suite_digest: contract_suite_digest(source)?,
         existing_tasks: queue.tasks.iter().map(|task| task.id.clone()).collect(),
     };
     append_json_attempt(
@@ -35,6 +35,7 @@ pub(super) fn retain(
 
 pub(super) fn ready_for_reverification(
     context: &TaskContext,
+    source: TaskSource<'_>,
     task: &Task,
     queue: &TaskQueue,
 ) -> Result<bool> {
@@ -77,7 +78,7 @@ pub(super) fn ready_for_reverification(
             &format!("malformed contract verification hold: {source}"),
         )
     })?;
-    if event["task_id"] != task.id || contract_suite_digest(context)? != hold.suite_digest {
+    if event["task_id"] != task.id || contract_suite_digest(source)? != hold.suite_digest {
         return Err(journal_error(
             &path,
             "restore the exact retained public-contract tests before retrying",
@@ -110,6 +111,7 @@ pub(super) fn has_hold(context: &TaskContext, task: &Task) -> Result<bool> {
 
 pub(super) fn record_verification(
     context: &TaskContext,
+    source: TaskSource<'_>,
     task: &Task,
     queue: &TaskQueue,
     result: &VerificationResult,
@@ -118,7 +120,7 @@ pub(super) fn record_verification(
     let path = attempt_path(&context.component_dir, &task.id)?;
     let attempt = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
     if result.tests_failed {
-        retain(context, &path, task, &attempt, queue)?;
+        retain(source, &path, task, &attempt, queue)?;
     }
     append_json_attempt(
         &path,
@@ -198,10 +200,11 @@ mod tests {
         let entry = tests.join("contract.rs");
         fs::write(&entry, b"retained assertions").unwrap();
         let path = attempt_path(&context.component_dir, &contract.id).unwrap();
-        retain(&context, &path, &contract, "attempt-0001", &queue).unwrap();
+        let source = context.source();
+        retain(source, &path, &contract, "attempt-0001", &queue).unwrap();
         let journal = read_attempt_journal(&path).unwrap();
         assess_attempt_journal(&path, journal, &contract.id, b"unused").unwrap();
-        assert!(ready_for_reverification(&context, &contract, &queue).is_err());
+        assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
 
         let mut development = task(
             "new-development",
@@ -209,24 +212,24 @@ mod tests {
             TaskStatus::Pending,
         );
         queue.tasks.push(development.clone());
-        assert!(ready_for_reverification(&context, &contract, &queue).is_err());
+        assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
         development.status = TaskStatus::Completed;
         *queue.tasks.last_mut().unwrap() = development;
-        assert!(ready_for_reverification(&context, &contract, &queue).unwrap());
+        assert!(ready_for_reverification(&context, source, &contract, &queue).unwrap());
 
         fs::create_dir(tests.join("child")).unwrap();
         fs::write(tests.join("child/contract.rs"), b"child assertions").unwrap();
-        assert!(ready_for_reverification(&context, &contract, &queue).unwrap());
+        assert!(ready_for_reverification(&context, source, &contract, &queue).unwrap());
 
         fs::write(&entry, b"weakened assertions").unwrap();
         assert!(
-            ready_for_reverification(&context, &contract, &queue)
+            ready_for_reverification(&context, source, &contract, &queue)
                 .unwrap_err()
                 .to_string()
                 .contains("restore the exact retained")
         );
         fs::write(&entry, b"retained assertions").unwrap();
-        retain(&context, &path, &contract, "attempt-0002", &queue).unwrap();
-        assert!(ready_for_reverification(&context, &contract, &queue).is_err());
+        retain(source, &path, &contract, "attempt-0002", &queue).unwrap();
+        assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
     }
 }

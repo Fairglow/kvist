@@ -104,6 +104,29 @@ fn read_metadata(config: &SandboxConfig, path: &Path, expected: Fingerprint) -> 
     read_metadata_bounded(config, path, expected, 1 << 20)
 }
 
+pub(super) fn require_lockfile_identity(
+    config: &SandboxConfig,
+    project: &Path,
+    identity: &str,
+) -> Result<()> {
+    let path = project.join("Cargo.lock");
+    let metadata = inspect(config, &path)?;
+    let bytes = read_metadata_bounded(
+        config,
+        &path,
+        fingerprint(&metadata),
+        roetter::VendorLimits::default().max_lockfile_bytes,
+    )?;
+    if crate::language_vendoring::lockfile_digest(&bytes) != identity {
+        return Err(path_failure(
+            config,
+            &path,
+            "projected Cargo.lock does not match the approved dependency inputs; reconcile the committed baseline",
+        ));
+    }
+    Ok(())
+}
+
 fn read_metadata_bounded(
     config: &SandboxConfig,
     path: &Path,

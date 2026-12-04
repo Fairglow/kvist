@@ -9785,6 +9785,7 @@ tasks:
     status: pending
     depends_on: []
     requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
@@ -9804,7 +9805,7 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-projection"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
@@ -9823,7 +9824,7 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-storage"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
@@ -9842,8 +9843,8 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-landing"
     requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
@@ -9862,7 +9863,7 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-implement-code"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     regression_tests:
       - "contract_detached_task_shelves"
     timestamps:
@@ -9883,7 +9884,7 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-contract-tests"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
@@ -9902,8 +9903,8 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-source-review"
     requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
@@ -9922,7 +9923,7 @@ tasks:
     depends_on:
       - "maerg-detached-task-shelves-security-audit"
     requirements:
-      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"

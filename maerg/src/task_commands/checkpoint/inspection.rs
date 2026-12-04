@@ -88,6 +88,15 @@ pub(super) fn read_blobs<'a>(
             (entry.mode == state.mode).then_some(entry.oid.as_str())
         })
         .collect::<BTreeSet<_>>();
+    read_blob_batch(context, ids, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES)
+}
+
+pub(super) fn read_blob_batch<'a>(
+    context: &TaskContext,
+    ids: BTreeSet<&'a str>,
+    file_limit: u64,
+    total_limit: u64,
+) -> Result<BTreeMap<&'a str, Vec<u8>>> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -101,7 +110,7 @@ pub(super) fn read_blobs<'a>(
         None,
         &["cat-file", "--batch"],
         input.as_bytes(),
-        MAX_SCOPE_TOTAL_BYTES + (ids.len() as u64) * 128,
+        total_limit + (ids.len() as u64) * 128,
     )?;
     let invalid = || fail("malformed or missing checkpoint blob data");
     let mut position = 0;
@@ -119,8 +128,8 @@ pub(super) fn read_blobs<'a>(
             .and_then(|header| header.strip_prefix(" blob "))
             .and_then(|size| size.parse::<usize>().ok())
             .ok_or_else(invalid)?;
-        total += size.min(MAX_SCOPE_FILE_BYTES as usize + 1);
-        if size as u64 > MAX_SCOPE_FILE_BYTES || total as u64 > MAX_SCOPE_TOTAL_BYTES {
+        total += size.min(file_limit as usize + 1);
+        if size as u64 > file_limit || total as u64 > total_limit {
             return Err(fail("tracked checkpoint content exceeds its byte limit"));
         }
         let start = position + header_len + 1;

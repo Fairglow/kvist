@@ -43,12 +43,13 @@ pub(super) struct TaskContext {
 impl TaskContext {
     pub(super) fn add_contract_harness(
         &mut self,
-        request: &AgentExecutionRequest<'_>,
+        source: crate::sandbox::TaskSource<'_>,
+        prompt: &str,
     ) -> Result<()> {
         const HARNESS: &str = "CONTRACT_TEST_HARNESS.json";
         self.documents.insert(
             HARNESS,
-            crate::contract_tests::harness_brief(request.project_root, request.target_dir)?,
+            crate::contract_tests::harness_brief(source.project_dir, source.component_dir)?,
         );
         self.system.push_str(&format!(
             "\nRead `{HARNESS}` for the test target, broker entry, dependency aliases, and executable names. \
@@ -57,7 +58,7 @@ impl TaskContext {
              and observable files. Do not look for the CLI's implementation. A library API that \
              belongs to a later prerequisite is not available merely because the contract describes it."
         ));
-        self.message_bytes = check_message_size(&self.system, request.prompt)?;
+        self.message_bytes = check_message_size(&self.system, prompt)?;
         Ok(())
     }
 

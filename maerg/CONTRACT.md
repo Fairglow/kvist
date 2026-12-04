@@ -126,6 +126,35 @@ all capitals.
 - **`kvist view <PATH>`**: Invokes embedded Blad to inspect Markdown, source code,
   diffs, or tool outputs without a vertical scrollbar.
 
+### Detached task shelves (RFC-0001 delivery target)
+
+For projects that opt in, automatic item checkpoints use committed inputs
+from the selected local target, not dirty files from the publishing checkout.
+If required inputs are not committed, the run reports that limitation. This
+mode applies to continuous and explicitly selected delivery-task runs only,
+not standalone phases or retained runs started in the shared checkout.
+
+The canonical queue and decision actions remain in the original project.
+Status distinguishes **parked**, **needs reconciliation**, and **fenced** work
+by delivery-task identity and reason, without displaying saved file content.
+Queue dependency readiness alone does not grant eligibility to dispatch a
+retained shelf. A safe pause can allow other tasks to run; cancellation or
+uncertain effects stop dispatch and require explicit recovery.
+
+A matching shelf can resume without consuming the saved copy. A proven
+disjoint advance of the same target requires fresh verification; changes to
+owned paths or controlled inputs, or a different target, require a
+revision-bound reconciliation or restart action. Bark, Krona, and headless
+invocation enforce the same approval. Restart previews earlier phases to
+rerun and preserves the shelf and attempt chain. Neither action resolves
+decisions, waives checks, or changes execution-policy approval.
+
+An item releases its dependants only after its validated delta has been
+published and the queue reconciled. Publication is local: it does not push,
+accept the work, use the stash stack, or include unrelated staged or unstaged
+work. An interrupted or conflicting landing retains the private copy and
+reports what requires recovery.
+
 ### Sovra Decision Interface
 
 - **`kvist decision <COMPONENT_DIR> show`**: Displays the active blocker or pause
