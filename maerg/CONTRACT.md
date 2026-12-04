@@ -148,8 +148,12 @@ Queue dependency readiness alone does not grant eligibility to dispatch a
 retained shelf. A safe pause can allow other tasks to run; cancellation or
 uncertain effects stop dispatch and require explicit recovery.
 
-A matching shelf can resume without consuming the saved copy. A proven
-disjoint advance of the same target requires fresh verification and
+A matching shelf can resume without consuming the saved copy. Unpublished
+snapshots are best-effort and may expire under ordinary Git garbage collection;
+Kvist creates no durable refs for them. If a snapshot expires, Kvist reports
+that it cannot resume and retains the attempt evidence for explicit restart.
+
+A proven disjoint advance of the same target requires fresh verification and
 refreshes completed review evidence without rerunning authoring; changes to
 owned paths or controlled inputs, or a different target, require a
 revision-bound reconciliation or restart action. Bark, Krona, and headless
@@ -168,8 +172,13 @@ preview, preserves the private copies and journal history, and starts no work.
 An item releases its dependants only after its validated delta has been
 published and the queue reconciled. Publication is local: it does not push,
 accept the work, use the stash stack, or include unrelated staged or unstaged
-work. An interrupted or conflicting landing retains the private copy and
-reports what requires recovery.
+work. For replaced files, including the live queue, publication and recovery
+preserve canonical ownership, permissions and POSIX access ACLs, except that
+an authorized Git executable-bit change affects the owner's execute bit.
+New files are owner-only. If access metadata changes or cannot be safely
+reproduced, landing fences rather than substituting permissions. An
+interrupted or conflicting landing retains the private copy and reports what
+requires recovery.
 
 ### Sovra Decision Interface
 

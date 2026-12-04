@@ -120,15 +120,18 @@ that candidate; their original reports stay in the attempt history.
 - `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
   landing. An exact approval can complete an interrupted placement only if
   the target, queue, index and both copies of every touched path match
-  authorized states. Do not remove stale Git locks by hand or edit receipts.
+  authorized states, including file permissions. Do not remove stale Git
+  locks by hand or edit receipts.
 - `kvist recover COMPONENT shelf ITEM abort` previews returning a prepared
   landing to parked state if no path has moved and its commit was not
   published. The original preparation is retained.
 - `kvist recover COMPONENT shelf ITEM restart` identifies the phases to rerun
   from the current approved committed baseline when the shelf cannot safely
-  replay. Restart keeps the old projection, pins and attempt evidence. It
-  refuses already-published work, completed dependants or unresolved
-  decisions; resolve those through the ordinary workflow.
+  replay. Restart keeps the old projection and attempt evidence. Git may
+  garbage-collect the unreferenced snapshot; if it does, Kvist will not
+  resume the missing work automatically. Restart refuses already-published
+  work, completed dependants or unresolved decisions; resolve those
+  through the ordinary workflow.
 
 Apply the exact `--approve SHA256` from the preview, or approve that preview
 in the workspace. Recovery starts no task and never accepts or pushes work.

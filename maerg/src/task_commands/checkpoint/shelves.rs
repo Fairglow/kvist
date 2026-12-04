@@ -1,4 +1,4 @@
-//! Private detached worktrees and durable pins. These operations do not publish tasks.
+//! Private detached worktrees and authenticated, best-effort snapshots.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, Metadata};
@@ -15,6 +15,7 @@ use crate::task_commands::{
 };
 use crate::task_queue::valid_task_id;
 
+mod access;
 mod dispatch;
 mod landing;
 mod queue;
@@ -753,60 +754,36 @@ impl<'a> Store<'a> {
         .is_empty())
     }
 
-    fn pin_ref(&self, tree: &str) -> String {
-        format!("{}{tree}", self.pin_namespace())
-    }
-
-    fn existing_pin(&self, tree_id: &str) -> Result<bool> {
-        reject(!valid_oid(tree_id), "invalid private tree pin")?;
-        let reference = self.pin_ref(tree_id);
-        let value = git_text(
-            self.context,
-            None,
-            &[
-                "for-each-ref",
-                "--format=%(objectname) %(refname) %(symref)",
-                &reference,
-            ],
-        )?;
+    fn require_object(&self, oid: &str, kind: &str, recovery: &str) -> Result<()> {
+        reject(!valid_oid(oid), "invalid authenticated shelf object ID")?;
+        let actual = git_text(self.context, None, &["cat-file", "-t", oid]).map_err(|error| {
+            fail(format!(
+                "saved shelf {kind} object is unavailable (it may have been garbage-collected); {recovery}: {error}"
+            ))
+        })?;
         reject(
-            !value.is_empty() && value != format!("{tree_id} {reference} "),
-            "shelf pin was replaced or redirected",
-        )?;
-        Ok(!value.is_empty())
+            actual != kind,
+            "authenticated shelf object has the wrong type",
+        )
     }
 
-    fn pin_object(&self, oid: &str) -> Result<()> {
-        if !self.existing_pin(oid)? {
-            let reference = self.pin_ref(oid);
-            git(
-                self.context,
-                None,
-                &[
-                    "-c",
-                    "core.fsync=all",
-                    "update-ref",
-                    "--no-deref",
-                    &reference,
-                    oid,
-                    &"0".repeat(oid.len()),
-                ],
-                &[],
-                8192,
-            )?;
+    fn saved_lineage(&self, record: &Record) -> Result<()> {
+        if let Some(saved) = &record.saved {
+            saved.phase.validate()?;
+            saved.journal.suffix(&self.journal(&saved.phase)?)?;
         }
-        reject(!self.existing_pin(oid)?, "shelf object could not be pinned")
+        Ok(())
     }
 
     fn saved_tree(&self, record: &Record) -> Result<String> {
-        if let Some(pin) = &record.saved {
-            pin.phase.validate()?;
-            reject(
-                !self.existing_pin(&pin.tree)?,
-                "authenticated shelf has no matching retained Git pin",
+        self.saved_lineage(record)?;
+        if let Some(saved) = &record.saved {
+            self.require_object(
+                &saved.tree,
+                "tree",
+                "inspect the private projection and preview an explicit shelf restart",
             )?;
-            pin.journal.suffix(&self.journal(&pin.phase)?)?;
-            Ok(pin.tree.clone())
+            Ok(saved.tree.clone())
         } else {
             Ok(record.binding.base.clone())
         }
@@ -1250,7 +1227,6 @@ impl<'a> Store<'a> {
                 }
             }
         }
-        self.pin_object(&tree_id)?;
         inspect()?;
         self.require_index(&projected, &base)?;
         reject(
@@ -1311,7 +1287,7 @@ impl<'a> Store<'a> {
                     tree::image(&projected.project_dir, path, MAX_SCOPE_FILE_BYTES)?;
                 reject(
                     state != *expected,
-                    "authorized effect changed before pinning",
+                    "authorized effect changed before saving",
                 )?;
                 let oid = text(git(
                     self.context,
@@ -1354,7 +1330,7 @@ impl<'a> Store<'a> {
         let tree = tree::entries(self.context, &tree_id)?;
         reject(
             tree::from_objects(self.context, &tree)? != *expected,
-            "pinned Git tree differs from the exact authorized projection",
+            "saved Git tree differs from the exact authorized projection",
         )?;
         Ok(tree_id)
     }

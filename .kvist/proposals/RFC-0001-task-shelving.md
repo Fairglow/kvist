@@ -46,7 +46,7 @@ publication in this mode.
 | Event | Proposed behavior |
 | --- | --- |
 | Ready task starts | Materialize the committed target revision in the task's private workspace. Check the same effective execution policy and read-only dependency boundaries; do not copy dirty checkout files into it. If required inputs are only available as uncommitted changes, report the committed-baseline limitation; do not run against those changes implicitly. |
-| Decision or reconciled local blocker | Durably pin the bounded task-owned delta and provenance, then mark the workspace parked. Independent tasks may run against their own baseline even within the same component. Cancellation or an attempt with uncertain effects stops dispatch and still requires explicit recovery. A broken or half-written shelf is not a successful pause. |
+| Decision or reconciled local blocker | Save the bounded task-owned delta on a best-effort basis and authenticate its provenance, then mark the workspace parked. Independent tasks may run against their own baseline even within the same component. Cancellation or an attempt with uncertain effects stops dispatch and still requires explicit recovery. A broken or half-written shelf is not a successful pause. |
 | Task is eligible again | If identity, definition, approved policy and base still match, resume in the private workspace. If the target advanced on the same branch, compare changed paths to the shelf and check whether controlled inputs changed. A provably disjoint delta can be applied privately to the new base and reverified. Never reuse verification tied to superseded inputs. |
 | Overlap, changed intent or changed target | Preserve the original shelf and report why it cannot be resumed automatically. Leave the user checkout untouched. Require an explicit, revision-bound selection to review and reconcile in the private workspace or restart from the current approved baseline. Reconcile and restart do not resolve Sovra decisions or waive checks. |
 | Restart | Archive the shelf and attempt chain; never delete the only copy. Preview and explicitly approve rerunning any earlier phases whose outputs will not be carried forward. Refuse restart if it would invalidate already-published work or completed dependants; send that case through normal task planning. |
@@ -72,17 +72,19 @@ this draft.
   task-owned additions and deletions as well as modifications. Provenance
   must come from the approved effect boundary, not just Git's dirty list.
   Do not admit ignored, linked, unowned, or out-of-scope paths.
-- Pin bytes before recording a completed park. Use task-owned local refs and
-  an authenticated receipt so GC cannot remove live snapshots and an
-  interrupted operation cannot be mistaken for a pristine start. Keep a
-  prior shelf until reconciliation and publication are durable. Make retries
-  either idempotent or explicitly fenced. Scope mutable Git operations to
+- Save bytes before recording a completed park. Keep unfinished objects
+  unreferenced by durable refs and let ordinary Git garbage collection reclaim
+  them. Authenticate the receipt independently so expired snapshots and
+  interrupted operations cannot be mistaken for a pristine start. Keep a prior
+  shelf on a best-effort basis. Make retries either idempotent or explicitly
+  fenced. Scope mutable Git operations to
   the private workspace or the existing compare-and-swap publication; do not
   run checkout hooks, user filters, or other unapproved external programs.
 - The current checkpoint transaction assumes the result is already in the
   publishing worktree. Promotion from a private workspace needs a prepared
   landing record binding the pre- and post-state of the exact paths, queue,
-  index and target tip. Verify before writing, commit only the owned delta,
+  index and target tip. Bind and recheck canonical access metadata, which
+  Git does not store. Verify before writing, commit only the owned delta,
   and preserve unrelated files, staging, refs and stash entries. If a
   concurrent edit or interruption makes landing uncertain, preserve both
   copies and fence; do not retry an overwrite automatically. Do not enable
@@ -115,3 +117,7 @@ the draft before this disposition was added) and authorized delivery before
 Forma is available. This is a bootstrap approval recorded in Git, not a
 Forma review receipt, execution-policy approval, or permission to migrate
 retained work.
+
+The operator subsequently clarified that unfinished snapshots are expendable
+and must not gain durable refs, and explicitly required canonical access
+metadata to be bound and rechecked during landing and recovery.

@@ -2173,7 +2173,7 @@ projection from canonical task authority:
 The shelf owner binds a detached worktree to the canonical project/worktree,
 target ref and base, delivery-task definition, policy, and exact attempt
 lineage. Before acknowledging a park, verify the bounded path, mode and blob
-inventory against authorized effects, pin it under an owned local ref and
+inventory against authorized effects, save its unreferenced Git objects and
 persist an authenticated receipt. Reject links, ignored or unowned material,
 and uncertain writes. A retained in-flight record is a fence, not authority to
 create a fresh worktree. Never invoke checkout hooks or filters to materialize
@@ -2186,7 +2186,8 @@ hide live shelves or missing receipts. Bind the opt-in to execution approval;
 omit the default false setting from serialized policy material to preserve
 existing non-shelving approvals.
 Require the runtime directory to be ignored by Git so an ordinary add cannot
-stage a shelf, and fence a missing slot if its Git pins still exist.
+stage a shelf. Previously created shelf refs are not changed; an orphaned ref
+still fences the missing slot.
 Stage the initial authenticated fence outside the active slot namespace and
 install the populated slot atomically without replacing an existing entry.
 Only then register a locked detached worktree without checkout. Populate its
@@ -2195,11 +2196,13 @@ conversion. Validate the worktree
 registration and compare an exact filesystem inventory with the expected Git
 tree before returning a resumed projection. Bound materialization separately
 from the smaller task delta; unsupported trees fail before dispatch.
-Before starting a phase, durably record its attempt binding and retain any
-previous pin. Parking compares the complete projection delta to exact
-reconciled effects, not merely to writable directories. Pin the verified tree
-before replacing the in-flight receipt; neither an orphaned pin nor a missing
-or invalid receipt authorizes replay.
+Before starting a phase, durably record its attempt binding and retain the
+prior snapshot on a best-effort basis. Parking compares the complete
+projection delta to exact reconciled effects, not merely to writable
+directories. Write the verified tree before replacing the in-flight receipt
+without making the objects reachable from a new ref. If Git has pruned them,
+fence reuse, but permit an explicit restart based on authenticated lineage.
+Neither orphaned objects nor a missing or invalid receipt authorize replay.
 Track the last sandbox-confirmed content revision for each applied path
 across the initial authoring and repair turns. Convert paths using the
 selected component or flat suite root. A snapshot only corroborates that
@@ -2227,9 +2230,10 @@ target plus the shelf delta. Default to reconciliation for changes outside
 the owned source and test roots or to explicitly required inputs. In
 particular, distinguish an independent publication's queue-only status
 changes from changed intent before permitting that queue drift at dispatch.
-Materialize an approved replay in a separate locked projection and pin its
-candidate tree. Retain the old projection and authenticated receipt; fence
-phase dispatch and landing until verification against the new base passes.
+Materialize an approved replay in a separate locked projection and save its
+candidate tree without a ref. Retain the old projection and authenticated
+receipt; fence phase dispatch and landing until verification against the new
+base passes.
 Repeat completed review phases against the candidate rather than treating
 their previous source observations as current. Keep each replay review
 distinct from the original attempt's reports and bind its digest to the
@@ -2246,7 +2250,13 @@ checking and rebinding the handoff. Do not retry authoring to recreate it.
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before
 writing and use the existing compare-and-swap boundary for the ref. Stage
-postimages in the private slot and use no-replace moves or atomic exchange
+postimages in the private slot. Bind canonical UID, GID, mode bits and POSIX
+access ACL digests alongside file content for both placements. Write the
+postimage before setting and verifying its exact access metadata; only an
+authorized Git mode change can alter owner execute and the corresponding ACL
+entry. New files and directories use owner-only permissions. Fence metadata
+that cannot safely be reproduced, including privilege-bearing modes or
+unsupported extended attributes. Use no-replace moves or atomic exchange
 so a file raced by an operator is retained, not unlinked. Validate the
 displaced images before moving the ref. Resume only a wholly unchanged
 pre-state or recognize a wholly installed post-state; a mixed state or
@@ -2254,9 +2264,12 @@ changed displaced image fences the operation and preserves both copies.
 Recheck the installed paths and backups while Git holds the target ref lock.
 Only retire an owned worktree after publication and queue reconciliation are
 durable, and revalidate the worktree registration and saved projection
-before cleanup. If only the registration remains after interrupted retirement,
-verify its exact Git markers and archive just that registration outside Git's
-active worktree list; do not touch the checkout path. The end-to-end fixture
+before cleanup. Derive the cleanup inventory from the published commit with
+the base queue restored in that comparison; no unpublished snapshot needs
+to survive Git GC after publication. If only the registration remains after
+interrupted retirement, verify its exact Git markers and archive just that
+registration outside Git's active worktree list; do not touch the checkout
+path. The end-to-end fixture
 uses two independent items in one component and asserts that private state,
 unrelated checkout and index entries, and retained attempt history remain
 distinct.

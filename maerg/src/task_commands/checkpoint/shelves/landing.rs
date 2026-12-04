@@ -1,4 +1,4 @@
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::OpenOptionsExt;
 
 use nix::{
     errno::Errno,
@@ -6,6 +6,7 @@ use nix::{
     sys::stat::{Mode, mkdirat},
 };
 
+use super::access::{AccessState, FileAccess};
 use super::*;
 use crate::task_commands::checkpoint::make_commit;
 
@@ -30,8 +31,15 @@ pub(super) struct PreparedLanding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Images {
-    before: Option<FileState>,
-    after: Option<FileState>,
+    before: Option<PathImage>,
+    after: Option<PathImage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PathImage {
+    content: FileState,
+    access: AccessState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +87,7 @@ impl Store<'_> {
             component: self.binding.component.clone(),
             entries: BTreeMap::new(),
         };
-        let mut paths = BTreeMap::new();
+        let mut delta = BTreeMap::new();
         let mut changes = BTreeMap::new();
         for path in base
             .keys()
@@ -93,12 +101,9 @@ impl Store<'_> {
                     && !self.allowed_path(TaskKind::ContractTest, path)?,
                 "saved delta is outside source and contract test ownership",
             )?;
-            paths.insert(
+            delta.insert(
                 path.clone(),
-                Images {
-                    before: before.get(path).cloned(),
-                    after: after.get(path).cloned(),
-                },
+                (before.get(path).cloned(), after.get(path).cloned()),
             );
             changes.insert(
                 scope.local_path(path)?,
@@ -119,12 +124,12 @@ impl Store<'_> {
                 .any(|bytes| bytes.len() as u64 > MAX_SCOPE_FILE_BYTES),
             "task queue exceeds the publication bound",
         )?;
-        paths.insert(
+        delta.insert(
             queue_path.clone(),
-            Images {
-                before: Some(image(queue.before, queue_mode)),
-                after: Some(image(queue.live_after, queue_mode)),
-            },
+            (
+                Some(image(queue.before, queue_mode)),
+                Some(image(queue.live_after, queue_mode)),
+            ),
         );
         let committed_queue = self.publication_queue(&base, queue.before, queue.live_after)?;
         let queue_oid = text(git(
@@ -156,12 +161,32 @@ impl Store<'_> {
             );
         }
         reject(
-            changes.is_empty() || paths.len() > MAX_SCOPE_ENTRIES,
+            changes.is_empty() || delta.len() > MAX_SCOPE_ENTRIES,
             "publication has no commit delta or too many paths",
         )?;
 
         let root = open_dir(&self.binding.project)?;
-        verify_live(&root, &paths, Position::Before)?;
+        let temporary = io(tempfile::Builder::new()
+            .prefix(STAGE_PREFIX)
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&self.slot))?;
+        let stage = temporary.path();
+        let directory = name(stage)?.to_owned();
+        let paths = stage_paths(&root, stage, delta, |path, expected| {
+            let (content, bytes) = if path == queue_path {
+                (
+                    image(queue.live_after, queue_mode),
+                    queue.live_after.to_vec(),
+                )
+            } else {
+                tree::image(&projected.project_dir, path, MAX_SCOPE_FILE_BYTES)?
+            };
+            reject(
+                content != *expected,
+                "shelf changed while staging a postimage",
+            )?;
+            Ok(bytes)
+        })?;
         let index = index_path(self.context)?;
         let (index_before, index_bytes) = read_index(&index)?;
         let expected = paths
@@ -201,30 +226,8 @@ impl Store<'_> {
             landed != expected,
             "prepared commit contains an unexpected delta",
         )?;
-        let temporary = io(tempfile::Builder::new()
-            .prefix(STAGE_PREFIX)
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(&self.slot))?;
-        let stage = temporary.path();
-        let directory = name(stage)?.to_owned();
-        for (i, (path, images)) in paths.iter().enumerate() {
-            if images.before != images.after
-                && let Some(expected) = &images.after
-            {
-                let bytes = if path == &queue_path {
-                    queue.live_after.to_vec()
-                } else {
-                    tree::image(&projected.project_dir, path, MAX_SCOPE_FILE_BYTES)?.1
-                };
-                reject(
-                    image(&bytes, expected.mode) != *expected,
-                    "shelf changed while staging a postimage",
-                )?;
-                stage_file(&stage.join(i.to_string()), &bytes, expected.mode & 0o777)?;
-            }
-        }
         let post = stage.join(INDEX);
-        stage_file(&post, &index_bytes, 0o600)?;
+        io(stage_file(&post, &index_bytes)?.sync_all())?;
         write_entries(self.context, &post, &scope, &changes)?;
         let (index_after, _) = read_index(&post)?;
         let expected = paths
@@ -238,7 +241,6 @@ impl Store<'_> {
         verify_overlap(self.context, &post, &paths, &expected)?;
         io(io(File::open(&post))?.sync_all())?;
         sync_directory(stage)?;
-        self.pin_object(&commit)?;
         let prepared = PreparedLanding {
             commit,
             directory,
@@ -307,7 +309,7 @@ impl Store<'_> {
             }
             return Err(fail("no prepared landing to recover"));
         };
-        self.require_landing(&record, prepared)?;
+        self.require_landing(&record, prepared, false)?;
         require_policy()?;
         let current = || -> Result<LandingProof> {
             if recovery.is_some() {
@@ -429,21 +431,33 @@ impl Store<'_> {
         Ok(commit)
     }
 
-    fn require_landing(&self, record: &Record, prepared: &PreparedLanding) -> Result<()> {
+    fn require_landing(
+        &self,
+        record: &Record,
+        prepared: &PreparedLanding,
+        abandon: bool,
+    ) -> Result<()> {
         reject(
             record.binding.definition != self.binding.definition
                 || record.binding.policy != self.binding.policy
-                || !valid_oid(&prepared.commit)
-                || !self.existing_pin(&prepared.commit)?,
-            "landing approval or retained commit no longer matches",
-        )
+                || !valid_oid(&prepared.commit),
+            "landing approval or recorded commit no longer matches",
+        )?;
+        if !abandon {
+            self.require_object(
+                &prepared.commit,
+                "commit",
+                "preview abort if no paths have moved, otherwise retain both copies for inspection",
+            )?;
+        }
+        Ok(())
     }
 
     pub(super) fn landing_proof(&self, record: &Record, abandon: bool) -> Result<LandingProof> {
         let State::Landing { prepared, .. } = &record.state else {
             return Err(fail("there is no prepared landing for this item"));
         };
-        self.require_landing(record, prepared)?;
+        self.require_landing(record, prepared, abandon)?;
         let (head, branch) = head_branch(self.context)?;
         reject(
             branch != record.binding.branch,
@@ -558,10 +572,7 @@ impl Store<'_> {
     }
 
     pub(super) fn require_publication(&self, commit: &str, head: &str) -> Result<()> {
-        reject(
-            !self.existing_pin(commit)?,
-            "the checkpoint recorded as published has lost its retained pin",
-        )?;
+        reject(!valid_oid(commit), "invalid published checkpoint ID")?;
         if head != commit {
             verify_descent(self.context, commit, head).map_err(|error| {
                 fail(format!(
@@ -600,8 +611,13 @@ impl Store<'_> {
             return Ok(());
         }
         let base = tree::entries(self.context, &record.binding.base)?;
-        let pinned = tree::entries(self.context, &self.saved_tree(&record)?)?;
-        self.check_projection(registration, &record.binding.base, &base, &pinned)?;
+        let mut expected = tree::entries(self.context, commit)?;
+        let queue = self.queue_path();
+        let baseline = base
+            .get(&queue)
+            .ok_or_else(|| fail("the published shelf has no baseline queue"))?;
+        expected.insert(queue, baseline.clone());
+        self.check_projection(registration, &record.binding.base, &base, &expected)?;
         self.lock()?;
         reject(
             head_branch(self.context)? != (head, branch),
@@ -719,11 +735,59 @@ fn image(bytes: &[u8], mode: u32) -> FileState {
     }
 }
 
-fn stage_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
-    let mut file = io(OpenOptions::new().write(true).create_new(true).open(path))?;
-    io(file.set_permissions(fs::Permissions::from_mode(mode)))?;
+fn stage_file(path: &Path, bytes: &[u8]) -> Result<File> {
+    let mut file = io(OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path))?;
     io(file.write_all(bytes))?;
-    io(file.sync_all())
+    Ok(file)
+}
+
+fn stage_paths(
+    root: &File,
+    stage: &Path,
+    delta: BTreeMap<String, (Option<FileState>, Option<FileState>)>,
+    postimage: impl Fn(&str, &FileState) -> Result<Vec<u8>>,
+) -> Result<BTreeMap<String, Images>> {
+    let mut paths = BTreeMap::new();
+    for (i, (path, (before, after))) in delta.into_iter().enumerate() {
+        let captured = read_live(root, &path)?;
+        reject(
+            captured.as_ref().map(|(image, _)| &image.content) != before.as_ref(),
+            &format!("landing is fenced: worktree content or Git mode differs at {path:?}"),
+        )?;
+        let post = match after {
+            Some(content) if Some(&content) == before.as_ref() => {
+                captured.as_ref().map(|(image, _)| image.clone())
+            }
+            Some(content) => {
+                let bytes = postimage(&path, &content)?;
+                let file = stage_file(&stage.join(i.to_string()), &bytes)?;
+                let initial = io(file.metadata())?;
+                let access = match &captured {
+                    Some((_, access)) => access.with_git_mode(content.mode)?,
+                    None => FileAccess::private(&initial, content.mode),
+                };
+                access.install(&file, &initial)?;
+                io(file.sync_all())?;
+                Some(PathImage {
+                    content,
+                    access: access.state(),
+                })
+            }
+            None => None,
+        };
+        paths.insert(
+            path,
+            Images {
+                before: captured.map(|(image, _)| image),
+                after: post,
+            },
+        );
+    }
+    Ok(paths)
 }
 
 fn read_index(path: &Path) -> Result<(FileState, Vec<u8>)> {
@@ -783,7 +847,7 @@ fn parent(root: &File, path: &str, create: bool) -> Result<Option<File>> {
     if let Some((parents, _)) = path.rsplit_once('/') {
         for part in parents.split('/') {
             if create {
-                match mkdirat(&directory, part, Mode::from_bits_truncate(0o755)) {
+                match mkdirat(&directory, part, Mode::S_IRWXU) {
                     Ok(()) => io(directory.sync_all())?,
                     Err(Errno::EEXIST) => {}
                     Err(error) => {
@@ -804,10 +868,35 @@ fn parent(root: &File, path: &str, create: bool) -> Result<Option<File>> {
     Ok(Some(directory))
 }
 
-fn read_image(directory: &File, file: &str) -> Result<Option<FileState>> {
-    open_child(directory, file)?
-        .map(|mut file| state(&mut file).map(|(image, _)| image))
-        .transpose()
+fn capture_image(directory: &File, file: &str) -> Result<Option<(PathImage, FileAccess)>> {
+    let Some(mut file) = open_child(directory, file)? else {
+        return Ok(None);
+    };
+    let before = regular(&file, MAX_SCOPE_FILE_BYTES)?;
+    let access = FileAccess::read(&file, &before)?;
+    let (content, _) = state(&mut file)?;
+    reject(
+        stamp(&before) != stamp(&regular(&file, MAX_SCOPE_FILE_BYTES)?),
+        "landing access metadata or content changed while being read",
+    )?;
+    Ok(Some((
+        PathImage {
+            content,
+            access: access.state(),
+        },
+        access,
+    )))
+}
+
+fn read_live(root: &File, path: &str) -> Result<Option<(PathImage, FileAccess)>> {
+    match parent(root, path, false)? {
+        Some(directory) => capture_image(&directory, name(Path::new(path))?),
+        None => Ok(None),
+    }
+}
+
+fn read_image(directory: &File, file: &str) -> Result<Option<PathImage>> {
+    Ok(capture_image(directory, file)?.map(|(image, _)| image))
 }
 
 fn verify_live(root: &File, paths: &BTreeMap<String, Images>, position: Position) -> Result<()> {
@@ -817,10 +906,7 @@ fn verify_live(root: &File, paths: &BTreeMap<String, Images>, position: Position
         } else {
             &images.after
         };
-        let actual = match parent(root, path, false)? {
-            Some(directory) => read_image(&directory, name(Path::new(path))?)?,
-            None => None,
-        };
+        let actual = read_live(root, path)?.map(|(image, _)| image);
         reject(
             actual != *expected,
             &format!(
@@ -857,10 +943,7 @@ fn uninstalled_paths(
 ) -> Result<BTreeSet<usize>> {
     let mut remaining = BTreeSet::new();
     for (i, (path, images)) in paths.iter().enumerate() {
-        let live = match parent(root, path, false)? {
-            Some(directory) => read_image(&directory, name(Path::new(path))?)?,
-            None => None,
-        };
+        let live = read_live(root, path)?.map(|(image, _)| image);
         let backup = read_image(stage, &i.to_string())?;
         if images.before == images.after && live == images.before && backup.is_none() {
             continue;
@@ -886,6 +969,10 @@ fn move_image(root: &File, stage: &File, path: &str, slot: &str, images: &Images
     reject(
         read_image(&directory, file)? != images.before,
         &format!("worktree changed before landing {path:?}; preserve both copies"),
+    )?;
+    reject(
+        read_image(stage, slot)? != images.after,
+        &format!("staged image changed before landing {path:?}; preserve both copies"),
     )?;
     let moved = match (&images.before, &images.after) {
         (None, Some(_)) => renameat2(stage, slot, &directory, file, RenameFlags::RENAME_NOREPLACE),

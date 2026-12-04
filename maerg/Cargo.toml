@@ -51,6 +51,7 @@ unicode-segmentation = "1.13"
 unicode-width = "0.2"
 vte = "0.15"
 pulldown-cmark = "0.13"
+rustix = { version = "1.1", features = ["fs"] }
 galla = { package = "kvist-galla", version = "0.3", path = "../galla" }
 
 [dev-dependencies]

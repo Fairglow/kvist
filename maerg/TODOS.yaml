@@ -9796,10 +9796,10 @@ tasks:
   - id: "maerg-detached-task-shelves-storage"
     item: "detached-task-shelves"
     title: "Persist authenticated private worktree shelves"
-    description: "Materialize a committed revision in an owned detached Git worktree without checkout hooks or filters. Pin the approved task delta and validate its exact task, base, policy, phase and attempt provenance before resume."
+    description: "Materialize a committed revision in an owned detached Git worktree without checkout hooks or filters. Save the approved task delta without a durable ref and validate its exact task, base, policy, phase and attempt provenance before resume."
     context: "Do not capture pre-existing shared-checkout changes or use the stash or a topic branch to identify a shelf."
-    purpose: "Ensure parking retains complete task-owned effects and is never mistaken for a pristine start."
-    expected_outcome: "White-box tests cover additions, deletions, modes, dirty checkout preservation, unsupported paths, tampering and interrupted parking."
+    purpose: "Retain complete task-owned effects on a best-effort basis without allowing expired work to masquerade as a pristine start."
+    expected_outcome: "White-box tests cover additions, deletions, modes, dirty checkout preservation, unsupported paths, tampering, interrupted parking and expired snapshots."
     kind: implementation
     status: pending
     depends_on:
@@ -9816,9 +9816,9 @@ tasks:
     item: "detached-task-shelves"
     title: "Prepare and recover exact shelf reconciliation and publication"
     description: "Reapply provably disjoint deltas privately and reverify; make overlap and restart revision-bound. Journal the exact pre- and post-state of landing and publish only owned verified paths through the checkpoint transaction."
-    context: "Guard branch, tip, index, queue and worktree before publication. Keep the shelf and any conflicting user edits on uncertainty."
+    context: "Guard branch, tip, index, queue and worktree before publication. Bind canonical access metadata across landing and recovery; keep the shelf and any conflicting user edits on uncertainty."
     purpose: "Land isolated verified work without absorbing or discarding unrelated changes."
-    expected_outcome: "Tests cover disjoint and overlapping drift, preserved restart history, concurrent changes and interrupted landing."
+    expected_outcome: "Tests cover disjoint and overlapping drift, preserved restart history, exact permissions, concurrent permission-only changes and interrupted landing."
     kind: implementation
     status: pending
     depends_on:

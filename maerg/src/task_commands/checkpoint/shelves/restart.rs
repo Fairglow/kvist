@@ -87,7 +87,7 @@ impl Store<'_> {
             ),
             "restart requires retained unpublished effects; recover a prepared landing first and never restart published work",
         )?;
-        self.saved_tree(record)?;
+        self.saved_lineage(record)?;
         let phases = item_groups(&live.tasks)?
             .remove(&self.binding.item)
             .ok_or_else(|| fail("the delivery item is no longer in the approved task queue"))?;
@@ -397,7 +397,7 @@ impl Store<'_> {
         )?;
         Ok(RecoveryReport::baseline_result(
             format!(
-                "Restarted `{}` from the approved committed baseline. The original workspace, pins and attempt history were retained. No work started.",
+                "Restarted `{}` from the approved committed baseline. The original workspace and attempt history were retained. No work started.",
                 self.binding.item
             ),
             true,

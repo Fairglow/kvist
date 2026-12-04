@@ -260,6 +260,7 @@ fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {
     );
     project.assert_retained_edits();
 
+    project.git(&["prune", "--expire=now"]);
     let exact = project.preview_restart();
     assert_ne!(exact, preview, "restart approval must bind the target ref");
     let restarted = project.checked(&[
@@ -282,7 +283,6 @@ fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {
     );
     assert_eq!(project.head(), before.head, "restart is not a checkpoint");
     project.assert_unpublished_first(OPERATOR);
-    project.assert_retained_edits();
     assert_eq!(gateway.turns(), turns, "recovery must not run a model");
     assert_eq!(
         project.checks(),
@@ -683,17 +683,18 @@ context_limit = 131072
     }
 
     fn assert_retained_edits(&self) {
-        // Check reachability, not the shelf's private ref or worktree layout.
+        // Check retention without depending on the private workspace layout.
         let objects = self.git(&["rev-list", "--objects", "--all"]);
         let sample = self.scratch.path().join("expected-shelf-content");
         for expected in [TRACKED_EDIT, ADDED_EDIT] {
             fs::write(&sample, expected).unwrap();
             let hash = self.git(&["hash-object", sample.to_str().unwrap()]);
+            assert_eq!(self.git(&["cat-file", "-t", &hash]), "blob");
             assert!(
-                objects
+                !objects
                     .lines()
                     .any(|line| line.split_whitespace().next() == Some(&hash)),
-                "the saved bytes ({hash}) are not pinned by a local ref"
+                "the unpublished bytes ({hash}) are reachable from a Git ref"
             );
         }
     }

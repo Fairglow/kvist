@@ -217,6 +217,32 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
     let repo = landing_fixture();
     let lock = lock(&repo);
     let store = landing_store(&repo, &lock, "a");
+    let root = &repo.context.project_dir;
+    let main = root.join("component/src/main.rs");
+    let queue = root.join("component/TODOS.yaml");
+    let acl = |owner: u8, named_user: u8| {
+        [
+            2, 0, 0, 0, // Linux ACL version
+            1, 0, owner, 0, 255, 255, 255, 255, // Owner
+            2, 0, named_user, 0, 57, 48, 0, 0, // Named user 12345
+            4, 0, 0, 0, 255, 255, 255, 255, // Owning group
+            16, 0, 4, 0, 255, 255, 255, 255, // Mask
+            32, 0, 0, 0, 255, 255, 255, 255, // Other
+        ]
+    };
+    let set_acl = |path: &Path, acl: &[u8]| {
+        rustix::fs::fsetxattr(
+            File::open(path).unwrap(),
+            "system.posix_acl_access",
+            acl,
+            rustix::fs::XattrFlags::empty(),
+        )
+        .unwrap();
+    };
+    set_acl(&main, &acl(6, 4));
+    let original = fs::metadata(&main).unwrap();
+    assert_eq!(original.mode() & 0o777, 0o640);
+    fs::set_permissions(&queue, fs::Permissions::from_mode(0o600)).unwrap();
     prepare_landing(&repo, &store);
     let record = store.read().unwrap().unwrap();
     let State::Landing { prepared, .. } = &record.state else {
@@ -224,17 +250,41 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
     };
     let approved_pre = store.landing_proof(&record, false).unwrap();
     let stage = store.landing_stage(prepared).unwrap();
-    let root = &repo.context.project_dir;
     fs::rename(stage.join("2"), root.join("component/src/new.rs")).unwrap();
     assert!(store.finish_landing().is_err());
     assert!(store.landing_proof(&record, true).is_err());
     assert!(store.recover_landing(&approved_pre, || Ok(())).is_err());
     let current = store.landing_proof(&record, false).unwrap();
+    set_acl(&main, &acl(6, 0));
+    assert_eq!(fs::metadata(&main).unwrap().mode() & 0o777, 0o640);
+    let error = store.recover_landing(&current, || Ok(())).unwrap_err();
+    assert!(error.to_string().contains("fenced"), "{error}");
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), record.binding.base);
+    set_acl(&main, &acl(6, 4));
     let commit = store.recover_landing(&current, || Ok(())).unwrap();
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), commit);
+    assert_eq!(fs::read(&main).unwrap(), b"verified\n");
+    let landed = fs::metadata(&main).unwrap();
     assert_eq!(
-        fs::read(root.join("component/src/main.rs")).unwrap(),
-        b"verified\n"
+        (landed.uid(), landed.gid()),
+        (original.uid(), original.gid())
+    );
+    assert_eq!(landed.mode() & 0o777, 0o740);
+    let mut actual_acl = [0; 44];
+    let length = rustix::fs::fgetxattr(
+        File::open(&main).unwrap(),
+        "system.posix_acl_access",
+        &mut actual_acl[..],
+    )
+    .unwrap();
+    assert_eq!(&actual_acl[..length], &acl(7, 4));
+    assert_eq!(fs::metadata(queue).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(root.join("component/src/new.rs"))
+            .unwrap()
+            .mode()
+            & 0o077,
+        0
     );
     assert_eq!(
         fs::read(root.join("component/src/other.rs")).unwrap(),
@@ -245,6 +295,84 @@ fn approved_landing_recovery_finishes_an_exact_partial_installation() {
         "staged edit"
     );
     assert!(!root.join("component/src/remove.rs").exists());
+    lock.release().unwrap();
+}
+
+#[test]
+fn landing_rechecks_staged_permissions_immediately_before_moving_a_file() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    let path = "component/src/main.rs";
+    let live = repo.context.project_dir.join(path);
+    fs::set_permissions(&live, fs::Permissions::from_mode(0o600)).unwrap();
+    prepare_landing(&repo, &store);
+    let record = store.read().unwrap().unwrap();
+    let State::Landing { prepared, .. } = &record.state else {
+        panic!("expected prepared landing");
+    };
+    let staged = store.landing_stage(prepared).unwrap().join("1");
+    let error = store
+        .finish_landing_with(|| {
+            io(fs::set_permissions(
+                &staged,
+                fs::Permissions::from_mode(0o755),
+            ))
+        })
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("staged image changed before landing"),
+        "{error}"
+    );
+    assert_eq!(fs::metadata(&live).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(live).unwrap(), b"before\n");
+    assert_eq!(fs::read(staged).unwrap(), b"verified\n");
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), record.binding.base);
+    assert!(store.landing_proof(&record, false).is_err());
+    lock.release().unwrap();
+}
+
+#[test]
+fn expired_unpublished_objects_fence_resume_and_landing_without_losing_evidence() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    prepare_landing(&repo, &store);
+    let record = store.read().unwrap().unwrap();
+    assert!(
+        repo.git(&["for-each-ref", "refs/kvist/task-shelves/"])
+            .is_empty()
+    );
+    repo.git(&["prune", "--expire=now"]);
+    let missing = store.landing_proof(&record, false).unwrap_err();
+    assert!(
+        missing.to_string().contains("garbage-collected"),
+        "{missing}"
+    );
+    let abort = store.landing_proof(&record, true).unwrap();
+    store.abandon_landing(&record, &abort).unwrap();
+    let missing = store
+        .begin(phase(
+            "a-implement-code",
+            "attempt-0002",
+            TaskKind::Implementation,
+        ))
+        .err()
+        .unwrap();
+    assert!(
+        missing.to_string().contains("garbage-collected"),
+        "{missing}"
+    );
+    let parked = store.read().unwrap().unwrap();
+    assert!(matches!(parked.state, State::Parked { .. }));
+    store.saved_lineage(&parked).unwrap();
+    assert_eq!(
+        fs::read(store.checkout().join("component/src/main.rs")).unwrap(),
+        b"verified\n"
+    );
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), record.binding.base);
     lock.release().unwrap();
 }
 
@@ -487,7 +615,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     );
     assert_eq!(repo.git(&["rev-parse", ":component/src/other.rs"]), staged);
     assert_eq!(repo.git(&["rev-parse", "refs/stash"]), stash);
-    assert!(a.existing_pin(&pin.tree).unwrap());
+    assert_eq!(repo.git(&["cat-file", "-t", &pin.tree]), "tree");
     assert_eq!(
         fs::read(repo.directory.path().join("component/src/other.rs")).unwrap(),
         b"unstaged edit\n"
@@ -546,12 +674,17 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
         b"private operator edit\n"
     );
     fs::remove_file(operator_file).unwrap();
+    repo.git(&["prune", "--expire=now"]);
+    assert!(published.saved_tree(&prepared).is_err());
     published.retire_published().unwrap();
     published.retire_published().unwrap();
     assert!(!checkout.exists());
     assert!(private.is_dir());
-    assert!(published.existing_pin(&commit).unwrap());
-    assert!(published.existing_pin(&pin.tree).unwrap());
+    assert_eq!(repo.git(&["cat-file", "-t", &commit]), "commit");
+    assert!(
+        repo.git(&["for-each-ref", "refs/kvist/task-shelves/"])
+            .is_empty()
+    );
     lock.release().unwrap();
 }
 
@@ -600,7 +733,10 @@ fn interrupted_retirement_archives_only_the_verified_registration() {
     );
     assert!(peer_projection.source().project_dir.exists());
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), commit);
-    assert!(store.existing_pin(&commit).unwrap());
+    assert!(
+        repo.git(&["for-each-ref", "refs/kvist/task-shelves/"])
+            .is_empty()
+    );
     lock.release().unwrap();
 }
 
@@ -720,7 +856,11 @@ fn shelf_preserves_raw_content_effects_staging_and_other_task_baselines() {
         observe_attempt(&repo, &first);
         a.park(&first, &effects).unwrap();
         let pin = a.read().unwrap().unwrap().saved.unwrap().tree;
-        assert!(a.existing_pin(&pin).unwrap());
+        assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
+        assert!(
+            repo.git(&["for-each-ref", "refs/kvist/task-shelves/"])
+                .is_empty()
+        );
 
         let other = b
             .begin(phase(
@@ -758,7 +898,7 @@ fn shelf_preserves_raw_content_effects_staging_and_other_task_baselines() {
             0o100755
         );
         assert!(!private.join(remove).exists());
-        assert!(a.existing_pin(&pin).unwrap());
+        assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
         assert_eq!(
             fs::read(repo.directory.path().join(".git/index")).unwrap(),
             index
@@ -860,7 +1000,7 @@ fn interrupted_or_tampered_shelves_do_not_authorize_replay() {
             .contains("authenticated tree")
     );
     let pin = b.read().unwrap().unwrap().saved.unwrap().tree;
-    assert!(b.existing_pin(&pin).unwrap());
+    assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
     let journal = existing_attempt_path(&repo.context.component_dir, &second.task_id);
     fs::write(journal, "").unwrap();
     assert!(
@@ -882,7 +1022,7 @@ fn interrupted_or_tampered_shelves_do_not_authorize_replay() {
             .to_string()
             .contains("does not authenticate")
     );
-    assert!(b.existing_pin(&pin).unwrap());
+    assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
     lock.release().unwrap();
 }
 
@@ -934,7 +1074,7 @@ fn even_named_effects_cannot_shelf_ignored_linked_or_out_of_scope_paths() {
 }
 
 #[test]
-fn a_pin_survives_interrupted_parking_without_authorizing_resume() {
+fn a_preexisting_pin_does_not_authorize_interrupted_parking_to_resume() {
     let repo = Repo::new();
     let lock = lock(&repo);
     let store = store(&repo, &lock, "delivery");
@@ -942,7 +1082,7 @@ fn a_pin_survives_interrupted_parking_without_authorizing_resume() {
     let projection = store.begin(active.clone()).unwrap();
     observe_attempt(&repo, &active);
     let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
-    let reference = store.pin_ref(&tree);
+    let reference = format!("{}{tree}", store.pin_namespace());
     repo.git(&["update-ref", &reference, &tree]);
     let next = phase("implement", "attempt-0002", TaskKind::Implementation);
     assert!(
@@ -1056,7 +1196,7 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
             .to_string()
             .contains("overlaps a shelved path")
     );
-    assert!(overlapping.existing_pin(&pin).unwrap());
+    assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
     assert_eq!(fs::read(private.join(added)).unwrap(), b"shelved file\n");
     lock.release().unwrap();
 }
@@ -1153,7 +1293,11 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
             ..phase
         });
         assert_eq!(next.is_ok(), pass);
-        assert!(first.existing_pin(&pin).unwrap());
+        assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
+        assert!(
+            repo.git(&["for-each-ref", "refs/kvist/task-shelves/"])
+                .is_empty()
+        );
         assert_eq!(fs::read(old.join(owned)).unwrap(), b"parked edit\n");
         assert!(!old.join(independent).exists());
         assert_eq!(

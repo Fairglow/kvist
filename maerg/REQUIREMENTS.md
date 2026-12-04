@@ -304,11 +304,13 @@ strict structural templates:
    review evidence MUST remain under the original project's authority.
    Contract writers and source-blind reviewers MUST retain their existing
    context restrictions. Execution approval MUST bind the projection policy.
-3. **Durable parking**: Before continuing past a decision or a safely
-   reconciled blocker, the engine MUST pin and authenticate the exact owned
-   effects and their provenance. A cancellation, uncertain effect, or
-   incomplete park MUST NOT be treated as a successful pause. Status MUST
-   distinguish parked work, reconciliation needs, and execution fences.
+3. **Best-effort parking**: Before continuing past a decision or a safely
+   reconciled blocker, the engine MUST save and authenticate the exact owned
+   effects and their provenance without creating durable Git refs for
+   unpublished work. Garbage-collected snapshots, cancellations, uncertain
+   effects, and incomplete parks MUST NOT authorize automatic resume or a
+   pristine start. Status MUST distinguish parked work, reconciliation needs,
+   and execution fences.
 4. **Safe resume**: Automatic resume MUST require matching identity,
    definitions and policy. A disjoint advance of the same target MAY be
    replayed privately with fresh verification against the new base. Overlap
@@ -317,14 +319,18 @@ strict structural templates:
    invalidate already published work or completed dependants.
 5. **Guarded publication**: Dependants MUST wait for successful local
    publication of the validated task delta. Publication MUST preserve
-   unrelated files, staging, refs and stash entries, and any uncertainty MUST
-   fence retries without discarding either copy. The task workspace MUST NOT
-   be removed before publication and queue reconciliation are durable.
+   unrelated files, staging, refs and stash entries. Landing and recovery MUST
+   bind and recheck canonical access metadata, preserve it except for an
+   authorized Git executable-bit change, and fence rather than downgrade
+   permissions it cannot safely reproduce. Any uncertainty MUST fence retries
+   without discarding either copy. The task workspace MUST NOT be removed
+   before publication and queue reconciliation are durable.
 
 Verification MUST cover same-component park/continue/resume, additions,
 deletions, executable modes, overlapping and disjoint drift, explicit restart
 with prior phases, stale approvals, tampering, cancellation, interrupted
-parking and publication, and concurrent landing edits.
+parking and publication, garbage-collected snapshots, restricted file access,
+and concurrent landing edits including permission-only drift.
 
 ### REQ-SANDBOX-EXECUTION-BOUNDARY
 

@@ -85,7 +85,7 @@ impl Store<'_> {
         let mut saved = old
             .saved
             .clone()
-            .ok_or_else(|| fail("replay needs a pinned shelf"))?;
+            .ok_or_else(|| fail("replay needs a saved shelf"))?;
         self.archive("replay", &old)?;
         let replaying = Record {
             state: State::Replaying,
@@ -100,7 +100,6 @@ impl Store<'_> {
             .map(|(path, _)| (path.to_owned(), expected.get(path).cloned()))
             .collect();
         let tree = self.write_tree(&projected, &plan.new_base, &expected, &effects)?;
-        self.pin_object(&tree)?;
         self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
         let replay_verification = verify(TaskSource {
             project_dir: &projected.project_dir,
@@ -151,7 +150,7 @@ impl Store<'_> {
         })?;
         reject(
             record.saved.is_none(),
-            "parked shelf has no authenticated pin",
+            "parked shelf has no authenticated snapshot",
         )?;
         let parked_tree = self.saved_tree(&record)?;
         let base = tree::entries(self.context, &current.base)?;
