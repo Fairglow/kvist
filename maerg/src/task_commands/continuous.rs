@@ -67,6 +67,27 @@ impl Ledger {
     fn can_adopt_definition(&self) -> bool {
         self.phase == Phase::Paused && self.pending.is_none() && self.checkpoint_recovery.is_none()
     }
+
+    fn effects_must_match(&self) -> bool {
+        self.phase != Phase::Paused
+            || self.manual_recovery
+            || self.expected_head.is_some()
+            || self.pending.is_some()
+    }
+
+    fn reconciles_baseline(&self, frequency: CommitFrequency) -> bool {
+        self.pending.is_none()
+            && frequency != CommitFrequency::Manual
+            && self.phase != Phase::AwaitingApproval
+    }
+}
+
+fn effective_frequency(policy: &TaskRunConfig, retained: Option<&Ledger>) -> CommitFrequency {
+    if retained.is_some_and(|ledger| ledger.manual_recovery) {
+        CommitFrequency::Manual
+    } else {
+        policy.commit
+    }
 }
 
 fn tasks_completed(queue: &TaskQueue) -> bool {
@@ -98,7 +119,7 @@ pub(super) fn inspect_checkpoint(
     context: &TaskContext,
     queue: &TaskQueue,
     policy: &TaskRunConfig,
-    check_baseline: bool,
+    dispatch: bool,
 ) -> Result<Option<CheckpointBlocker>> {
     let path = context.component_dir.join(".kvist");
     let ledger = match fs::symlink_metadata(&path) {
@@ -131,9 +152,14 @@ pub(super) fn inspect_checkpoint(
             });
         }
     };
-    if let Some(ledger) = ledger {
+    if let Some(mut ledger) = ledger {
         let definition = definition_digest(queue)?;
         if !ledger.starts_new_run(&definition, queue) {
+            if policy.detached_shelves {
+                return Ok(Some(CheckpointBlocker::RetainedRecovery {
+                    reason: "Finish the retained shared-checkout run under its original policy before enabling detached shelves.".into(),
+                }));
+            }
             if &ledger.policy != policy || ledger.component != context.component_path {
                 return Err(error(
                     context,
@@ -147,6 +173,35 @@ pub(super) fn inspect_checkpoint(
                         recovery::keep_work_command(&context.component_path),
                     ),
                 }));
+            }
+            let frequency = effective_frequency(policy, Some(&ledger));
+            let finalize = ledger.phase != Phase::AwaitingApproval && tasks_completed(queue);
+            if (dispatch || finalize)
+                && (ledger.definition_digest == definition || ledger.can_adopt_definition())
+                && ledger.pending.is_none()
+                && ledger.checkpoint_recovery.is_none()
+            {
+                if frequency == CommitFrequency::Item {
+                    item_groups(&queue.tasks)?;
+                }
+                if !ledger.manual_recovery
+                    && ledger.effects_must_match()
+                    && ledger.expected_effects != effect_digest(context)?
+                {
+                    return Ok(Some(CheckpointBlocker::RetainedRecovery {
+                        reason: EFFECTS_CHANGED.into(),
+                    }));
+                }
+                if ledger.reconciles_baseline(frequency) {
+                    let after = checkpoint::capture(context)?;
+                    match reconcile_checkpoint(context, &mut ledger, &after) {
+                        Ok(()) => {}
+                        Err(KvistError::DirtyCheckpointScope { reason }) => {
+                            return Ok(Some(CheckpointBlocker::RetainedRecovery { reason }));
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
             }
             return Ok(
                 if ledger.definition_digest != definition && !ledger.can_adopt_definition() {
@@ -187,8 +242,11 @@ pub(super) fn inspect_checkpoint(
             );
         }
     }
-    if !check_baseline || policy.commit == CommitFrequency::Manual {
+    if !dispatch || policy.detached_shelves || policy.commit == CommitFrequency::Manual {
         return Ok(None);
+    }
+    if policy.commit == CommitFrequency::Item {
+        item_groups(&queue.tasks)?;
     }
     let paths = checkpoint::inspect_changes(context)?;
     Ok((!paths.is_empty()).then_some(CheckpointBlocker::DirtyBaseline { paths }))
@@ -366,11 +424,7 @@ fn run_locked(
     let manual_recovery = retained
         .as_ref()
         .is_some_and(|ledger| ledger.manual_recovery);
-    let frequency = if manual_recovery {
-        CommitFrequency::Manual
-    } else {
-        config.task_run.commit
-    };
+    let frequency = effective_frequency(&config.task_run, retained.as_ref());
     let groups = match frequency {
         CommitFrequency::Item => Some(item_groups(&queue.tasks).map_err(component_fence)?),
         CommitFrequency::Task => Some(
@@ -424,12 +478,7 @@ fn run_locked(
                 }
                 ledger.policy_identity = approval.approval_digest.clone();
             }
-            if (ledger.phase != Phase::Paused
-                || ledger.manual_recovery
-                || ledger.expected_head.is_some()
-                || ledger.pending.is_some())
-                && ledger.expected_effects != effect_digest(context)?
-            {
+            if ledger.effects_must_match() && ledger.expected_effects != effect_digest(context)? {
                 if tasks_completed(&queue)
                     && ledger.phase != Phase::AwaitingApproval
                     && ledger.pending.is_none()
@@ -442,15 +491,9 @@ fn run_locked(
                         "All tasks and attempts are reconciled, but current files differ from recorded run effects. Finalization cannot safely checkpoint these files.",
                     )?);
                 }
-                return Err(retained_run_error(
-                    context,
-                    "continuous-run files changed outside recorded execution; inspect retained effects before continuing; no task was replayed",
-                ));
+                return Err(retained_run_error(context, EFFECTS_CHANGED));
             }
-            if ledger.pending.is_none()
-                && frequency != CommitFrequency::Manual
-                && ledger.phase != Phase::AwaitingApproval
-            {
+            if ledger.reconciles_baseline(frequency) {
                 let after = checkpoint::capture(context)?;
                 let reconciled = reconcile_checkpoint(context, &mut ledger, &after);
                 persist_checkpoint_conflict(context, &mut ledger, secret, lock, reconciled)?;
@@ -533,6 +576,7 @@ fn run_locked(
         finish_checkpoint(context, &mut ledger, secret, lock)
             .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
     }
+    let mut reported_holds = BTreeSet::new();
     loop {
         lock.revalidate()?;
         if sav::take_interrupted() {
@@ -620,10 +664,28 @@ fn run_locked(
                 "Task `{id}` completed; no work was accepted automatically."
             ));
         }
-        let ready = |task: &&Task| {
-            admits(task) && task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id)
-        };
-        let selected = current.iter().copied().filter(ready).find(|task| {
+        let mut holds = BTreeMap::new();
+        let ready = current
+            .iter()
+            .copied()
+            .filter(|task| {
+                admits(task) && task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id)
+            })
+            .filter(|task| {
+                let Some(reason) = contract_gate::shared_hold(context, task, &queue) else {
+                    return true;
+                };
+                if reported_holds.insert(task.id.clone()) {
+                    eprintln!(
+                        "Contract task `{}` held before dispatch: {reason}",
+                        task.public_id()
+                    );
+                }
+                holds.insert(task.id.clone(), format!("{}: {reason}", task.public_id()));
+                false
+            })
+            .collect::<Vec<_>>();
+        let selected = ready.iter().copied().find(|task| {
             ledger.active_item.as_ref().is_none_or(|item| {
                 groups.as_ref().is_some_and(|groups| {
                     groups.get(item).is_some_and(|ids| ids.contains(&task.id))
@@ -631,7 +693,7 @@ fn run_locked(
             })
         });
         let Some(task) = selected else {
-            if ledger.active_item.is_some() && current.iter().any(ready) {
+            if ledger.active_item.is_some() && !ready.is_empty() {
                 // The original baseline must not be published under a different item's name.
                 ledger.defer_checkpoints = true;
                 ledger.active_item = None;
@@ -644,6 +706,14 @@ fn run_locked(
             }
             ledger.phase = Phase::Paused;
             save(context, &mut ledger, secret)?;
+            let held_summary = if holds.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nContract tests held before dispatch:\n{}",
+                    holds.values().cloned().collect::<Vec<_>>().join("\n")
+                )
+            };
             let waiting = current
                 .into_iter()
                 .filter(|task| admits(task) && task.status != TaskStatus::Completed)
@@ -687,12 +757,13 @@ fn run_locked(
                 return Err(error(
                     context,
                     &format!(
-                        "{waiting}{prerequisites}\nNo later phase ran. Inspect `kvist status {component}` for blockers or prerequisites."
+                        "{waiting}{prerequisites}{held_summary}\nNo later phase ran. Inspect `kvist status {component}` for blockers or prerequisites."
                     ),
                 ));
             }
             let awaiting = crate::task_queue::awaiting_decision_count(&queue.tasks);
-            if !deferred.is_empty()
+            if !holds.is_empty()
+                || !deferred.is_empty()
                 || awaiting > 0
                 || queue
                     .tasks
@@ -725,8 +796,9 @@ fn run_locked(
                         ids.into_iter().collect::<Vec<_>>().join(", ")
                     )
                 };
+                deferred.extend(holds.into_keys());
                 return Ok(format!(
-                    "Component `{}` has no more ready work for this pass. Tasks awaiting decisions: {awaiting}.{deferred_summary}\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
+                    "Component `{}` has no more ready work for this pass. Tasks awaiting decisions: {awaiting}.{deferred_summary}{held_summary}\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
                     context.component_path.display(),
                 ));
             }
@@ -1131,9 +1203,8 @@ pub(in crate::task_commands) fn item_groups(
         if stem.is_none() && task.status == TaskStatus::Completed {
             continue;
         }
-        let stem = stem.ok_or_else(|| KvistError::TaskRunFailed {
+        let stem = stem.ok_or_else(|| KvistError::UnassignedCheckpointItem {
             task_id: task.id.clone(),
-            reason: "cannot infer a complete lifecycle item; use a shared ID prefix ending in implement-code, contract-tests, security-audit, compliance-review, or set task_run.commit to task/component/manual and reapprove policy".into(),
         })?;
         groups.entry(stem).or_default().push(task.id.clone());
     }
@@ -1218,6 +1289,8 @@ fn effect_digest(context: &TaskContext) -> Result<String> {
         .map(|bytes| digest(&bytes))
         .map_err(|err| error(context, &format!("cannot record continuous effects: {err}")))
 }
+
+const EFFECTS_CHANGED: &str = "Continuous-run files differ from recorded execution; inspect retained effects before continuing.";
 
 fn tag(ledger: &Ledger, secret: &[u8]) -> Result<String> {
     let mut value =

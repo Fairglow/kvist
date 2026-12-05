@@ -366,6 +366,9 @@ pub(crate) fn runnable_component(component: &project_state::ComponentInspection)
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum CheckpointBlocker {
+    UnassignedItem {
+        task_id: String,
+    },
     DirtyBaseline {
         paths: Vec<checkpoint::DirtyPath>,
     },
@@ -382,6 +385,8 @@ pub(crate) enum CheckpointBlocker {
     Detached {
         shelves: Vec<checkpoint::shelves::ShelfStatus>,
         blocks_run: bool,
+        #[serde(skip)]
+        blocked_tasks: BTreeSet<String>,
     },
     DisabledByRecovery,
     Deferred,
@@ -401,32 +406,57 @@ impl CheckpointBlocker {
 
     pub(crate) fn blocks_task(&self, item: &str) -> bool {
         self.blocks_run()
-            || matches!(self, Self::Detached { shelves, .. } if shelves.iter().any(|shelf| {
-                shelf.item.as_deref() == Some(item) && shelf.state != "parked"
-            }))
+            || matches!(self, Self::Detached { blocked_tasks, .. } if blocked_tasks.contains(item))
     }
 }
 
-pub(crate) fn inspect_checkpoint(
+#[derive(Default)]
+pub(crate) struct RunInspection {
+    pub(crate) checkpoint: Option<CheckpointBlocker>,
+    pub(crate) contract_holds: BTreeMap<String, String>,
+}
+
+pub(crate) fn inspect_run(
     context: &TaskContext,
     queue: &TaskQueue,
-    check_baseline: bool,
-) -> Option<CheckpointBlocker> {
-    match crate::config::load(&context.project_dir).and_then(|config| {
-        if let Some(shelves) = checkpoint::shelves::inspect(context, queue, &config)? {
+    dispatch: bool,
+) -> RunInspection {
+    let mut contract_holds = BTreeMap::new();
+    let checkpoint = crate::config::load(&context.project_dir).and_then(|config| {
+        if config.task_run.detached_shelves {
+            if let Some(retained) =
+                continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch)?
+            {
+                return Ok(Some(retained));
+            }
+            return checkpoint::shelves::inspect(context, queue, &config, dispatch);
+        }
+        if dispatch {
+            for task in crate::task_queue::current_phases(&queue.tasks) {
+                if task_is_ready(task, &queue.tasks)
+                    && let Some(reason) = contract_gate::shared_hold(context, task, queue)
+                {
+                    contract_holds.insert(task.public_id().to_owned(), reason);
+                }
+            }
+        }
+        if let Some(shelves) = checkpoint::shelves::inspect(context, queue, &config, dispatch)? {
             return Ok(Some(shelves));
         }
-        continuous::inspect_checkpoint(
-            context,
-            queue,
-            &config.task_run,
-            check_baseline && !config.task_run.detached_shelves,
-        )
-    }) {
+        continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch)
+    });
+    let checkpoint = match checkpoint {
         Ok(report) => report,
+        Err(KvistError::UnassignedCheckpointItem { task_id }) => {
+            Some(CheckpointBlocker::UnassignedItem { task_id })
+        }
         Err(error) => Some(CheckpointBlocker::Unavailable {
             reason: error.to_string(),
         }),
+    };
+    RunInspection {
+        checkpoint,
+        contract_holds,
     }
 }
 
@@ -456,6 +486,7 @@ pub(crate) fn inspect_execution_policy(
         return Err(KvistError::TaskVcsNotCurrent { details });
     }
     let config = crate::config::load(&inspection.project_dir)?;
+    task_verification_policy(&config)?;
     check_policy_approved(&inspection.project_dir, &config)
 }
 

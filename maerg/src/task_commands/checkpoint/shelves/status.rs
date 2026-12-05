@@ -29,6 +29,7 @@ pub(in crate::task_commands) fn inspect(
     context: &TaskContext,
     queue: &TaskQueue,
     config: &ProjectConfig,
+    dispatch: bool,
 ) -> Result<Option<CheckpointBlocker>> {
     let records = match retained(context) {
         Ok(records) => records,
@@ -41,13 +42,15 @@ pub(in crate::task_commands) fn inspect(
                     recovery: None,
                 }],
                 blocks_run: true,
+                blocked_tasks: BTreeSet::new(),
             }));
         }
     };
-    if records
-        .values()
-        .all(|record| matches!(record.state, State::Published { .. }))
-        && !config.task_run.detached_shelves
+    if records.is_empty() && !dispatch
+        || records
+            .values()
+            .all(|record| matches!(record.state, State::Published { .. }))
+            && !config.task_run.detached_shelves
     {
         return Ok(None);
     }
@@ -197,49 +200,73 @@ pub(in crate::task_commands) fn inspect(
         };
         shelves.push(status);
     }
-    let blocks_run = shelves.iter().any(|entry| entry.state == "fenced")
+    let mut blocks_run = shelves.iter().any(|entry| entry.state == "fenced")
         || (!config.task_run.detached_shelves && !shelves.is_empty());
     if !blocks_run
-        && let (Some(Ok((policy, _))), Ok(target)) = (&policy, &target)
+        && dispatch
+        && let Some(Ok((policy, _))) = &policy
         && let Some(item) = groups.keys().next()
     {
-        let tree = tree::entries(context, &target.base)?;
+        let target = target?;
         let store = Store::at_target(
             context,
             None,
             &secret,
             (item, &definition, &policy.approval_digest),
-            target,
+            &target,
             0,
         )?;
-        let committed = store.committed_queue(&tree)?;
-        if queue::compatible_queue(&committed, queue, &definition).is_ok() {
-            for task in crate::task_queue::current_phases(&queue.tasks) {
-                if crate::task_commands::task_is_ready(task, &queue.tasks)
-                    && let Some((item, _)) =
-                        groups.iter().find(|(_, phases)| phases.contains(&task.id))
-                    && !dispatch::released_dependencies(
-                        item,
-                        task,
-                        queue,
-                        &committed,
-                        &unpublished(&records),
-                    )?
-                {
-                    shelves.push(ShelfStatus {
-                        item: Some(item.clone()),
-                        state: "waiting for publication",
-                        reason: "Queue dependencies are complete, but at least one prerequisite item has not published.".into(),
-                        recovery: None,
-                    });
+        match store.require_inputs(config, queue) {
+            Ok(committed) => {
+                let unpublished = unpublished(&records);
+                for task in crate::task_queue::current_phases(&queue.tasks) {
+                    if crate::task_commands::task_is_ready(task, &queue.tasks)
+                        && let Some((item, _)) =
+                            groups.iter().find(|(_, phases)| phases.contains(&task.id))
+                        && !dispatch::released_dependencies(
+                            item,
+                            task,
+                            queue,
+                            &committed,
+                            &unpublished,
+                        )?
+                    {
+                        shelves.push(ShelfStatus {
+                            item: Some(item.clone()),
+                            state: "waiting for publication",
+                            reason: "Queue dependencies are complete, but at least one prerequisite item has not published.".into(),
+                            recovery: None,
+                        });
+                    }
                 }
             }
+            Err(error) => {
+                blocks_run = true;
+                shelves.push(ShelfStatus {
+                    item: None,
+                    state: "committed inputs unavailable",
+                    reason: error.to_string(),
+                    recovery: None,
+                });
+            }
+        }
+    }
+    let mut blocked_tasks = BTreeSet::new();
+    for shelf in shelves.iter().filter(|shelf| shelf.state != "parked") {
+        if let Some(phases) = shelf.item.as_ref().and_then(|item| groups.get(item)) {
+            blocked_tasks.extend(
+                phases
+                    .iter()
+                    .filter_map(|id| crate::task_commands::task_by_id(&queue.tasks, id))
+                    .map(|task| task.public_id().to_owned()),
+            );
         }
     }
     Ok(
         (!shelves.is_empty()).then_some(CheckpointBlocker::Detached {
             shelves,
             blocks_run,
+            blocked_tasks,
         }),
     )
 }

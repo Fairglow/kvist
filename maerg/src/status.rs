@@ -11,8 +11,8 @@ use crate::{
     project_state::{
         ComponentInspection, ComponentState, ProjectInspection, ProjectState, RevalidationCause,
     },
-    task_commands::{self, CheckpointBlocker, TaskContext},
-    task_queue::{StalenessCauseKind, TaskQueue, TaskStatus},
+    task_commands::{self, CheckpointBlocker, RunInspection, TaskContext},
+    task_queue::{StalenessCauseKind, Task, TaskQueue, TaskStatus},
 };
 
 /// Presentation format for the versioned status report.
@@ -108,10 +108,10 @@ fn render_text(
             queue.as_ref().ok(),
             &execution_policy,
         );
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        let run = run_inspection(inspection, component, queue.as_ref().ok());
         if unfinished
             && execution.is_none()
-            && checkpoint.is_none()
+            && run.checkpoint.is_none()
             && is_finished(component, queue.as_ref().ok())
         {
             continue;
@@ -195,10 +195,21 @@ fn render_text(
             output.push_str("\n  Execution unavailable: ");
             output.push_str(&escape_text(&reason));
         }
-        if let Some(blocker) = checkpoint {
+        for (task, reason) in run.contract_holds {
+            output.push_str(&format!(
+                "\n  Contract test held: {}\n    {}",
+                escape_text(&task),
+                escape_text(&reason)
+            ));
+        }
+        if let Some(blocker) = run.checkpoint {
             output.push_str("\n  checkpoint: ");
             output.push_str(checkpoint_label(&blocker));
             match &blocker {
+                CheckpointBlocker::UnassignedItem { task_id } => {
+                    output.push_str("\n    task: ");
+                    output.push_str(&escape_text(task_id));
+                }
                 CheckpointBlocker::DirtyBaseline { paths } => {
                     for path in paths {
                         output.push_str(&format!(
@@ -346,12 +357,14 @@ pub(super) fn is_finished(component: &ComponentInspection, queue: Option<&TaskQu
         })
 }
 
-pub(super) fn checkpoint_blocker(
+pub(super) fn run_inspection(
     inspection: &ProjectInspection,
     component: &ComponentInspection,
     queue: Option<&TaskQueue>,
-) -> Option<CheckpointBlocker> {
-    let queue = queue?;
+) -> RunInspection {
+    let Some(queue) = queue else {
+        return RunInspection::default();
+    };
     if inspection.state != ProjectState::Current
         || !matches!(
             component.state,
@@ -360,22 +373,37 @@ pub(super) fn checkpoint_blocker(
         || !component.recovery_blockers.is_empty()
         || inspection.vcs.repository_root.is_none()
     {
-        return None;
+        return RunInspection::default();
     }
     let component_dir = component_directory(inspection, &component.path);
-    task_commands::inspect_checkpoint(
+    task_commands::inspect_run(
         &TaskContext {
             project_dir: inspection.project_dir.clone(),
             component_dir,
             component_path: component.path.clone(),
         },
         queue,
-        component.state != ComponentState::Stale
-            && queue
-                .tasks
-                .iter()
-                .any(|task| task_commands::task_is_ready(task, &queue.tasks)),
+        component.state != ComponentState::Stale && dependency_ready(queue).next().is_some(),
     )
+}
+
+pub(super) fn dependency_ready(queue: &TaskQueue) -> impl Iterator<Item = &Task> {
+    crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
+        .filter(|task| task_commands::task_is_ready(task, &queue.tasks))
+}
+
+pub(super) fn next_dispatch_task<'a>(
+    queue: &'a TaskQueue,
+    run: &RunInspection,
+) -> Option<&'a Task> {
+    dependency_ready(queue).find(|task| {
+        !run.contract_holds.contains_key(task.public_id())
+            && !run
+                .checkpoint
+                .as_ref()
+                .is_some_and(|blocker| blocker.blocks_task(task.public_id()))
+    })
 }
 
 pub(super) fn execution_blocker(
@@ -414,22 +442,16 @@ pub(super) fn execution_blocker(
     if !task_commands::runnable_component(component) {
         return Some(format!("component is {}", component.state.name()));
     }
+    let has_ready_work = dependency_ready(queue).next().is_some();
     if let Some(blocker) = inspection
         .toolchain
         .as_ref()
         .and_then(|state| state.blocker())
-        && queue
-            .tasks
-            .iter()
-            .any(|task| task_commands::task_is_ready(task, &queue.tasks))
+        && has_ready_work
     {
         return Some(blocker.to_owned());
     }
-    if queue
-        .tasks
-        .iter()
-        .any(|task| task_commands::task_is_ready(task, &queue.tasks))
-    {
+    if has_ready_work {
         return execution_policy
             .get_or_init(|| {
                 task_commands::inspect_execution_policy(inspection)
@@ -443,6 +465,7 @@ pub(super) fn execution_blocker(
 
 pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
     match blocker {
+        CheckpointBlocker::UnassignedItem { .. } => "Checkpoint blocked: unassigned task",
         CheckpointBlocker::DirtyBaseline { .. } => "Checkpoint blocked: local edits",
         CheckpointBlocker::DefinitionMismatch { .. } => {
             "Checkpoint blocked: task definitions changed"
@@ -456,8 +479,40 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
     }
 }
 
+pub(super) fn checkpoint_summary(blocker: &CheckpointBlocker) -> String {
+    let label = checkpoint_label(blocker);
+    match blocker {
+        CheckpointBlocker::UnassignedItem { task_id } => format!("{label} ({task_id})"),
+        CheckpointBlocker::Detached { shelves, .. } => {
+            let highlights = shelves
+                .iter()
+                .find(|shelf| matches!(shelf.state, "fenced" | "committed inputs unavailable"))
+                .or_else(|| shelves.iter().find(|shelf| shelf.state != "parked"))
+                .or_else(|| shelves.first());
+            match highlights {
+                Some(shelf) => format!("{label} ({})", shelf.label()),
+                None => label.to_owned(),
+            }
+        }
+        _ => label.to_owned(),
+    }
+}
+
+pub(super) fn contract_hold_summary(run: &RunInspection) -> Option<String> {
+    let (task, _) = run.contract_holds.first_key_value()?;
+    Some(if run.contract_holds.len() == 1 {
+        format!("Contract test held: {task}")
+    } else {
+        format!(
+            "{} contract tests held, including {task}",
+            run.contract_holds.len()
+        )
+    })
+}
+
 pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path) -> String {
     match blocker {
+        CheckpointBlocker::UnassignedItem { .. } => "Review the task definition in TODOS.yaml and assign it to its delivery lifecycle. If it is independent work, define a separate delivery lifecycle. Alternatively, deliberately select task, component, or manual checkpointing and reapprove the execution policy.".to_owned(),
         CheckpointBlocker::DirtyBaseline { paths } => format!(
             "{}Review staged changes with `git diff --cached`, unstaged changes with `git diff`, and new files directly. Commit only intended baseline changes, or set drafts aside explicitly, then retry continuous execution.",
             if matches!(paths.as_slice(), [path] if path.staged && (path.path == "TODOS.yaml" || path.path.ends_with("/TODOS.yaml")))
@@ -480,6 +535,11 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
             task_commands::run_recovery_command(component)
         ),
+        CheckpointBlocker::Detached { shelves, .. }
+            if shelves.iter().any(|shelf| shelf.state == "committed inputs unavailable") =>
+        {
+            "Review the reported differences from the committed inputs. Commit only the intended queue or controlled input changes, or restore the approved baseline, before retrying detached execution.".to_owned()
+        }
         CheckpointBlocker::Detached { .. } => {
             "Queue readiness is not publication eligibility. Inspect the listed shelf states before resuming.".to_owned()
         }
@@ -601,7 +661,7 @@ fn guidance_reason(task: &crate::task_queue::Task) -> String {
     if task.item.is_some() {
         format!("{}: {reason}", task.phase_label())
     } else {
-        reason
+        reason.to_owned()
     }
 }
 
@@ -648,11 +708,9 @@ fn render_overview_entries(
     Some(text)
 }
 
-/// Reduces a recorded reason to its first line, shown in full: the queue
-/// parser bounds the reason to a single bounded line, and soft wrapping bounds
-/// the display width, so no renderer-side truncation is needed.
-fn first_line(value: &str) -> String {
-    value.lines().next().unwrap_or("").trim().to_owned()
+/// Keeps detailed recovery evidence out of compact status rows.
+pub(super) fn first_line(value: &str) -> &str {
+    value.lines().next().unwrap_or("").trim()
 }
 
 fn render_json(
@@ -705,10 +763,10 @@ fn render_json(
             queue.as_ref().ok(),
             &execution_policy,
         );
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        let run = run_inspection(inspection, component, queue.as_ref().ok());
         if unfinished
             && execution.is_none()
-            && checkpoint.is_none()
+            && run.checkpoint.is_none()
             && is_finished(component, queue.as_ref().ok())
         {
             continue;
@@ -721,7 +779,7 @@ fn render_json(
             component,
             only_documents,
             only_impls,
-            checkpoint.as_ref(),
+            &run,
             execution.as_deref(),
         );
         rendered_any = true;
@@ -753,7 +811,7 @@ fn append_component_json(
     component: &ComponentInspection,
     only_documents: bool,
     only_impls: bool,
-    checkpoint: Option<&CheckpointBlocker>,
+    run: &RunInspection,
     execution: Option<&str>,
 ) {
     output.push_str("{\"path\":");
@@ -805,7 +863,7 @@ fn append_component_json(
         json_string(output, path);
     }
     output.push(']');
-    if let Some(checkpoint) = checkpoint {
+    if let Some(checkpoint) = &run.checkpoint {
         output.push_str(",\"checkpoint\":");
         output.push_str(
             &serde_json::json!({
@@ -814,6 +872,10 @@ fn append_component_json(
             })
             .to_string(),
         );
+    }
+    if !run.contract_holds.is_empty() {
+        output.push_str(",\"contract_holds\":");
+        output.push_str(&serde_json::json!(&run.contract_holds).to_string());
     }
     output.push('}');
 }
@@ -919,7 +981,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
         guidance: Option<String>,
         blocked_details: Option<String>,
         execution: Option<String>,
-        checkpoint_notice: Option<&'static str>,
+        notice: Option<String>,
     }
 
     let mut comp_summaries = Vec::new();
@@ -961,18 +1023,28 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             queue.as_ref().ok(),
             &execution_policy,
         );
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
-        let checkpoint_notice = checkpoint
+        let run = run_inspection(inspection, component, queue.as_ref().ok());
+        let notice = run
+            .checkpoint
             .as_ref()
             .filter(|diagnostic| !diagnostic.blocks_run())
-            .map(checkpoint_label);
-        let execution = match (execution, checkpoint.filter(CheckpointBlocker::blocks_run)) {
+            .map(checkpoint_summary)
+            .into_iter()
+            .chain(contract_hold_summary(&run))
+            .collect::<Vec<_>>();
+        let notice = (!notice.is_empty()).then(|| notice.join("; "));
+        let execution = match (
+            execution,
+            run.checkpoint
+                .as_ref()
+                .filter(|blocker| blocker.blocks_run()),
+        ) {
             (execution, None) => execution,
             (execution, Some(checkpoint)) => {
                 let mut reason = format!(
                     "{}. {}",
-                    checkpoint_label(&checkpoint),
-                    checkpoint_guidance(&checkpoint, &component.path)
+                    checkpoint_summary(checkpoint),
+                    checkpoint_guidance(checkpoint, &component.path)
                 );
                 if let Some(execution) = execution {
                     reason = format!("{execution} {reason}");
@@ -1040,9 +1112,8 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
 
             let next = execution
                 .is_none()
-                .then(|| crate::task_queue::next_ready_task_id(&queue.tasks))
+                .then(|| next_dispatch_task(&queue, &run))
                 .flatten()
-                .and_then(|id| crate::task_queue::current_phase(&queue.tasks, &id))
                 .map(|t| (t.public_id().to_owned(), t.title.clone()));
 
             let (blocked_entries, decision_entries) = guidance_entries(&queue, &comp_path_str);
@@ -1124,7 +1195,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             guidance,
             blocked_details,
             execution,
-            checkpoint_notice,
+            notice,
         });
     }
 
@@ -1204,7 +1275,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
                 next_id, next_title
             ));
         }
-        if let Some(notice) = comp.checkpoint_notice {
+        if let Some(notice) = comp.notice {
             output.push_str(&format!("│    Checkpoint: {notice}\n"));
         }
         if let Some(details) = comp.stale_details {

@@ -8,8 +8,9 @@ use crate::project_state::{
     ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection, ProjectState,
 };
 use crate::status::{
-    checkpoint_blocker, checkpoint_guidance, checkpoint_label, checkpoint_path_state,
-    execution_blocker, is_finished, read_component_queue,
+    checkpoint_guidance, checkpoint_label, checkpoint_path_state, checkpoint_summary,
+    contract_hold_summary, dependency_ready, execution_blocker, first_line, is_finished,
+    next_dispatch_task, read_component_queue, run_inspection,
 };
 use crate::task_commands::{CheckpointBlocker, decisions};
 use crate::task_queue::TaskStatus;
@@ -141,10 +142,10 @@ fn render_details(
             queue.as_ref().ok(),
             &execution_policy,
         );
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        let run = run_inspection(inspection, component, queue.as_ref().ok());
         if unfinished
             && execution.is_none()
-            && checkpoint.is_none()
+            && run.checkpoint.is_none()
             && is_finished(component, queue.as_ref().ok())
         {
             continue;
@@ -235,18 +236,12 @@ fn render_details(
                             writeln!(output, "\n- {count} {}", super::bark::status_label(status));
                     }
                 }
-                if let Some(next) = crate::task_queue::next_ready_task_id(&queue.tasks) {
-                    let _ = writeln!(output, "\n**Next ready:** {}", literal(&next));
-                    if execution.is_some() {
-                        output.push_str(
-                            "\nThis task is dependency-ready, but execution is unavailable.\n",
-                        );
-                    } else if checkpoint
-                        .as_ref()
-                        .is_some_and(|checkpoint| checkpoint.blocks_task(&next))
-                    {
-                        output.push_str("\n**Continuous run:** see the checkpoint diagnostic below before starting work.\n");
-                    } else if let Some(command) = ready_command(inspection, component, &next) {
+                if let Some(next) = next_dispatch_task(&queue, &run)
+                    && execution.is_none()
+                {
+                    let next = next.public_id();
+                    let _ = writeln!(output, "\n**Next ready:** {}", literal(next));
+                    if let Some(command) = ready_command(inspection, component, next) {
                         if component.state == ComponentState::Blocked {
                             let _ = writeln!(
                                 output,
@@ -255,9 +250,13 @@ fn render_details(
                         } else {
                             let _ = writeln!(output, "\n**Next command:** `{command}`");
                         }
-                    } else {
-                        output.push_str("\n**Execution unavailable:** resolve the project/component state before running queued work.\n");
                     }
+                } else if let Some(next) = dependency_ready(&queue).next() {
+                    let _ = writeln!(
+                        output,
+                        "\n**Dependency-ready, not dispatchable:** {}. See diagnostics below before starting work.",
+                        literal(next.public_id()),
+                    );
                 } else {
                     output.push_str("\n**Next ready:** no ready task; inspect blockers/dependencies or review completed work.\n");
                 }
@@ -317,7 +316,15 @@ fn render_details(
         if let Some(reason) = execution {
             let _ = writeln!(output, "\n**Execution unavailable:** {}", literal(&reason));
         }
-        if let Some(checkpoint) = checkpoint {
+        for (task, reason) in run.contract_holds {
+            let _ = writeln!(
+                output,
+                "\n**Contract test held: {}**\n\n{}",
+                literal(&task),
+                fence(&reason, "text")
+            );
+        }
+        if let Some(checkpoint) = run.checkpoint {
             render_checkpoint(&mut output, &checkpoint, &component.path);
         }
         if component.state != ComponentState::Current {
@@ -341,7 +348,8 @@ fn render_details(
 pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -> String {
     let mut output = render_context(inspection, false, false);
     output.push_str(
-        "\n## Components\n\n| Component | State | Artifacts | Tasks | Next action |\n| --- | --- | --- | --- | --- |\n",
+        "\n## Components\n\nState describes the artifacts; next actions reflect known run blockers.\n\n\
+         | Component | State | Artifacts | Tasks | Next action |\n| --- | --- | --- | --- | --- |\n",
     );
     let mut count = 0;
     let execution_policy = std::cell::OnceCell::new();
@@ -353,10 +361,10 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
             queue.as_ref().ok(),
             &execution_policy,
         );
-        let checkpoint = checkpoint_blocker(inspection, component, queue.as_ref().ok());
+        let run = run_inspection(inspection, component, queue.as_ref().ok());
         if unfinished
             && execution.is_none()
-            && checkpoint.is_none()
+            && run.checkpoint.is_none()
             && is_finished(component, queue.as_ref().ok())
         {
             continue;
@@ -388,27 +396,41 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                     }
                 }
                 if let Some(reason) = &execution {
-                    next = format!("Execution unavailable: {reason}");
-                    if let Some(blocker) =
-                        checkpoint.as_ref().filter(|blocker| blocker.blocks_run())
+                    next = format!("Execution unavailable: {}; {next}", first_line(reason));
+                    if let Some(blocker) = run
+                        .checkpoint
+                        .as_ref()
+                        .filter(|blocker| blocker.blocks_run())
                     {
                         next.push_str("; ");
-                        next.push_str(checkpoint_label(blocker));
+                        next.push_str(&checkpoint_summary(blocker));
                     }
-                } else if let Some(blocker) =
-                    checkpoint.as_ref().filter(|blocker| blocker.blocks_run())
+                } else if let Some(blocker) = run
+                    .checkpoint
+                    .as_ref()
+                    .filter(|blocker| blocker.blocks_run())
                 {
-                    next = format!("{}; {next}", checkpoint_label(blocker));
-                } else if let Some(task) = crate::task_queue::next_ready_task_id(&queue.tasks)
-                    && let Some(command) = ready_command(inspection, component, &task)
+                    next = format!("{}; {next}", checkpoint_summary(blocker));
+                } else if let Some(task) = next_dispatch_task(&queue, &run)
+                    && let Some(command) = ready_command(inspection, component, task.public_id())
                 {
                     next = command;
+                } else if dependency_ready(&queue).next().is_some() {
+                    next = format!("No dispatchable task; {next}");
                 } else {
                     next = format!("No ready task; {next}");
                 }
-                if let Some(notice) = checkpoint.as_ref().filter(|notice| !notice.blocks_run()) {
+                if let Some(notice) = run
+                    .checkpoint
+                    .as_ref()
+                    .filter(|notice| !notice.blocks_run())
+                {
                     next.push_str("; ");
-                    next.push_str(checkpoint_label(notice));
+                    next.push_str(&checkpoint_summary(notice));
+                }
+                if let Some(notice) = contract_hold_summary(&run) {
+                    next.push_str("; ");
+                    next.push_str(&notice);
                 }
                 progress
             }
@@ -455,6 +477,9 @@ fn ready_command(
 fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component: &Path) {
     let _ = write!(output, "\n### {}\n\n", checkpoint_label(blocker));
     match blocker {
+        CheckpointBlocker::UnassignedItem { task_id } => {
+            let _ = writeln!(output, "**Unassigned task:** {}", literal(task_id));
+        }
         CheckpointBlocker::DirtyBaseline { paths } => {
             const MAX_DISPLAYED_PATHS: usize = 20;
             output.push_str(

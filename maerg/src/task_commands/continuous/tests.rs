@@ -483,6 +483,7 @@ fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
 fn repository_queue_has_unambiguous_complete_lifecycle_items() {
     for text in [
         include_str!("../../../TODOS.yaml"),
+        include_str!("../../../../blad/TODOS.yaml"),
         include_str!("../../../../sav/TODOS.yaml"),
         include_str!("../../../../skott/TODOS.yaml"),
     ] {

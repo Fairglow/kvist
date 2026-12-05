@@ -3446,6 +3446,31 @@ tasks:
       completed_at: "2026-12-03T23:20:38Z"
     blocked_reason: null
     recovery_state: null
+  - id: "blad-viewport-location-correction"
+    item: "viewport-location-correction"
+    title: "Correct the standalone and embedded viewport location mismatch"
+    description: "Keep the standalone footer and the host-owned embedded chrome separate. Verify that the embedded location API reports the same bounds as the rows actually rendered, including after paging to the bottom. Fix discrepancies in Blad and add focused white-box tests."
+    context: "The retained test_clean_viewport_selection_and_location expects an embedded footer, assumes plain-text line layout without selecting it, and uses End for vertical navigation. Preserve the failed assertions and journal. Any fixture correction needs explicit arbitration: cover the standalone footer and embedded location API independently, pin plain-text layout, use the documented vertical navigation, and keep the right-edge, progression and visible-range guarantees."
+    purpose: "Resolve the R-007/R-008 discrepancy without weakening a failed independent test or taking a row away from existing embedding hosts."
+    expected_outcome: "Standalone frames show the location footer; embedded body rows and location_summary agree without consuming a host-owned footer row. The retained failure is available for review before any independent fixture correction or retry."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "blad-viewport-location-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+      - "REQUIREMENTS.md#R-019"
+    required_read_paths:
+      - "src/display.rs"
+      - "src/viewer.rs"
+      - "src/viewport.rs"
+    timestamps:
+      created_at: "2026-12-05T08:59:00Z"
+      updated_at: "2026-12-05T10:07:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "blad-clean-viewport-contract-tests"
     item: "clean-viewport-location"
     title: "Public contract: clean viewport copy-paste and status location"
@@ -3859,27 +3884,86 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "blad-viewport-location-correction"
-    title: "Correct the standalone and embedded viewport location mismatch"
-    description: "Keep the standalone footer and the host-owned embedded chrome separate. Verify that the embedded location API reports the same bounds as the rows actually rendered, including after paging to the bottom. Fix discrepancies in Blad and add focused white-box tests."
-    context: "The retained test_clean_viewport_selection_and_location expects an embedded footer, assumes plain-text line layout without selecting it, and uses End for vertical navigation. Preserve the failed assertions and journal. Any fixture correction needs explicit arbitration: cover the standalone footer and embedded location API independently, pin plain-text layout, use the documented vertical navigation, and keep the right-edge, progression and visible-range guarantees."
-    purpose: "Resolve the R-007/R-008 discrepancy without weakening a failed independent test or taking a row away from existing embedding hosts."
-    expected_outcome: "Standalone frames show the location footer; embedded body rows and location_summary agree without consuming a host-owned footer row. The retained failure is available for review before any independent fixture correction or retry."
-    kind: implementation
+  - id: "blad-viewport-location-correction-contract-tests"
+    item: "viewport-location-correction"
+    title: "Independently verify standalone and embedded location reporting"
+    description: "Add fresh public coverage for the standalone location footer and the embedded location API without reading implementation or editing the retained viewport test."
+    context: "Use a fixed plain-text fixture and the documented paging controls."
+    purpose: "Verify the correction separately from the retained failure."
+    expected_outcome: "The standalone footer and embedded location API each agree with the first and last visible rows at the top and bottom."
+    kind: contract-test
     status: pending
     depends_on:
-      - "blad-viewport-location-implement-code"
+      - "blad-viewport-location-correction"
+    requirements:
+      - "REQUIREMENTS.md#R-008"
+      - "REQUIREMENTS.md#R-019"
+    regression_tests:
+      - "test_viewport_location_projection"
+    timestamps:
+      created_at: "2026-12-05T10:07:54Z"
+      updated_at: "2026-12-05T10:07:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-viewport-location-correction-source-review"
+    item: "viewport-location-correction"
+    title: "Review the viewport location correction"
+    description: "Review the correction and its tests for location bounds, paging, and standalone versus host-owned chrome."
+    context: "Use the diff and named tests as evidence."
+    purpose: "Find correctness and maintainability defects independently of implementation."
+    expected_outcome: "Record concrete findings or the limits of the reviewed evidence."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-viewport-location-correction-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-008"
+      - "REQUIREMENTS.md#R-019"
+    timestamps:
+      created_at: "2026-12-05T10:07:54Z"
+      updated_at: "2026-12-05T10:07:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-viewport-location-correction-security-audit"
+    item: "viewport-location-correction"
+    title: "Audit the viewport location correction"
+    description: "Audit viewport arithmetic, buffer bounds, and rendering of untrusted document text in the correction."
+    context: "Attribute observations to source and tests."
+    purpose: "Check that location reporting does not introduce unsafe rendering behavior."
+    expected_outcome: "Record security findings and any unverified boundaries."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-viewport-location-correction-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-008"
+      - "REQUIREMENTS.md#R-019"
+    timestamps:
+      created_at: "2026-12-05T10:07:54Z"
+      updated_at: "2026-12-05T10:07:54Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-viewport-location-correction-compliance-review"
+    item: "viewport-location-correction"
+    title: "Compare the viewport correction with approved intent"
+    description: "Derive observed behavior independently, then compare it with the viewport contract and attributed tests in a source-blind review."
+    context: "Keep the earlier failing assertions and their disposition visible."
+    purpose: "Surface gaps for human arbitration without accepting work automatically."
+    expected_outcome: "Record which location guarantees are verified and what remains unresolved."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-viewport-location-correction-security-audit"
     requirements:
       - "REQUIREMENTS.md#R-007"
       - "REQUIREMENTS.md#R-008"
       - "REQUIREMENTS.md#R-019"
-    required_read_paths:
-      - "src/display.rs"
-      - "src/viewer.rs"
-      - "src/viewport.rs"
     timestamps:
-      created_at: "2026-12-05T08:59:00Z"
-      updated_at: "2026-12-05T08:59:00Z"
+      created_at: "2026-12-05T10:07:54Z"
+      updated_at: "2026-12-05T10:07:54Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -2237,6 +2237,18 @@ fn workspace_finalization_fences_staged_overlap_without_replaying_completed_task
     );
 
     git(&["add", "src/TODOS.yaml"]);
+    let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        status.contains("retained_recovery") && status.contains("staged changes overlap"),
+        "{status}"
+    );
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    let retained = fs::read(&ledger).unwrap();
+    let _ = run_kvist(&project, &["status", "--unfinished"]);
+    assert_eq!(fs::read(&ledger).unwrap(), retained);
+
     let run = run_kvist(&project, &["task", "run"]);
     assert!(run.status.success(), "{run:?}");
     let summary = String::from_utf8(run.stdout).unwrap();
@@ -3616,6 +3628,76 @@ fn workspace_task_run_keeps_an_unresolved_component_fenced_and_runs_its_peer() {
     );
     assert_eq!(fs::read(queue).unwrap(), before);
     assert_eq!(fs::read(journal).unwrap(), prepared);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_status_reports_unassigned_checkpoint_item_before_dispatch() {
+    let gateway = MockGateway::spawn(
+        &gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "item");
+    add_continuous_peer(&project);
+    let queue_path = project.path().join("src/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+    let mut correction = queue.tasks[1].clone();
+    correction.id = "viewport-correction".into();
+    correction.depends_on = vec!["one-implement-code".into()];
+    queue.tasks.push(correction);
+    let before = maerg::task_queue::serialize(&queue).unwrap();
+    fs::write(&queue_path, &before).unwrap();
+    for args in [
+        &["add", "--", "src/TODOS.yaml"][..],
+        &["commit", "--quiet", "-m", "Add corrective phase"],
+    ] {
+        let result = Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+
+    for args in [
+        &["status", "--unfinished"][..],
+        &["status", "src"],
+        &["status", "src", "--format", "text"],
+        &["status", "src", "--format", "overview"],
+    ] {
+        let result = run_kvist(&project, args);
+        assert!(result.status.success(), "{result:?}");
+        let displayed = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            displayed.contains("Checkpoint blocked: unassigned task"),
+            "{displayed}"
+        );
+        assert!(displayed.contains("viewport-correction"), "{displayed}");
+        assert!(!displayed.contains("kvist task run src"), "{displayed}");
+    }
+    let native = run_kvist(&project, &["--json", "status", "src"]);
+    assert!(native.status.success(), "{native:?}");
+    let report: serde_json::Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert_eq!(
+        report["components"][0]["checkpoint"]["blocker"],
+        serde_json::json!({"kind":"unassigned_item","task_id":"viewport-correction"})
+    );
+    assert!(!project.path().join("src/.kvist/continuous.json").exists());
+
+    let run = run_kvist(&project, &["task", "run"]);
+    assert!(run.status.success(), "{run:?}");
+    let displayed = String::from_utf8(run.stdout).unwrap();
+    assert!(displayed.contains("Skipped component `src`"), "{displayed}");
+    assert!(
+        displayed.contains("`viewport-correction` has no delivery item"),
+        "{displayed}"
+    );
+    assert!(
+        displayed.contains("Component `z-peer` execution is complete"),
+        "{displayed}"
+    );
+    assert_eq!(fs::read_to_string(queue_path).unwrap(), before);
+    assert!(!project.path().join("src/.kvist/continuous.json").exists());
 }
 
 #[test]

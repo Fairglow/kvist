@@ -191,7 +191,11 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     fs::write(
         config_path,
         format!(
-            "{config}\n[sandbox]\nschema_version = 1\nrunner = \"/usr/bin/true\"\nbackend = \"{}\"\nnetwork = \"deny\"\nenvironment_allowlist = []\nmount = \"component\"\n",
+            "{config}\n[task_run]\ncommit = \"manual\"\n\
+             [test_policy]\nschema_version = 1\nworking_directory = \"component\"\n\
+             environment_allowlist = []\ntimeout_seconds = 5\nmax_output_bytes = 1000\n\
+             [[test_policy.commands]]\ncomponent = \".\"\ncommand = \"/usr/bin/true\"\n\
+             [sandbox]\nschema_version = 1\nrunner = \"/usr/bin/true\"\nbackend = \"{}\"\nnetwork = \"deny\"\nenvironment_allowlist = []\nmount = \"component\"\n",
             backend.display()
         ),
     )

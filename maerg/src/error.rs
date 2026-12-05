@@ -612,6 +612,14 @@ pub enum KvistError {
         /// Blocking condition.
         reason: String,
     },
+    /// Item checkpointing cannot attribute an unfinished phase to a delivery item.
+    #[error(
+        "unfinished task `{task_id}` has no delivery item for item checkpointing; assign it to a delivery lifecycle in TODOS.yaml, or explicitly change and reapprove the checkpoint policy"
+    )]
+    UnassignedCheckpointItem {
+        /// Unassigned phase ID.
+        task_id: String,
+    },
     /// No task in the selected component queue is ready to run.
     #[error(
         "no ready tasks in the queue for component `{component}`\n\n\

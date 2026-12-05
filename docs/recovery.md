@@ -26,6 +26,20 @@ or an unresolved attempt; follow the separate recovery diagnostic.
 
 ## Retained continuous runs
 
+`current` describes the artifacts, not whether `task run` can dispatch. The
+overview calls out known run admission blockers. For example, **Checkpoint
+blocked: unassigned task** means the queue parses, but item checkpoints cannot
+attribute an unfinished phase to a delivery item. Inspect `kvist status
+COMPONENT` for the phase ID. Assign it to the intended delivery lifecycle (or
+define a separate lifecycle for independent corrective work), then review the
+queue changes. Kvist does not guess which work and evidence belong together or
+silently switch checkpoint policies.
+
+If a public contract test is held, component status explains what must happen
+before retrying it. A shared-checkout run can continue independent work and
+recheck the hold after a correction completes. It never rewrites or waives
+the retained assertions.
+
 When status reports a changed task plan or a retained checkpoint, start with
 `kvist recover COMPONENT run`. A **Recovery preview** means nothing has
 changed yet. From a terminal, run the exact approval command shown. In the

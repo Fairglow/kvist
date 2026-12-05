@@ -34,6 +34,42 @@ const PHASES: [(&str, &str); 5] = [
 ];
 
 #[test]
+fn contract_detached_task_shelves_status_reports_uncommitted_task_definitions() {
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    enable_shelves(&project);
+    let original = project.read(QUEUE);
+    let changed = original.replacen(
+        "Exercise the detached task checkpoint contract.",
+        "The planned work changed without a commit.",
+        1,
+    );
+    assert_ne!(original, changed);
+    project.write(QUEUE, &changed);
+    let before = project.snapshot();
+
+    let overview = project.checked(&["status"]);
+    assert!(
+        overview.contains("committed inputs unavailable"),
+        "{overview}"
+    );
+    assert!(!overview.contains("kvist task run"), "{overview}");
+    let details = project.checked(&["status", "src"]);
+    assert!(
+        details.contains("task definitions or component revisions changed"),
+        "{details}"
+    );
+    let run = project.checked(&["task", "run"]);
+    assert!(run.contains("Skipped component"), "{run}");
+    assert!(
+        run.contains("task definitions or component revisions changed"),
+        "{run}"
+    );
+    assert_eq!(project.snapshot(), before);
+    assert_eq!(gateway.turns(), 0);
+}
+
+#[test]
 fn contract_detached_task_shelves() {
     for overlap in [false, true] {
         let gateway = Gateway::start();

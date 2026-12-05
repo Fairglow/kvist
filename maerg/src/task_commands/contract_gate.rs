@@ -100,26 +100,40 @@ pub(super) fn ready_for_reverification(
             "restore the exact retained public-contract tests before retrying",
         ));
     }
-    if !queue.tasks.iter().any(|development| {
-        development.kind == TaskKind::Implementation
-            && development.status == TaskStatus::Completed
-            && !hold.existing_tasks.contains(&development.id)
-            && development
-                .requirements
-                .iter()
-                .any(|clause| task.requirements.contains(clause))
-    }) {
-        let reason = "schedule and complete a separate implementation task linked to the failed contract requirement before retrying";
+    let mut corrections = queue
+        .tasks
+        .iter()
+        .filter(|development| {
+            development.kind == TaskKind::Implementation
+                && !hold.existing_tasks.contains(&development.id)
+                && development
+                    .requirements
+                    .iter()
+                    .any(|clause| task.requirements.contains(clause))
+        })
+        .peekable();
+    let queued = corrections.peek().map(|task| task.public_id());
+    if !corrections.any(|development| development.status == TaskStatus::Completed) {
+        let reason = queued.map_or_else(
+            || "schedule and complete a separate implementation task linked to the failed contract requirement before retrying".to_owned(),
+            |id| format!("waiting for a linked implementation correction to complete; queued task `{id}` can satisfy this hold"),
+        );
         return Err(if private_phases.is_some() {
             KvistError::TaskDeferred {
                 task_id: task.public_id().to_owned(),
-                reason: reason.into(),
+                reason,
             }
         } else {
-            journal_error(&path, reason)
+            journal_error(&path, &reason)
         });
     }
     Ok(true)
+}
+
+pub(super) fn shared_hold(context: &TaskContext, task: &Task, queue: &TaskQueue) -> Option<String> {
+    ready_for_reverification(context, context.source(), task, queue)
+        .err()
+        .map(|error| error.to_string())
 }
 
 pub(super) fn has_hold(context: &TaskContext, task: &Task) -> Result<bool> {
@@ -204,11 +218,20 @@ mod tests {
             component_dir: project.path().join("src"),
             component_path: PathBuf::from("."),
         };
+        let config = project.path().join("kvist.toml");
+        fs::write(
+            &config,
+            format!(
+                "{}\n[task_run]\ncommit = \"manual\"\n",
+                fs::read_to_string(&config).unwrap()
+            ),
+        )
+        .unwrap();
         let mut queue = read_queue(&context.component_dir).unwrap();
         let contract = task(
             "public-contract",
             TaskKind::ContractTest,
-            TaskStatus::Blocked,
+            TaskStatus::Pending,
         );
         queue.tasks.push(contract.clone());
         queue.tasks.push(task(
@@ -226,6 +249,9 @@ mod tests {
         let journal = read_attempt_journal(&path).unwrap();
         assess_attempt_journal(&path, journal, &contract.id, b"unused").unwrap();
         assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
+        let report = inspect_run(&context, &queue, true);
+        assert!(report.checkpoint.is_none());
+        assert!(report.contract_holds[&contract.id].contains("separate implementation task"));
 
         let mut development = task(
             "new-development",
@@ -234,9 +260,16 @@ mod tests {
         );
         queue.tasks.push(development.clone());
         assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
+        let report = inspect_run(&context, &queue, true);
+        assert!(report.contract_holds[&contract.id].contains("`new-development`"));
         development.status = TaskStatus::Completed;
         *queue.tasks.last_mut().unwrap() = development;
         assert!(ready_for_reverification(&context, source, &contract, &queue).unwrap());
+        assert!(
+            inspect_run(&context, &queue, true)
+                .contract_holds
+                .is_empty()
+        );
 
         fs::create_dir(tests.join("child")).unwrap();
         fs::write(tests.join("child/contract.rs"), b"child assertions").unwrap();
