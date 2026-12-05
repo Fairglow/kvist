@@ -688,6 +688,22 @@ fn status_blocked_details_list_reasons_and_exact_next_commands() {
     ));
     assert!(stdout.contains("### awaiting-decision: paused"));
     assert!(stdout.contains("human decision needed; kvist decision . show paused"));
+
+    let scoped = run_kvist(&[
+        "status",
+        ".",
+        "--project",
+        project.path().to_str().expect("UTF-8 project path"),
+    ]);
+    assert!(scoped.status.success());
+    let stdout = String::from_utf8(scoped.stdout).expect("UTF-8 scoped overview");
+    assert_eq!(
+        stdout
+            .matches("**Preview retry for all unfinished tasks:** `kvist recover . task --all`.")
+            .count(),
+        1,
+        "{stdout}"
+    );
 }
 
 /// The stable text report names a next step for unsupported-version components.

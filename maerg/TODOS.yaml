@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:6da432b3c2b8b830e0adf3585e826783f0fe752b09551d4323558a1511630db3"
-  contract_revision: "sha256:abe1faf257f8631d8092c31d853e667c84575d3dd443566305bbb5f4f0238587"
-  design_revision: "sha256:e281077702d424684623fe6970ab24cfd73c9870491a94d7aada20fbba5c4870"
+  requirements_revision: "sha256:1d689906eb87869272827b4e23d5b99cf9f4d6d0371c261b0935fd1b05b7f7ae"
+  contract_revision: "sha256:d84de4d677d6ff45894ad7c5c6002d1cbb0adeb09668970396fdd263f86ce0f4"
+  design_revision: "sha256:13e2aa6060ffc5b954fb80baf54c98e2521b25b0ff99583d5ea7ade85ac9dd9a"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-05T00:06:02Z"
+    checked_at: "2026-12-05T16:15:08Z"
     stale_since: null
     causes: []
 tasks:
@@ -23,8 +23,8 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
     regression_tests:
-      - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
       - "go_formatter_edits_the_candidate_before_running_the_approved_tests"
+      - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
       updated_at: "2026-12-05T15:00:39Z"
@@ -35,11 +35,17 @@ tasks:
     item: "automatic-quality-repair"
     title: "Independently verify automatic repair and continuation"
     description: "Exercise successful format and lint fixes, an unresolved quality failure, and dispatch of independent but not dependent work through task run."
+    context: "The implementation phase introduces deterministic fixes before model repair and permits continuation after safely observed task-local failures."
+    purpose: "Verify the operator-visible repair and scheduling behavior independently."
+    expected_outcome: "The public contract test shows that fixes pass normal verification and that an unresolved failure pauses dependent work while independent work proceeds."
     kind: contract-test
     status: pending
-    depends_on: ["automatic-quality-repair-implementation"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
-    regression_tests: ["protected_authoring::contract_automatic_quality_repair"]
+    depends_on:
+      - "automatic-quality-repair-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
+    regression_tests:
+      - "protected_authoring::contract_automatic_quality_repair"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
       updated_at: "2026-12-05T15:00:39Z"
@@ -50,10 +56,15 @@ tasks:
     item: "automatic-quality-repair"
     title: "Review repair and retry implementation"
     description: "Review the candidate and scheduler behavior against the independent test evidence."
+    context: "Use the implementation changes and the independent contract-test evidence from the preceding phases."
+    purpose: "Find correctness and maintainability issues in the repair and continuation paths."
+    expected_outcome: "The review records findings and any follow-up, with references to the relevant source and tests."
     kind: source-review
     status: pending
-    depends_on: ["automatic-quality-repair-contract-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    depends_on:
+      - "automatic-quality-repair-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
       updated_at: "2026-12-05T15:00:39Z"
@@ -64,10 +75,15 @@ tasks:
     item: "automatic-quality-repair"
     title: "Audit fixer confinement and publication"
     description: "Verify that unrelated files and verification inputs cannot receive write authority and that uncertain publication fences continuation."
+    context: "Automatic repair applies changes from disposable candidates within the task's approved scope."
+    purpose: "Check that deterministic repair preserves write and publication boundaries."
+    expected_outcome: "The audit records whether the fixes stay within scope and whether uncertain publication prevents continuation."
     kind: security-audit
     status: pending
-    depends_on: ["automatic-quality-repair-source-review"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    depends_on:
+      - "automatic-quality-repair-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
       updated_at: "2026-12-05T15:00:39Z"
@@ -78,10 +94,15 @@ tasks:
     item: "automatic-quality-repair"
     title: "Compare observed behavior with repair intent"
     description: "Compare a clean-slate observation and independent test evidence with the controlled repair intent."
+    context: "Use the controlled repair intent, an independent implementation record, and the attributed verification evidence."
+    purpose: "Keep compliance evaluation separate from implementation and acceptance."
+    expected_outcome: "The comparison records matches, discrepancies, and evidence gaps for human arbitration."
     kind: compliance-review
     status: pending
-    depends_on: ["automatic-quality-repair-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    depends_on:
+      - "automatic-quality-repair-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
       updated_at: "2026-12-05T15:00:39Z"
