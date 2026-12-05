@@ -416,40 +416,9 @@ fn contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch() {
             project.populate_queue("src");
         },
     );
-    let installation = project.scratch.path().join("fixture-rust");
-    let bin = installation.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    fs::create_dir_all(installation.join("lib/rustlib")).unwrap();
-    write_executable(
-        &bin.join("rustup"),
-        r#"#!/bin/sh
-case "$*" in
-    'which cargo --toolchain 1.95.0'|'which rustc --toolchain 1.95.0')
-        printf '%s\n' "${0%/*}/$2" ;;
-    'component list --installed --toolchain 1.95.0'|'component list --toolchain 1.95.0 --installed')
-        printf '%s\n' 'clippy-x86_64-unknown-linux-gnu' 'rustfmt-x86_64-unknown-linux-gnu' ;;
-    *)
-        printf 'unexpected fixture rustup arguments: %s\n' "$*" >&2
-        exit 1 ;;
-esac
-"#,
-    );
-    for tool in [
-        "rustc",
-        "rustdoc",
-        "cargo-fmt",
-        "rustfmt",
-        "cargo-clippy",
-        "clippy-driver",
-    ] {
-        write_executable(
-            &bin.join(tool),
-            &format!("#!/bin/sh\nprintf '%s\\n' '{tool} 1.95.0 (fixture)'\n"),
-        );
-    }
+    let bin = install_fixture_rust_toolchain(&project);
     let cargo = bin.join("cargo");
-    let cargo_script = "#!/bin/sh\nprintf '%s\\n' 'cargo 1.95.0 (fixture)'\n# original\n";
-    write_executable(&cargo, cargo_script);
+    let cargo_script = fs::read_to_string(&cargo).unwrap();
     let host_path = std::env::var_os("PATH").unwrap_or_default();
     let path =
         std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&host_path)))
@@ -634,7 +603,7 @@ const WRITER_SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 #[test]
 fn contract_test_writer_preflights_before_inference() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let project = registered_test_writer(&listener);
+    let project = registered_test_writer(&listener, false);
     let component = project.root.join(WRITER_COMPONENT);
     let queue = component.join("TODOS.yaml");
     let before = fs::read(&queue).unwrap();
@@ -697,14 +666,14 @@ fn contract_test_writer_preflights_before_inference() {
 #[test]
 fn contract_test_writer_preflights_with_dirty_host_path() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let project = registered_test_writer(&listener);
+    let project = registered_test_writer(&listener, true);
     let (stop, provider) = observe_model(listener, true);
     let output = project
         .command(env!("CARGO_BIN_EXE_kvist"))
         .args(["task", "run", WRITER_COMPONENT, "second"])
         .env(
             "PATH",
-            format!("{WRITER_SYSTEM_PATH}::fixture-relative-bin"),
+            format!("{}::fixture-relative-bin", writer_path(&project)),
         )
         .env(WRITER_ENV, "valid")
         .output()
@@ -723,7 +692,7 @@ fn contract_test_writer_preflights_with_dirty_host_path() {
     );
 }
 
-fn registered_test_writer(listener: &TcpListener) -> Project {
+fn registered_test_writer(listener: &TcpListener, locked_workspace: bool) -> Project {
     Project::with_setup(
         &format!("http://{}", listener.local_addr().unwrap()),
         65_535,
@@ -751,6 +720,9 @@ fn registered_test_writer(listener: &TcpListener) -> Project {
             let dir = project.root.join(WRITER_COMPONENT);
             queue_contract_test(&dir);
             write_rust_crate(&dir);
+            if locked_workspace {
+                lock_writer_workspace(project);
+            }
             let suite = format!("tests/{WRITER_COMPONENT}");
             fs::OpenOptions::new()
                 .append(true)
@@ -766,6 +738,88 @@ fn registered_test_writer(listener: &TcpListener) -> Project {
             fs::write(suite.join("contract.rs"), "#[test]\nfn public_case() {}\n").unwrap();
         },
     )
+}
+
+fn lock_writer_workspace(project: &Project) {
+    fs::write(
+        project.root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"src/alder\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        project.root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"alder\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        project.root.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.95.0\"\n",
+    )
+    .unwrap();
+    install_fixture_rust_toolchain(project);
+    let runner = project.scratch.path().join("probe-only-runner");
+    let probe = fs::read_to_string(&runner).unwrap();
+    write_executable(
+        &runner,
+        &probe.replacen(
+            "#!/bin/sh\n",
+            r#"#!/bin/sh
+if [ "$1" = "--kvist-sandbox-request-v1" ]; then
+    request=$(cat)
+    case "$request" in
+        *'"fmt","--check"'*|*'"build","--offline","--locked"'*) exit 0 ;;
+    esac
+fi
+"#,
+            1,
+        ),
+    );
+}
+
+fn writer_path(project: &Project) -> String {
+    format!(
+        "{}:{WRITER_SYSTEM_PATH}",
+        project.scratch.path().join("fixture-rust/bin").display()
+    )
+}
+
+fn install_fixture_rust_toolchain(project: &Project) -> PathBuf {
+    let installation = project.scratch.path().join("fixture-rust");
+    let bin = installation.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(installation.join("lib/rustlib")).unwrap();
+    write_executable(
+        &bin.join("rustup"),
+        r#"#!/bin/sh
+case "$*" in
+    'which cargo --toolchain 1.95.0'|'which rustc --toolchain 1.95.0')
+        printf '%s\n' "${0%/*}/$2" ;;
+    'component list --installed --toolchain 1.95.0'|'component list --toolchain 1.95.0 --installed')
+        printf '%s\n' 'clippy-x86_64-unknown-linux-gnu' 'rustfmt-x86_64-unknown-linux-gnu' ;;
+    *)
+        printf 'unexpected fixture rustup arguments: %s\n' "$*" >&2
+        exit 1 ;;
+esac
+"#,
+    );
+    for tool in [
+        "rustc",
+        "rustdoc",
+        "cargo-fmt",
+        "rustfmt",
+        "cargo-clippy",
+        "clippy-driver",
+    ] {
+        write_executable(
+            &bin.join(tool),
+            &format!("#!/bin/sh\nprintf '%s\\n' '{tool} 1.95.0 (fixture)'\n"),
+        );
+    }
+    write_executable(
+        &bin.join("cargo"),
+        "#!/bin/sh\nprintf '%s\\n' 'cargo 1.95.0 (fixture)'\n# original\n",
+    );
+    bin
 }
 
 fn queue_contract_test(dir: &Path) {

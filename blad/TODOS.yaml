@@ -3347,7 +3347,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in unified diff and structured log rendering."
     expected_outcome: "A source review records findings on classification, hunk and severity styling, and shared rendering and identifies any required follow-up."
     kind: source-review
-    status: blocked
+    status: pending
     depends_on:
       - "blad-diff-log-contract-tests"
     requirements:
@@ -3355,10 +3355,11 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T16:49:54Z"
+      updated_at: "2026-12-05T00:02:39Z"
       completed_at: null
-    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./blad/.kvist/logs/blad-diff-log-source-review_2026-12-04T16-47-48Z.log\nCause: review phase `source-only-quality` rejected the report: delivery review reported a blocker without an actionable, scoped decision: requirement is outside the selected review task"
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-diff-log-security-audit"
     item: "diff-and-log-viewing"
     title: "security_audit: verify diff-and-log-viewing security invariants"
@@ -3453,7 +3454,7 @@ tasks:
     purpose: "Independently verify clean viewport edges and precise location through its public interface."
     expected_outcome: "Viewport buffers contain whitespace margins and correct location formatting."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "blad-viewport-location-implement-code"
     requirements:
@@ -3463,9 +3464,9 @@ tasks:
       - "test_clean_viewport_selection_and_location"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T16:51:58Z"
+      updated_at: "2026-12-05T00:02:39Z"
       completed_at: null
-    blocked_reason: "Rust quality verification failed. Retain the contract tests and schedule a separate development task to resolve any behavior discrepancy before retrying. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/blad/contract.rs:305:\n fn render_rows(viewer: &mut DocumentViewer) -> Vec<String> {\n     let area = Rect::new(0, 0, VIEWPORT.width, VIEWPORT.height);\n     let mut buf = Buffer::empty(area);\n-    viewer.render(Viewport {\n-        top: area.y,\n-        left: area.x,\n-        width: area.width,\n-        height: area.height,\n-    }, &mut buf);\n+    viewer.render(\n+        Viewport {\n+            top: area.y,\n+            left: area.x,\n+            width: area.width,\n+            height: area.height,\n+        },\n+        &mut buf,\n+    );\n     (0..area.height)\n         .map(|y| {\n             (0..area.width)\nDiff in /rust/project/tests/blad/contract.rs:366:\n     );\n     let pattern = regex::Regex::new(r\"^\\[(\\d+\\.\\d)%\\] L(\\d+)-(\\d+)/(\\d+) (TOP|BOTTOM|SCROLL)$\")\n         .expect(\"valid location pattern\");\n-    let caps = pattern\n-        .captures(footer)\n-        .unwrap_or_else(|| panic!(\"{label} footer does not match the canonical location format: {footer:?}\"));\n+    let caps = pattern.captures(footer).unwrap_or_else(|| {\n+        panic!(\"{label} footer does not match the canonical location format: {footer:?}\")\n+    });\n     let percentage: f64 = caps[1].parse().expect(\"numeric percentage\");\n     assert!(\n         (0.0..=100.0).contains(&percentage),\n\n---\nStderr:\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/blad/contract.rs:305:\n fn render_rows(viewer: &mut DocumentViewer) -> Vec<String> {\n     let area = Rect::new(0, 0, VIEWPORT.width, VIEWPORT.height);\n     let mut buf = Buffer::empty(area);\n-    viewer.render(Viewport {\n-        top: area.y,\n-        left: area.x,\n-        width: area.width,\n-        height: area.height,\n-    }, &mut buf);\n+    viewer.render(\n+        Viewport {\n+            top: area.y,\n+            left: area.x,\n+            width: area.width,\n+            height: area.height,\n+        },\n+        &mut buf,\n+    );\n     (0..area.height)\n         .map(|y| {\n             (0..area.width)\nDiff in /rust/project/tests/blad/contract.rs:366:\n     );\n     let pattern = regex::Regex::new(r\"^\\[(\\d+\\.\\d)%\\] L(\\d+)-(\\d+)/(\\d+) (TOP|BOTTOM|SCROLL)$\")\n         .expect(\"valid location pattern\");\n-    let caps = pattern\n-        .captures(footer)\n-        .unwrap_or_else(|| panic!(\"{label} footer does not match the canonical location format: {footer:?}\"));\n+    let caps = pattern.captures(footer).unwrap_or_else(|| {\n+        panic!(\"{label} footer does not match the canonical location format: {footer:?}\")\n+    });\n     let percentage: f64 = caps[1].parse().expect(\"numeric percentage\");\n     assert!(\n         (0.0..=100.0).contains(&percentage),\n\n---\nStderr:\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "blad-clean-viewport-source-review"
@@ -3536,7 +3537,7 @@ tasks:
     purpose: "Provide transparent tool execution inspection with CLI command mapping."
     expected_outcome: "A known Kvist tool record renders the exact CLI header, indented JSON, a styled file patch, and distinct stdout and stderr sections."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on:
       - "blad-diff-log-implement-code"
     requirements:
@@ -3549,9 +3550,9 @@ tasks:
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T16:56:42Z"
+      updated_at: "2026-12-05T00:02:39Z"
       completed_at: null
-    blocked_reason: "Verification failed outside this task's write scope; no repair model was dispatched.\n- `tests/blad/contract.rs`: outside approved write scope; fix in the owning component or suite\nRepair the owning input, recover this task to pending, then rerun the original mode to verify without inference.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/blad/contract.rs:305:\n fn render_rows(viewer: &mut DocumentViewer) -> Vec<String> {\n     let area = Rect::new(0, 0, VIEWPORT.width, VIEWPORT.height);\n     let mut buf = Buffer::empty(area);\n-    viewer.render(Viewport {\n-        top: area.y,\n-        left: area.x,\n-        width: area.width,\n-        height: area.height,\n-    }, &mut buf);\n+    viewer.render(\n+        Viewport {\n+            top: area.y,\n+            left: area.x,\n+            width: area.width,\n+            height: area.height,\n+        },\n+        &mut buf,\n+    );\n     (0..area.height)\n         .map(|y| {\n             (0..area.width)\nDiff in /rust/project/tests/blad/contract.rs:366:\n     );\n     let pattern = regex::Regex::new(r\"^\\[(\\d+\\.\\d)%\\] L(\\d+)-(\\d+)/(\\d+) (TOP|BOTTOM|SCROLL)$\")\n         .expect(\"valid location pattern\");\n-    let caps = pattern\n-        .captures(footer)\n-        .unwrap_or_else(|| panic!(\"{label} footer does not match the canonical location format: {footer:?}\"));\n+    let caps = pattern.captures(footer).unwrap_or_else(|| {\n+        panic!(\"{label} footer does not match the canonical location format: {footer:?}\")\n+    });\n     let percentage: f64 = caps[1].parse().expect(\"numeric percentage\");\n     assert!(\n         (0.0..=100.0).contains(&percentage),\n\n---\nStderr:\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "blad-tool-inspection-contract-tests"
@@ -3644,7 +3645,7 @@ tasks:
     purpose: "Provide zero-overhead library embedding into terminal host viewports."
     expected_outcome: "Rendering updates only the supplied Ratatui rectangle; scrolling changes the location and a host F-key is ignored."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on:
       - "blad-polyglot-source-implement-code"
       - "blad-viewport-location-implement-code"
@@ -3659,9 +3660,9 @@ tasks:
       - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T16:58:27Z"
+      updated_at: "2026-12-05T00:02:39Z"
       completed_at: null
-    blocked_reason: "Verification failed outside this task's write scope; no repair model was dispatched.\n- `tests/blad/contract.rs`: outside approved write scope; fix in the owning component or suite\nRepair the owning input, recover this task to pending, then rerun the original mode to verify without inference.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/blad/contract.rs:305:\n fn render_rows(viewer: &mut DocumentViewer) -> Vec<String> {\n     let area = Rect::new(0, 0, VIEWPORT.width, VIEWPORT.height);\n     let mut buf = Buffer::empty(area);\n-    viewer.render(Viewport {\n-        top: area.y,\n-        left: area.x,\n-        width: area.width,\n-        height: area.height,\n-    }, &mut buf);\n+    viewer.render(\n+        Viewport {\n+            top: area.y,\n+            left: area.x,\n+            width: area.width,\n+            height: area.height,\n+        },\n+        &mut buf,\n+    );\n     (0..area.height)\n         .map(|y| {\n             (0..area.width)\nDiff in /rust/project/tests/blad/contract.rs:366:\n     );\n     let pattern = regex::Regex::new(r\"^\\[(\\d+\\.\\d)%\\] L(\\d+)-(\\d+)/(\\d+) (TOP|BOTTOM|SCROLL)$\")\n         .expect(\"valid location pattern\");\n-    let caps = pattern\n-        .captures(footer)\n-        .unwrap_or_else(|| panic!(\"{label} footer does not match the canonical location format: {footer:?}\"));\n+    let caps = pattern.captures(footer).unwrap_or_else(|| {\n+        panic!(\"{label} footer does not match the canonical location format: {footer:?}\")\n+    });\n     let percentage: f64 = caps[1].parse().expect(\"numeric percentage\");\n     assert!(\n         (0.0..=100.0).contains(&percentage),\n\n---\nStderr:\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "blad-library-v1-contract-tests"
@@ -3754,7 +3755,7 @@ tasks:
     purpose: "Support user XDG themes and zero-setup execution."
     expected_outcome: "A standalone invocation in a temporary directory honors a valid XDG theme. With no config it succeeds using existing defaults; neither invocation creates .kvist or writes config files."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#R-021"
@@ -3767,9 +3768,9 @@ tasks:
       - "src/theme_file.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T17:01:10Z"
+      updated_at: "2026-12-05T00:02:39Z"
       completed_at: null
-    blocked_reason: "Information requested by the agent (advisory):\n\nNeed: A readable/writable broker location for the shared contract test at /rust/project/tests/blad/contract.rs (component path ../tests/blad/contract.rs per Cargo.toml \\[\\[test\\]\\] kvist-contract), or confirmation that this component's \\`cargo fmt --check\\` verification lane only checks files owned by this component (src/main.rs, src/xdg\\_config.rs) and excludes the out-of-component contract file.\n\nChecked: Fixed all in-scope rustfmt diffs from VERIFICATION\\_DIAGNOSTICS.txt in src/main.rs (theme\\_paths closure and midnight path chain) and src/xdg\\_config.rs (theme\\_paths\\_in signature). Verified via list\\_files that the component has no tests/blad/ directory; read\\_file on ../tests/blad/contract.rs was rejected as not a readable path; search\\_files for \"render\\_rows\" matched only historical entries in TODOS.yaml. TODOS.yaml records the contract.rs formatting task as blocked/disposition: reset for a separate development task.\n\nUnblocks: Applying the two remaining rustfmt diffs (viewer.render call at ~line 305 and pattern.captures unwrap at ~line 366) to contract.rs if it is writable here, or submitting the owned-file fixes for reverification if verification is scoped to component-owned files.\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/blad/src/main.rs:412:\n         let user_config = user.path().join(\"kvist\").join(\"config.toml\");\n         let system_config = system.path().join(\"kvist\").join(\"config.toml\");\n         let config_paths = [system_config.clone(), user_config.clone()];\n-        let theme_paths = |name: &str| {\n-            xdg_config::theme_paths_in(\n-                name,\n-                Some(user.path()),\n-                system.path(),\n-            )\n-        };\n+        let theme_paths =\n+            |name: &str| xdg_config::theme_paths_in(name, Some(user.path()), system.path());\n \n         // With no configuration anywhere, zero-setup execution succeeds and\n         // keeps the built-in defaults (R-021).\nDiff in /rust/project/blad/src/main.rs:430:\n \n         // A configured custom XDG theme (R-023) applies its palette, while\n         // the configured [ui] preference is honored.\n-        let midnight = user.path().join(\"kvist\").join(\"themes\").join(\"midnight.toml\");\n+        let midnight = user\n+            .path()\n+            .join(\"kvist\")\n+            .join(\"themes\")\n+            .join(\"midnight.toml\");\n         std::fs::create_dir_all(midnight.parent().unwrap()).unwrap();\n         std::fs::write(\n             &midnight,\nDiff in /rust/project/blad/src/xdg_config.rs:112:\n     theme_paths_in(name, user_config_home().as_deref(), &system_config_home())\n }\n \n-\n[... middle omitted ...]\nthBuf> {\n     let valid = !name.is_empty()\n         && name != \".\"\n         && name != \"..\"\nDiff in /rust/project/tests/blad/contract.rs:305:\n fn render_rows(viewer: &mut DocumentViewer) -> Vec<String> {\n     let area = Rect::new(0, 0, VIEWPORT.width, VIEWPORT.height);\n     let mut buf = Buffer::empty(area);\n-    viewer.render(Viewport {\n-        top: area.y,\n-        left: area.x,\n-        width: area.width,\n-        height: area.height,\n-    }, &mut buf);\n+    viewer.render(\n+        Viewport {\n+            top: area.y,\n+            left: area.x,\n+            width: area.width,\n+            height: area.height,\n+        },\n+        &mut buf,\n+    );\n     (0..area.height)\n         .map(|y| {\n             (0..area.width)\nDiff in /rust/project/tests/blad/contract.rs:366:\n     );\n     let pattern = regex::Regex::new(r\"^\\[(\\d+\\.\\d)%\\] L(\\d+)-(\\d+)/(\\d+) (TOP|BOTTOM|SCROLL)$\")\n         .expect(\"valid location pattern\");\n-    let caps = pattern\n-        .captures(footer)\n-        .unwrap_or_else(|| panic!(\"{label} footer does not match the canonical location format: {footer:?}\"));\n+    let caps = pattern.captures(footer).unwrap_or_else(|| {\n+        panic!(\"{label} footer does not match the canonical location format: {footer:?}\")\n+    });\n     let percentage: f64 = caps[1].parse().expect(\"numeric percentage\");\n     assert!(\n         (0.0..=100.0).contains(&percentage),\n\n---\nStderr:\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "blad-xdg-config-contract-tests"

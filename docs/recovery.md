@@ -121,6 +121,11 @@ selecting it. If those don't match, or verification fails, the original
 shelf and publishing checkout are unchanged. Preview `restart` rather than
 trying to adopt an abandoned candidate. A verification-only handoff can
 resume on its original baseline but is not transferred to a different one.
+After a public-contract assertion fails, a new, independently completed
+corrective item can be appended and published without invalidating the
+shelf, provided earlier definitions and the retained flat suite are
+unchanged. If the suite changed, reconcile it against the retained assertions
+before retrying. Restart does not waive a failed assertion.
 Detached compliance reviews leave the checkout's `IMPL.md` untouched. Find
 the proposed implementation record alongside the attempt's review reports.
 

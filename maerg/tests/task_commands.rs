@@ -2411,7 +2411,9 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
     let gateway = MockGateway::serve(
         |request| {
             let body = String::from_utf8_lossy(request);
-            if body.contains("Selected component `src`") && body.contains("`one-implement-code`") {
+            if body.contains("Implement the selected task for `src`.")
+                && body.contains("selected task `one-implement-code`")
+            {
                 gateway_text_body("KVIST_TASK_BLOCKED: The required fixture is unavailable.")
             } else if body.contains("`two-write-tests`") {
                 gateway_text_body(
@@ -3201,8 +3203,8 @@ fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
                     let mut response = gateway_stream_body(&[
                         r#"{"report":"Fixture evidence.","decision_required":false}"#,
                     ]);
-                    if body.contains("Selected component `src`")
-                        && body.contains("`one-implement-code`")
+                    if body.contains("Implement the selected task for `src`.")
+                        && body.contains("selected task `one-implement-code`")
                     {
                         captured
                             .lock()
@@ -8260,21 +8262,26 @@ command = "/usr/bin/bash -c : verification-secret"
 #[test]
 #[cfg(target_os = "linux")]
 fn task_run_lifecycle_lock_survives_agent_component_lock_deletion() {
-    use std::{thread, time::Duration};
+    use std::{process::Stdio, sync::mpsc, thread, time::Duration};
 
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
     fs::write(project.path().join("src/TODOS.yaml"), queue()).expect("write queue");
-    // The brokered turn runs on the host against a loopback gateway; the mock
-    // delays its reply so the background run stays alive (and holds the
-    // lifecycle lock) while this test exercises the locking behavior.
-    let gateway = MockGateway::spawn(&gateway_text_body("ok"), std::time::Duration::from_secs(3));
+    let (release, wait) = mpsc::channel();
+    let gateway = MockGateway::serve(
+        move |_| {
+            wait.recv_timeout(Duration::from_secs(15))
+                .expect("release the held inference after checking the lock");
+            gateway_text_body("ok")
+        },
+        Duration::ZERO,
+    );
     let config_toml = format!(
         r#"schema_version = 1
 component_root = "src"
 [agent.profiles.developer]
 command_template = '{}'
-timeout_seconds = 10
+timeout_seconds = 20
 [test_policy]
 schema_version = 1
 working_directory = "component"
@@ -8295,9 +8302,11 @@ command = "/usr/bin/bash -c : verify"
             .success()
     );
 
-    let mut first = Command::new(env!("CARGO_BIN_EXE_kvist"))
+    let first = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args(["task", "run", ".", "implement-code"])
         .current_dir(project.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start first run");
     // Wait until the first run has taken the lifecycle lock and advanced the
@@ -8371,7 +8380,9 @@ command = "/usr/bin/bash -c : verify"
         fs::read_to_string(project.path().join("src/TODOS.yaml")).expect("read queue");
     assert!(intermediate.contains("status: in-progress"));
 
-    assert!(first.wait().expect("wait first").success());
+    release.send(()).expect("release inference");
+    let output = first.wait_with_output().expect("wait first");
+    assert!(output.status.success(), "{output:?}");
     let attempts = fs::read_to_string(
         project
             .path()

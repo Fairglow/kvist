@@ -1,5 +1,5 @@
 use crate::task_commands::continuous::{definition_digest, item_groups};
-use crate::task_queue::{Task, TaskQueue, TaskStatus};
+use crate::task_queue::{Task, TaskKind, TaskQueue, TaskStatus};
 
 use super::*;
 
@@ -29,36 +29,79 @@ impl Store<'_> {
 
     pub(super) fn independent_queue_advance(
         &self,
-        path: &str,
         before: &tree::Tree,
         after: &tree::Tree,
+        prior_definition: &str,
+        held_contract: Option<&str>,
     ) -> Result<bool> {
-        if path != self.queue_path() {
+        let path = self.queue_path();
+        if before.get(&path).map(|entry| entry.mode) != after.get(&path).map(|entry| entry.mode) {
             return Ok(false);
         }
         let before = self.committed_queue(before)?;
-        let after = self.committed_queue(after)?;
-        let active = item_groups(&before.tasks)?
-            .remove(&self.binding.item)
+        let mut after = self.committed_queue(after)?;
+        if before.schema_version != after.schema_version
+            || before.component != after.component
+            || before.tasks.len() > after.tasks.len()
+            || definition_digest(&before)? != prior_definition
+            || definition_digest(&after)? != self.binding.definition
+        {
+            return Ok(false);
+        }
+        let prior_groups = item_groups(&before.tasks)?;
+        let active = prior_groups
+            .get(&self.binding.item)
             .ok_or_else(|| fail("active delivery task is missing from the committed queue"))?;
-        compatible_queue(&before, &after, &self.binding.definition)?;
-        let changed = before
-            .tasks
-            .iter()
-            .zip(&after.tasks)
-            .filter(|(old, new)| old != new)
-            .map(|(_, new)| new)
-            .collect::<Vec<_>>();
         let groups = item_groups(&after.tasks)?;
+        let appended = after.tasks.split_off(before.tasks.len());
+        if definition_digest(&after)? != prior_definition
+            || prior_groups
+                .iter()
+                .any(|(item, phases)| groups.get(item) != Some(phases))
+        {
+            return Ok(false);
+        }
+        if !appended.is_empty()
+            && !held_contract
+                .and_then(|id| {
+                    before.tasks.iter().find(|task| {
+                        task.id == id
+                            && task.kind == TaskKind::ContractTest
+                            && active.contains(&task.id)
+                    })
+                })
+                .is_some_and(|held| {
+                    appended.iter().any(|task| {
+                        task.kind == TaskKind::Implementation
+                            && task
+                                .requirements
+                                .iter()
+                                .any(|clause| held.requirements.contains(clause))
+                    })
+                })
+        {
+            return Ok(false);
+        }
         let tasks = after
             .tasks
             .iter()
+            .chain(&appended)
             .map(|task| (task.id.as_str(), task))
             .collect::<BTreeMap<_, _>>();
-        Ok(changed.iter().all(|task| {
+        let mut changed = before
+            .tasks
+            .iter()
+            .zip(&after.tasks)
+            .filter(|(old, new)| old != new);
+        let is_independently_completed = |task: &Task| {
             task.status == TaskStatus::Completed
                 && !active.contains(&task.id)
-                && !depends_on(&tasks, task, &active)
+                && !depends_on(&tasks, task, active)
+                && !active.iter().any(|id| {
+                    tasks.get(id.as_str()).is_some_and(|phase| {
+                        depends_on(&tasks, phase, std::slice::from_ref(&task.id))
+                    })
+                })
                 && groups.values().any(|ids| {
                     ids.contains(&task.id)
                         && ids.iter().all(|id| {
@@ -67,7 +110,10 @@ impl Store<'_> {
                                 .is_some_and(|member| member.status == TaskStatus::Completed)
                         })
                 })
-        }))
+        };
+        Ok(changed.all(|(old, new)| {
+            old.status != TaskStatus::Completed && is_independently_completed(new)
+        }) && appended.iter().all(is_independently_completed))
     }
 
     pub(super) fn publication_queue(

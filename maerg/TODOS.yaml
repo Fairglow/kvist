@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:6a17c2359e9e6112fac22e6a2467390f6573ec5919b2389ef41e5e55f2cb30cb"
-  contract_revision: "sha256:4390c55edd1018ffe1ab159660c6c774b720a765a0990300b17bfd89232e72b4"
-  design_revision: "sha256:e5f9e86dfbd8fa187a412acde0b7b332804c86db752fef7085bab291d16b659d"
+  requirements_revision: "sha256:6da432b3c2b8b830e0adf3585e826783f0fe752b09551d4323558a1511630db3"
+  contract_revision: "sha256:abe1faf257f8631d8092c31d853e667c84575d3dd443566305bbb5f4f0238587"
+  design_revision: "sha256:e281077702d424684623fe6970ab24cfd73c9870491a94d7aada20fbba5c4870"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-04T16:40:34Z"
+    checked_at: "2026-12-05T00:06:02Z"
     stale_since: null
     causes: []
 tasks:
@@ -18,16 +18,16 @@ tasks:
     purpose: "Let operators move from an idea to bounded and traceable pending tasks."
     expected_outcome: "CLI previews the exact work and approval, preserves existing state on apply, and guides the operator to task next. All approved component tests pass."
     kind: implementation
-    status: awaiting-decision
+    status: pending
     depends_on: []
     requirements:
       - "DESIGN.md#standalone-task-planning"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-04T17:35:53Z"
+      updated_at: "2026-12-05T00:05:03Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/maerg/.kvist/attention/task-planning-implement-code.md. Raw proposal evidence: /opt/proj/kvist/./maerg/.kvist/authoring/proposals."
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "task-planning-write-tests"
@@ -6010,7 +6010,7 @@ tasks:
     purpose: "Stop shared environment failures before inference and keep completed authoring available for verification."
     expected_outcome: "White-box and supervised fixture tests cover exact retained-input recovery and successful verification without model replay."
     kind: implementation
-    status: in-progress
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
@@ -6019,7 +6019,7 @@ tasks:
       - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-04T17:36:42Z"
+      updated_at: "2026-12-05T00:05:03Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -2722,9 +2722,11 @@ fn with_offline_cargo_workspace<T>(
     let (toolchain, enforcement) = if let Some(cancellation) = protected_cancellation {
         crate::rust_readiness::verification_inputs(project_root, config, scope, cancellation)?
     } else {
+        let enforcement =
+            crate::language_vendoring::enforce_vendoring(project_root, false, Some(config))?;
         (
             crate::toolchain::resolve_pinned_toolchain(project_root, &config.runner)?,
-            crate::language_vendoring::enforce_vendoring(project_root, true, Some(config))?,
+            enforcement,
         )
     };
     if enforcement.language != "rust" {
@@ -4471,15 +4473,25 @@ mod tests {
     #[test]
     fn run_offline_cargo_verification_fails_closed_without_vendoring() {
         let project = tempfile::tempdir().expect("project root");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "--quiet", "--template="])
+                .current_dir(project.path())
+                .status()
+                .expect("initialize test Git worktree")
+                .success()
+        );
+        let runner = Path::new("/usr/bin/true").canonicalize().unwrap();
         let config = SandboxConfig {
-            runner: "/usr/bin/bwrap".to_owned(),
-            backend: "/usr/bin/true".to_owned(),
+            runner: runner.to_str().unwrap().to_owned(),
+            backend: runner.to_str().unwrap().to_owned(),
             environment_allowlist: Vec::new(),
             acquisition: crate::config::AcquisitionConfig::default(),
         };
+        let runner = runner_identity(&config, project.path(), VcsSelection::Git).unwrap();
         let probe = SandboxProbe {
-            runner_path: "/runner".to_owned(),
-            runner_digest: String::new(),
+            runner_path: runner.canonical_path,
+            runner_digest: runner.digest,
             backend: sample_backend(),
         };
         let result = run_offline_cargo_verification(
@@ -4494,10 +4506,12 @@ mod tests {
                 output_limit: None,
                 live_stdout: None,
             },
-        );
+        )
+        .err()
+        .expect("verification must fail closed when the project is not vendored");
         assert!(
-            matches!(result, Err(KvistError::VendoringUnavailable { .. })),
-            "verification must fail closed when the project is not vendored"
+            matches!(result, KvistError::VendoringUnavailable { .. }),
+            "expected a dependency readiness failure: {result}"
         );
     }
 }

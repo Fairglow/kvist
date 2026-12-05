@@ -6014,11 +6014,13 @@ fn execute_task_under_lock(
                 )?);
             }
             let mut observed_attempt = None;
+            let mut assertions_failed = false;
             let verification = result.and_then(|result| {
                 require_current_verification_scopes(source, &scopes)?;
                 observed_attempt = Some(contract_gate::record_verification(
                     &context, source, task, &queue, &result, &scopes,
                 )?);
+                assertions_failed = result.tests_failed;
                 require_green(&config, &result)
             });
             let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
@@ -6033,6 +6035,14 @@ fn execute_task_under_lock(
                     &at,
                     observed_attempt.as_deref(),
                 )?;
+                if assertions_failed
+                    && mode.projected().is_some()
+                    && let Some(attempt) = observed_attempt
+                {
+                    return Err(blocked_run_error_with_disposition(
+                        &context, task_id, &attempt, &reason, None, true,
+                    ));
+                }
                 return Err(error);
             }
             transition_locked(

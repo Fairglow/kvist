@@ -551,8 +551,10 @@ fn protected_context_rollover(refresh: CapacityReply, expected_limit: usize) {
         let request: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(request["max_tokens"], 8192);
         let messages = request["messages"].to_string();
-        assert!(messages.contains("original task"));
-        assert!(messages.contains("Predecessor: protected run"));
+        assert!(messages.contains("Continue the same task from a fresh context"));
+        assert!(messages.contains("Original task:"));
+        assert!(messages.contains("do not replay prior tool calls"));
+        assert!(!messages.contains("Previous session index:"));
         answer(&mut stream);
     });
     assert!(execute(directory.path(), &selected, &[]).unwrap().success);

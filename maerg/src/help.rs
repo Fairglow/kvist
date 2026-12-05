@@ -194,6 +194,7 @@ How to achieve them
                               or the shell `tasks` builtin; e.g. add [[test_policy.commands]]
                               to kvist.toml), then kvist task transition [DIR] TASK pending
                               Review any changed policy at the next interactive task run.
+                              For non-interactive runs, use kvist task approve-policy first.
                               A blocked task is a decision point, not a dead end:
                               analyze the blocker and options for dealing with it via
                               kvist decision [DIR] show TASK (options / discuss / plan)

@@ -1,5 +1,8 @@
 use super::*;
-use crate::task_commands::continuous::{REVIEW_PATH, review_artifact_key};
+use crate::task_commands::{
+    continuous::{REVIEW_PATH, review_artifact_key},
+    contract_gate,
+};
 use tree::{Tree, TreeEntry};
 
 /// A candidate for a new private worktree, not authority to execute it.
@@ -130,9 +133,11 @@ impl Store<'_> {
         self.require_replay_reviews(&record)?;
         let mut current = self.binding.clone();
         let new_base = std::mem::replace(&mut current.base, record.binding.base.clone());
+        let definition_changed = current.definition != record.binding.definition;
+        current.definition.clone_from(&record.binding.definition);
         require_reconciliation(
             current != record.binding,
-            "approved definition, policy or target changed",
+            "approved policy or target changed",
         )?;
         reject(new_base == current.base, "replay requires a target advance")?;
         require_reconciliation(
@@ -149,6 +154,24 @@ impl Store<'_> {
         let parked = tree::entries(self.context, &parked_tree)?;
         let target = tree::entries(self.context, &new_base)?;
         self.check_projection(registration, &current.base, &base, &parked)?;
+        let held_contract = self.held_contract(&record)?;
+        let queue_path = self.queue_path();
+        let queue_changed = base.get(&queue_path) != target.get(&queue_path);
+        require_reconciliation(
+            definition_changed && !queue_changed,
+            "approved task definitions changed outside the committed queue",
+        )?;
+        if queue_changed {
+            require_reconciliation(
+                !self.independent_queue_advance(
+                    &base,
+                    &target,
+                    &record.binding.definition,
+                    held_contract,
+                )?,
+                "target changed task definitions, component state, or a non-independent queue disposition",
+            )?;
+        }
         let delta = changes(&base, &parked);
         let owned = delta.iter().map(|(path, _)| *path).collect::<BTreeSet<_>>();
         let required = required_paths
@@ -161,9 +184,12 @@ impl Store<'_> {
                 format!("target overlaps a shelved path at {path:?}"),
             )?;
             require_reconciliation(
+                held_contract.is_some() && self.allowed_path(TaskKind::ContractTest, path)?,
+                format!("target changed the retained public-contract suite at {path:?}"),
+            )?;
+            require_reconciliation(
                 overlaps(path, &required)
-                    || (!self.is_disjoint_source_input(path)?
-                        && !self.independent_queue_advance(path, &base, &target)?),
+                    || (path != queue_path && !self.is_disjoint_source_input(path)?),
                 format!("target changed a controlled input at {path:?}"),
             )?;
         }
@@ -188,6 +214,27 @@ impl Store<'_> {
             target: current.branch,
             inventory,
         })
+    }
+
+    fn held_contract<'a>(&self, record: &'a Record) -> Result<Option<&'a str>> {
+        let Some(pin) = record.saved.as_ref().filter(|pin| {
+            pin.phase.kind == TaskKind::ContractTest
+                && !record.completed.contains_key(&pin.phase.task_id)
+        }) else {
+            return Ok(None);
+        };
+        let journal = self.journal(&pin.phase)?;
+        pin.journal.suffix(&journal)?;
+        for event in Self::journal_events(&journal[..pin.journal.length]) {
+            let event = event?;
+            if event["phase"] == contract_gate::HELD
+                && event["task_id"].as_str() == Some(&pin.phase.task_id)
+                && event["attempt_id"].as_str() == Some(&pin.phase.attempt)
+            {
+                return Ok(Some(&pin.phase.task_id));
+            }
+        }
+        Ok(None)
     }
 
     fn is_disjoint_source_input(&self, path: &str) -> Result<bool> {

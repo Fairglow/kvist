@@ -219,32 +219,9 @@ fn contract_detached_task_shelves() {
 fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
     let gateway = Gateway::start();
     let project = Project::new(&gateway.address.to_string());
-    project.write(
-        "kvist.toml",
-        &project
-            .read("kvist.toml")
-            .replace("detached_shelves = false", "detached_shelves = true"),
-    );
-    project.commit("Opt in to detached shelves", &["kvist.toml"]);
-    project.checked(&["task", "approve-policy"]);
-    fs::write(project.scratch.path().join("fail-first-contract"), "").unwrap();
-    let baseline = project.head();
     let operator = project.operator_state();
-
-    let paused = project.checked(&["task", "run", "src", FIRST]);
-    project.assert_phase(FIRST, "contract-tests", "blocked", &paused);
-    assert_shelf_status(&project.run(&["status", "src"]), "parked");
-    let hold = project.journal(FIRST, "contract-tests");
-    assert!(hold.contains("contract-assertion-failed"), "{paused}");
-    assert_eq!(project.head(), baseline);
-
-    let pending = project.checked(&["task", "transition", "src", FIRST, "pending"]);
-    project.assert_phase(FIRST, "contract-tests", "pending", &pending);
+    let baseline = request_retry_of_failed_assertions(&project);
     let pending_journal = project.journal(FIRST, "contract-tests");
-    assert!(
-        pending_journal.starts_with(&hold),
-        "requesting pending must preserve the failed attempt evidence:\n{pending}"
-    );
     let before_retry = project.snapshot();
     let turns = gateway.turns();
     let checks = project.checks();
@@ -271,7 +248,7 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
     }
     project.assert_phase(FIRST, "contract-tests", "pending", &peer);
     assert_eq!(project.journal(FIRST, "contract-tests"), pending_journal);
-    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    assert_shelf_status(&project.run(&["status", "src"]), "needs reconciliation");
     project.assert_unpublished_first(ORIGINAL);
     project.assert_retained_edits();
     assert_eq!(project.operator_state(), operator);
@@ -280,6 +257,165 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
         project.git(&["show", &format!("HEAD:{PEER}")]),
         PEER_EDIT.trim_end()
     );
+}
+
+#[test]
+fn contract_detached_task_shelves_retries_assertions_after_committed_correction() {
+    const CORRECTIVE: &str = "corrective-shelf";
+    const SUITE: &str = "tests/src/contract.rs";
+    for suite_changed in [false, true] {
+        let gateway = Gateway::start();
+        let project = Project::new(&gateway.address.to_string());
+        let operator = project.operator_state();
+        let baseline = request_retry_of_failed_assertions(&project);
+        let pending_journal = project.journal(FIRST, "contract-tests");
+
+        let corrective = format!(
+            r#"
+  - id: {CORRECTIVE}-implement-code
+    item: {CORRECTIVE}
+    title: Correct the held requirement
+    description: Deliver an independent source fix for the failed assertion.
+    context: The original assertion remains authoritative.
+    purpose: Correct the behavior without editing the assertion.
+    expected_outcome: The retained assertion passes on the corrected source.
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements: [REQUIREMENTS.md#Purpose-and-scope]
+    timestamps:
+      created_at: 2026-11-29T12:01:00Z
+      updated_at: 2026-11-29T12:01:00Z
+      completed_at: 2026-11-29T12:01:00Z
+    blocked_reason: null
+"#
+        );
+        let append = |queue: &str| format!("{}{corrective}", queue.trim_end());
+        // Publish the corrective entry without publishing the held item's live dispositions.
+        let live_queue = append(&project.read(QUEUE));
+        let committed_queue = project.git(&["show", &format!("{baseline}:{QUEUE}")]);
+        project.write(QUEUE, &append(&committed_queue));
+        project.write(PEER, PEER_EDIT);
+        project.git(&["add", "--", PEER]);
+        let mut paths = vec![QUEUE, PEER];
+        if suite_changed {
+            let suite = project.read(SUITE);
+            project.write(
+                SUITE,
+                &format!("{suite}\n#[test]\nfn operator_case() {{}}\n"),
+            );
+            paths.push(SUITE);
+        }
+        project.commit("Publish independent corrective work", &paths);
+        project.write(QUEUE, &live_queue);
+        let corrective_tip = project.head();
+        fs::remove_file(project.scratch.path().join("fail-first-contract")).unwrap();
+        gateway.unblock.store(true, Ordering::SeqCst);
+        let checks = project.checks();
+
+        if suite_changed {
+            let suite = project.read(SUITE);
+            let before = project.snapshot();
+            let turns = gateway.turns();
+            let shelf_status = project.checked(&["status", "src"]);
+            let refused = project.run(&["task", "run", "src", FIRST]);
+            let retry = output_text(&refused);
+            assert!(
+                !refused.status.success() && retry.contains("retained public-contract suite"),
+                "retry must refuse a changed contract suite:\n{retry}"
+            );
+            assert_eq!(project.snapshot(), before, "changed suite retry:\n{retry}");
+            assert_eq!(project.read(SUITE), suite);
+            assert_eq!(project.read(PEER), PEER_EDIT);
+            assert_eq!(project.checked(&["status", "src"]), shelf_status);
+            assert_eq!(
+                gateway.turns(),
+                turns,
+                "retry inferred with a changed suite"
+            );
+            assert_eq!(project.checks(), checks, "retry verified a changed suite");
+            project.assert_retained_edits();
+        } else {
+            let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
+            let resumed = project.checked(&["task", "run", "src", FIRST]);
+            assert_eq!(
+                gateway.authoring_turns.load(Ordering::SeqCst),
+                authoring,
+                "retry must not rerun authoring:\n{resumed}"
+            );
+            assert!(
+                project
+                    .checks()
+                    .strip_prefix(&checks)
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == "passed first_shelf_public_case on peer baseline"),
+                "retry must freshly verify the held assertion on the corrective source:\n{resumed}"
+            );
+            assert!(
+                project
+                    .journal(FIRST, "contract-tests")
+                    .starts_with(&pending_journal)
+            );
+            for (phase, _) in PHASES {
+                project.assert_phase(FIRST, phase, "completed", &resumed);
+                assert!(
+                    !project.journal(FIRST, phase).lines().any(|line| {
+                        let event: Value = serde_json::from_str(line).unwrap();
+                        matches!(event["disposition"].as_str(), Some("accept" | "accepted"))
+                    }),
+                    "publication must not record human acceptance"
+                );
+            }
+            project.assert_phase(CORRECTIVE, "implement-code", "completed", &resumed);
+            project.assert_phase(SECOND, "implement-code", "pending", &resumed);
+            assert_eq!(project.git(&["rev-parse", "HEAD^"]), corrective_tip);
+            for (path, expected) in [
+                (TRACKED, TRACKED_EDIT),
+                (ADDED, ADDED_EDIT),
+                (PEER, PEER_EDIT),
+                (
+                    "tests/src/first_shelf_public_case.rs",
+                    "#[test]\nfn first_shelf_public_case() {}\n",
+                ),
+            ] {
+                assert_eq!(
+                    project.git(&["show", &format!("HEAD:{path}")]),
+                    expected.trim_end()
+                );
+                assert_eq!(project.read(path), expected);
+            }
+        }
+        assert_eq!(project.operator_state(), operator);
+    }
+}
+
+fn request_retry_of_failed_assertions(project: &Project) -> String {
+    project.write(
+        "kvist.toml",
+        &project
+            .read("kvist.toml")
+            .replace("detached_shelves = false", "detached_shelves = true"),
+    );
+    project.commit("Opt in to detached shelves", &["kvist.toml"]);
+    project.checked(&["task", "approve-policy"]);
+    fs::write(project.scratch.path().join("fail-first-contract"), "").unwrap();
+    let baseline = project.head();
+
+    let paused = project.checked(&["task", "run", "src", FIRST]);
+    project.assert_phase(FIRST, "contract-tests", "blocked", &paused);
+    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    let hold = project.journal(FIRST, "contract-tests");
+    assert!(hold.contains("contract-assertion-failed"), "{paused}");
+    assert_eq!(project.head(), baseline);
+
+    let pending = project.checked(&["task", "transition", "src", FIRST, "pending"]);
+    project.assert_phase(FIRST, "contract-tests", "pending", &pending);
+    assert!(
+        project.journal(FIRST, "contract-tests").starts_with(&hold),
+        "requesting pending must preserve the failed attempt evidence:\n{pending}"
+    );
+    baseline
 }
 
 fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {
@@ -939,7 +1075,12 @@ contract_result() {
                 }
             done
             if [ "$#" -eq 1 ]; then printf '\nrunning 1 test\n'; else printf '\nrunning %s tests\n' "$#"; fi
-            for name in "$@"; do printf 'test %s ... ok\n' "$name"; done
+            for name in "$@"; do
+                printf 'test %s ... ok\n' "$name"
+                if [ -f "$checked_source/second.txt" ]; then
+                    printf 'passed %s on peer baseline\n' "$name" >> '@SCRATCH@/checks.log'
+                fi
+            done
             printf '\ntest result: ok. %s passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' "$#"
             ;;
     esac
@@ -986,6 +1127,7 @@ struct Gateway {
     stop: Arc<AtomicBool>,
     unblock: Arc<AtomicBool>,
     inferences: Arc<AtomicUsize>,
+    authoring_turns: Arc<AtomicUsize>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -996,15 +1138,17 @@ impl Gateway {
         let stop = Arc::new(AtomicBool::new(false));
         let unblock = Arc::new(AtomicBool::new(false));
         let inferences = Arc::new(AtomicUsize::new(0));
+        let authoring_turns = Arc::new(AtomicUsize::new(0));
         let shutdown = Arc::clone(&stop);
         let released = Arc::clone(&unblock);
         let requests = Arc::clone(&inferences);
+        let authoring = Arc::clone(&authoring_turns);
         let worker = thread::spawn(move || {
             for stream in listener.incoming() {
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
-                answer(stream.unwrap(), &released, &requests);
+                answer(stream.unwrap(), &released, &requests, &authoring);
             }
         });
         Self {
@@ -1012,6 +1156,7 @@ impl Gateway {
             stop,
             unblock,
             inferences,
+            authoring_turns,
             worker: Some(worker),
         }
     }
@@ -1034,7 +1179,12 @@ impl Drop for Gateway {
     }
 }
 
-fn answer(mut stream: TcpStream, unblock: &AtomicBool, requests: &AtomicUsize) {
+fn answer(
+    mut stream: TcpStream,
+    unblock: &AtomicBool,
+    requests: &AtomicUsize,
+    authoring: &AtomicUsize,
+) {
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -1073,7 +1223,7 @@ fn answer(mut stream: TcpStream, unblock: &AtomicBool, requests: &AtomicUsize) {
     {
         requests.fetch_add(1, Ordering::SeqCst);
         let body: Value = serde_json::from_slice(&body).unwrap();
-        let message = model_reply(&body, unblock.load(Ordering::SeqCst));
+        let message = model_reply(&body, unblock.load(Ordering::SeqCst), authoring);
         let reason = if message["tool_calls"].is_array() {
             "tool_calls"
         } else {
@@ -1105,7 +1255,7 @@ fn test_name(item: &str) -> String {
     format!("{}_public_case", item.replace('-', "_"))
 }
 
-fn model_reply(body: &Value, unblocked: bool) -> Value {
+fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize) -> Value {
     let text = |content: &str| json!({"role":"assistant","content":content});
     let can_write = body["tools"].as_array().is_some_and(|tools| {
         tools
@@ -1123,6 +1273,7 @@ fn model_reply(body: &Value, unblocked: bool) -> Value {
         }
         return text(r#"{"report":"Fixture evidence observed.","decision_required":false}"#);
     }
+    authoring.fetch_add(1, Ordering::SeqCst);
     let messages = body["messages"].as_array().unwrap();
     let prompt = messages
         .iter()

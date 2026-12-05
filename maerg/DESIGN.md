@@ -2271,8 +2271,12 @@ Park a confirmed assertion failure after checking its exact authored
 effects. With shelves enabled, a corrective item may verify its own suite
 and publish before the failed item retries. Do not make corrective phases wait
 for a held phase that itself needs their publication. The held assertions
-still need exact reverification; a controlled-input change may require
-explicit reconciliation rather than an automatic retry.
+still need exact reverification. For an authenticated hold, admit a queue
+extension only when it appends completed independent items, includes new
+implementation linked to the failed requirement, and leaves prior
+definitions and component state unchanged. A change to the held flat suite
+or any unproven queue change requires reconciliation before materializing a
+replay candidate.
 Store the new verification evidence with the candidate receipt, scoped to
 the verified inputs and original phase attempts. A verification-only handoff
 can resume on the original baseline. Require explicit reconciliation if the
