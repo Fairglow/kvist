@@ -6,7 +6,7 @@ component:
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-02T16:15:24Z"
+    checked_at: "2026-12-05T11:39:46Z"
     stale_since: null
     causes: []
 tasks:
@@ -3471,89 +3471,6 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: "blad-clean-viewport-contract-tests"
-    item: "clean-viewport-location"
-    title: "Public contract: clean viewport copy-paste and status location"
-    description: "Add test_clean_viewport_selection_and_location in tests/contract.rs. Open a document taller than the terminal viewport, navigate through top, middle and bottom, and assert right-edge whitespace in the body and the exact location format in the footer."
-    context: "Use a fixed viewport height and known document length so top, middle, and bottom line bounds are predictable."
-    purpose: "Independently verify clean viewport edges and precise location through its public interface."
-    expected_outcome: "Viewport buffers contain whitespace margins and correct location formatting."
-    kind: contract-test
-    status: pending
-    depends_on:
-      - "blad-viewport-location-implement-code"
-    requirements:
-      - "REQUIREMENTS.md#R-007"
-      - "REQUIREMENTS.md#R-008"
-    regression_tests:
-      - "test_clean_viewport_selection_and_location"
-    timestamps:
-      created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T09:27:42Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-    disposition: reset
-  - id: "blad-clean-viewport-source-review"
-    item: "clean-viewport-location"
-    title: "Independent source review: clean-viewport-location"
-    description: "Independently review clean viewport edges and precise location and its tests. Cite concrete defects with file and test references."
-    context: "Use the implementation diff and named fixtures to check terminal cell width, whitespace at the right edge, and footer range calculations."
-    purpose: "Find correctness and maintainability issues in clean viewport edges and precise location."
-    expected_outcome: "A source review records findings on terminal cell width, whitespace at the right edge, and footer range calculations and identifies any required follow-up."
-    kind: source-review
-    status: pending
-    depends_on:
-      - "blad-clean-viewport-contract-tests"
-    requirements:
-      - "REQUIREMENTS.md#R-007"
-      - "REQUIREMENTS.md#R-008"
-    timestamps:
-      created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "blad-clean-viewport-security-audit"
-    item: "clean-viewport-location"
-    title: "security_audit: verify clean-viewport-location security invariants"
-    description: "Independently inspect clean viewport edges and precise location for authority and failure-handling defects. Attribute findings to source and test evidence."
-    context: "Focus the independent audit on control characters and bounded rendering in body rows and footer text."
-    purpose: "Assess the applicable security boundaries for clean viewport edges and precise location."
-    expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for clean viewport edges and precise location."
-    kind: security-audit
-    status: pending
-    depends_on:
-      - "blad-clean-viewport-source-review"
-    requirements:
-      - "REQUIREMENTS.md#R-007"
-      - "REQUIREMENTS.md#R-008"
-    timestamps:
-      created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
-  - id: "blad-clean-viewport-compliance-review"
-    item: "clean-viewport-location"
-    title: "compliance_review: verify clean-viewport-location specification conformance"
-    description: "Derive observed behavior for clean viewport edges and precise location in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
-    context: "Compare right-edge whitespace and the exact location format across scroll positions using a clean-slate implementation record and attributed verification."
-    purpose: "Establish how observed clean viewport edges and precise location corresponds to local intent."
-    expected_outcome: "A source-blind comparison traces right-edge whitespace and the exact location format across scroll positions and records discrepancies for human arbitration."
-    kind: compliance-review
-    status: pending
-    depends_on:
-      - "blad-clean-viewport-security-audit"
-    requirements:
-      - "REQUIREMENTS.md#R-007"
-      - "REQUIREMENTS.md#R-008"
-    timestamps:
-      created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
-    blocked_reason: null
-    recovery_state: null
   - id: "blad-tool-inspection-implement-code"
     item: "tool-call-inspection"
     title: "implement_code: format agent tool calls and deterministic CLI headers"
@@ -3886,23 +3803,25 @@ tasks:
     recovery_state: null
   - id: "blad-viewport-location-correction-contract-tests"
     item: "viewport-location-correction"
-    title: "Independently verify standalone and embedded location reporting"
-    description: "Add fresh public coverage for the standalone location footer and the embedded location API without reading implementation or editing the retained viewport test."
-    context: "Use a fixed plain-text fixture and the documented paging controls."
-    purpose: "Verify the correction separately from the retained failure."
-    expected_outcome: "The standalone footer and embedded location API each agree with the first and last visible rows at the top and bottom."
+    title: "Independently verify the standalone footer and embedded location API"
+    description: "Verify the standalone footer in a PTY and the embedded location_summary API in a host-owned buffer as separate public cases. Pin plain-text layout, use documented vertical navigation and check the right edge, progression and actual visible line bounds at the top, middle and bottom."
+    context: "The operator approved replacing test_clean_viewport_selection_and_location. Its original assertions and failure remain available in d8104b1:tests/blad/contract.rs and attempt-0011. The embedded viewport must not reserve a footer row."
+    purpose: "Verify R-007, R-008 and R-019 without conflating standalone and host-owned chrome."
+    expected_outcome: "Both public cases run and pass. The standalone footer and embedded location_summary each agree with the first and last visible rows."
     kind: contract-test
     status: pending
     depends_on:
       - "blad-viewport-location-correction"
     requirements:
+      - "REQUIREMENTS.md#R-007"
       - "REQUIREMENTS.md#R-008"
       - "REQUIREMENTS.md#R-019"
     regression_tests:
-      - "test_viewport_location_projection"
+      - "test_embedded_location_api"
+      - "test_standalone_location_footer"
     timestamps:
       created_at: "2026-12-05T10:07:54Z"
-      updated_at: "2026-12-05T10:07:54Z"
+      updated_at: "2026-12-05T11:39:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
