@@ -9393,20 +9393,35 @@ mod tests {
         let pause = load(&pending, b"fixture secret").unwrap().unwrap();
         assert_eq!(pause.attempt_id, attempt.attempt_id);
         assert!(pause.needs_finalization);
-        assert!(
+        fs::write(project.path().join("Cargo.lock"), "version = 3\n").unwrap();
+        let shared_load = |policy, secret: &[u8]| {
             verification_pause::Pause::load(
                 &context,
                 context.source(),
                 &queue,
                 &pending,
-                "policy",
-                b"fixture secret",
+                policy,
+                secret,
             )
-            .is_err()
-        );
+        };
+        assert!(matches!(
+            shared_load("policy", b"fixture secret"),
+            Err(super::KvistError::TaskDeferred { reason, .. })
+                if reason.contains("component src/")
+                    && reason.contains("workspace Cargo.lock")
+                    && reason.contains("kvist task finalize . code attempt-0001 reset")
+        ));
+        for result in [
+            shared_load("different policy", b"fixture secret"),
+            shared_load("policy", b"other secret"),
+        ] {
+            assert!(matches!(
+                result,
+                Err(super::KvistError::TaskQueueUnavailable { .. })
+            ));
+        }
         assert!(!projected_component.join(".kvist").exists());
         assert!(journal.starts_with(&context.component_dir));
-        fs::write(project.path().join("Cargo.lock"), "version = 3\n").unwrap();
         assert!(load(&pending, b"fixture secret").unwrap().is_some());
         assert_eq!(fs::read_to_string(&file).unwrap(), "pub fn retained() {}\n");
         pending.required_read_paths.push("src/lib.rs".into());
@@ -9435,7 +9450,10 @@ mod tests {
             verification_pause::Pause::load(&context, candidate, &queue, task, "policy", secret)
         };
         let journal_before = fs::read(&journal).unwrap();
-        assert!(load_candidate(&pending).is_err());
+        assert!(matches!(
+            load_candidate(&pending),
+            Err(super::KvistError::AgentEvidenceFailed { .. })
+        ));
         assert_eq!(fs::read(&journal).unwrap(), journal_before);
         assert!(load(&pending, secret).unwrap().is_some());
         append_json_attempt(

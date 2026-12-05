@@ -1324,6 +1324,15 @@ A completed human reset clears the handoff. A failed retry does not authorize
 rewriting the retained source or replaying the model. Successful verification
 publishes normal evidence and still requires the usual human disposition.
 
+In the shared checkout, a mismatch against the bound scopes of an
+authenticated pending handoff is a pre-dispatch deferral, not a failed
+execution. Report the changed scope categories and the exact attempt reset.
+Do not change the queue, append a new attempt, or reuse the old verdict.
+The scheduler rechecks journal reconciliation, excludes the phase for the
+current pass, and uses the existing checkpoint deferral when leaving an
+unfinished group. Authentication, input collection and detached projection
+failures keep their existing fences.
+
 **Authoring-phase topology.** The authoring phase cannot receive the
 offline Cargo topology under the current shared runner contract: the runner's
 phase-purpose validation permits only `Context`, `Authoring`, `Toolchain`,

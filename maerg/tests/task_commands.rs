@@ -5581,7 +5581,7 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
         ),
         (
             "Cargo.lock",
-            "version = 4\n[[package]]\nname = \"baseline-dependency\"\nversion = \"0.1.0\"\n[[package]]\nname = \"quality-fixture\"\nversion = \"0.1.0\"\ndependencies = [\"baseline-dependency\"]\n",
+            "version = 4\n[[package]]\nname = \"baseline-dependency\"\nversion = \"0.1.0\"\n[[package]]\nname = \"quality-fixture\"\nversion = \"0.1.0\"\ndependencies = [\"baseline-dependency\"]\n[[package]]\nname = \"quality-peer\"\nversion = \"0.1.0\"\n",
         ),
         ("tests/src/contract.rs", "#[test]\nfn declared_case() {}\n"),
         (
@@ -5618,11 +5618,40 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
         ),
     )
     .unwrap();
-    let approval = run_kvist(&project, &["task", "approve-policy"]);
-    assert!(approval.status.success(), "{approval:?}");
+    let config = root.join("kvist.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("commit = \"task\"", "commit = \"manual\""),
+    )
+    .unwrap();
+    add_continuous_peer(&project);
+    fs::create_dir(root.join("z-peer/src")).unwrap();
+    for (path, contents) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers=['src', 'z-peer']\nresolver='3'\n",
+        ),
+        (
+            "z-peer/Cargo.toml",
+            "[package]\nname='quality-peer'\nversion='0.1.0'\nedition='2024'\n",
+        ),
+        ("z-peer/src/lib.rs", "pub fn ready() {}\n"),
+    ] {
+        fs::write(root.join(path), contents).unwrap();
+    }
+
     let queue = root.join("src/TODOS.yaml");
+    let peer_queue = root.join("z-peer/TODOS.yaml");
+    let read = |path: &std::path::Path| {
+        maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let mut peer = read(&peer_queue);
+    peer.tasks.truncate(1);
+    fs::write(&peer_queue, maerg::task_queue::serialize(&peer).unwrap()).unwrap();
     let before = fs::read(&queue).unwrap();
-    let run = || run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    let run = || run_kvist(&project, &["task", "run", "src", "one-write-tests"]);
     let deferred = run();
     let diagnostic = String::from_utf8_lossy(&deferred.stderr);
     assert!(!deferred.status.success(), "{deferred:?}");
@@ -5669,7 +5698,7 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
 
     let recovery = run_kvist(
         &project,
-        &["task", "transition", ".", "one-write-tests", "pending"],
+        &["task", "transition", "src", "one-write-tests", "pending"],
     );
     assert!(recovery.status.success(), "{recovery:?}");
     fs::write(
@@ -5678,18 +5707,45 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     )
     .unwrap();
     fs::write(&retained, "#[test]\nfn changed() {}\n").unwrap();
+    let journal = fs::read(&attempt).unwrap();
     let changed = run();
     assert!(!changed.status.success(), "{changed:?}");
+    let diagnostic = String::from_utf8_lossy(&changed.stderr);
     assert!(
-        String::from_utf8_lossy(&changed.stderr).contains("changed since verification"),
-        "{changed:?}"
+        diagnostic.contains("changed since verification"),
+        "{diagnostic}"
     );
+    assert!(diagnostic.contains("component tests/"), "{diagnostic}");
+    assert!(diagnostic.contains("kvist task finalize src one-write-tests attempt-0001 reset"));
+
+    let mut tasks = read(&queue);
+    tasks.tasks.truncate(5);
+    tasks.tasks[4].depends_on.clear();
+    fs::write(&queue, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
+    let batch = run_kvist(&project, &["task", "run"]);
+    assert!(batch.status.success(), "{batch:?}");
+    assert!(
+        String::from_utf8_lossy(&batch.stdout).contains("Deferred until a later run"),
+        "{batch:?}"
+    );
+    let diagnostic = String::from_utf8_lossy(&batch.stderr);
+    assert_eq!(diagnostic.matches("changed since verification").count(), 1);
+    assert_eq!(read(&queue).tasks[..4], tasks.tasks[..4]);
+    assert_eq!(read(&queue).tasks[4].status, TaskStatus::Completed);
+    assert_eq!(read(&peer_queue).tasks[0].status, TaskStatus::Completed);
+    assert_eq!(fs::read(&attempt).unwrap(), journal);
+    assert_eq!(
+        fs::read_to_string(&retained).unwrap(),
+        "#[test]\nfn changed() {}\n"
+    );
+    assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
+
     fs::write(&retained, &generated).unwrap();
     let resumed = run();
     fs::remove_file(runner).unwrap();
     assert!(resumed.status.success(), "{resumed:?}");
     assert!(String::from_utf8_lossy(&resumed.stdout).contains("without replaying authoring"));
-    assert_eq!(turns.load(Ordering::SeqCst), authoring_turns);
+    assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
     assert_eq!(fs::read(retained).unwrap(), generated);
     let queue = maerg::task_queue::parse(&fs::read_to_string(queue).unwrap()).unwrap();
     assert_eq!(queue.tasks[0].status, TaskStatus::Completed);

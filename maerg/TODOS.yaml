@@ -9852,6 +9852,105 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "maerg-stale-verification-handoff-implementation"
+    item: "stale-verification-handoff"
+    title: "Defer stale verification handoffs in the shared checkout"
+    description: "Classify a bound-input mismatch only after validating the paused attempt; retain the handoff and report exact recovery without dispatch."
+    context: "Blad attempt-0003 was already reconciled to pending, but later input changes stopped workspace dispatch before the model ran."
+    purpose: "Keep task-local drift from stopping unrelated work or authorizing a replay."
+    expected_outcome: "An explicit retry reports the changed scopes, while a continuous run skips the stale phase without advancing its dependents."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "inherited_rust_failures_defer_or_resume_verification_without_inference"
+      - "task_commands::tests::verification_pause_requires_recovery_and_the_same_projected_inputs"
+    timestamps:
+      created_at: "2026-12-05T14:42:40Z"
+      updated_at: "2026-12-05T14:42:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-stale-verification-handoff-contract-tests"
+    item: "stale-verification-handoff"
+    title: "Verify independent dispatch past a stale handoff"
+    description: "Exercise a paused task with stale inputs and unrelated ready work through the public CLI."
+    context: "Use a retained pause from an earlier run and distinguish local peers from dependents."
+    purpose: "Verify the scheduling and evidence boundaries independently of implementation."
+    expected_outcome: "The stale task and its dependents wait; independent tasks run and the old attempt stays intact."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-stale-verification-handoff-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "protected_authoring::contract_stale_verification_handoff_does_not_stop_independent_work"
+    timestamps:
+      created_at: "2026-12-05T14:42:40Z"
+      updated_at: "2026-12-05T14:42:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-stale-verification-handoff-source-review"
+    item: "stale-verification-handoff"
+    title: "Review task deferral and checkpoint ownership"
+    description: "Inspect scheduling, attempt reconciliation and checkpoint behavior when a shared verification handoff goes stale."
+    context: "A stale item must not lend its effects to another item's automatic checkpoint."
+    purpose: "Find execution or recovery inconsistencies independently of implementation."
+    expected_outcome: "Findings or explicit evidence limits are recorded."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-stale-verification-handoff-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-05T14:42:40Z"
+      updated_at: "2026-12-05T14:42:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-stale-verification-handoff-security-audit"
+    item: "stale-verification-handoff"
+    title: "Audit verification handoff deferral authority"
+    description: "Check that failed authentication, ambiguous attempt state and detached projection failures are not deferred as ordinary input drift."
+    context: "Only changed inputs of an authenticated, reconciled handoff qualify."
+    purpose: "Preserve the fail-closed boundary while allowing safe continuation."
+    expected_outcome: "Independent findings distinguish confirmed deferral from conditions that still fence work."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-stale-verification-handoff-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-05T14:42:40Z"
+      updated_at: "2026-12-05T14:42:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-stale-verification-handoff-compliance-review"
+    item: "stale-verification-handoff"
+    title: "Compare observed stale handoff behavior with intent"
+    description: "Compare a clean-slate implementation observation and independent test evidence with the controlled deferral requirements."
+    context: "Continuing independent execution does not verify, complete, or accept the stale task."
+    purpose: "Surface discrepancies for human arbitration."
+    expected_outcome: "An independent comparison records correspondence and remaining gaps without accepting the work."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-stale-verification-handoff-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-05T14:42:40Z"
+      updated_at: "2026-12-05T14:42:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "maerg-detached-task-shelves-projection"
     item: "detached-task-shelves"
     title: "Separate task source projection from canonical authority"

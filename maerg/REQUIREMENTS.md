@@ -387,6 +387,13 @@ and concurrent landing edits including permission-only drift.
    scheduling, keep the task in progress, and retain its evidence for explicit
    recovery. A cancellation is not a technical blocker and MUST NOT authorize
    automatic replay of possible writes.
+10. **Stale verification handoff**: If an authenticated, pending handoff in
+    the shared checkout no longer matches the current verification inputs,
+    report the affected scopes and the exact recovery action. Do not resume
+    verification, rerun authoring, or change the task or its attempt evidence.
+    Continuous runs MUST defer that phase for the pass and continue independent
+    ready work. Dependents MUST wait. Untrusted evidence, unresolved effects,
+    and shared execution failures MUST NOT be treated as input drift.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

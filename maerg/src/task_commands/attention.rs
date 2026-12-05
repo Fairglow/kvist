@@ -135,7 +135,10 @@ pub(super) fn failure(
         component_path: component,
     };
     let redactions = evidence_redactions(&config);
-    let mut cause = error.to_string();
+    let mut cause = match &error {
+        KvistError::TaskDeferred { reason, .. } => reason.clone(),
+        _ => error.to_string(),
+    };
     for value in redactions.iter().filter(|value| !value.is_empty()) {
         cause = cause.replace(value, "[REDACTED]");
     }
@@ -187,7 +190,7 @@ pub(super) fn failure(
     let actions = match public_id.as_deref().map(argument) {
         Some(task) if deferred => format!(
             "## Deferred\n\nThe task is pending. Independent ready work remains eligible. \
-             Inspect `kvist task log {component} {task}`; a later run can retry without a status reset.\n"
+             Address the diagnostic above before retrying; inspect `kvist task log {component} {task}` for retained evidence.\n"
         ),
         Some(task) if task_only => format!(
             "## Retry after review\n\n\

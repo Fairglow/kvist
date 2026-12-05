@@ -112,6 +112,11 @@ all capitals.
   independent work after safe reconciliation. Explicit recovery to pending
   allows a verification-only retry with the same inputs, approved policy,
   and original run mode; the earlier pass never substitutes for a fresh run.
+  If the inputs bound to an authenticated pending verification handoff in
+  the shared checkout have changed, `task run` reports the changed scopes and
+  the exact attempt reset command. An explicitly selected task does not
+  advance. Continuous runs leave it pending, preserve its evidence, and
+  continue independent ready work without retrying it in the same pass.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

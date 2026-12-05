@@ -775,7 +775,7 @@ fn run_locked(
                     format!("Use `kvist decision {component}` to review queued decisions.")
                 } else if !deferred.is_empty() {
                     format!(
-                        "Use `kvist task run {component}` to retry deferred tasks after reviewing their context diagnostics."
+                        "Use `kvist task run {component}` to retry deferred tasks after addressing their diagnostics."
                     )
                 } else {
                     format!(

@@ -206,8 +206,56 @@ impl Pause {
         if pause.scopes["lockfile"] != scoped_digest(b"absent", b"") {
             crate::rust_readiness::require_lockfile(source.project_dir)?;
         }
-        pause.require_retained_scopes(&verification_source_scopes(source)?, task.kind)?;
+        let current = verification_source_scopes(source)?;
+        if let Err(error) = pause.require_retained_scopes(&current, task.kind) {
+            // A private projection mismatch must still go through shelf reconciliation.
+            if source.project_dir != context.project_dir {
+                return Err(error);
+            }
+            return Err(pause.defer_stale_handoff(context, task, &current, error));
+        }
         Ok(Some(pause))
+    }
+
+    fn defer_stale_handoff(
+        &self,
+        context: &TaskContext,
+        task: &Task,
+        current: &Value,
+        mismatch: KvistError,
+    ) -> KvistError {
+        let changed = [
+            ("src", "component src/"),
+            ("tests", "component tests/"),
+            ("contract_tests", "public contract suite"),
+            ("manifest", "component Cargo.toml"),
+            ("lockfile", "workspace Cargo.lock"),
+            ("build_script", "component build.rs"),
+        ]
+        .into_iter()
+        .filter(|(key, _)| {
+            self.scopes
+                .get(key)
+                .is_some_and(|retained| current.get(key) != Some(retained))
+        })
+        .map(|(_, label)| label)
+        .collect::<Vec<_>>();
+        if changed.is_empty() {
+            return mismatch;
+        }
+        let component = decisions::component_argument(&context.component_path);
+        let item = decisions::shell_token(task.public_id());
+        let attempt = decisions::shell_token(&self.attempt_id);
+        KvistError::TaskDeferred {
+            task_id: task.public_id().to_owned(),
+            reason: format!(
+                "Inputs changed since verification was paused for attempt `{attempt}`: {}. \
+                 No verification or authoring ran. Review the retained edits and attempt evidence; \
+                 to clear the handoff without accepting or rolling back files, run \
+                 `kvist task finalize {component} {item} {attempt} reset` before retrying.",
+                changed.join(", "),
+            ),
+        }
     }
 
     pub(super) fn require_retained_scopes(&self, current: &Value, kind: TaskKind) -> Result<()> {
