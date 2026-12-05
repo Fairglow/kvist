@@ -28,6 +28,12 @@ Authoritative specifications for Kvist's core subsystems and shipped features:
 | [Prompt Steering & History](proposals/prompt-steering-and-history-plan.md)         | **Supervision**     | Runtime prompt steering, input history persistence, and multi-session queue management.                                                                            |
 | [Sandboxed External Agents](proposals/sandboxed-external-agents.md)                | **Sandbox Agents**  | Sandboxed external agent isolation inside Galla with brokered inference IPC.                                                                                       |
 
+## Deferred Proposals
+
+| Document | What it proposes |
+| --- | --- |
+| [Public Reference Imports](proposals/public-reference-import.md) | Local reference import and optional operator-approved HTTPS retrieval outside Galla. Draft; not approved or scheduled. |
+
 ## Guides
 
 | Document                                                                | What it covers                                                                                             |
