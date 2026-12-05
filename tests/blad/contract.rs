@@ -10,6 +10,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+mod pty;
+
 struct Fixtures(PathBuf);
 
 impl Fixtures {
@@ -299,210 +301,141 @@ fn test_diff_and_log_highlighting() {
     }
 }
 
-/// Renders `viewer` into a fresh full-screen `Buffer` and returns the visible
-/// characters of every non-empty row, so assertions can inspect exactly what a
-/// terminal emulator would receive for copy-paste.
-fn render_rows(viewer: &mut DocumentViewer) -> Vec<String> {
-    let area = Rect::new(0, 0, VIEWPORT.width, VIEWPORT.height);
-    let mut buf = Buffer::empty(area);
-    viewer.render(
-        Viewport {
-            top: area.y,
-            left: area.x,
-            width: area.width,
-            height: area.height,
-        },
-        &mut buf,
-    );
-    (0..area.height)
-        .map(|y| {
-            (0..area.width)
-                .map(|x| buf[(x, y)].symbol().to_string())
-                .collect::<String>()
-        })
+const TOTAL_LINES: u32 = 100;
+const HEIGHT: u16 = 10;
+const PLAIN_TEXT: &str = "Plain Text";
+
+fn numbered_document() -> String {
+    (1..=TOTAL_LINES)
+        .map(|line| format!("line {line:03}\n"))
         .collect()
 }
 
-/// Asserts R-007 for one rendered frame: no row may terminate in a
-/// scrollbar/border glyph. The rightmost non-whitespace cell of every rendered
-/// line must lie strictly left of the viewport's right edge, and every body
-/// row's trailing columns must be natural whitespace. This is what makes
-/// multi-line mouse selection copy clean text.
-fn assert_clean_right_edge(rows: &[String], label: &str) {
-    for (index, row) in rows.iter().enumerate() {
-        for glyph in row.chars() {
-            assert!(
-                !matches!(glyph, '█' | '│' | '▌' | '▐' | '▎' | '▏' | '░' | '▒' | '▓'),
-                "row {index} of {label} frame contains scrollbar/border glyph {glyph:?}: {row:?}"
-            );
-        }
-        let last = row.trim_end();
+fn assert_body(rows: &[String], lines: std::ops::RangeInclusive<u32>, status: &str) {
+    assert_eq!(rows.len(), lines.clone().count(), "{status} body height");
+    for (row, line) in rows.iter().zip(lines) {
         assert_eq!(
             row.chars().last(),
             Some(' '),
-            "row {index} of {label} frame must terminate in natural whitespace: {row:?}"
+            "{status} line {line} must end in natural whitespace: {row:?}"
         );
-        let content_width = last.chars().count();
-        assert!(
-            content_width < VIEWPORT.width as usize,
-            "row {index} of {label} frame reaches the right edge; a scrollbar or border may occupy the last column: {row:?}"
+        assert_eq!(
+            row.trim_end_matches(' '),
+            format!("line {line:03}"),
+            "{status} body text must match the visible bounds without scrollbar glyphs"
         );
     }
 }
 
-/// Asserts R-008 / CONTRACT.md "Window location indicator": the footer must
-/// match `[ <percentage>%] L<start>-<end>/<total> <STATUS>` with a
-/// one-decimal percentage, 1-based visible bounds over the total line count,
-/// and STATUS derived strictly from those bounds (TOP at line 1, BOTTOM when
-/// the last line is visible, SCROLL otherwise). Returns the captured
-/// percentage text so callers can pin exact viewport-progression values
-/// (`0.0` at the top of the document, `100.0` at the bottom).
-fn assert_location(rows: &[String], expected: (u32, u32, &str), label: &str) -> String {
-    let (total, (start, end, status)) = (TOTAL_LINES, expected);
-    let footer = rows.last().expect("viewport has rows");
-    let matches: Vec<&str> = footer
-        .split_ascii_whitespace()
-        .filter(|token| token.starts_with('L') && token.contains("/"))
-        .collect();
-    assert_eq!(
-        matches.len(),
-        1,
-        "{label} footer must carry exactly one location indicator: {footer:?}"
-    );
-    let pattern = regex::Regex::new(r"^\[(\d+\.\d)%\] L(\d+)-(\d+)/(\d+) (TOP|BOTTOM|SCROLL)$")
+fn assert_location(text: &str, start: u32, end: u32, status: &str) {
+    let pattern = regex::Regex::new(r"\[ *(\d+\.\d)%\] L(\d+)-(\d+)/(\d+) (TOP|BOTTOM|SCROLL)\b")
         .expect("valid location pattern");
-    let caps = pattern.captures(footer).unwrap_or_else(|| {
-        panic!("{label} footer does not match the canonical location format: {footer:?}")
-    });
-    let percentage: f64 = caps[1].parse().expect("numeric percentage");
+    let mut matches = pattern.captures_iter(text);
+    let caps = matches
+        .next()
+        .unwrap_or_else(|| panic!("{status} frame lacks a canonical location indicator: {text:?}"));
     assert!(
-        (0.0..=100.0).contains(&percentage),
-        "{label} percentage out of range: {footer:?}"
-    );
-    let (got_start, got_end, got_total, got_status) = (
-        caps[2].parse::<u32>().expect("numeric start"),
-        caps[3].parse::<u32>().expect("numeric end"),
-        caps[4].parse::<u32>().expect("numeric total"),
-        &caps[5],
+        matches.next().is_none(),
+        "{status} frame must carry only one location indicator: {text:?}"
     );
     assert_eq!(
-        (got_start, got_end, got_total, got_status),
-        (start, end, total, status),
-        "{label} location indicator: footer {footer:?}"
+        (
+            caps[2].parse::<u32>().expect("numeric start"),
+            caps[3].parse::<u32>().expect("numeric end"),
+            caps[4].parse::<u32>().expect("numeric total"),
+            &caps[5],
+        ),
+        (start, end, TOTAL_LINES, status),
+        "{status} location indicator must match visible contents: {text:?}"
     );
-    caps[1].to_string()
-}
-
-/// Asserts R-008 in lockstep with what the body actually shows: the reported
-/// 1-based visible bounds must correspond to the document lines rendered in
-/// the body rows. The fixture uses fixed-width `line NNN` labels, so the
-/// expected content of each frame is fully deterministic from the reported
-/// bounds — this catches an accurate status line that drifts from the
-/// rendered window.
-fn assert_body_matches_bounds(rows: &[String], start: u32, end: u32, label: &str) {
-    assert_eq!(
-        end - start + 1,
-        BODY_ROWS,
-        "{label} frame reports inconsistent visible bounds"
-    );
-    for (index, line) in (start..end).enumerate() {
-        let row = &rows[index];
-        assert!(
-            row.starts_with(&format!("line {line:03}")),
-            "{label} frame body row {index} should show document line {line}, got {row:?}"
-        );
+    match status {
+        "TOP" => assert_eq!(&caps[1], "0.0", "{text:?}"),
+        "BOTTOM" => assert_eq!(&caps[1], "100.0", "{text:?}"),
+        _ => {
+            let progression = caps[1].parse::<f64>().expect("numeric percentage");
+            assert!((0.0..=100.0).contains(&progression), "{text:?}");
+        }
     }
 }
 
-/// Fixed scenario for the clean-viewport contract: 100 document lines and a
-/// 40x10 terminal. With a 9-row body the visible bounds are fully predictable:
-/// top `L1-9`, middle (one PageDown) `L10-18`, bottom (End) `L92-100`.
-const VIEWPORT: Viewport = Viewport {
-    top: 0,
-    left: 0,
-    width: 40,
-    height: 10,
-};
-const TOTAL_LINES: u32 = 100;
-const BODY_ROWS: u32 = 9;
-
-/// Contract coverage:
-/// - R-007 (CONTRACT.md "Absence of vertical scrollbars"): every body row of
-///   the viewport, at top, middle, and bottom scroll positions, terminates in
-///   natural whitespace and never carries `█`/`│` or equivalent scrollbar or
-///   border glyphs in the rightmost column, so mouse selection copies clean
-///   text.
-/// - R-008 (CONTRACT.md "Window location indicator"): the bottom status line
-///   reads `[ <percentage>%] L<start>-<end>/<total> <STATUS>` with exact
-///   1-based bounds and TOP/SCROLL/BOTTOM derived from those bounds at the
-///   top, middle, and bottom of the document.
-///
-/// Navigation itself is exercised through the public `blad.library/v1`
-/// interface: `handle_event` must consume the navigation keys (returning
-/// `Handled`) rather than ignoring them.
+/// R-007 and R-008 through the standalone CLI, including its own footer.
 #[test]
-fn test_clean_viewport_selection_and_location() {
-    let content: String = (1..=TOTAL_LINES)
-        .map(|line| format!("line {line:03}\n"))
-        .collect();
+fn test_standalone_location_footer() {
+    let fixture = tempfile::tempdir().expect("create standalone viewport fixture");
+    let document = fixture.path().join("lines.txt");
+    fs::write(&document, numbered_document()).expect("write standalone viewport fixture");
+    let mut viewer = pty::Viewer::start(&document, PLAIN_TEXT, 72, HEIGHT);
+    let body_rows = u32::from(HEIGHT - 2);
+    for (keys, start, status) in [
+        (&b""[..], 1, "TOP"),
+        (b"\x1b[6~", body_rows + 1, "SCROLL"), // PageDown
+        (b"G", TOTAL_LINES - body_rows + 1, "BOTTOM"),
+    ] {
+        let rows = viewer.frame_after(keys);
+        let (footer, above_footer) = rows.split_last().expect("standalone footer row");
+        let end = start + body_rows - 1;
+        assert_body(&above_footer[1..], start..=end, status);
+        assert_eq!(
+            footer.chars().last(),
+            Some(' '),
+            "{status} footer must end in natural whitespace: {footer:?}"
+        );
+        assert_location(footer, start, end, status);
+    }
+}
+
+/// R-007, R-008 and R-019 through the embedding API, without standalone chrome.
+#[test]
+fn test_embedded_location_api() {
+    let viewport = Viewport {
+        top: 0,
+        left: 0,
+        width: 40,
+        height: HEIGHT,
+    };
     let mut viewer = DocumentViewer::from_text(
-        &content,
+        &numbered_document(),
         ViewerOptions {
-            syntax: None,
+            syntax: Some(PLAIN_TEXT.to_owned()),
             show_line_numbers: false,
             theme: "default".to_string(),
             wrap: false,
         },
     );
-
-    let page_down = |viewer: &mut DocumentViewer| {
-        assert_eq!(
-            viewer.handle_event(&Event::Key(KeyEvent::new(
-                KeyCode::PageDown,
-                KeyModifiers::NONE
-            ))),
-            EventOutcome::Handled,
-            "PageDown must be consumed by the document viewer"
-        );
-    };
-
-    // Top of document: progression is exactly 0.0% at the first viewport.
-    let rows = render_rows(&mut viewer);
-    assert_eq!(rows.len(), VIEWPORT.height as usize);
-    assert_clean_right_edge(&rows, "top");
-    assert_eq!(
-        assert_location(&rows, (1, BODY_ROWS, "TOP"), "top"),
-        "0.0",
-        "viewport progression at the top of the document must be 0.0%"
-    );
-    assert_body_matches_bounds(&rows, 1, BODY_ROWS, "top");
-
-    // Middle: one PageDown jump. The exact intermediate progression formula is
-    // not canonically fixed by the contract, so only the range is asserted,
-    // but the reported bounds must match the rendered body rows.
-    page_down(&mut viewer);
-    let rows = render_rows(&mut viewer);
-    assert_clean_right_edge(&rows, "middle");
-    assert_location(&rows, (BODY_ROWS + 1, 2 * BODY_ROWS, "SCROLL"), "middle");
-    assert_body_matches_bounds(&rows, BODY_ROWS + 1, 2 * BODY_ROWS, "middle");
-
-    // Bottom of document: the final viewport ends at 100.0% progression and
-    // its last line is visible.
-    assert_eq!(
-        viewer.handle_event(&Event::Key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE))),
-        EventOutcome::Handled,
-        "End must be consumed by the document viewer"
-    );
-    let rows = render_rows(&mut viewer);
-    assert_clean_right_edge(&rows, "bottom");
-    assert_eq!(
-        assert_location(
-            &rows,
-            (TOTAL_LINES - BODY_ROWS + 1, TOTAL_LINES, "BOTTOM"),
-            "bottom"
+    let body_rows = u32::from(viewport.height);
+    for (key, start, status) in [
+        (None, 1, "TOP"),
+        (Some(KeyCode::PageDown), body_rows + 1, "SCROLL"),
+        (
+            Some(KeyCode::Char('G')),
+            TOTAL_LINES - body_rows + 1,
+            "BOTTOM",
         ),
-        "100.0",
-        "viewport progression at the bottom of the document must be 100.0%"
-    );
-    assert_body_matches_bounds(&rows, TOTAL_LINES - BODY_ROWS + 1, TOTAL_LINES, "bottom");
+    ] {
+        if let Some(key) = key {
+            assert_eq!(
+                viewer.handle_event(&Event::Key(KeyEvent::new(key, KeyModifiers::NONE))),
+                EventOutcome::Handled,
+                "{key:?} must be consumed by the embedded viewer"
+            );
+        }
+        let mut buffer = Buffer::empty(Rect::new(0, 0, viewport.width, viewport.height + 1));
+        buffer[(0, HEIGHT)].set_symbol("H");
+        viewer.render(viewport, &mut buffer);
+        assert_eq!(
+            buffer[(0, HEIGHT)].symbol(),
+            "H",
+            "embedded rendering must not overwrite the host footer"
+        );
+        let rows: Vec<String> = (0..viewport.height)
+            .map(|y| {
+                (0..viewport.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect();
+        let end = start + body_rows - 1;
+        assert_body(&rows, start..=end, status);
+        assert_location(&viewer.location_summary(), start, end, status);
+    }
 }
