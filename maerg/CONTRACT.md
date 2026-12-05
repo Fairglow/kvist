@@ -79,8 +79,8 @@ all capitals.
   intent documents against required section schemas.
 - **`kvist component accept [COMPONENT_DIR] [--commit]`**: Structurally validates
   and records local intent and parent contract revisions as the new baseline.
-- **`kvist task next [COMPONENT_DIR]`**: Selects the next ready task according to
-  topological dependencies without changing state.
+- **`kvist task next [COMPONENT_DIR]`**: Selects the next dependency-ready task
+  without a shared verification handoff hold, without changing state.
 - **`kvist task transition [COMPONENT_DIR] <TASK_ID> <STATUS>`**: Records a verified
   state transition with append-only attempt evidence.
 - **`kvist task run [COMPONENT_DIR [TASK_ID]]`**: Executes ready tasks under
@@ -112,11 +112,20 @@ all capitals.
   independent work after safe reconciliation. Explicit recovery to pending
   allows a verification-only retry with the same inputs, approved policy,
   and original run mode; the earlier pass never substitutes for a fresh run.
-  If the inputs bound to an authenticated pending verification handoff in
-  the shared checkout have changed, `task run` reports the changed scopes and
-  the exact attempt reset command. An explicitly selected task does not
-  advance. Continuous runs leave it pending, preserve its evidence, and
-  continue independent ready work without retrying it in the same pass.
+  `status` and run admission report stale verification handoffs in the
+  shared checkout, including those behind prerequisites. A single interactive
+  prompt can renew all or selected policy-only handoffs under the displayed
+  execution policy, or approve just the shared policy and skip all renewals.
+  The project policy itself remains a shared prerequisite: declining it starts
+  no work. Declining handoff renewal under a current project policy skips those
+  phases, not independent work. Renewal authorizes
+  only fresh verification of the exact retained attempt, never authoring
+  replay, completed-result reuse, or recovery of a detached shelf. If task
+  definitions or verification inputs also changed, inspect the exact reset
+  command instead. Headless runs do not grant new handoff consent.
+  Compliance comparison requires current passing evidence and complete named
+  public-contract cases from the registered test suite. If the evidence cannot
+  be collected, the phase is held for verification, not queued for arbitration.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

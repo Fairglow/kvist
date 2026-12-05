@@ -26,6 +26,61 @@ fn run_kvist(project: &TempDir, arguments: &[&str]) -> Output {
 }
 
 #[cfg(target_os = "linux")]
+fn answer_run_preflight(project: &TempDir, args: &[&str], answer: &[u8]) -> (bool, String) {
+    use nix::{
+        fcntl::{FcntlArg, OFlag, fcntl},
+        pty::openpty,
+        unistd::{read, write},
+    };
+    use std::{
+        os::fd::AsFd,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+
+    let pty = openpty(None, None).unwrap();
+    fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
+        .args(args)
+        .current_dir(project.path())
+        .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
+        .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
+        .stderr(Stdio::from(pty.slave))
+        .spawn()
+        .unwrap();
+    let mut output = Vec::new();
+    let mut answered = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut chunk = [0; 4096];
+        match read(pty.master.as_fd(), &mut chunk) {
+            Ok(n) if n != 0 => output.extend_from_slice(&chunk[..n]),
+            Ok(_) | Err(nix::errno::Errno::EAGAIN | nix::errno::Errno::EIO) => {
+                if let Some(status) = child.try_wait().unwrap() {
+                    let output = String::from_utf8_lossy(&output).into_owned();
+                    assert!(answered, "{output}");
+                    return (status.success(), output);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("read terminal: {error}"),
+        }
+        if !answered && String::from_utf8_lossy(&output).contains("enter renewal numbers") {
+            write(pty.master.as_fd(), answer).unwrap();
+            answered = true;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!(
+                "run preflight timed out: {}",
+                String::from_utf8_lossy(&output)
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn track_project(project: &TempDir) {
     configure_fake_sandbox(project);
     let status = Command::new("git")
@@ -5730,6 +5785,7 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     );
     let diagnostic = String::from_utf8_lossy(&batch.stderr);
     assert_eq!(diagnostic.matches("changed since verification").count(), 1);
+    assert!(diagnostic.find("changed since verification") < diagnostic.find("Running `"));
     assert_eq!(read(&queue).tasks[..4], tasks.tasks[..4]);
     assert_eq!(read(&queue).tasks[4].status, TaskStatus::Completed);
     assert_eq!(read(&peer_queue).tasks[0].status, TaskStatus::Completed);
@@ -5741,10 +5797,69 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
 
     fs::write(&retained, &generated).unwrap();
-    let resumed = run();
+    let original_runner = fs::read_to_string(&runner).unwrap();
+    fs::write(
+        &runner,
+        format!("{original_runner}\n# new runner identity\n"),
+    )
+    .unwrap();
+    let status = run_kvist(&project, &["--json", "status"]);
+    assert!(status.status.success(), "{status:?}");
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let src = status["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["path"] == "src")
+        .unwrap();
+    let reason = src["handoff_holds"]["one-write-tests"].as_str().unwrap();
+    assert!(
+        reason.contains("Execution approval or runner identity changed"),
+        "{reason}"
+    );
+    assert!(reason.contains("kvist task finalize src one-write-tests attempt-0001 reset"));
+    let next = run_kvist(&project, &["task", "next", "src"]);
+    assert!(next.status.success(), "{next:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&next.stdout).lines().last(),
+        Some("no ready task")
+    );
+
+    let (ok, unapproved) = answer_run_preflight(&project, &["task", "run"], b"n\n");
+    assert!(!ok, "{unapproved}");
+    assert!(
+        unapproved.contains("execution policy was not approved"),
+        "{unapproved}"
+    );
+    assert_eq!(fs::read(&attempt).unwrap(), journal);
+
+    let (ok, policy_only) = answer_run_preflight(&project, &["task", "run"], b"p\n");
+    assert!(ok, "{policy_only}");
+    assert!(
+        policy_only.contains("approve shared policy only [p]"),
+        "{policy_only}"
+    );
+    assert!(
+        policy_only.contains("Deferred until a later run"),
+        "{policy_only}"
+    );
+    assert_eq!(fs::read(&attempt).unwrap(), journal);
+
+    let (ok, declined) = answer_run_preflight(&project, &["task", "run"], b"n\n");
+    assert!(ok, "{declined}");
+    assert!(
+        declined.contains("Deferred until a later run"),
+        "{declined}"
+    );
+    assert!(!declined.contains("Running protected task"), "{declined}");
+    assert_eq!(fs::read(&attempt).unwrap(), journal);
+
+    let (ok, resumed) =
+        answer_run_preflight(&project, &["task", "run", "src", "one-write-tests"], b"1\n");
     fs::remove_file(runner).unwrap();
-    assert!(resumed.status.success(), "{resumed:?}");
-    assert!(String::from_utf8_lossy(&resumed.stdout).contains("without replaying authoring"));
+    assert!(ok, "{resumed}");
+    assert!(resumed.contains("[1] src / one-write-tests"), "{resumed}");
+    assert!(resumed.contains("without replaying authoring"), "{resumed}");
     assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
     assert_eq!(fs::read(retained).unwrap(), generated);
     let queue = maerg::task_queue::parse(&fs::read_to_string(queue).unwrap()).unwrap();
@@ -6779,6 +6894,41 @@ fn delivery_review_project(endpoint: &str) -> TempDir {
     project
 }
 
+#[cfg(target_os = "linux")]
+fn enable_delivery_review_verification(project: &TempDir, case: &str) {
+    for (path, bytes) in [
+        ("Cargo.toml", "[workspace]\nmembers=['src']\nresolver='3'\n"),
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname = \"review-fixture\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "src/Cargo.toml",
+            "[package]\nname = 'review-fixture'\nversion = '0.1.0'\nedition = '2024'\n[[test]]\nname = 'kvist-contract'\npath = '../tests/src/contract.rs'\n",
+        ),
+        ("tests/src/contract.rs", case),
+    ] {
+        let path = project.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let runner = fake_galla_path(project);
+    let script = fs::read_to_string(&runner).unwrap();
+    fs::write(
+        &runner,
+        script.replace(
+            r#"  *'"clippy","--offline","--locked"'*)"#,
+            r#"  *'"kvist-contract"'*)
+    printf 'running 1 test\ntest fixture_public_contract ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+    exit 0
+    ;;
+  *'"clippy","--offline","--locked"'*)"#,
+        ),
+    ).unwrap();
+    let approval = run_kvist(project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
@@ -6806,6 +6956,10 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
         std::time::Duration::ZERO,
     );
     let project = delivery_review_project(&gateway.endpoint);
+    enable_delivery_review_verification(
+        &project,
+        "#[test]\nfn fixture_public_contract() {\n    let actual = String::from(\"complete assertion\");\n\n\n\n\n\n\n\n    assert_eq!(actual, \"complete assertion\");\n}\n",
+    );
     let denied = run_kvist(&project, &["task", "run", ".", "one-source-review"]);
     assert!(!denied.status.success(), "{denied:?}");
     assert!(observed.lock().unwrap().is_empty());
@@ -6817,6 +6971,11 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
 
     let run = run_kvist(&project, &["task", "run", ".", "one"]);
     assert!(run.status.success(), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("Refreshing current public-contract evidence"),
+        "{run:?}"
+    );
     assert!(String::from_utf8_lossy(&run.stdout).contains("Task `one` completed"));
     let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
     assert!(
@@ -6834,6 +6993,60 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
             "independent-comparison"
         ],
     );
+    let evidence: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            project
+                .path()
+                .join("src/.kvist/continuous-reviews/one-compliance-review.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let case = &evidence["named_contract_verification"][0];
+    assert_eq!(case["result"], "passed");
+    assert!(
+        case["assertions"]
+            .as_str()
+            .unwrap()
+            .contains("assert_eq!(actual, \"complete assertion\");")
+    );
+    fs::remove_file(fake_galla_path(&project)).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn delivery_review_holds_missing_named_case_without_model_or_decision() {
+    use maerg::task_queue::{TaskStatus, parse, serialize};
+
+    let gateway = MockGateway::spawn(
+        &gateway_review_body("An uncovered comparison must not run.", true),
+        std::time::Duration::ZERO,
+    );
+    let project = delivery_review_project(&gateway.endpoint);
+    enable_delivery_review_verification(&project, "#[test]\nfn different_case() {}\n");
+    let path = project.path().join("src/TODOS.yaml");
+    let mut queue = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    for task in &mut queue.tasks[..4] {
+        task.status = TaskStatus::Completed;
+        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    }
+    fs::write(&path, serialize(&queue).unwrap()).unwrap();
+    let run = run_kvist(&project, &["task", "run", ".", "one"]);
+    assert!(!run.status.success(), "{run:?}");
+    let error = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        error.contains("verification hold") && error.contains("fixture_public_contract"),
+        "{error}"
+    );
+    let queue = parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(queue.tasks[4].status, TaskStatus::Blocked);
+    assert!(
+        !project
+            .path()
+            .join("src/.kvist/continuous-reviews/one-compliance-review.json")
+            .exists()
+    );
+    fs::remove_file(fake_galla_path(&project)).unwrap();
 }
 
 #[test]

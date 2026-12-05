@@ -495,32 +495,75 @@ impl Workspace {
             Overlay::RunPolicy {
                 prompt,
                 approval,
+                mut answer,
                 arguments,
                 progress,
-                scroll,
-            } => match key.code {
-                KeyCode::Char('y' | 'Y')
-                    if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
-                {
+                mut scroll,
+            } => {
+                let selection = match key.code {
+                    KeyCode::Char('y' | 'Y')
+                        if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+                    {
+                        Some("y")
+                    }
+                    KeyCode::Char('p' | 'P')
+                        if approval.offers_policy_only()
+                            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+                    {
+                        Some("p")
+                    }
+                    KeyCode::Char('n' | 'N') => Some("n"),
+                    KeyCode::Enter if approval.has_renewals() => {
+                        if approval.valid_answer(&answer) {
+                            Some(answer.as_str())
+                        } else {
+                            self.notice =
+                                "Enter displayed renewal numbers, y for all, or n for none.".into();
+                            None
+                        }
+                    }
+                    KeyCode::Esc => {
+                        self.back();
+                        self.append("\n\nOperation cancelled.\n")?;
+                        return Ok(());
+                    }
+                    KeyCode::Char(c @ ('0'..='9' | ',' | ' ')) if approval.has_renewals() => {
+                        answer.push(c);
+                        None
+                    }
+                    KeyCode::Backspace if approval.has_renewals() => {
+                        answer.pop();
+                        None
+                    }
+                    _ => {
+                        scroll = document_scroll(scroll, key.code, self.viewport);
+                        None
+                    }
+                };
+                if let Some(selection) = selection {
                     self.ensure_can_start_command()?;
-                    approval.approve(&self.project).map_err(io::Error::other)?;
-                    self.append("\n\nExecution policy approved for this project/worktree.\n")?;
-                    self.start_task_run(arguments, progress)?;
-                }
-                KeyCode::Esc | KeyCode::Char('n' | 'N') => {
-                    self.back();
-                    self.append("\n\nTask run cancelled; execution policy was not approved.\n")?;
-                }
-                _ => {
+                    if approval
+                        .approve(&self.project, selection)
+                        .map_err(io::Error::other)?
+                    {
+                        self.start_task_run(arguments, progress)?;
+                    } else {
+                        self.back();
+                        self.append(
+                            "\n\nTask run cancelled; execution policy was not approved.\n",
+                        )?;
+                    }
+                } else {
                     self.overlay = Some(Overlay::RunPolicy {
                         prompt,
                         approval,
+                        answer,
                         arguments,
                         progress,
-                        scroll: document_scroll(scroll, key.code, self.viewport),
+                        scroll,
                     });
                 }
-            },
+            }
             Overlay::Menu(mut menu) => {
                 if key.code == KeyCode::Esc {
                     self.back();

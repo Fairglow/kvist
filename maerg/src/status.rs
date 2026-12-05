@@ -202,6 +202,13 @@ fn render_text(
                 escape_text(&reason)
             ));
         }
+        for (task, reason) in run.handoff_holds {
+            output.push_str(&format!(
+                "\n  Verification handoff held: {}\n    {}",
+                escape_text(&task),
+                escape_text(&reason)
+            ));
+        }
         if let Some(blocker) = run.checkpoint {
             output.push_str("\n  checkpoint: ");
             output.push_str(checkpoint_label(&blocker));
@@ -399,6 +406,7 @@ pub(super) fn next_dispatch_task<'a>(
 ) -> Option<&'a Task> {
     dependency_ready(queue).find(|task| {
         !run.contract_holds.contains_key(task.public_id())
+            && !run.handoff_holds.contains_key(task.public_id())
             && !run
                 .checkpoint
                 .as_ref()
@@ -506,6 +514,18 @@ pub(super) fn contract_hold_summary(run: &RunInspection) -> Option<String> {
         format!(
             "{} contract tests held, including {task}",
             run.contract_holds.len()
+        )
+    })
+}
+
+pub(super) fn handoff_hold_summary(run: &RunInspection) -> Option<String> {
+    let (task, _) = run.handoff_holds.first_key_value()?;
+    Some(if run.handoff_holds.len() == 1 {
+        format!("Verification handoff held: {task}")
+    } else {
+        format!(
+            "{} verification handoffs held, including {task}",
+            run.handoff_holds.len()
         )
     })
 }
@@ -877,6 +897,10 @@ fn append_component_json(
         output.push_str(",\"contract_holds\":");
         output.push_str(&serde_json::json!(&run.contract_holds).to_string());
     }
+    if !run.handoff_holds.is_empty() {
+        output.push_str(",\"handoff_holds\":");
+        output.push_str(&serde_json::json!(&run.handoff_holds).to_string());
+    }
     output.push('}');
 }
 
@@ -1031,6 +1055,7 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             .map(checkpoint_summary)
             .into_iter()
             .chain(contract_hold_summary(&run))
+            .chain(handoff_hold_summary(&run))
             .collect::<Vec<_>>();
         let notice = (!notice.is_empty()).then(|| notice.join("; "));
         let execution = match (

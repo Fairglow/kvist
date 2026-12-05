@@ -1,0 +1,301 @@
+use syn::spanned::Spanned;
+
+use super::*;
+
+impl Scope {
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::task_commands::continuous) fn refresh_named_cases(
+        &mut self,
+        context: &TaskContext,
+        source: TaskSource<'_>,
+        config: &crate::config::ProjectConfig,
+        task: &Task,
+        options: &ReviewOptions<'_>,
+        scopes: &Value,
+        log: &Path,
+    ) -> Result<()> {
+        let queue = read_queue(&context.component_dir)?;
+        let prerequisites = contract_prerequisites(&queue, task)?;
+        if prerequisites.is_empty() {
+            return Ok(());
+        }
+        let redactions = evidence_redactions(config);
+        let suite = crate::contract_tests::required(source.project_dir, source.component_dir)
+            .map_err(|error| {
+                hold(format!(
+                    "make the registered public-contract suite available: {error}"
+                ))
+            })?;
+        let names = prerequisites
+            .iter()
+            .flat_map(|prior| prior.regression_tests.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let mut cases = Cases {
+            project: source.project_dir,
+            suite: &suite,
+            names: &names,
+            found: BTreeMap::new(),
+            budget: ScopeHashBudget::default(),
+        };
+        cases.module(&suite.join("contract.rs"), "", 0)?;
+        for name in &names {
+            if !cases.found.contains_key(name) {
+                return Err(hold(format!(
+                    "no complete Rust case `{name}` was found in the registered external suite; restore the named case and retry"
+                )));
+            }
+        }
+        let require_snapshot = || {
+            require_current_verification_scopes(source, scopes).map_err(|error| {
+                hold(format!(
+                    "review inputs changed; retry against stable verification inputs: {error}"
+                ))
+            })
+        };
+        require_snapshot()?;
+        let mut budget = ReviewEvidence::new(BTreeMap::new());
+        for prior in prerequisites {
+            let command = if let Some(fresh) = options
+                .reverified
+                .iter()
+                .find(|entry| entry.task_id == prior.id && &entry.source_scopes == scopes)
+            {
+                fresh.command.clone()
+            } else {
+                eprintln!(
+                    "Refreshing current public-contract evidence for `{}` before comparison...",
+                    prior.public_id()
+                );
+                let result = verify_task_controlled(
+                    &context.component_path,
+                    prior,
+                    &context.project_dir,
+                    config,
+                    options.probe,
+                    options.policy_identity,
+                    &mut crate::sandbox::CargoParallelism::Normal,
+                    None,
+                    options.mode,
+                    false,
+                    true,
+                    require_snapshot,
+                );
+                if verification_interrupted(&result) || sav::take_interrupted() {
+                    return Err(KvistError::ReviewCancelled {
+                        log: log.to_path_buf(),
+                    });
+                }
+                let result = result?;
+                require_green(config, &result).map_err(|error| hold(format!(
+                    "current public-contract verification for `{}` did not pass; fix the cause and retry: {error}",
+                    prior.public_id()
+                )))?;
+                require_snapshot()?;
+                result.command
+            };
+            self.verification
+                .retain(|entry| entry["task_id"] != prior.id);
+            for name in &prior.regression_tests {
+                let case = cases.found.get(name).ok_or_else(|| {
+                    hold(format!("no complete external assertion body for `{name}`"))
+                })?;
+                let evidence = serde_json::json!({
+                    "case": name,
+                    "task_id": prior.id,
+                    "path": case.path,
+                    "start_line": case.start_line,
+                    "assertions": crate::presentation::redact(&case.code, &redactions),
+                    "result": "passed",
+                    "command": redact_bounded(command.clone(), &redactions, 1024),
+                });
+                if !budget.add_if_fits("named_contract_verification", evidence.clone()) {
+                    return Err(hold(
+                        "complete named public-contract cases exceed the review evidence budget; narrow the named test scope and retry",
+                    ));
+                }
+                self.named_cases.push(evidence);
+            }
+        }
+        require_snapshot()
+    }
+}
+
+fn hold(reason: impl Into<String>) -> KvistError {
+    KvistError::ReviewVerificationHold {
+        reason: reason.into(),
+    }
+}
+
+fn contract_prerequisites<'a>(queue: &'a TaskQueue, review: &Task) -> Result<Vec<&'a Task>> {
+    let mut pending = VecDeque::from_iter(review.depends_on.iter().map(String::as_str));
+    let mut visited = BTreeSet::new();
+    let mut cases = Vec::new();
+    while let Some(id) = pending.pop_front() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if visited.len() > 32 {
+            return Err(hold(
+                "the prerequisite closure exceeds the review evidence bound; narrow the review scope",
+            ));
+        }
+        let prior = task_by_id(&queue.tasks, id)
+            .ok_or_else(|| review_evidence_error(format!("missing review prerequisite `{id}`")))?;
+        if prior.status != TaskStatus::Completed
+            || (review.item.is_some() && prior.item != review.item)
+        {
+            continue;
+        }
+        if prior.kind == TaskKind::ContractTest {
+            if prior.regression_tests.is_empty() {
+                return Err(hold(format!(
+                    "public-contract prerequisite `{id}` names no exact cases; record the required cases before retrying"
+                )));
+            }
+            cases.push(prior);
+        } else if prior.kind.is_review() {
+            pending.extend(prior.depends_on.iter().map(String::as_str));
+        }
+    }
+    Ok(cases)
+}
+
+struct Case {
+    path: String,
+    start_line: usize,
+    code: String,
+}
+
+struct Cases<'a> {
+    project: &'a Path,
+    suite: &'a Path,
+    names: &'a BTreeSet<String>,
+    found: BTreeMap<String, Case>,
+    budget: ScopeHashBudget,
+}
+
+impl Cases<'_> {
+    fn module(&mut self, path: &Path, prefix: &str, depth: usize) -> Result<()> {
+        if depth > MAX_SCOPE_DEPTH {
+            return Err(hold(
+                "public-contract module nesting exceeds the evidence bound",
+            ));
+        }
+        let Some(metadata) = crate::contract_tests::metadata(path)? else {
+            return Ok(());
+        };
+        let bytes = read_bounded_scope_file(path, &metadata, &mut self.budget)?;
+        let text = std::str::from_utf8(&bytes).map_err(|error| {
+            hold(format!(
+                "public-contract source `{}` is not UTF-8: {error}",
+                path.display()
+            ))
+        })?;
+        let file = syn::parse_file(text).map_err(|error| {
+            hold(format!(
+                "cannot read complete cases from `{}`: {error}",
+                path.display()
+            ))
+        })?;
+        self.items(path, text, &file.items, prefix, depth)
+    }
+
+    fn items(
+        &mut self,
+        path: &Path,
+        text: &str,
+        items: &[syn::Item],
+        prefix: &str,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > MAX_SCOPE_DEPTH {
+            return Err(hold(
+                "public-contract module nesting exceeds the evidence bound",
+            ));
+        }
+        for item in items {
+            match item {
+                syn::Item::Fn(function) => {
+                    let name = format!("{prefix}{}", function.sig.ident);
+                    if !self.names.contains(&name)
+                        || !function.attrs.iter().any(|attr| {
+                            attr.path()
+                                .segments
+                                .last()
+                                .is_some_and(|part| part.ident == "test")
+                        })
+                    {
+                        continue;
+                    }
+                    let span = function.span();
+                    let code = text
+                        .get(span.byte_range())
+                        .filter(|code| code.contains('{') && code.ends_with('}'))
+                        .ok_or_else(|| {
+                            hold(format!("cannot locate the complete body of `{name}`"))
+                        })?;
+                    let path = path
+                        .strip_prefix(self.project)
+                        .ok()
+                        .and_then(Path::to_str)
+                        .ok_or_else(|| {
+                            hold("public-contract case path is not project-relative UTF-8")
+                        })?;
+                    if self
+                        .found
+                        .insert(
+                            name.clone(),
+                            Case {
+                                path: path.into(),
+                                start_line: span.start().line,
+                                code: code.into(),
+                            },
+                        )
+                        .is_some()
+                    {
+                        return Err(hold(format!(
+                            "more than one external assertion body matches `{name}`"
+                        )));
+                    }
+                }
+                syn::Item::Mod(module) => {
+                    let prefix = format!("{prefix}{}::", module.ident);
+                    if !self.names.iter().any(|name| name.starts_with(&prefix)) {
+                        continue;
+                    }
+                    if let Some((_, items)) = &module.content {
+                        self.items(path, text, items, &prefix, depth + 1)?;
+                    } else {
+                        let explicit = module.attrs.iter().find_map(|attr| match &attr.meta {
+                            syn::Meta::NameValue(value) if value.path.is_ident("path") => {
+                                match &value.value {
+                                    syn::Expr::Lit(syn::ExprLit {
+                                        lit: syn::Lit::Str(path),
+                                        ..
+                                    }) => Some(path.value()),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        });
+                        if let Some(name) = explicit
+                            .or_else(|| (depth == 0).then(|| format!("{}.rs", module.ident)))
+                            && crate::contract_tests::only_name(Path::new(&name)).is_some()
+                        {
+                            self.module(&self.suite.join(name), &prefix, depth + 1)?;
+                        }
+                    }
+                }
+                syn::Item::Macro(item) if item.mac.path.is_ident("include") => {
+                    if let Ok(path) = item.mac.parse_body::<syn::LitStr>()
+                        && crate::contract_tests::only_name(Path::new(&path.value())).is_some()
+                    {
+                        self.module(&self.suite.join(path.value()), prefix, depth + 1)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}

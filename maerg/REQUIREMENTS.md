@@ -388,12 +388,23 @@ and concurrent landing edits including permission-only drift.
    recovery. A cancellation is not a technical blocker and MUST NOT authorize
    automatic replay of possible writes.
 10. **Stale verification handoff**: If an authenticated, pending handoff in
-    the shared checkout no longer matches the current verification inputs,
-    report the affected scopes and the exact recovery action. Do not resume
-    verification, rerun authoring, or change the task or its attempt evidence.
-    Continuous runs MUST defer that phase for the pass and continue independent
-    ready work. Dependents MUST wait. Untrusted evidence, unresolved effects,
-    and shared execution failures MUST NOT be treated as input drift.
+    the shared checkout no longer matches verification inputs or approval,
+    status and next-task selection MUST distinguish it from ready work. Run
+    admission MUST surface known handoff holds across the selection before
+    dispatch, including work waiting on prerequisites. Offer one default-no
+    decision for all or a subset of exact policy-only renewals, including
+    shared-policy consent without renewals when that policy is stale. Do not
+    offer renewal for changed task or source inputs; report affected inputs
+    and the exact reset action instead.
+    Unapproved handoffs stay pending, unchanged, and hold their dependents
+    without stopping independent eligible work. Untrusted evidence, unresolved
+    effects, and invalid current approval MUST still fail closed.
+11. **Current review evidence**: Before independent comparison, collect the
+    complete assertions and current passing results for named public-contract
+    prerequisite cases. Reuse matching evidence or rerun approved verification
+    against the review snapshot. Missing, ambiguous, failed, or over-budget
+    evidence MUST produce an actionable verification hold, not a human decision
+    or a successful compliance review. Preserve the source-blind boundary.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

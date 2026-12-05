@@ -14,7 +14,18 @@ the current effective configuration again on confirmation, compare the exact
 previewed record, and reuse the existing user-owned signing and persistence
 path. Dispatch and verification retain their own live policy checks. Decline,
 unsafe state, or an input change between preview and confirmation starts no
-work. Do not fetch dependencies or install a toolchain while preparing consent.
+work when project policy needs approval. Inspect pending shared handoffs
+independently of dependency readiness and use the same classification at
+status, next-task selection, admission and dispatch. Authenticate the pause
+before distinguishing reset-only drift from policy-only drift. Present all known holds and number the
+eligible renewals in the one run prompt; allow consent to just the stale
+shared policy without granting renewals. Do not infer permission from Enter
+or repair under a different task definition or source snapshot. Store
+explicit renewals in user-owned approval state, bound to the authenticated pause
+and the new approval digest. Recheck the policy, selected evidence and scopes
+before renewal, and again under the operation lock before verification. Keep
+detached projections on their existing reconciliation path.
+Do not fetch dependencies or install a toolchain while preparing consent.
 Reject a test-policy working directory that cannot be mounted by the
 component-only sandbox before creating a task attempt.
 
@@ -25,6 +36,16 @@ durable blocked disposition. Continue only after the existing scheduler has
 verified reconciliation; never grant a dependency or apply other proposed
 effects from the refused turn. Existing read-only readiness and contract-suite
 preflights still own their respective checks.
+
+Before compliance review, resolve named cases from completed public-contract
+prerequisites against the same external suite snapshot the observer sees.
+Expose only complete bounded named cases, not implementation, to comparison.
+Reuse a passing result from the same private replay candidate. Otherwise run
+the existing approved verifier without rewriting the prerequisite's attempt
+journal: historical component scope hashes do not pin all workspace
+dependencies. Compare scopes after verification and before publishing the review.
+Hold a phase with a concrete verification diagnostic when the necessary
+evidence cannot be obtained; the operator can fix the cause and retry.
 
 ## Native resolver admission
 

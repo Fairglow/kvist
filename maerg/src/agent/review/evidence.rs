@@ -35,6 +35,10 @@ impl ReviewEvidence {
     }
 
     pub(crate) fn add(&mut self, field: &'static str, value: Value) {
+        self.add_if_fits(field, value);
+    }
+
+    pub(crate) fn add_if_fits(&mut self, field: &'static str, value: Value) -> bool {
         self.initial.entry(field).or_default().push(value);
         if self.initial_text().len() > INITIAL_BYTES
             && let Some(entries) = self.initial.get_mut(field)
@@ -44,7 +48,9 @@ impl ReviewEvidence {
                 self.initial.remove(field);
             }
             self.omitted = true;
+            return false;
         }
+        true
     }
 
     pub(crate) fn files(&self) -> &BTreeMap<String, String> {

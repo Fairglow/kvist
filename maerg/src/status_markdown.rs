@@ -9,8 +9,8 @@ use crate::project_state::{
 };
 use crate::status::{
     checkpoint_guidance, checkpoint_label, checkpoint_path_state, checkpoint_summary,
-    contract_hold_summary, dependency_ready, execution_blocker, first_line, is_finished,
-    next_dispatch_task, read_component_queue, run_inspection,
+    contract_hold_summary, dependency_ready, execution_blocker, first_line, handoff_hold_summary,
+    is_finished, next_dispatch_task, read_component_queue, run_inspection,
 };
 use crate::task_commands::{CheckpointBlocker, decisions};
 use crate::task_queue::TaskStatus;
@@ -320,6 +320,14 @@ fn render_details(
                 fence(&reason, "text")
             );
         }
+        for (task, reason) in run.handoff_holds {
+            let _ = writeln!(
+                output,
+                "\n**Verification handoff held: {}**\n\n{}",
+                literal(&task),
+                fence(&reason, "text")
+            );
+        }
         if let Some(checkpoint) = run.checkpoint {
             render_checkpoint(&mut output, &checkpoint, &component.path);
         }
@@ -425,6 +433,10 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                     next.push_str(&checkpoint_summary(notice));
                 }
                 if let Some(notice) = contract_hold_summary(&run) {
+                    next.push_str("; ");
+                    next.push_str(&notice);
+                }
+                if let Some(notice) = handoff_hold_summary(&run) {
                     next.push_str("; ");
                     next.push_str(&notice);
                 }

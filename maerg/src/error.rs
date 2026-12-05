@@ -419,6 +419,12 @@ pub enum KvistError {
         /// Exact report validation failure.
         reason: String,
     },
+    /// Required evidence for an independent comparison could not be obtained.
+    #[error("verification hold: {reason}")]
+    ReviewVerificationHold {
+        /// Actionable reason to retry verification rather than request arbitration.
+        reason: String,
+    },
     /// The selected agent model command does not target a local model gateway.
     ///
     /// The supervised task path performs the model turn on the host against a
@@ -707,9 +713,9 @@ pub enum KvistError {
     /// The interactive operator did not approve the current execution policy.
     #[error("task run cancelled; execution policy was not approved")]
     TaskRunApprovalDeclined,
-    /// The displayed policy is no longer the effective policy.
+    /// The displayed policy or handoffs no longer match live inputs.
     #[error(
-        "execution policy changed while awaiting confirmation; start `kvist task run` again to review the new policy"
+        "execution policy or verification handoffs changed while awaiting confirmation; start `kvist task run` again to review the new inputs"
     )]
     TaskRunApprovalChanged,
     /// A test command is missing for a component requiring verification.

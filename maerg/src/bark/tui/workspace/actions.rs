@@ -438,6 +438,7 @@ impl Workspace {
                     self.overlay = Some(Overlay::RunPolicy {
                         prompt,
                         approval: Box::new(approval),
+                        answer: String::new(),
                         arguments,
                         progress,
                         scroll: 0,

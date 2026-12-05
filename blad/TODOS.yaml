@@ -3347,7 +3347,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in unified diff and structured log rendering."
     expected_outcome: "A source review records findings on classification, hunk and severity styling, and shared rendering and identifies any required follow-up."
     kind: source-review
-    status: awaiting-decision
+    status: completed
     depends_on:
       - "blad-diff-log-contract-tests"
     requirements:
@@ -3355,9 +3355,9 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T12:29:20Z"
-      completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/blad/.kvist/attention/blad-diff-log-source-review.md. Raw proposal evidence: /opt/proj/kvist/./blad/.kvist/continuous-reviews."
+      updated_at: "2026-12-05T16:21:06Z"
+      completed_at: "2026-12-05T16:21:06Z"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "blad-diff-log-security-audit"
@@ -3368,7 +3368,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for unified diff and structured log rendering."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for unified diff and structured log rendering."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-diff-log-source-review"
     requirements:
@@ -3376,8 +3376,8 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-05T16:27:09Z"
+      completed_at: "2026-12-05T16:27:09Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-diff-log-compliance-review"
@@ -3388,7 +3388,7 @@ tasks:
     purpose: "Establish how observed unified diff and structured log rendering corresponds to local intent."
     expected_outcome: "A source-blind comparison traces diff headers, hunks, additions, deletions, severity levels, and timestamp styling and records discrepancies for human arbitration."
     kind: compliance-review
-    status: pending
+    status: awaiting-decision
     depends_on:
       - "blad-diff-log-security-audit"
     requirements:
@@ -3396,9 +3396,9 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-05T16:34:55Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/blad/.kvist/attention/blad-diff-log-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./blad/.kvist/continuous-reviews."
     recovery_state: null
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"

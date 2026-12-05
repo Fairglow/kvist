@@ -306,13 +306,35 @@ impl Workspace {
                         );
                     }
                 }
-                Overlay::Confirm { prompt, scroll, .. }
-                | Overlay::RunPolicy { prompt, scroll, .. } => {
+                Overlay::Confirm { prompt, scroll, .. } => {
                     *scroll = document(
                         frame,
                         popup,
                         "Confirm: y / n / Esc",
                         &format!("{prompt}\n\n**y:** proceed. **n / Esc:** cancel."),
+                        *scroll,
+                        self.theme,
+                    )?;
+                }
+                Overlay::RunPolicy {
+                    prompt,
+                    approval,
+                    answer,
+                    scroll,
+                    ..
+                } => {
+                    let title = if approval.offers_policy_only() {
+                        format!("Confirm: y / p / n / Esc | Numbers + Enter: {answer}")
+                    } else if approval.has_renewals() {
+                        format!("Confirm: y / n / Esc | Numbers + Enter: {answer}")
+                    } else {
+                        "Confirm: y / n / Esc".into()
+                    };
+                    *scroll = document(
+                        frame,
+                        popup,
+                        &title,
+                        &format!("{prompt}\n\n{}", approval.question()),
                         *scroll,
                         self.theme,
                     )?;

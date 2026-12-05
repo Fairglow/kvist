@@ -10,6 +10,84 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "early-task-admission-implementation"
+    item: "early-task-admission"
+    title: "Surface and resolve task verification holds before dispatch"
+    description: "Classify authenticated shared handoffs for status and run admission, support one exact selective renewal, and refresh named public-contract evidence before comparison."
+    context: "Advisory review exception for this operator-directed correction to the existing workflow; no intent acceptance or review receipt is recorded."
+    purpose: "Keep known blockers out of ready work without delaying independent tasks."
+    expected_outcome: "Policy-only renewals are exact and optional; evidence gaps produce verification holds instead of arbitration."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "delivery_review_holds_missing_named_case_without_model_or_decision"
+      - "inherited_rust_failures_defer_or_resume_verification_without_inference"
+    timestamps:
+      created_at: "2026-12-05T18:39:48Z"
+      updated_at: "2026-12-05T18:39:48Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "early-task-admission-contract-tests"
+    item: "early-task-admission"
+    title: "Verify early admission and current evidence through public interfaces"
+    description: "Observe scoped status and run output for stale handoffs, selective renewal, independent continuation, and compliance hold on missing verification evidence."
+    context: "The implementation changes dispatch eligibility without authorizing source or test changes."
+    purpose: "Independently verify what the operator sees before dispatch and during review."
+    expected_outcome: "Public tests preserve declined attempts and prove that only exact approved handoffs resume."
+    kind: contract-test
+    status: pending
+    depends_on: ["early-task-admission-implementation"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
+    regression_tests: ["protected_authoring::contract_task_run_approval_preflight"]
+    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    blocked_reason: null
+    recovery_state: null
+  - id: "early-task-admission-source-review"
+    item: "early-task-admission"
+    title: "Review task admission and evidence refresh"
+    description: "Review preview and dispatch consistency, revalidation, and review evidence completeness using the public results."
+    context: "Use the implementation and results from the preceding independent contract-test phase."
+    purpose: "Identify correctness discrepancies before security and compliance review."
+    expected_outcome: "Record actionable findings without changing operator consent."
+    kind: source-review
+    status: pending
+    depends_on: ["early-task-admission-contract-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
+    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    blocked_reason: null
+    recovery_state: null
+  - id: "early-task-admission-security-audit"
+    item: "early-task-admission"
+    title: "Audit approval and source-blind evidence boundaries"
+    description: "Verify exact consent binding, untrusted journal and state handling, and the external-test-only comparison view."
+    context: "A changed project policy must not grant authority over prior attempts implicitly."
+    purpose: "Ensure batch convenience does not widen execution or read authority."
+    expected_outcome: "Retained evidence cannot bypass current approval or acquire source access."
+    kind: security-audit
+    status: pending
+    depends_on: ["early-task-admission-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
+    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    blocked_reason: null
+    recovery_state: null
+  - id: "early-task-admission-compliance-review"
+    item: "early-task-admission"
+    title: "Compare early task admission with controlled intent"
+    description: "Compare independently observed status, admission, and verification evidence with the approved intent and public contract."
+    context: "Use the clean-slate observation and independently attributed test results."
+    purpose: "Separate implementation from compliance and human acceptance."
+    expected_outcome: "Record matches and discrepancies for human arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["early-task-admission-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
+    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    blocked_reason: null
+    recovery_state: null
   - id: "automatic-quality-repair-implementation"
     item: "automatic-quality-repair"
     title: "Try deterministic quality fixes before agent repair"

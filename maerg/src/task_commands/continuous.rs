@@ -258,6 +258,7 @@ pub(super) fn run(
     item: Option<&str>,
     stream: bool,
     allow_control: bool,
+    deferred: &mut BTreeSet<String>,
 ) -> Result<String> {
     run_inner(
         project_dir,
@@ -265,7 +266,7 @@ pub(super) fn run(
         item,
         stream,
         allow_control,
-        &mut BTreeSet::new(),
+        deferred,
     )
     .map_err(|error| {
         if matches!(error, KvistError::TaskRunCancelled { .. }) {
@@ -1470,6 +1471,9 @@ pub(super) struct ReviewOptions<'a> {
     pub(super) stream: bool,
     pub(super) allow_control: bool,
     pub(super) reverified: &'a [checkpoint::shelves::ReplayVerification],
+    pub(super) mode: TaskRunMode<'a>,
+    pub(super) probe: &'a crate::sandbox::SandboxProbe,
+    pub(super) policy_identity: &'a str,
 }
 
 pub(super) fn review_artifact_key(task_id: &str, attempt: &str, replay: Option<&str>) -> String {
@@ -1502,11 +1506,25 @@ pub(super) fn execute_review(
     )?;
     let mut retained_observation = None;
     let outcome = (|| {
-        let scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
+        let mut scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
+        let verification_scopes = (task.kind == TaskKind::ComplianceReview)
+            .then(|| verification_source_scopes(source_tree))
+            .transpose()?;
         let SourceSnapshot {
             digest: source_digest,
             files,
         } = source_snapshot(source_tree)?;
+        if let Some(scopes) = &verification_scopes {
+            scope.refresh_named_cases(
+                context,
+                source_tree,
+                config,
+                task,
+                &options,
+                scopes,
+                &session.log_path(),
+            )?;
+        }
         let mut source = scope.source(files);
         let source_phase = match task.kind {
             TaskKind::SourceReview => Some("source-only-quality"),
@@ -1618,12 +1636,28 @@ pub(super) fn execute_review(
             }
             let mut evidence = scope.comparison(intent, task, &observed.report);
             evidence.add("component_path", serde_json::json!(context.component_path));
+            if let Some(scopes) = &verification_scopes {
+                require_current_verification_scopes(source_tree, scopes).map_err(|error| {
+                    KvistError::ReviewVerificationHold {
+                        reason: format!("review inputs changed before comparison: {error}"),
+                    }
+                })?;
+            }
             let report =
                 session.request_review("independent-comparison", &mut evidence, Some(task))?;
             (Some(observed), report)
         };
         let phase = source_phase.unwrap_or("independent-comparison");
         report.redact_for_evidence(phase, &redactions)?;
+        if let Some(scopes) = &verification_scopes {
+            require_current_verification_scopes(source_tree, scopes).map_err(|error| {
+                KvistError::ReviewVerificationHold {
+                    reason: format!(
+                        "review inputs changed; retry verification and comparison: {error}"
+                    ),
+                }
+            })?;
+        }
         if source_snapshot(source_tree)?.digest != source_digest {
             return Err(review_evidence_error(
                 "source/test evidence changed during independent review; retained reports are not current and work must be reviewed again",
@@ -1642,6 +1676,9 @@ pub(super) fn execute_review(
             "observed":observed, "comparison_or_audit":report,
             "human_acceptance":false,
         });
+        if !scope.named_cases().is_empty() {
+            evidence["named_contract_verification"] = serde_json::json!(scope.named_cases());
+        }
         if let Some(target) = options.replay_target {
             evidence["replay_target"] = serde_json::json!(target);
         }
@@ -1714,10 +1751,11 @@ pub(super) fn execute_review(
             halt_scheduling: false,
         })
     })();
-    let cancelled = session.is_cancelled()
-        && outcome.as_ref().is_err_and(|error| {
-            crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
-        });
+    let cancelled = outcome.as_ref().is_err_and(|error| {
+        matches!(error, KvistError::ReviewCancelled { .. })
+            || (session.is_cancelled()
+                && crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled)
+    });
     let disposition = match &outcome {
         Ok(result) if result.surfaced_decision => "awaiting-decision",
         Ok(_) => "completed",

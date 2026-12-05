@@ -5,10 +5,13 @@ use crate::agent::review::ReviewEvidence;
 use crate::task_commands::checkpoint::shelves::ReplayVerification;
 use crate::task_commands::task_brief::LocatorIndex;
 
+mod named_cases;
+
 pub(super) struct Scope {
     hints: String,
     changed_paths: BTreeSet<String>,
     verification: Vec<Value>,
+    named_cases: Vec<Value>,
 }
 
 impl Scope {
@@ -140,11 +143,13 @@ impl Scope {
             hints,
             changed_paths,
             verification,
+            named_cases: Vec::new(),
         })
     }
 
     pub(super) fn source(&self, files: BTreeMap<String, String>) -> ReviewEvidence {
         let mut evidence = ReviewEvidence::new(files);
+        self.add_named_cases(&mut evidence);
         let hints = self.hints.to_ascii_lowercase();
         let terms: BTreeSet<_> = words(&hints).collect();
         let mut paths: Vec<_> = evidence.files().keys().cloned().collect();
@@ -192,6 +197,7 @@ impl Scope {
                 .map(|(name, text)| (name.as_str(), text.as_str())),
         );
         let mut evidence = ReviewEvidence::new(BTreeMap::new());
+        self.add_named_cases(&mut evidence);
         for reference in task
             .requirements
             .iter()
@@ -226,6 +232,16 @@ impl Scope {
         for entry in &self.verification {
             evidence.add("prerequisite_verification", entry.clone());
         }
+    }
+
+    fn add_named_cases(&self, evidence: &mut ReviewEvidence) {
+        for case in &self.named_cases {
+            evidence.add("named_contract_verification", case.clone());
+        }
+    }
+
+    pub(super) fn named_cases(&self) -> &[Value] {
+        &self.named_cases
     }
 }
 

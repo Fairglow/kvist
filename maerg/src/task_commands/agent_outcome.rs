@@ -210,6 +210,7 @@ impl AgentAttempt<'_> {
                 can_defer
                     && !cancelled
                     && (matches!(error, KvistError::ProtectedDependencyUnsupported { .. })
+                        || matches!(error, KvistError::ReviewVerificationHold { .. })
                         || crate::agent::isolated_model_failure(error)),
             )?),
         }

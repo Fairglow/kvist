@@ -2465,21 +2465,27 @@ pub(crate) fn confirm_run_policy(
     };
     {
         let mut stderr = io::stderr().lock();
-        write!(stderr, "{}\n\nApprove and run? [y/N] ", approval.prompt())
+        write!(stderr, "{}\n\n{}", approval.prompt(), approval.question())
             .and_then(|()| stderr.flush())
             .map_err(|source| terminal_error("display execution approval prompt for", source))?;
     }
-    let mut answer = String::new();
-    crate::interruptible_stdin::interruptible_reader()
-        .read_line(&mut answer)
-        .map_err(|source| terminal_error("read execution approval confirmation for", source))?;
-    if !answer.ends_with('\n')
-        || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
-    {
-        return Ok(false);
+    let mut reader = crate::interruptible_stdin::interruptible_reader();
+    loop {
+        let mut answer = String::new();
+        reader
+            .read_line(&mut answer)
+            .map_err(|source| terminal_error("read execution approval confirmation for", source))?;
+        if !answer.ends_with('\n') {
+            return approval.approve(&project.project_dir, "n");
+        }
+        if approval.valid_answer(&answer) {
+            return approval.approve(&project.project_dir, &answer);
+        }
+        let mut stderr = io::stderr().lock();
+        writeln!(stderr, "Invalid selection. {}", approval.question())
+            .and_then(|()| stderr.flush())
+            .map_err(|source| terminal_error("display execution approval prompt for", source))?;
     }
-    approval.approve(&project.project_dir)?;
-    Ok(true)
 }
 
 /// Task subcommands that mix an optional COMPONENT_DIR with required trailing

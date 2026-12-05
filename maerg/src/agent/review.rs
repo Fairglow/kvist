@@ -530,7 +530,9 @@ impl<'a> ReviewSession<'a> {
                  preferences advisory."
             }
             "independent-comparison" => {
-                "Compare supplied intent with observed evidence without source access."
+                "Compare supplied intent with observed evidence without implementation source access. \
+                 Use the whole named public-contract cases and their current verification results when supplied. \
+                 Do not request arbitration merely to run a test, retrieve a missing excerpt, or resolve stale evidence."
             }
             "decision-discussion" => {
                 "Answer the supplied human question about this decision in Markdown. Consult prior discussion when the question relies on it. It is not compliance evidence. Explain assumptions and tradeoffs. Do not choose for the human or edit project state."

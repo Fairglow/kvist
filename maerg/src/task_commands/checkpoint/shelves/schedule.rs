@@ -481,6 +481,14 @@ fn verify_replay(
     let redactions = evidence_redactions(config);
     for (task, attempt_id) in tasks {
         let scopes = verification_source_scopes(source)?;
+        let mode = TaskRunMode::Continuous {
+            projected: Some(ProjectedRun {
+                source,
+                expected_policy: &store.binding.policy,
+                attempt: None,
+                reverified: &[],
+            }),
+        };
         let review_digest = task
             .kind
             .is_review()
@@ -496,6 +504,9 @@ fn verify_replay(
                         stream: controls.0,
                         allow_control: controls.1,
                         reverified: &verified,
+                        mode,
+                        probe: &probe,
+                        policy_identity: &store.binding.policy,
                     },
                 )
             })
@@ -509,14 +520,8 @@ fn verify_replay(
             &store.binding.policy,
             &mut crate::sandbox::CargoParallelism::Normal,
             None,
-            TaskRunMode::Continuous {
-                projected: Some(ProjectedRun {
-                    source,
-                    expected_policy: &store.binding.policy,
-                    attempt: None,
-                    reverified: &[],
-                }),
-            },
+            mode,
+            false,
             crate::task_commands::is_rust_verification(project),
             || store.require_anchor(),
         );

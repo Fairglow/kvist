@@ -3,31 +3,48 @@
 
 ## Observed public contract
 
-# Source-Only Observation
+## Source-only observation
 
-## Verified from supplied evidence
-- The snapshot reports 65 source files, but only a prioritized path map is provided. The note explicitly says exact lines should be requested before drawing source conclusions.
-- A recorded prerequisite verification for blad-viewport-location-correction-contract-tests, attempt-0002, is success. The command is cargo test --offline --locked --test kvist-contract, the expected result is green, the listed regression tests are test_embedded_location_api and test_standalone_location_footer, and the source scopes are marked as matching current scopes.
-- A second recorded prerequisite verification for blad-viewport-location-correction, attempt-0001, is success, but it is marked as not matching current source scopes. The contract_tests hash in that record differs from the current contract_tests hash, so that older success cannot be treated as current-state evidence.
-- The supplied test excerpt from tests/blad/contract.rs contains two setup fragments. Lines 364-372 show test_standalone_location_footer creating a temporary fixture, writing a numbered document, starting pty::Viewer with plain text, width 72, and height HEIGHT, then setting body_rows to HEIGHT minus 2 and last_progression to negative infinity. Lines 396-404 show test_embedded_location_api constructing a Viewport with top 0, left 0, width 40, and height HEIGHT, with a comment referencing the embedding API and absence of standalone chrome.
-- The requested source excerpts for src/viewport.rs and src/viewer_navigation.rs are not present. Both are marked as literal not found in this path, so no relevant implementation lines were observed.
+### Verified from supplied evidence
 
-## Not verified or only suspected
-- The actual standalone location footer behavior cannot be verified from the supplied evidence.
-- The actual embedded API location behavior cannot be verified from the supplied evidence.
-- Any correction calculation, progression monotonicity, footer height reservation, or width and height handling cannot be verified because the relevant source lines and test assertions are missing.
-- The test comment suggests intended rule coverage, but without exact source lines and assertion output, intended design and compliance are not established.
+- coverage reports 65 source_files_in_snapshot and a note that only a prioritized path map is shown.
+- source_paths lists 16 paths with line counts, including src/syntax.rs 732 lines, src/terminal_text.rs 514 lines, and tests/blad/contract.rs 456 lines.
+- budget_omissions is false, but the coverage note still limits source conclusions to the supplied path map and requested excerpts.
+- prerequisite_verification contains two success records:
+  - blad-diff-log-contract-tests attempt-0006, command cargo test --offline --locked --test kvist-contract, regression_tests includes test_diff_and_log_highlighting, src sha256:41cc32e11a98665eecf3dd7b8b5931e2e26c4d7aaf371b6e68d6885b4c81bb11, contract_tests sha256:d0be97b0f6212a3557b9b1b24354821c75b727eff43ba3ffec5ff38eae4ae79e, matches_current_source_scopes false.
+  - blad-diff-log-implement-code attempt-0004, command cargo test --offline --locked, regression_tests includes syntax::tests::diff_hunk_and_changes_get_distinct_styles and syntax::tests::log_timestamp_and_severity_get_distinct_styles, src sha256:087a6378f64733df67e5c1433efea6b83ae58e59cc18af99ca2206c47fbcfeeb, contract_tests sha256:c518b7e9ba4ef56b8c12809509fae0f3c7dae4a16f0ca1e48cc1ac2498ba37e6, matches_current_source_scopes false.
+- requested_excerpts supplies only test-region excerpts from tests/blad/contract.rs lines 244 through 283 and src/syntax.rs lines 614 through 653 and 684 through 723; no implementation bodies are supplied.
 
-## Material discrepancies and missing checks
-- Exact source lines from src/viewport.rs are missing. Needed checks include the functions or constants that compute location, apply correction, reserve footer rows, and consume viewport dimensions.
-- Exact source lines from src/viewer_navigation.rs are missing. Needed checks include the navigation or scroll state transitions that update location.
-- The contract test excerpt stops after setup code. The remaining assertions in tests/blad/contract.rs are needed to observe expected outputs, failure conditions, and progression checks.
-- Definitions or observed behavior for HEIGHT, PLAIN_TEXT, numbered_document, and pty::Viewer::start are needed to connect test setup to source behavior.
-- A current detailed test transcript or cargo test output for the contract target is missing. The recorded success field is metadata, not an observed test run transcript.
-- The older successful prerequisite run has a different contract_tests hash, so it should not be used to certify the current snapshot.
+### Observed test behavior
 
-## Conclusion
-The supplied evidence verifies only that two relevant test functions appear in the contract excerpt and that a matching-scope prerequisite record is marked green. It does not verify the actual viewport location correction behavior, because the relevant source excerpts and full test assertions are absent.
+- tests/blad/contract.rs includes test_diff_and_log_highlighting. It constructs fixtures for diff-log, renders change.patch and service.log, and calls patch.assert_distinct_roles for context against the patch header, index line, both --- and +++ headers, hunk, deletion, and addition. The excerpt stops after the log render call, so log-side contract assertions are not observed.
+- src/syntax.rs includes diff_hunk_and_changes_get_distinct_styles. It uses render_fence for diff, checks visible stripped text contains the header, hunk, deletion, and addition, then inspects rendered_line output for distinct SGR parameters across those four roles.
+- src/syntax.rs includes log_timestamp_and_severity_get_distinct_styles. It uses render_fence for log, checks the visible log line is unchanged, and asserts a dim SGR for the timestamp, a yellow SGR for the severity token, and that the dim appears before the severity SGR before the severity text.
+
+### Suspected findings, not verified against current source
+
+- The implementation likely distinguishes diff roles and log timestamp/severity because the supplied tests assert distinct SGR behavior.
+- The current source may have changed since the verified attempts because both records report matches_current_source_scopes false, and the two records have different src and contract_tests hashes. Current scope hashes are absent.
+- The supplied contract excerpt exercises multiple diff roles under both header baselines, but the log section is truncated and helper definitions are missing, so exact distinctness semantics are not observed.
+
+### Discrepancies and limitations
+
+- Both prerequisite success records are not tied to the current source scopes.
+- The coverage path map is prioritized and does not list all 65 files.
+- Requested excerpts cover only tests, not implementation, fixture contents, helper methods, or full test output.
+- The log contract excerpt is truncated before its assertions, so contract-level log behavior cannot be observed.
+
+### Exact missing checks
+
+- Current source scope hashes for src, tests, contract_tests, manifest, lockfile, and build_script, and confirmation that matches_current_source_scopes is true.
+- Current implementation source in src/syntax.rs and related files, including tokenization and SGR assignment for diff and log roles.
+- Full body of test_diff_and_log_highlighting, including all log assertions and visible-text or corruption checks.
+- Definitions of Fixtures::new, Fixtures::render, patch.assert_distinct_roles, render_fence, strip_ansi, and rendered_line, including what distinct roles mean and which baselines are compared.
+- A current run of cargo test --offline --locked --test kvist-contract and cargo test --offline --locked with full pass/fail counts.
+- Complete diff and log fixture contents, or confirmation that they are generated from supplied literals, plus assertions for all diff roles and all observed log severity roles.
+- Exact current lines for src/syntax.rs, src/terminal_text.rs, tests/blad/contract.rs, and related rendering files, since only path counts and partial excerpts are supplied.
+
+Source-only evidence establishes test expectations and stale success metadata only. It cannot establish that the current implementation meets the diff/log contract or intended design.
 
 ## Observed requirements and constraints
 
