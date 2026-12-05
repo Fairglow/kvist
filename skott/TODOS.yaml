@@ -1,34 +1,115 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:01d6920040ea58d475ae4387c56daeda17236d533392728495500e04d7283457"
-  contract_revision: "sha256:297430bd79201e5bd3780197a512e83ca6ea5efa56c222760d117d7ae33022d4"
-  design_revision: "sha256:add5980abf5f300ef3e3dd0945604086bb96ae81a73a1af440d6d28a1cec6ebe"
+  requirements_revision: "sha256:7691b940fc16e4b784e23abde4510e2f0e4a619c551c69295a479954b8a3e7c5"
+  contract_revision: "sha256:e06c3b2d4d3e14537a9ad9dd5d06f087b2566e09a41e282b06378bca99184a9a"
+  design_revision: "sha256:228ab43ec28449d2cb2c888cd6ce746e8a6191731618a8b917f7e62eb01b5782"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-02T16:15:50Z"
+    checked_at: "2026-12-05T11:09:09Z"
     stale_since: null
     causes: []
 tasks:
   - id: "improve-host-external-prompt-runs"
+    item: "improve-host-external-prompt-runs"
     title: "Use host acknowledgement and surface external prompt observations"
-    description: "Use Copilot YOLO only in acknowledged host prompt mode. Project bounded tool details and reasoning, elapsed time, and available usage through existing events without persisting provider payloads. Verify with scripted provider tests, followed by independent contract tests, source review, security audit, and compliance review."
-    context: "Non-interactive Copilot cannot obtain per-tool confirmation; the operator has already acknowledged unconfined host effects."
+    description: "Start with the existing scripted external-agent regression and verify the committed host prompt behavior. Recheck the approved Skott suite. Diagnose any remaining failures and report blockers outside Skott rather than weakening assertions or repeating the landed implementation."
+    context: "Non-interactive Copilot cannot obtain per-tool confirmation; the operator has already acknowledged unconfined host effects. The host prompt changes landed in 5f493e5. Focused and public contract checks passed, but the approved suite failed headless_refuses_an_agent_writable_control_socket_location and native_repository_tests_execute_inside_the_workspace_sandbox (the nested Galla log-routing contract)."
     purpose: "Avoid redundant approvals and make prompt runs easier to inspect without changing ACP or the sandbox."
     expected_outcome: "Host Copilot runs with explicit auto-approval, prompt observations are visible, and unavailable provider metrics are not inferred."
     kind: implementation
-    status: blocked
+    status: pending
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     regression_tests:
       - "host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics"
-      - "host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage"
     timestamps:
       created_at: "2026-12-05T10:36:00Z"
-      updated_at: "2026-12-05T10:44:54Z"
+      updated_at: "2026-12-05T11:10:50Z"
       completed_at: null
-    blocked_reason: "Prompt regressions and public contract tests pass. The approved Skott suite fails headless_refuses_an_agent_writable_control_socket_location and native_repository_tests_execute_inside_the_workspace_sandbox (the nested Galla log-routing contract); acceptance remains blocked."
+    blocked_reason: null
+    recovery_state: null
+    disposition: reset
+  - id: "improve-host-external-prompt-runs-contract-test"
+    item: "improve-host-external-prompt-runs"
+    title: "Public contract: acknowledged host prompt sessions"
+    description: "Independently verify the public headless CLI with a scripted Copilot profile. Start with the existing host prompt case in tests/contract.rs: exercise explicit host acknowledgement, elapsed time, and missing provider usage without weakening its assertions."
+    context: "The host prompt contract is separate from the unfinished confined external-session delivery. The existing public fixture is evidence to check, not a completed independent verification phase."
+    purpose: "Verify the operator-visible authority and metrics behavior through the CLI."
+    expected_outcome: "The acknowledged prompt returns an answer with elapsed time and identifies unavailable usage without estimating it."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "improve-host-external-prompt-runs"
+    requirements:
+      - "CONTRACT.md#external-host-prompt-sessions"
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    regression_tests:
+      - "hosted_acp::host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage"
+    timestamps:
+      created_at: "2026-12-05T11:27:15Z"
+      updated_at: "2026-12-05T11:27:15Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "improve-host-external-prompt-runs-source-review"
+    item: "improve-host-external-prompt-runs"
+    title: "Independent source review: host prompt observations"
+    description: "Independently review the host prompt adapter and its tests. Examine provider selection, event mapping, elapsed time, unavailable usage, and handling of incomplete outcomes. Cite concrete findings and coverage gaps."
+    context: "Copilot and Gemini emit different prompt output. Provider observations do not prove native tool execution or effects."
+    purpose: "Check the correctness and maintainability of the host prompt change."
+    expected_outcome: "A source review distinguishes verified behavior from gaps and records any required follow-up."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "improve-host-external-prompt-runs-contract-test"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-12-05T11:27:15Z"
+      updated_at: "2026-12-05T11:27:15Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "improve-host-external-prompt-runs-security-audit"
+    item: "improve-host-external-prompt-runs"
+    title: "Independent security audit: host prompt authority and recording"
+    description: "Independently assess the explicit host acknowledgement boundary, unchanged authority in other execution modes, and whether provider payloads are kept out of recorded observations. Record findings and evidence limitations."
+    context: "Host Copilot automatic approval is scoped to explicit host prompt execution. ACP, Gemini, and confined execution retain their existing policies."
+    purpose: "Check that the host prompt change neither broadens other execution modes nor persists raw tool data."
+    expected_outcome: "A scoped audit records evidence and any discrepancies in authority and recording."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "improve-host-external-prompt-runs-source-review"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    timestamps:
+      created_at: "2026-12-05T11:27:15Z"
+      updated_at: "2026-12-05T11:27:15Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "improve-host-external-prompt-runs-compliance-review"
+    item: "improve-host-external-prompt-runs"
+    title: "Source-blind compliance review: host prompt sessions"
+    description: "Compare the host prompt requirement, contract, and design against a clean-slate implementation record and attributed test evidence without inspecting source. Record discrepancies for arbitration."
+    context: "Focused fixture passes are not a substitute for passing approved verification or human acceptance."
+    purpose: "Check that the observed host prompt behavior matches approved intent."
+    expected_outcome: "A source-blind report traces authority, metrics, and privacy guarantees to observed evidence and identifies any unresolved gaps."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "improve-host-external-prompt-runs-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+      - "ROOT_CONTRACT.md#Change-and-compliance-rules"
+    timestamps:
+      created_at: "2026-12-05T11:27:15Z"
+      updated_at: "2026-12-05T11:27:15Z"
+      completed_at: null
+    blocked_reason: null
     recovery_state: null
   - id: "restore-host-external-prompt-mode"
     title: "Restore external agent prompt mode on the host"
