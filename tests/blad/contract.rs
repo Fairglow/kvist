@@ -354,8 +354,10 @@ fn assert_clean_right_edge(rows: &[String], label: &str) {
 /// match `[ <percentage>%] L<start>-<end>/<total> <STATUS>` with a
 /// one-decimal percentage, 1-based visible bounds over the total line count,
 /// and STATUS derived strictly from those bounds (TOP at line 1, BOTTOM when
-/// the last line is visible, SCROLL otherwise).
-fn assert_location(rows: &[String], expected: (u32, u32, &str), label: &str) {
+/// the last line is visible, SCROLL otherwise). Returns the captured
+/// percentage text so callers can pin exact viewport-progression values
+/// (`0.0` at the top of the document, `100.0` at the bottom).
+fn assert_location(rows: &[String], expected: (u32, u32, &str), label: &str) -> String {
     let (total, (start, end, status)) = (TOTAL_LINES, expected);
     let footer = rows.last().expect("viewport has rows");
     let matches: Vec<&str> = footer
@@ -388,6 +390,28 @@ fn assert_location(rows: &[String], expected: (u32, u32, &str), label: &str) {
         (start, end, total, status),
         "{label} location indicator: footer {footer:?}"
     );
+    caps[1].to_string()
+}
+
+/// Asserts R-008 in lockstep with what the body actually shows: the reported
+/// 1-based visible bounds must correspond to the document lines rendered in
+/// the body rows. The fixture uses fixed-width `line NNN` labels, so the
+/// expected content of each frame is fully deterministic from the reported
+/// bounds — this catches an accurate status line that drifts from the
+/// rendered window.
+fn assert_body_matches_bounds(rows: &[String], start: u32, end: u32, label: &str) {
+    assert_eq!(
+        end - start + 1,
+        BODY_ROWS,
+        "{label} frame reports inconsistent visible bounds"
+    );
+    for (index, line) in (start..end).enumerate() {
+        let row = &rows[index];
+        assert!(
+            row.starts_with(&format!("line {line:03}")),
+            "{label} frame body row {index} should show document line {line}, got {row:?}"
+        );
+    }
 }
 
 /// Fixed scenario for the clean-viewport contract: 100 document lines and a
@@ -442,19 +466,28 @@ fn test_clean_viewport_selection_and_location() {
         );
     };
 
-    // Top of document.
+    // Top of document: progression is exactly 0.0% at the first viewport.
     let rows = render_rows(&mut viewer);
     assert_eq!(rows.len(), VIEWPORT.height as usize);
     assert_clean_right_edge(&rows, "top");
-    assert_location(&rows, (1, BODY_ROWS, "TOP"), "top");
+    assert_eq!(
+        assert_location(&rows, (1, BODY_ROWS, "TOP"), "top"),
+        "0.0",
+        "viewport progression at the top of the document must be 0.0%"
+    );
+    assert_body_matches_bounds(&rows, 1, BODY_ROWS, "top");
 
-    // Middle: one PageDown jump.
+    // Middle: one PageDown jump. The exact intermediate progression formula is
+    // not canonically fixed by the contract, so only the range is asserted,
+    // but the reported bounds must match the rendered body rows.
     page_down(&mut viewer);
     let rows = render_rows(&mut viewer);
     assert_clean_right_edge(&rows, "middle");
     assert_location(&rows, (BODY_ROWS + 1, 2 * BODY_ROWS, "SCROLL"), "middle");
+    assert_body_matches_bounds(&rows, BODY_ROWS + 1, 2 * BODY_ROWS, "middle");
 
-    // Bottom of document.
+    // Bottom of document: the final viewport ends at 100.0% progression and
+    // its last line is visible.
     assert_eq!(
         viewer.handle_event(&Event::Key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE))),
         EventOutcome::Handled,
@@ -462,9 +495,14 @@ fn test_clean_viewport_selection_and_location() {
     );
     let rows = render_rows(&mut viewer);
     assert_clean_right_edge(&rows, "bottom");
-    assert_location(
-        &rows,
-        (TOTAL_LINES - BODY_ROWS + 1, TOTAL_LINES, "BOTTOM"),
-        "bottom",
+    assert_eq!(
+        assert_location(
+            &rows,
+            (TOTAL_LINES - BODY_ROWS + 1, TOTAL_LINES, "BOTTOM"),
+            "bottom"
+        ),
+        "100.0",
+        "viewport progression at the bottom of the document must be 100.0%"
     );
+    assert_body_matches_bounds(&rows, TOTAL_LINES - BODY_ROWS + 1, TOTAL_LINES, "bottom");
 }

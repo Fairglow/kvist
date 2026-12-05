@@ -3355,7 +3355,7 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T00:02:39Z"
+      updated_at: "2026-12-05T09:27:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3464,7 +3464,7 @@ tasks:
       - "test_clean_viewport_selection_and_location"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T00:02:39Z"
+      updated_at: "2026-12-05T09:27:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3856,6 +3856,30 @@ tasks:
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-viewport-location-correction"
+    title: "Correct the standalone and embedded viewport location mismatch"
+    description: "Keep the standalone footer and the host-owned embedded chrome separate. Verify that the embedded location API reports the same bounds as the rows actually rendered, including after paging to the bottom. Fix discrepancies in Blad and add focused white-box tests."
+    context: "The retained test_clean_viewport_selection_and_location expects an embedded footer, assumes plain-text line layout without selecting it, and uses End for vertical navigation. Preserve the failed assertions and journal. Any fixture correction needs explicit arbitration: cover the standalone footer and embedded location API independently, pin plain-text layout, use the documented vertical navigation, and keep the right-edge, progression and visible-range guarantees."
+    purpose: "Resolve the R-007/R-008 discrepancy without weakening a failed independent test or taking a row away from existing embedding hosts."
+    expected_outcome: "Standalone frames show the location footer; embedded body rows and location_summary agree without consuming a host-owned footer row. The retained failure is available for review before any independent fixture correction or retry."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "blad-viewport-location-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-007"
+      - "REQUIREMENTS.md#R-008"
+      - "REQUIREMENTS.md#R-019"
+    required_read_paths:
+      - "src/display.rs"
+      - "src/viewer.rs"
+      - "src/viewport.rs"
+    timestamps:
+      created_at: "2026-12-05T08:59:00Z"
+      updated_at: "2026-12-05T08:59:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
