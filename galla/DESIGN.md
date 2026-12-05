@@ -167,6 +167,11 @@ on timeout or signal receipt.
 
 ## Verification strategy
 
+Constrain native quality repair in the exact Cargo command validator. For
+each candidate grant derive the scratch-source path from its canonical
+projection destination and require an exact match. The ordinary projected
+and whole-workspace verification paths continue to reject authoring grants.
+
 - **Unit and Scaffold Tests**: Validate protocol parsing, schema conformance,
   canonical serialization, and rejection of malformed or out-of-bound inputs.
 - **Host Conformance Tests**: Run via `bash tools/test-galla-host.sh` on an outer

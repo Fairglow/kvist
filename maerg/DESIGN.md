@@ -2067,9 +2067,19 @@ telemetry has no role in task completion.
 
 Rust task quality checks use one offline verification workspace and private
 scratch per suite. The host records every completed stage, returns the first
-failed stage to the existing bounded repair flow, and reruns the suite from
-the formatter on repair. Cargo workspace members use selected read-only build
-resources at their original relative paths, not a flattened crate copy.
+failed stage to the bounded repair flow, and reruns the suite from the
+formatter on repair. For local Rust format and lint failures, first try the
+fixed native mutating command once per authoring round and stage. Replace only
+owned projection grants with disposable copies; leave manifests, dependency
+inputs and peer files read-only. Run Go's formatter in scratch for Go modules
+using the same bounded copy and replacement rules. A failing or unproductive
+fixer never supplies a passing verdict. Reject additions, deletions and
+out-of-language edits, validate the live inputs, and apply existing-file
+replacements with digest and access checks. Record fixer outcomes and applied
+paths in the owning attempt. Preserve the original failure for model repair
+if the fixer did not resolve it; observe all normal gates again after fixes.
+Bind the fixed commands to the execution approval. Cargo workspace members
+use selected build resources at their original relative paths.
 Snapshots persist metadata/digests, not source bytes. The authenticated ledger
 has a separate 192 MiB bound to accommodate two snapshots and prepared Git path
 changes at the inventory's worst-case escaped-path bound; source-file and

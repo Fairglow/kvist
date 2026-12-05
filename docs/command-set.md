@@ -451,8 +451,13 @@ strict Clippy (`--all-targets -- -D warnings`), `cargo build`, and `cargo test`
 before a test or implementation task can complete. Checks run in the
 network-denied verification sandbox using the pinned toolchain; install
 Rustfmt and Clippy for that toolchain first. Build, lint, and test use offline
-locked Cargo resolution. A failing check stops that verification pass before
-later stages; a task that cannot be repaired is blocked, not checkpointed.
+locked Cargo resolution. While authoring, Kvist first tries `cargo fmt` or
+offline, locked `cargo clippy --fix` on a disposable copy of task-owned inputs.
+Go authoring runs `gofmt` on task-owned Go files before testing. Applied fixes
+must pass fresh verification; unresolved failures go to the bounded agent
+repair loop where allowed. A task that cannot be repaired is blocked, not
+checkpointed. Reapprove execution policy after upgrading to enable the new
+command templates.
 In continuous mode, a fully observed ordinary failure still blocks only that
 task and its dependents when repairs run out or the same failure recurs.
 A clean authoring run that explicitly reports a current-task blocker is also

@@ -137,6 +137,7 @@ pub(super) fn validate_phase(
     cache: &Cache,
     scratch: &Scratch,
     allow_projection: bool,
+    fix: bool,
 ) -> Result<(), ProtocolError> {
     let native = cache
         .native
@@ -221,12 +222,47 @@ pub(super) fn validate_phase(
     if native.git.is_some() {
         purposes.push(Purpose::DependencyCache);
     }
+    if fix {
+        let candidate = request
+            .grants
+            .iter()
+            .find(|grant| grant.destination == scratch.destination)
+            .map(|grant| {
+                std::path::Path::new(&grant.source).join(crate::protocol::CARGO_QUALITY_CANDIDATE)
+            })
+            .ok_or_else(|| invalid("quality repair requires a scratch source"))?;
+        let mut writable = request
+            .grants
+            .iter()
+            .filter(|grant| grant.purpose == Purpose::Authoring)
+            .peekable();
+        if !projected
+            || writable.peek().is_none()
+            || !writable.all(|grant| {
+                let destination = std::path::Path::new(&grant.destination);
+                grant.access == Access::ReadWrite
+                    && destination
+                        .strip_prefix("/rust/project")
+                        .is_ok_and(|relative| {
+                            !relative.as_os_str().is_empty()
+                                && std::path::Path::new(&grant.source) == candidate.join(relative)
+                        })
+            })
+        {
+            return Err(invalid(
+                "native Cargo repair requires projected writable paths from the matching private scratch candidate",
+            ));
+        }
+    }
     ensure_exact_cargo_grants(
         request
             .grants
             .iter()
             .map(|grant| grant.purpose)
-            .filter(|purpose| !projected || *purpose != Purpose::Context),
+            .filter(|purpose| {
+                (!projected || *purpose != Purpose::Context)
+                    && (!fix || *purpose != Purpose::Authoring)
+            }),
         &purposes,
     )
 }

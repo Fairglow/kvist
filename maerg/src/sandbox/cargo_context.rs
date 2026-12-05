@@ -17,6 +17,7 @@ mod native_snapshot_tests;
 #[path = "cargo_context/tests.rs"]
 mod tests;
 
+#[derive(Clone)]
 pub(super) struct CargoContext {
     pub grants: Vec<SandboxGrant>,
     pub tracked: Vec<(PathBuf, Fingerprint)>,

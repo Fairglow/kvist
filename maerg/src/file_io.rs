@@ -4,7 +4,7 @@ use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    path::{Component, Path},
 };
 
 use sha2::{Digest, Sha256};
@@ -14,6 +14,33 @@ use crate::{KvistError, Result};
 
 mod access;
 pub(crate) use access::{AccessState, FileAccess};
+
+/// Opens an absolute directory without following any path component.
+pub(crate) fn open_directory_no_links(path: &Path) -> io::Result<File> {
+    use nix::{
+        fcntl::{OFlag, openat},
+        sys::stat::Mode,
+    };
+    if !path.is_absolute() {
+        return Err(io::Error::other("expected an absolute directory path"));
+    }
+    let mut directory = File::open("/")?;
+    for part in path.components() {
+        match part {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                directory = File::from(openat(
+                    &directory,
+                    name,
+                    OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                    Mode::empty(),
+                )?);
+            }
+            _ => return Err(io::Error::other("expected a normal directory path")),
+        }
+    }
+    Ok(directory)
+}
 
 /// Reads the same nonfollowing regular descriptor with an inclusive byte bound.
 pub(crate) fn read_text_bounded(path: &Path, limit: usize) -> io::Result<String> {

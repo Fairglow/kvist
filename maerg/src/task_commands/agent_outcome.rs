@@ -472,7 +472,13 @@ pub(super) fn reconciled_verification_failure(result: &VerificationResult) -> bo
     }
     // Galla uses 2 and 3 for runner failures; 126 and above can denote
     // shell launch failures or signals. Do not treat ambiguous exits as local.
-    observed_nonzero_exit(result) && matches!(result.exit_code, Some(1 | 4..=125))
+    observed_nonzero_exit(result)
+        && (matches!(result.exit_code, Some(1 | 4..=125))
+            || (result.exit_code == Some(2)
+                && crate::sandbox::quality::QualityFix::gofmt_source_error(
+                    &result.command,
+                    &result.stderr,
+                )))
 }
 
 pub(super) fn repairable(result: &VerificationResult) -> bool {

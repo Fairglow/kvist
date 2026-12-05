@@ -49,6 +49,8 @@ pub(crate) use continuous::recovery::{
 };
 mod contract_gate;
 pub mod decisions;
+#[path = "task_commands/quality_fix.rs"]
+mod quality_fix;
 mod regression;
 mod repair;
 pub mod review;
@@ -2342,6 +2344,9 @@ fn assess_attempt_journal(
             | contract_gate::HELD
             | "agent-execution"
             | "verification-repair"
+            | quality_fix::APPLIED
+            | quality_fix::OBSERVED
+            | "quality-fix-unavailable"
             | "verification-resource-recovery"
             | "verification-environment-recovery"
             | "review-cancelled"
@@ -6261,6 +6266,21 @@ fn execute_task_under_lock(
                 let mut parallelism = crate::sandbox::CargoParallelism::Normal;
                 let mut resource_recovery_started = false;
                 let mut environment_recovery_started = false;
+                use crate::sandbox::quality::QualityFix;
+                let mut tried_fixes = BTreeSet::new();
+                let go_format = !rust_verification
+                    && suite.is_none()
+                    && [source.project_dir, source.component_dir]
+                        .iter()
+                        .any(|root| root.join("go.mod").is_file());
+                let fixer = quality_fix::FixContext {
+                    attempt: &attempt,
+                    config: &config,
+                    sandbox: sandbox_config,
+                    probe: &sandbox_probe,
+                    policy_identity: &policy_identity,
+                    write_scope: &write_scope,
+                };
                 let observe_changes = || match (suite.as_deref(), suite_before.as_deref()) {
                     (Some(suite), Some(before)) => {
                         completion::contract_changes(source.project_dir, suite, before)
@@ -6291,20 +6311,44 @@ fn execute_task_under_lock(
                         "running task verification"
                     );
                     eprintln!("Running {verification_label}...");
-                    let scopes_before = verification_source_scopes(source);
-                    let res = verify_task_controlled(
-                        component_path,
-                        task,
-                        project_dir,
-                        &config,
-                        &sandbox_probe,
-                        &policy_identity,
-                        &mut parallelism,
-                        Some(sequence.cancellation()),
-                        mode,
-                        rust_verification,
-                        || sequence.check(),
-                    );
+                    let mut scopes_before = verification_source_scopes(source);
+                    let go_failure = if go_format
+                        && tried_fixes.insert(QualityFix::Gofmt)
+                        && let Ok(scopes) = &scopes_before
+                    {
+                        match fixer.run(QualityFix::Gofmt, scopes, sequence) {
+                            Ok(quality_fix::Outcome::Applied) => {
+                                scopes_before = verification_source_scopes(source);
+                                None
+                            }
+                            Ok(quality_fix::Outcome::Observed(result)) if !result.success => {
+                                Some(Ok(result))
+                            }
+                            Ok(quality_fix::Outcome::Observed(_)) => None,
+                            Ok(quality_fix::Outcome::Unavailable(reason)) => {
+                                eprintln!("Automatic Go formatting unavailable: {reason}");
+                                None
+                            }
+                            Err(error) => Some(Err(error)),
+                        }
+                    } else {
+                        None
+                    };
+                    let res = go_failure.unwrap_or_else(|| {
+                        verify_task_controlled(
+                            component_path,
+                            task,
+                            project_dir,
+                            &config,
+                            &sandbox_probe,
+                            &policy_identity,
+                            &mut parallelism,
+                            Some(sequence.cancellation()),
+                            mode,
+                            rust_verification,
+                            || sequence.check(),
+                        )
+                    });
                     if sequence.cancellation().is_cancelled() || verification_interrupted(&res) {
                         let reason = attempt.cause(
                             Some(&history.cause()),
@@ -6363,7 +6407,23 @@ fn execute_task_under_lock(
                         history.remember(&verification_cause, &redactions);
                     }
                     let process_limit = verify_res.process_limit_exceeded;
-                    if rust_verification && agent_outcome::repairable(&verify_res) {
+                    let quality_fix = rust_verification
+                        .then(|| QualityFix::for_failed_check(&verify_res.command))
+                        .flatten()
+                        .filter(|fix| {
+                            task.kind != TaskKind::ContractTest || *fix == QualityFix::Rustfmt
+                        })
+                        .filter(|fix| {
+                            matches!(
+                                (fix, verify_res.exit_code),
+                                (QualityFix::Rustfmt, Some(1))
+                                    | (QualityFix::Clippy, Some(1 | 101))
+                            )
+                        })
+                        .filter(|_| agent_outcome::reconciled_verification_failure(&verify_res));
+                    let repairable =
+                        agent_outcome::repairable(&verify_res) || quality_fix.is_some();
+                    if rust_verification && repairable {
                         let sites = repair::FailureSites::observe(
                             source,
                             &verify_res.command,
@@ -6402,9 +6462,42 @@ fn execute_task_under_lock(
                             )?);
                         }
                     }
-                    if task.kind == TaskKind::ContractTest
-                        || (!process_limit && !agent_outcome::repairable(&verify_res))
+                    let mut fixer_diagnostic = None;
+                    if let Some(fix) = quality_fix
+                        && tried_fixes.insert(fix)
                     {
+                        fixer_diagnostic = match fixer.run(fix, &scopes, sequence) {
+                            Ok(quality_fix::Outcome::Applied) => continue,
+                            Ok(quality_fix::Outcome::Unavailable(reason)) => Some(format!(
+                                "Automatic `{}` unavailable: {reason}",
+                                fix.command()
+                            )),
+                            Ok(quality_fix::Outcome::Observed(result)) if !result.success => {
+                                Some(agent_outcome::verification_cause(&result, &redactions))
+                            }
+                            Ok(quality_fix::Outcome::Observed(_)) => Some(format!(
+                                "Automatic `{}` made no applicable edits.",
+                                fix.command()
+                            )),
+                            Err(error @ KvistError::RustVerificationNotReady { .. }) => {
+                                history.remember(&error.to_string(), &redactions);
+                                continue;
+                            }
+                            Err(error) => {
+                                if sequence.cancellation().is_cancelled() {
+                                    return Err(attempt.interrupted(
+                                        "Automatic quality repair was interrupted.",
+                                        Some(&run_result.log_path),
+                                    )?);
+                                }
+                                break Err(error);
+                            }
+                        };
+                        if let Some(diagnostic) = &fixer_diagnostic {
+                            history.remember(diagnostic, &redactions);
+                        }
+                    }
+                    if task.kind == TaskKind::ContractTest || (!process_limit && !repairable) {
                         break Ok((verify_res, scopes));
                     }
                     if let Err(error) = sequence.check() {
@@ -6531,6 +6624,14 @@ fn execute_task_under_lock(
                             verify_res.command, verify_res.exit_code
                         )
                     };
+                    let mut diagnostics = repair::failure_details(
+                        &repair::broker_diagnostics(&verify_res, &context),
+                        &redactions,
+                    );
+                    if let Some(diagnostic) = fixer_diagnostic {
+                        diagnostics.push_str("\n--- Automatic quality repair ---\n");
+                        diagnostics.push_str(&diagnostic);
+                    }
                     let repair_execution = crate::agent::execute_agent_in_sequence(
                         agent_profile,
                         sandbox_config,
@@ -6550,10 +6651,7 @@ fn execute_task_under_lock(
                         },
                         Some(crate::agent::VerificationRepair {
                             prompt: &repair_prompt,
-                            diagnostics: &repair::failure_details(
-                                &repair::broker_diagnostics(&verify_res, &context),
-                                &redactions,
-                            ),
+                            diagnostics: &diagnostics,
                         }),
                         Some(authoring_workspace),
                         allow_control,
@@ -6604,6 +6702,7 @@ fn execute_task_under_lock(
                                 && agent_outcome::reconciled_verification_failure(&verify_res),
                         )?);
                     }
+                    tried_fixes.clear();
                     attempt.digests(&history.cause(), &repair_run.log_path)?;
                     let phase = if process_limit {
                         "Process-limit recovery".to_owned()
@@ -7719,6 +7818,8 @@ struct ExecutionApprovalMaterial {
     backend_digest: String,
     test_policy_schema_version: Option<i64>,
     test_policy_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quality_repair_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7967,6 +8068,7 @@ fn build_execution_approval_for_runner(
             Some(policy) => Some(crate::config::compute_policy_hash(policy)?),
             None => None,
         },
+        quality_repair_digest: Some(crate::sandbox::quality::QualityFix::approval_digest()),
     };
     let approval_digest = digest(&serde_json::to_vec(&material).map_err(|error| {
         KvistError::UnapprovedExecutionPolicy {
@@ -8606,6 +8708,8 @@ fn execution_approval_difference(
         "sandbox enforcement backend identity or content has changed".to_owned()
     } else if approved.sandbox_digest != current.sandbox_digest {
         "sandbox configuration has changed".to_owned()
+    } else if approved.quality_repair_digest != current.quality_repair_digest {
+        "automatic quality repair command templates have changed".to_owned()
     } else if approved.test_policy_digest != current.test_policy_digest
         || approved.test_policy_schema_version != current.test_policy_schema_version
     {

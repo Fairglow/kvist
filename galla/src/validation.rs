@@ -933,7 +933,7 @@ fn validate_acquisition(request: &SandboxRequest) -> Result<(), ProtocolError> {
         .as_ref()
         .ok_or_else(|| invalid("dependency acquisition requires writable scratch"))?;
     if cache.native.is_some() {
-        return native_cache::validate_phase(request, cache, scratch, false);
+        return native_cache::validate_phase(request, cache, scratch, false, false);
     }
     let writable = cache
         .writable
@@ -1005,6 +1005,9 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
     let args = request.argv.iter().skip(1).map(String::as_str);
     let test = args.clone().eq(["test", "--offline", "--locked"])
         || (native && args.clone().eq(crate::protocol::CARGO_CONTRACT_TEST_ARGS));
+    let fix = native
+        && (args.clone().eq(crate::protocol::CARGO_FMT_FIX_ARGS)
+            || args.clone().eq(crate::protocol::CARGO_CLIPPY_FIX_ARGS));
     let quality = native
         && (args.clone().eq(["fmt", "--check"])
             || args.clone().eq([
@@ -1026,7 +1029,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
             "1",
             "--all-features",
         ]);
-    if !test && !metadata && !quality {
+    if !test && !metadata && !quality && !fix {
         return Err(invalid(if native {
             "native Cargo verification requires exact offline test, fmt, clippy, build, or metadata arguments"
         } else {
@@ -1047,7 +1050,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
         .as_ref()
         .ok_or_else(|| invalid("Cargo verification requires writable target scratch"))?;
     if cache.native.is_some() {
-        return native_cache::validate_phase(request, cache, scratch, !metadata);
+        return native_cache::validate_phase(request, cache, scratch, !metadata, fix);
     }
     let approved = cache.approved.as_ref().ok_or_else(|| {
         invalid("Cargo verification requires a read-only approved Cargo-home endpoint")

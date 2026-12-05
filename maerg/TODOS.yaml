@@ -10,6 +10,84 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "automatic-quality-repair-implementation"
+    item: "automatic-quality-repair"
+    title: "Try deterministic quality fixes before agent repair"
+    description: "Use confined Rust and Go fixers, retain their outcome, and require fresh verification before completing the phase."
+    context: "Ordinary task-local failures must not stop independent ready work. Advisory review exception for this user-requested scoped hardening; no acceptance or review receipt is recorded."
+    purpose: "Save inference turns without relaxing verification or source ownership."
+    expected_outcome: "Successful fixes pass the normal gates; exhausted repair leaves the task blocked without releasing dependents."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
+    regression_tests:
+      - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
+      - "go_formatter_edits_the_candidate_before_running_the_approved_tests"
+    timestamps:
+      created_at: "2026-12-05T15:00:39Z"
+      updated_at: "2026-12-05T15:00:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "automatic-quality-repair-contract-tests"
+    item: "automatic-quality-repair"
+    title: "Independently verify automatic repair and continuation"
+    description: "Exercise successful format and lint fixes, an unresolved quality failure, and dispatch of independent but not dependent work through task run."
+    kind: contract-test
+    status: pending
+    depends_on: ["automatic-quality-repair-implementation"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    regression_tests: ["protected_authoring::contract_automatic_quality_repair"]
+    timestamps:
+      created_at: "2026-12-05T15:00:39Z"
+      updated_at: "2026-12-05T15:00:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "automatic-quality-repair-source-review"
+    item: "automatic-quality-repair"
+    title: "Review repair and retry implementation"
+    description: "Review the candidate and scheduler behavior against the independent test evidence."
+    kind: source-review
+    status: pending
+    depends_on: ["automatic-quality-repair-contract-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    timestamps:
+      created_at: "2026-12-05T15:00:39Z"
+      updated_at: "2026-12-05T15:00:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "automatic-quality-repair-security-audit"
+    item: "automatic-quality-repair"
+    title: "Audit fixer confinement and publication"
+    description: "Verify that unrelated files and verification inputs cannot receive write authority and that uncertain publication fences continuation."
+    kind: security-audit
+    status: pending
+    depends_on: ["automatic-quality-repair-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    timestamps:
+      created_at: "2026-12-05T15:00:39Z"
+      updated_at: "2026-12-05T15:00:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "automatic-quality-repair-compliance-review"
+    item: "automatic-quality-repair"
+    title: "Compare observed behavior with repair intent"
+    description: "Compare a clean-slate observation and independent test evidence with the controlled repair intent."
+    kind: compliance-review
+    status: pending
+    depends_on: ["automatic-quality-repair-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"]
+    timestamps:
+      created_at: "2026-12-05T15:00:39Z"
+      updated_at: "2026-12-05T15:00:39Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "task-planning-implement-code"
     item: "task-planning"
     title: "Stage and schedule new component work"

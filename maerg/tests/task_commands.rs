@@ -5821,6 +5821,206 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn rust_quality_repair_applies_fixes_or_continues_after_agent_repair() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    for unresolved in [false, true] {
+        let repair_turns = Arc::new(AtomicUsize::new(0));
+        let count = repair_turns.clone();
+        let gateway = MockGateway::serve(
+            move |body| {
+                if String::from_utf8_lossy(body).contains("## Verification Failure (Repair Round") {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+                gateway_text_body("Work complete.")
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = rust_quality_project(&gateway.endpoint);
+        let queue_path = project.path().join("src/TODOS.yaml");
+        let read_queue =
+            || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+        let mut queue = read_queue();
+        let mut independent = queue.tasks[4].clone();
+        independent.depends_on.clear();
+        queue.tasks.truncate(2);
+        queue.tasks.push(independent);
+        fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        let source = project.path().join("src/src/lib.rs");
+        fs::write(&source, "pub fn fixture( ){ }\n").unwrap();
+        if unresolved {
+            fs::write(project.path().join("unresolved"), "").unwrap();
+        }
+        let runner = fake_galla_path(&project);
+        let original = fs::read_to_string(&runner).unwrap();
+        let fixture = format!(
+            r#"  *'"fmt","--check"'*)
+    if grep -q 'fixture( )' src/src/lib.rs; then
+      printf 'Diff in /rust/project/src/src/lib.rs:1:\n'
+      exit 1
+    fi ;;
+  *'"fmt"]'*|*'"clippy","--fix"'*)
+    candidate=$(printf '%s' "$request" | sed -n 's|.*"source":"\([^"]*/quality/src/src\)","destination":"/rust/project/src/src".*|\1|p')
+    [ -n "$candidate" ] || exit 3
+    case "$request" in
+      *'"fmt"]'*) printf 'pub fn fixture() {{}}\n' > "$candidate/lib.rs" ;;
+      *) if [ -f unresolved ]; then
+           printf 'failed to apply a Clippy suggestion\n' >&2
+           exit 101
+         fi
+         printf 'pub fn fixed() {{}}\n' > "$candidate/lib.rs" ;;
+    esac ;;
+  *'"clippy","--offline","--locked"'*)
+    if ! grep -q 'fn fixed' src/src/lib.rs; then
+      if [ -f unresolved ]; then
+        {}
+      fi
+      printf 'error: fixture lint\n --> /rust/project/src/src/lib.rs:1:1\n' >&2
+      exit 101
+    fi
+    ;;
+  *'verification-secret'*)"#,
+            ONLY_DURING_IMPLEMENTATION.replace("one-implement-code", "one-write-tests")
+        );
+        fs::write(
+            &runner,
+            original
+                .replacen("  *'verification-secret'*)", &fixture, 1)
+                .replacen(
+                    r#"  *'"clippy","--offline","--locked"'*)"#,
+                    "  *'unused-check-fixture'*)",
+                    1,
+                ),
+        )
+        .unwrap();
+        let approval = run_kvist(&project, &["task", "approve-policy"]);
+        assert!(approval.status.success(), "{approval:?}");
+        for args in [
+            vec!["add", "src/src/lib.rs", "src/TODOS.yaml"],
+            vec!["commit", "--quiet", "-m", "Stage quality fixture"],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(project.path())
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let output = run_kvist(&project, &["task", "run", "."]);
+        fs::remove_file(runner).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let queue = read_queue();
+        assert_eq!(queue.tasks[2].status, TaskStatus::Completed, "{output:?}");
+        assert_eq!(
+            queue.tasks[0].status,
+            if unresolved {
+                TaskStatus::Blocked
+            } else {
+                TaskStatus::Completed
+            },
+            "{output:?}"
+        );
+        assert_eq!(
+            queue.tasks[1].status,
+            if unresolved {
+                TaskStatus::Pending
+            } else {
+                TaskStatus::Completed
+            },
+            "{output:?}"
+        );
+        assert_eq!(repair_turns.load(Ordering::Relaxed) > 0, unresolved);
+        assert_eq!(
+            fs::read_to_string(source).unwrap(),
+            if unresolved {
+                "pub fn fixture() {}\n"
+            } else {
+                "pub fn fixed() {}\n"
+            }
+        );
+        let journal = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-write-tests.jsonl"),
+        )
+        .unwrap();
+        assert!(journal.contains(r#""command":"cargo fmt""#));
+        assert!(journal.contains(r#""command":"cargo clippy --fix "#));
+        assert_eq!(
+            journal.matches(r#""phase":"quality-fix-applied""#).count(),
+            if unresolved { 1 } else { 2 }
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn go_formatter_edits_the_candidate_before_running_the_approved_tests() {
+    if ![
+        "/usr/bin/gofmt",
+        "/usr/local/go/bin/gofmt",
+        "/usr/local/bin/gofmt",
+    ]
+    .iter()
+    .any(|path| std::path::Path::new(path).is_file())
+    {
+        return;
+    }
+    let gateway = MockGateway::spawn(
+        &gateway_text_body("Work complete."),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "task");
+    fs::write(
+        project.path().join("go.mod"),
+        "module example.invalid/fixture\n",
+    )
+    .unwrap();
+    let source = project.path().join("src/src/fixture.go");
+    fs::write(&source, "package fixture\nfunc Fixture( ){ }\n").unwrap();
+    let runner = fake_galla_path(&project);
+    let original = fs::read_to_string(&runner).unwrap();
+    fs::write(
+        &runner,
+        original.replacen(
+            "  *'verification-secret'*)",
+            r#"  *'/gofmt","-w","/workspace/scratch/quality"'*)
+    candidate=$(printf '%s' "$request" | sed -n 's|.*"source":"\([^"]*\)","destination":"/workspace/scratch".*|\1|p')
+    [ -n "$candidate" ] || exit 3
+    printf 'package fixture\n\nfunc Fixture() {}\n' > "$candidate/quality/src/src/fixture.go"
+    ;;
+  *'"phase":"verification"'*)
+    grep -q '^func Fixture() {}$' src/src/fixture.go || exit 1 ;;
+  *'verification-secret'*)"#,
+            1,
+        ),
+    ).unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    fs::remove_file(runner).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "package fixture\n\nfunc Fixture() {}\n"
+    );
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-write-tests.jsonl"),
+    )
+    .unwrap();
+    assert!(journal.contains(r#""phase":"quality-fix-applied""#));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn rust_verification_process_limit_recovers_in_the_same_attempt() {
     check_rust_verification_process_recovery(0);
     check_rust_verification_process_recovery(1);

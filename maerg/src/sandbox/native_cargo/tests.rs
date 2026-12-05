@@ -167,3 +167,85 @@ fn mandatory_ordered_rust_verification_runs_format_lint_build_before_test() {
         &["test", "--offline", "--locked"]
     );
 }
+
+#[test]
+fn native_repair_requires_writes_to_match_private_scratch() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let toolchain = root.join("toolchain");
+    let runtime = root.join("runtime");
+    let scratch = root.join("scratch");
+    let candidate = scratch.join("quality/src");
+    let cargo = toolchain.join("bin/cargo");
+    for directory in [
+        toolchain.join("bin"),
+        runtime.clone(),
+        candidate.clone(),
+        root.join("src"),
+    ] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    fs::write(&cargo, "").unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    let config = SandboxConfig {
+        runner: "/usr/bin/true".into(),
+        backend: "/usr/bin/bwrap".into(),
+        environment_allowlist: vec![],
+        acquisition: Default::default(),
+    };
+    let backend = BackendIdentity {
+        kind: "bubblewrap".into(),
+        path: "/usr/bin/bwrap".into(),
+        digest: digest_label(b"backend"),
+    };
+    let mut projection =
+        cargo_context::prepare_verification(&config, root, root, Instant::now()).unwrap();
+    let source_grant = projection
+        .grants
+        .iter()
+        .position(|grant| grant.destination == "/rust/project/src")
+        .unwrap();
+    let check = |projection: &cargo_context::CargoContext, command| {
+        let encoded = Request {
+            config: &config,
+            runner_identity: &digest_label(b"runner"),
+            backend: &backend,
+            policy_identity: &digest_label(b"policy"),
+            toolchain_identity: &digest_label(b"toolchain"),
+            toolchain_root: &toolchain,
+            cargo: &cargo,
+            runtime: &runtime,
+            scratch: &scratch,
+            workspace: root,
+            registry: None,
+            git: None,
+            phase: Phase::Verification {
+                command,
+                lockfile_identity: &digest_label(b"lock"),
+                projection: Some(projection),
+                parallelism: CargoParallelism::Normal,
+            },
+        }
+        .encode()
+        .unwrap();
+        galla::validation::parse_and_validate(&encoded)
+    };
+    assert!(check(&projection, OfflineCommand::FormatFix).is_err());
+    let mut writable = projection.clone();
+    writable.grants[source_grant].access = "read-write";
+    writable.grants[source_grant].purpose = "authoring";
+    assert!(check(&writable, OfflineCommand::LintFix).is_err());
+    writable.grants[source_grant].source = candidate.to_str().unwrap().into();
+    for command in [OfflineCommand::FormatFix, OfflineCommand::LintFix] {
+        assert!(check(&writable, command).is_ok());
+    }
+    assert!(check(&writable, OfflineCommand::Lint).is_err());
+    assert!(check(&writable, OfflineCommand::Test).is_err());
+    projection.grants[source_grant].source = candidate.to_str().unwrap().into();
+    assert!(check(&projection, OfflineCommand::FormatFix).is_err());
+}

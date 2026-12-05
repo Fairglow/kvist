@@ -424,7 +424,18 @@ tasks:
      selected task without agent execution. An external quality failure
      after successful authoring can retain an authenticated verification-only
      handoff, which requires explicit recovery and the original run mode.
-4. **Model Capacity**:
+4. **Automatic quality repair**:
+   - During authoring, Kvist tries `cargo fmt` on Rust format failures and
+     offline, locked `cargo clippy --fix` on local Rust lint failures, before
+     asking the agent to repair a remaining failure. For Go modules it runs
+     `gofmt` on owned Go sources before testing. Read-only retries and review
+     phases never apply fixes; independent public-contract writers do not
+     receive automated lint edits.
+   - Fixes are limited to existing source/test files in the task's approved
+     scope. Successful fixes are retained in the attempt and must pass the
+     usual verification. Unresolved, safely observed failures block the task
+     and its dependents; continuous execution continues independent work.
+5. **Model Capacity**:
    - Native authoring and review always query the selected model. Two unavailable
      queries are required before using a configured context hint or, without a
      hint, an explicitly provisional local budget. Invalid metadata, authorization

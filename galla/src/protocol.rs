@@ -46,6 +46,21 @@ pub const PROCESS_LIMIT_DIAGNOSTIC: &str = "galla: process count limit exceeded"
 /// The sole additional native Cargo test target allowed for contract evidence.
 pub const CARGO_CONTRACT_TEST_ARGS: [&str; 5] =
     ["test", "--offline", "--locked", "--test", "kvist-contract"];
+/// Cargo quality commands permitted to edit only a private candidate.
+pub const CARGO_FMT_FIX_ARGS: [&str; 1] = ["fmt"];
+/// Use the full workspace for suggestions and keep all Cargo resolution locked.
+pub const CARGO_CLIPPY_FIX_ARGS: [&str; 8] = [
+    "clippy",
+    "--fix",
+    "--offline",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--all-features",
+    "--allow-no-vcs",
+];
+/// A native quality candidate lives under this private scratch child.
+pub const CARGO_QUALITY_CANDIDATE: &str = "quality";
 /// The only permitted native verification parallelism override.
 pub const SERIAL_CARGO_ENV: [(&str, &str); 2] =
     [("CARGO_BUILD_JOBS", "1"), ("RUST_TEST_THREADS", "1")];

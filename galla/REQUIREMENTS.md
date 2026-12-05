@@ -81,6 +81,11 @@ endpoints remain valid for local graphs. This operation MUST NOT be accepted
 for portable exports, authoring, or acquisition, and MUST NOT authorize arbitrary
 Cargo verbs or additional flags.
 
+For bounded native Cargo quality repair, only the exact formatter and locked
+offline Clippy fix templates MAY bind writable candidate paths. Those paths
+MUST be private children of the request's scratch source, not live checkout
+paths. Other native commands MUST reject these write grants.
+
 ### SR-REQ-NATIVE-REGISTRY-ALIASES
 
 Native Cargo MUST support explicitly approved named Git-index and sparse registry

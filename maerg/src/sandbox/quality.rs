@@ -1,0 +1,426 @@
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
+
+use super::*;
+
+const FILE_LIMIT: u64 = 1024 * 1024;
+const TOTAL_LIMIT: usize = 8 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 4096;
+const CANDIDATE: &str = galla::protocol::CARGO_QUALITY_CANDIDATE;
+const GOFMT: &str = "gofmt";
+const GOFMT_ROOT: &str = "/workspace/scratch/quality";
+const GOFMT_ARGS: [&str; 2] = ["-w", GOFMT_ROOT];
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum QualityFix {
+    Rustfmt,
+    Clippy,
+    Gofmt,
+}
+
+impl QualityFix {
+    pub(crate) fn for_failed_check(command: &str) -> Option<Self> {
+        match command.split_whitespace().nth(1)? {
+            "fmt" if command == "cargo fmt --check" => Some(Self::Rustfmt),
+            "clippy" if command.starts_with("cargo clippy ") => Some(Self::Clippy),
+            _ => None,
+        }
+    }
+
+    fn cargo(self) -> Option<native_cargo::OfflineCommand> {
+        match self {
+            Self::Rustfmt => Some(native_cargo::OfflineCommand::FormatFix),
+            Self::Clippy => Some(native_cargo::OfflineCommand::LintFix),
+            Self::Gofmt => None,
+        }
+    }
+
+    pub(crate) fn command(self) -> String {
+        match self.cargo() {
+            Some(command) => format!("cargo {}", command.arguments().join(" ")),
+            None => format!("{GOFMT} {}", GOFMT_ARGS.join(" ")),
+        }
+    }
+
+    pub(crate) fn approval_digest() -> String {
+        digest_label(
+            [Self::Rustfmt, Self::Clippy, Self::Gofmt]
+                .map(Self::command)
+                .join("\n")
+                .as_bytes(),
+        )
+    }
+
+    pub(crate) fn gofmt_source_error(command: &str, stderr: &str) -> bool {
+        command == Self::Gofmt.command()
+            && stderr.lines().any(|line| {
+                line.strip_prefix(GOFMT_ROOT)
+                    .is_some_and(|path| path.starts_with('/') && path.contains(".go:"))
+            })
+    }
+}
+
+pub(crate) enum FixAttempt {
+    Unavailable(String),
+    Ran(ExecutionResult, std::result::Result<Vec<FixEdit>, String>),
+}
+
+pub(crate) struct FixEdit {
+    pub(crate) relative_path: PathBuf,
+    pub(crate) original_digest: String,
+    pub(crate) contents: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run(
+    fix: QualityFix,
+    config: &SandboxConfig,
+    project: &Path,
+    admission: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source: TaskSource<'_>,
+    roots: &[&Path],
+    options: ExecutionOptions,
+    cancellation: &sav::CancellationToken,
+) -> Result<FixAttempt> {
+    if let Some(command) = fix.cargo() {
+        return with_offline_cargo_workspace(
+            config,
+            project,
+            admission,
+            source,
+            Some(cancellation),
+            |request, projection| {
+                let Some(projection) = projection else {
+                    return Ok(FixAttempt::Unavailable("no Cargo projection".into()));
+                };
+                let root = request.scratch_host_dir.join(CANDIDATE);
+                let mut candidate = Candidate::new(&root);
+                let mut projection = projection.clone();
+                let mut writable = false;
+                for grant in &mut projection.grants {
+                    let relative = Path::new(&grant.destination)
+                        .strip_prefix("/rust/project")
+                        .map_err(|_| {
+                            invalid_request_input(config, "unexpected Cargo projection")
+                        })?;
+                    if !roots.iter().any(|root| relative.starts_with(root)) {
+                        continue;
+                    }
+                    let path = Path::new(&grant.source);
+                    if let Err(error) = candidate.stage(path, relative, None) {
+                        return Ok(unavailable(path, error));
+                    }
+                    let copy = canonical_source_str(
+                        config,
+                        &root.join(relative),
+                        "resolve private quality candidate",
+                    )?;
+                    grant.identity = digest_label(copy.as_bytes());
+                    grant.source = copy;
+                    grant.access = "read-write";
+                    grant.purpose = "authoring";
+                    writable = true;
+                }
+                if !writable {
+                    return Ok(FixAttempt::Unavailable(
+                        "no task-owned files in the Cargo projection".into(),
+                    ));
+                }
+                let result = execute_offline_cargo_request(
+                    config,
+                    request,
+                    options,
+                    command,
+                    Some(&projection),
+                    CargoParallelism::Normal,
+                    Some(cancellation),
+                )?;
+                Ok(candidate.finish(result, "rs"))
+            },
+        );
+    }
+
+    let scratch = tempfile::tempdir().map_err(|source| KvistError::Io {
+        operation: "create private formatter scratch",
+        path: project.to_owned(),
+        source,
+    })?;
+    let root = scratch.path().join(CANDIDATE);
+    let mut candidate = Candidate::new(&root);
+    for relative in roots {
+        let path = source.project_dir.join(relative);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            _ => {}
+        }
+        if let Err(error) = candidate.stage(&path, relative, Some("go")) {
+            return Ok(unavailable(&path, error));
+        }
+    }
+    if candidate.files.is_empty() {
+        return Ok(FixAttempt::Unavailable("no task-owned Go files".into()));
+    }
+    let program = [
+        "/usr/bin/gofmt",
+        "/usr/local/go/bin/gofmt",
+        "/usr/local/bin/gofmt",
+    ]
+    .into_iter()
+    .find_map(|path| Path::new(path).canonicalize().ok());
+    let Some(program) = program.as_deref().and_then(Path::to_str) else {
+        return Ok(FixAttempt::Unavailable(
+            "gofmt is not installed in a system Go location".into(),
+        ));
+    };
+    let result = execute_with_cancellation(
+        config,
+        ExecutionRequest {
+            project_root: project,
+            vcs_selection: admission.vcs,
+            component_dir: source.component_dir,
+            phase: ExecutionPhase::Verification,
+            program,
+            arguments: &GOFMT_ARGS.map(str::to_owned),
+            environment: BTreeMap::new(),
+            read_only_mounts: &[],
+            scratch_host_dir: Some(scratch.path()),
+            backend: admission.backend,
+            policy_identity: admission.policy_identity,
+        },
+        options,
+        admission.runner,
+        cancellation,
+    )?;
+    Ok(candidate.finish(result, "go"))
+}
+
+fn unavailable(path: &Path, error: io::Error) -> FixAttempt {
+    FixAttempt::Unavailable(format!("cannot stage {}: {error}", path.display()))
+}
+
+struct Candidate<'a> {
+    root: &'a Path,
+    files: BTreeMap<PathBuf, String>,
+    entries: usize,
+    bytes: usize,
+}
+
+impl<'a> Candidate<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            files: BTreeMap::new(),
+            entries: 0,
+            bytes: 0,
+        }
+    }
+
+    fn stage(&mut self, path: &Path, relative: &Path, extension: Option<&str>) -> io::Result<()> {
+        walk(
+            path,
+            relative,
+            &mut self.entries,
+            |path, relative, metadata| {
+                let target = self.root.join(relative);
+                if metadata.is_dir() {
+                    return fs::create_dir_all(target);
+                }
+                if extension.is_some_and(|ext| !has_extension(path, ext)) {
+                    return Ok(());
+                }
+                let bytes = read(path, &mut self.bytes)?;
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)?
+                    .write_all(&bytes)?;
+                self.files.insert(relative.to_owned(), raw_digest(&bytes));
+                Ok(())
+            },
+        )
+    }
+
+    fn finish(self, result: ExecutionResult, extension: &str) -> FixAttempt {
+        let edits = if result.output.status.success()
+            && !result.cancelled
+            && !result.timed_out
+            && !result.output_limit_exceeded
+            && !result.process_limit_exceeded()
+        {
+            self.edits(extension).map_err(|error| error.to_string())
+        } else {
+            Ok(Vec::new())
+        };
+        FixAttempt::Ran(result, edits)
+    }
+
+    fn edits(&self, extension: &str) -> io::Result<Vec<FixEdit>> {
+        let mut seen = BTreeSet::new();
+        let mut edits = Vec::new();
+        let mut bytes = 0;
+        walk(
+            self.root,
+            Path::new(""),
+            &mut 0,
+            |path, relative, metadata| {
+                if metadata.is_dir() {
+                    return Ok(());
+                }
+                let Some(original) = self.files.get(relative) else {
+                    return Err(io::Error::other("fixer created an unexpected file"));
+                };
+                if metadata.nlink() != 1 {
+                    return Err(io::Error::other("fixer produced a hard-linked file"));
+                }
+                seen.insert(relative.to_owned());
+                let next = read(path, &mut bytes)?;
+                if raw_digest(&next) != *original {
+                    if !has_extension(relative, extension) {
+                        return Err(io::Error::other("fixer modified a non-source input"));
+                    }
+                    let contents = String::from_utf8(next).map_err(io::Error::other)?;
+                    edits.push(FixEdit {
+                        relative_path: relative.to_owned(),
+                        original_digest: original.clone(),
+                        contents,
+                    });
+                }
+                Ok(())
+            },
+        )?;
+        if seen.len() != self.files.len() {
+            return Err(io::Error::other("fixer removed one or more inputs"));
+        }
+        edits.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        Ok(edits)
+    }
+}
+
+fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension().is_some_and(|value| value == extension)
+}
+
+fn raw_digest(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(bytes))
+}
+
+fn read(path: &Path, total: &mut usize) -> io::Result<Vec<u8>> {
+    use nix::{fcntl::openat, sys::stat::Mode};
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing candidate parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing candidate filename"))?;
+    let parent = crate::file_io::open_directory_no_links(parent)?;
+    let file = File::from(openat(
+        &parent,
+        name,
+        OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
+        Mode::empty(),
+    )?);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(
+            "quality candidate inputs must be regular files",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_LIMIT + 1).read_to_end(&mut bytes)?;
+    *total += bytes.len();
+    if bytes.len() as u64 > FILE_LIMIT || *total > TOTAL_LIMIT {
+        return Err(io::Error::other(
+            "quality candidate exceeds its source byte limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn walk(
+    path: &Path,
+    relative: &Path,
+    entries: &mut usize,
+    mut visit: impl FnMut(&Path, &Path, &fs::Metadata) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut pending = vec![(path.to_owned(), relative.to_owned())];
+    while let Some((path, relative)) = pending.pop() {
+        *entries += 1;
+        if *entries > ENTRY_LIMIT || relative.components().count() > 64 {
+            return Err(io::Error::other("quality candidate exceeds its path limit"));
+        }
+        let metadata = fs::symlink_metadata(&path)?;
+        if (!metadata.is_dir() && !metadata.is_file()) || path.canonicalize()? != path {
+            return Err(io::Error::other(
+                "quality candidate contains a linked or special path",
+            ));
+        }
+        visit(&path, &relative, &metadata)?;
+        if metadata.is_dir() {
+            let directory = crate::file_io::open_directory_no_links(&path)?;
+            for entry in fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))? {
+                if pending.len() + *entries >= ENTRY_LIMIT {
+                    return Err(io::Error::other("quality candidate exceeds its path limit"));
+                }
+                let entry = entry?;
+                pending.push((
+                    path.join(entry.file_name()),
+                    relative.join(entry.file_name()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_accepts_only_changes_to_existing_language_files() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().join("original");
+        let scratch = tempfile::tempdir().unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("lib.rs"), "pub fn f( ) {}\n").unwrap();
+        fs::write(root.join("fixture.txt"), "keep\n").unwrap();
+        let mut candidate = Candidate::new(scratch.path());
+        candidate.stage(&root, Path::new("src"), None).unwrap();
+        let path = candidate.root.join("src");
+        fs::write(path.join("lib.rs"), "pub fn f() {}\n").unwrap();
+        let edits = candidate.edits("rs").unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].relative_path, Path::new("src/lib.rs"));
+        assert_eq!(edits[0].original_digest, raw_digest(b"pub fn f( ) {}\n"));
+        assert_eq!(edits[0].contents, "pub fn f() {}\n");
+        assert_eq!(
+            fs::read_to_string(root.join("lib.rs")).unwrap(),
+            "pub fn f( ) {}\n"
+        );
+
+        let other = path.join("fixture.txt");
+        fs::write(&other, "changed").unwrap();
+        assert!(
+            candidate
+                .edits("rs")
+                .is_err_and(|error| error.to_string().contains("non-source"))
+        );
+        fs::remove_file(other).unwrap();
+        assert!(
+            candidate
+                .edits("rs")
+                .is_err_and(|error| error.to_string().contains("removed"))
+        );
+        fs::write(path.join("added.rs"), "").unwrap();
+        assert!(
+            candidate
+                .edits("rs")
+                .is_err_and(|error| error.to_string().contains("unexpected"))
+        );
+    }
+}

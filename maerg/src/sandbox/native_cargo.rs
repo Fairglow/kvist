@@ -19,7 +19,9 @@ const METADATA_ARGS: [&str; 6] = [
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum OfflineCommand {
     Format,
+    FormatFix,
     Lint,
+    LintFix,
     Build,
     Test,
     ContractTest,
@@ -32,6 +34,7 @@ impl OfflineCommand {
     pub(super) fn arguments(self) -> &'static [&'static str] {
         match self {
             Self::Format => &["fmt", "--check"],
+            Self::FormatFix => &galla::protocol::CARGO_FMT_FIX_ARGS,
             Self::Lint => &[
                 "clippy",
                 "--offline",
@@ -41,6 +44,7 @@ impl OfflineCommand {
                 "-D",
                 "warnings",
             ],
+            Self::LintFix => &galla::protocol::CARGO_CLIPPY_FIX_ARGS,
             Self::Build => &["build", "--offline", "--locked"],
             Self::Test => &VERIFY_ARGS,
             Self::ContractTest => &galla::protocol::CARGO_CONTRACT_TEST_ARGS,

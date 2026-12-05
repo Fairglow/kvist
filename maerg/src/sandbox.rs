@@ -42,6 +42,8 @@ mod cargo_context;
 pub(crate) use cargo_context::stage_native_admission_workspace;
 #[path = "sandbox/native_cargo.rs"]
 mod native_cargo;
+#[path = "sandbox/quality.rs"]
+pub(crate) mod quality;
 #[path = "sandbox/rust_environment.rs"]
 mod rust_environment;
 

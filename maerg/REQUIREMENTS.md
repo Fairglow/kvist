@@ -407,6 +407,20 @@ and concurrent landing edits including permission-only drift.
    blocked, continue independent ready work without changing manifests,
    provisioning on the host, or overriding shared readiness failures.
 
+### REQ-AUTOMATIC-QUALITY-REPAIR
+
+1. During active authoring attempts, run applicable deterministic formatters
+   before asking the model to fix formatting, and try native Clippy fixes
+   before sending a remaining local lint failure back to the model.
+2. Fixers MUST run offline on disposable copies of approved task inputs. Only
+   validated changes to existing task-owned language source files MAY be
+   applied. Approval, public test assertions, and read-only verification
+   paths MUST NOT gain write authority. Require a fresh verification pass
+   after applying fixes; fixer success alone never completes a task.
+3. An unresolved, safely observed quality failure MUST keep the task and its
+   dependencies from advancing without preventing independent ready work.
+   Cancellation, inconsistent evidence and uncertain writes MUST still fence.
+
 ## Quality requirements and constraints
 
 1. **MSRV and Platform**: `maerg` MUST compile on stable Rust 2024 with MSRV

@@ -70,6 +70,12 @@ Galla processes log and state outputs according to scope:
 
 ## Provided interfaces
 
+Native Cargo verification accepts the fixed `cargo fmt` and offline locked
+`cargo clippy --fix` repair forms only with a projected workspace. A writable
+repair grant must bind a matching path from the private `quality` tree inside
+the scratch source into `/rust/project`; the verification forms do not permit
+those grants. Native dependency data remains read-only.
+
 The executable is named `galla`. It provides three protocol modes and an
 exec mode:
 
