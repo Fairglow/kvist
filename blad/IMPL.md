@@ -3,34 +3,31 @@
 
 ## Observed public contract
 
-## Source-only observation
+# Source-Only Observation
 
-I only have 62 path entries, two prerequisite records, and partial excerpts. I did not execute the tests or inspect the full source.
+## Verified from supplied evidence
+- The snapshot reports 65 source files, but only a prioritized path map is provided. The note explicitly says exact lines should be requested before drawing source conclusions.
+- A recorded prerequisite verification for blad-viewport-location-correction-contract-tests, attempt-0002, is success. The command is cargo test --offline --locked --test kvist-contract, the expected result is green, the listed regression tests are test_embedded_location_api and test_standalone_location_footer, and the source scopes are marked as matching current scopes.
+- A second recorded prerequisite verification for blad-viewport-location-correction, attempt-0001, is success, but it is marked as not matching current source scopes. The contract_tests hash in that record differs from the current contract_tests hash, so that older success cannot be treated as current-state evidence.
+- The supplied test excerpt from tests/blad/contract.rs contains two setup fragments. Lines 364-372 show test_standalone_location_footer creating a temporary fixture, writing a numbered document, starting pty::Viewer with plain text, width 72, and height HEIGHT, then setting body_rows to HEIGHT minus 2 and last_progression to negative infinity. Lines 396-404 show test_embedded_location_api constructing a Viewport with top 0, left 0, width 40, and height HEIGHT, with a comment referencing the embedding API and absence of standalone chrome.
+- The requested source excerpts for src/viewport.rs and src/viewer_navigation.rs are not present. Both are marked as literal not found in this path, so no relevant implementation lines were observed.
 
-### Recorded verification
-- The record for blad-polyglot-source-contract-tests, attempt-0014, states success for cargo test --offline --locked --test kvist-contract, expected green, with regression test test_polyglot_source_detection_and_highlighting. Its source scopes are marked as matching the current snapshot.
-- The record for blad-polyglot-source-render-documents, attempt-0013, states success for cargo test --offline --locked, expected green, with regression display::tests::source_document_rendering_preserves_wrap_and_line_numbers. Its source scopes are marked as not matching the current snapshot; specifically, the contract_tests hash differs from the matching record, so this broad green result should not be treated as current full-suite evidence.
+## Not verified or only suspected
+- The actual standalone location footer behavior cannot be verified from the supplied evidence.
+- The actual embedded API location behavior cannot be verified from the supplied evidence.
+- Any correction calculation, progression monotonicity, footer height reservation, or width and height handling cannot be verified because the relevant source lines and test assertions are missing.
+- The test comment suggests intended rule coverage, but without exact source lines and assertion output, intended design and compliance are not established.
 
-### Observed excerpts
-- tests/blad/contract.rs, around lines 175-223, contains test_polyglot_source_detection_and_highlighting. It renders the same source content through Fixtures::new('polyglot') as a Rust path, an extensionless script, and a Rust path with explicit Python syntax. It compares role/style helpers: ordinary_name is checked separately from fn in the Rust rendering and from def in the Python rendering. For fn and def, it expects the Rust rendering styles to differ from the Python rendering styles, and the explicit Python rendering styles to equal the Python rendering styles. It then renders a literal line under an unknown extension and under a Rust extension with an unsupported syntax, and expects exactly one style for that literal. That is consistent with a plain/no-emphasis expectation, but the excerpt does not show the style value or fallback source.
-- The same file begins test_diff_and_log_highlighting near line 220 using a diff fixture. The supplied excerpt stops before the test assertions, so no diff or log behavior can be observed.
-- src/display.rs, around lines 1053-1101, contains source_document_rendering_preserves_wrap_and_line_numbers. It calls Document::render_typed with width 17, a line-number flag, default render options, and document_syntax(None, Some(path), source). For a Rust source string it asserts multiple wrapped lines, gutter 2 when numbers are on, width limit 14, a 38; ANSI sequence in the first clipped line, and that the concatenated plain line text equals the original source. With numbers off it asserts gutter 0, content width 16, width limit 16, a 38; sequence, and the same plain-text fidelity. It starts a notes.unknown literal case, but the excerpt ends before the assertion completes.
-- src/display.rs, around lines 384-392, shows production-looking code where current_source computes source from content, stream, and stdin_tab, then a render closure calls Document::render_typed with cols, line_numbers, width_limit, options, and document_syntax(syntax, path, source). This only shows that syntax is passed into typed rendering; it does not show how syntax is selected, whether shebangs are considered, or how unsupported syntax is handled.
-- src/markdown.rs: the requested literal was not found, so no Markdown-specific source behavior can be observed from the supplied material.
+## Material discrepancies and missing checks
+- Exact source lines from src/viewport.rs are missing. Needed checks include the functions or constants that compute location, apply correction, reserve footer rows, and consume viewport dimensions.
+- Exact source lines from src/viewer_navigation.rs are missing. Needed checks include the navigation or scroll state transitions that update location.
+- The contract test excerpt stops after setup code. The remaining assertions in tests/blad/contract.rs are needed to observe expected outputs, failure conditions, and progression checks.
+- Definitions or observed behavior for HEIGHT, PLAIN_TEXT, numbered_document, and pty::Viewer::start are needed to connect test setup to source behavior.
+- A current detailed test transcript or cargo test output for the contract target is missing. The recorded success field is metadata, not an observed test run transcript.
+- The older successful prerequisite run has a different contract_tests hash, so it should not be used to certify the current snapshot.
 
-### Suspected but not source-verified
-- The contract test seems intended to pin polyglot syntax precedence: explicit syntax overrides extension, and extension overrides a foreign shebang. This is inferred only from test assertions, not from the implementation.
-- The display test seems intended to verify that source documents preserve wrapping, line numbers, syntect-style ANSI styling, and plain-text content. This is inferred from assertions, not from complete rendering source.
-- The unknown or unsupported syntax case seems intended to prevent syntax emphasis for ordinary text, but the fallback implementation and exact style meaning are not shown.
-
-### Missing checks and discrepancies
-- No full source is available for document_syntax, current_source, Fixtures::render, styles_for, assert_distinct_roles, shebang detection, the syntax registry, unsupported-syntax fallback, or Markdown handling. The coverage note says only a prioritized path map is shown, so exact-line source conclusions are unavailable.
-- No full test bodies or per-test logs are available. The prerequisite records summarize green outcomes and list regression tests, but they do not prove that --test kvist-contract executed the named test against the current contract_tests content.
-- The broad cargo test record is not aligned with the current source scopes because its contract_tests hash differs from the record marked current. A current full-suite green result is missing.
-- src/markdown.rs content for the requested literal is missing, so Markdown or plain-text behavior in that path cannot be confirmed.
-- No evidence verifies that a style count of one means plain rather than a single non-syntax highlight; the assertion alone is insufficient.
-
-Without those checks, the supplied material supports only the recorded outcomes and the limited observed test/source excerpts above.
+## Conclusion
+The supplied evidence verifies only that two relevant test functions appear in the contract excerpt and that a matching-scope prerequisite record is marked green. It does not verify the actual viewport location correction behavior, because the relevant source excerpts and full test assertions are absent.
 
 ## Observed requirements and constraints
 
@@ -38,6 +35,6 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 
 ## Observed internal design and failure paths
 
-Source evidence digest: sha256:31a88b8e8bb9ffc77e89526dd1bf5186129cc8b0ba12bfce99a9508e045608e1
+Source evidence digest: sha256:fe1c283a82e1f59c5896a49c276bb886c26f92c98dc0374ca8dbdaf82697ff36
 
 See the independent report for observations and evidence limitations.

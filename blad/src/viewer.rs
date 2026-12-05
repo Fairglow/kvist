@@ -325,8 +325,16 @@ impl DocumentViewer {
     }
 }
 
+/// The document rows visible inside a host viewport rectangle.
+///
+/// Unlike the standalone frame, the embedded viewer draws no header or
+/// footer of its own: the host owns all chrome outside the sub-viewport, so
+/// every host row carries a document row and the location bounds must span
+/// the full rectangle (R-019 with R-008). Reserving a chrome row here would
+/// make `location_summary`, the scroll clamp and paging disagree with the
+/// rows actually rendered.
 fn visible_rows(rows: u16) -> usize {
-    usize::from(rows.saturating_sub(2))
+    usize::from(rows)
 }
 
 fn render_options(options: &ViewerOptions) -> RenderOptions {
@@ -597,6 +605,119 @@ mod tests {
             text.contains("row 00"),
             "the first document row must render at the top: {text:?}"
         );
+    }
+
+    #[test]
+    fn embedded_location_summary_matches_the_rendered_rows() {
+        // R-019 with R-008: the host owns the whole viewport rectangle, so the
+        // embedded viewer consumes no footer row and every host row carries a
+        // document line. `location_summary` must report exactly the bounds of
+        // the rows actually rendered, including after paging to the bottom.
+        let content = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\n";
+        let mut viewer = DocumentViewer::from_text(
+            content,
+            ViewerOptions {
+                syntax: Some("text".into()),
+                ..ViewerOptions::default()
+            },
+        );
+        let viewport = Viewport {
+            top: 0,
+            left: 0,
+            width: 20,
+            height: 4,
+        };
+
+        // The plain-text override pins the line layout: the eight source
+        // lines render one per row with no Markdown blank separators.
+        let mut buf = sentinel_buffer(ratatui::layout::Rect::new(0, 0, 20, 4));
+        viewer.render(viewport, &mut buf);
+        let text = rendered_text(&buf, &viewport);
+        assert_eq!(
+            text.lines().map(str::trim).collect::<Vec<_>>(),
+            ["alpha", "beta", "gamma", "delta"],
+            "the embedded viewport renders the host rows directly: {text:?}"
+        );
+        assert_eq!(viewer.location_summary(), "[  0.0%] L1-4/8 TOP");
+
+        // Progression: one documented vertical scroll moves the window by
+        // exactly one row and the summary stays in step (R-011 semantics).
+        assert_eq!(
+            viewer.handle_event(&key(KeyCode::Down)),
+            EventOutcome::Handled
+        );
+        let mut buf = sentinel_buffer(ratatui::layout::Rect::new(0, 0, 20, 4));
+        viewer.render(viewport, &mut buf);
+        let text = rendered_text(&buf, &viewport);
+        assert_eq!(
+            text.lines().map(str::trim).collect::<Vec<_>>(),
+            ["beta", "gamma", "delta", "epsilon"],
+            "the rendered window moved with the scroll: {text:?}"
+        );
+        // The canonical progression is `offset / (total - visible)`: one row of
+        // 1 against 8 - 4 scrollable rows is 25.0%, the same formula the
+        // standalone footer uses (R-008), so the two reports stay in step.
+        assert_eq!(viewer.location_summary(), "[ 25.0%] L2-5/8 SCROLL");
+
+        // Bottom: the documented vertical navigation to the end agrees with
+        // the last rendered rows and reports the terminal window.
+        assert_eq!(
+            viewer.handle_event(&key(KeyCode::Char('G'))),
+            EventOutcome::Handled
+        );
+        let mut buf = sentinel_buffer(ratatui::layout::Rect::new(0, 0, 20, 4));
+        viewer.render(viewport, &mut buf);
+        let text = rendered_text(&buf, &viewport);
+        assert_eq!(
+            text.lines().map(str::trim).collect::<Vec<_>>(),
+            ["epsilon", "zeta", "eta", "theta"],
+            "the bottom window renders the final rows: {text:?}"
+        );
+        assert_eq!(viewer.location_summary(), "[100.0%] L5-8/8 BOTTOM");
+        for row in text.lines() {
+            assert!(
+                row.ends_with(' '),
+                "rightmost cell must terminate in whitespace: {row:?}"
+            );
+            assert!(
+                !row.contains('█') && !row.contains('│') && !row.contains('░'),
+                "no scrollbar glyphs may render: {row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_viewport_height_is_not_reduced_for_chrome() {
+        // The standalone frame reserves header and footer rows, but the
+        // embedded viewer must not take a host-owned footer row (R-019):
+        // a height of 3 still reports and renders three body rows.
+        let content = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+        let mut viewer = DocumentViewer::from_text(
+            content,
+            ViewerOptions {
+                syntax: Some("text".into()),
+                ..ViewerOptions::default()
+            },
+        );
+        let viewport = Viewport {
+            top: 2,
+            left: 1,
+            width: 12,
+            height: 3,
+        };
+        let mut buf = sentinel_buffer(ratatui::layout::Rect::new(0, 0, 14, 6));
+        viewer.render(viewport, &mut buf);
+        let text = rendered_text(&buf, &viewport);
+        assert_eq!(
+            text.lines().map(str::trim).collect::<Vec<_>>(),
+            ["one", "two", "three"],
+            "the full rectangle stays document rows: {text:?}"
+        );
+        assert_eq!(viewer.location_summary(), "[  0.0%] L1-3/8 TOP");
+        // Rows outside the host rectangle keep their sentinel.
+        assert_eq!(buf[(0, 0)].symbol(), SENTINEL);
+        assert_eq!(buf[(0, 1)].symbol(), SENTINEL);
+        assert_eq!(buf[(0, 5)].symbol(), SENTINEL);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::viewer_files::{OpenFile, Position, edit_file, load_files, tab_title};
 use crate::viewer_navigation::{HELP, follow_key, link_spans, reveal, spatial_link};
 use crate::viewer_reload::{FileWatch, read_document_source, read_reload_source};
 use crate::viewer_terminal::{TerminalGuard, require_controlling_terminal, wait_event};
-use crate::viewport::{Document, Frame, Painter};
+use crate::viewport::{Document, Frame, Painter, status_for};
 
 /// Check if stdout is a TTY (interactive terminal).
 fn is_tty() -> bool {
@@ -1014,17 +1014,18 @@ fn viewer_session(
 }
 
 /// Build the window location indicator per CONTRACT.md:
-/// `[ <percentage>%] L<start>-<end>/<total> <STATUS>`
+/// `[ <percentage>%] L<start>-<end>/<total> <STATUS>`.
+///
+/// The `<STATUS>` token is the canonical one shared with the embedded
+/// [`crate::DocumentViewer::location_summary`], so the standalone footer and
+/// the embedded location API can never drift apart (R-008).
 fn location_indicator(pct: f64, start: usize, end: usize, total_lines: usize) -> String {
     let start_1 = if total_lines == 0 { 0 } else { start + 1 };
-    let status = if start == 0 {
-        "TOP"
-    } else if end >= total_lines {
-        "BOTTOM"
-    } else {
-        "SCROLL"
-    };
-    format!("[{:5.1}%] L{start_1}-{end}/{total_lines} {status}", pct)
+    format!(
+        "[{:5.1}%] L{start_1}-{end}/{total_lines} {}",
+        pct,
+        status_for(start, end, total_lines)
+    )
 }
 
 /// One structured agent tool call record for inspection (R-009, R-010).
@@ -1353,5 +1354,27 @@ mod tests {
             "BOTTOM line range: {indicator}"
         );
         assert!(indicator.ends_with("BOTTOM"), "BOTTOM status: {indicator}");
+    }
+
+    #[test]
+    fn standalone_footer_status_matches_the_embedded_location_api() {
+        // R-008: the standalone footer and the embedded
+        // `DocumentViewer::location_summary` share the canonical `<STATUS>`
+        // token, so the two location reports cannot drift apart for the same
+        // visible window.
+        for (start, end, total_lines) in [(0, 10, 50), (20, 30, 50), (40, 50, 50)] {
+            let indicator = location_indicator(0.0, start, end, total_lines);
+            let status = indicator
+                .rsplit_once(' ')
+                .expect("the indicator ends with the status token")
+                .1;
+            assert_eq!(
+                status,
+                crate::viewport::status_for(start, end, total_lines),
+                "standalone footer status for L{}-{} of {total_lines}",
+                start + 1,
+                end
+            );
+        }
     }
 }

@@ -327,7 +327,7 @@ fn assert_body(rows: &[String], lines: std::ops::RangeInclusive<u32>, status: &s
     }
 }
 
-fn assert_location(text: &str, start: u32, end: u32, status: &str) {
+fn assert_location(text: &str, start: u32, end: u32, status: &str) -> f64 {
     let pattern = regex::Regex::new(r"\[ *(\d+\.\d)%\] L(\d+)-(\d+)/(\d+) (TOP|BOTTOM|SCROLL)\b")
         .expect("valid location pattern");
     let mut matches = pattern.captures_iter(text);
@@ -348,14 +348,17 @@ fn assert_location(text: &str, start: u32, end: u32, status: &str) {
         (start, end, TOTAL_LINES, status),
         "{status} location indicator must match visible contents: {text:?}"
     );
+    let progression: f64 = caps[1].parse().expect("numeric percentage");
+    assert!(
+        (0.0..=100.0).contains(&progression),
+        "{text:?} progression must stay within 0.0%..=100.0%"
+    );
     match status {
-        "TOP" => assert_eq!(&caps[1], "0.0", "{text:?}"),
-        "BOTTOM" => assert_eq!(&caps[1], "100.0", "{text:?}"),
-        _ => {
-            let progression = caps[1].parse::<f64>().expect("numeric percentage");
-            assert!((0.0..=100.0).contains(&progression), "{text:?}");
-        }
+        "TOP" => assert_eq!(progression, 0.0, "{text:?}"),
+        "BOTTOM" => assert_eq!(progression, 100.0, "{text:?}"),
+        _ => {}
     }
+    progression
 }
 
 /// R-007 and R-008 through the standalone CLI, including its own footer.
@@ -366,6 +369,7 @@ fn test_standalone_location_footer() {
     fs::write(&document, numbered_document()).expect("write standalone viewport fixture");
     let mut viewer = pty::Viewer::start(&document, PLAIN_TEXT, 72, HEIGHT);
     let body_rows = u32::from(HEIGHT - 2);
+    let mut last_progression = f64::NEG_INFINITY;
     for (keys, start, status) in [
         (&b""[..], 1, "TOP"),
         (b"\x1b[6~", body_rows + 1, "SCROLL"), // PageDown
@@ -380,7 +384,12 @@ fn test_standalone_location_footer() {
             Some(' '),
             "{status} footer must end in natural whitespace: {footer:?}"
         );
-        assert_location(footer, start, end, status);
+        let progression = assert_location(footer, start, end, status);
+        assert!(
+            progression > last_progression,
+            "{status} footer progression {progression} must advance past the previous frame"
+        );
+        last_progression = progression;
     }
 }
 
@@ -403,6 +412,7 @@ fn test_embedded_location_api() {
         },
     );
     let body_rows = u32::from(viewport.height);
+    let mut last_progression = f64::NEG_INFINITY;
     for (key, start, status) in [
         (None, 1, "TOP"),
         (Some(KeyCode::PageDown), body_rows + 1, "SCROLL"),
@@ -436,6 +446,11 @@ fn test_embedded_location_api() {
             .collect();
         let end = start + body_rows - 1;
         assert_body(&rows, start..=end, status);
-        assert_location(&viewer.location_summary(), start, end, status);
+        let progression = assert_location(&viewer.location_summary(), start, end, status);
+        assert!(
+            progression > last_progression,
+            "{status} location_summary progression {progression} must advance past the previous frame"
+        );
+        last_progression = progression;
     }
 }

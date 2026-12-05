@@ -3347,7 +3347,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in unified diff and structured log rendering."
     expected_outcome: "A source review records findings on classification, hunk and severity styling, and shared rendering and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: awaiting-decision
     depends_on:
       - "blad-diff-log-contract-tests"
     requirements:
@@ -3355,9 +3355,9 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T09:27:42Z"
+      updated_at: "2026-12-05T12:29:20Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/blad/.kvist/attention/blad-diff-log-source-review.md. Raw proposal evidence: /opt/proj/kvist/./blad/.kvist/continuous-reviews."
     recovery_state: null
     disposition: reset
   - id: "blad-diff-log-security-audit"
@@ -3454,7 +3454,7 @@ tasks:
     purpose: "Resolve the R-007/R-008 discrepancy without weakening a failed independent test or taking a row away from existing embedding hosts."
     expected_outcome: "Standalone frames show the location footer; embedded body rows and location_summary agree without consuming a host-owned footer row. The retained failure is available for review before any independent fixture correction or retry."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-viewport-location-implement-code"
     requirements:
@@ -3467,8 +3467,8 @@ tasks:
       - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-05T08:59:00Z"
-      updated_at: "2026-12-05T10:07:54Z"
-      completed_at: null
+      updated_at: "2026-12-05T12:44:01Z"
+      completed_at: "2026-12-05T12:44:01Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-tool-inspection-implement-code"
@@ -3809,7 +3809,7 @@ tasks:
     purpose: "Verify R-007, R-008 and R-019 without conflating standalone and host-owned chrome."
     expected_outcome: "Both public cases run and pass. The standalone footer and embedded location_summary each agree with the first and last visible rows."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "blad-viewport-location-correction"
     requirements:
@@ -3821,8 +3821,8 @@ tasks:
       - "test_standalone_location_footer"
     timestamps:
       created_at: "2026-12-05T10:07:54Z"
-      updated_at: "2026-12-05T11:39:46Z"
-      completed_at: null
+      updated_at: "2026-12-05T12:58:45Z"
+      completed_at: "2026-12-05T12:58:45Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-viewport-location-correction-source-review"
@@ -3833,7 +3833,7 @@ tasks:
     purpose: "Find correctness and maintainability defects independently of implementation."
     expected_outcome: "Record concrete findings or the limits of the reviewed evidence."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-viewport-location-correction-contract-tests"
     requirements:
@@ -3841,8 +3841,8 @@ tasks:
       - "REQUIREMENTS.md#R-019"
     timestamps:
       created_at: "2026-12-05T10:07:54Z"
-      updated_at: "2026-12-05T10:07:54Z"
-      completed_at: null
+      updated_at: "2026-12-05T13:06:49Z"
+      completed_at: "2026-12-05T13:06:49Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-viewport-location-correction-security-audit"
@@ -3853,7 +3853,7 @@ tasks:
     purpose: "Check that location reporting does not introduce unsafe rendering behavior."
     expected_outcome: "Record security findings and any unverified boundaries."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-viewport-location-correction-source-review"
     requirements:
@@ -3861,8 +3861,8 @@ tasks:
       - "REQUIREMENTS.md#R-019"
     timestamps:
       created_at: "2026-12-05T10:07:54Z"
-      updated_at: "2026-12-05T10:07:54Z"
-      completed_at: null
+      updated_at: "2026-12-05T13:11:58Z"
+      completed_at: "2026-12-05T13:11:58Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-viewport-location-correction-compliance-review"
@@ -3873,7 +3873,7 @@ tasks:
     purpose: "Surface gaps for human arbitration without accepting work automatically."
     expected_outcome: "Record which location guarantees are verified and what remains unresolved."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-viewport-location-correction-security-audit"
     requirements:
@@ -3882,7 +3882,7 @@ tasks:
       - "REQUIREMENTS.md#R-019"
     timestamps:
       created_at: "2026-12-05T10:07:54Z"
-      updated_at: "2026-12-05T10:07:54Z"
-      completed_at: null
+      updated_at: "2026-12-05T13:18:04Z"
+      completed_at: "2026-12-05T13:18:04Z"
     blocked_reason: null
     recovery_state: null
