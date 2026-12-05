@@ -97,3 +97,24 @@ the `apply_patch` result on the next inference request. Separately, the
 installed ELF returned SDK protocol 4 to a framed `connect` in Galla with no
 relay, model or account. Neither that handshake nor the tool fixture tested
 subscription inference, account entitlement or a live provider's behavior.
+
+### Host external prompt sessions (scoped observation)
+
+With `--allow-host-execution` and without `--acp`, shared Copilot and Gemini
+profiles run one unconfined subprocess per prompt in the workspace, passing
+`--prompt=...` as a literal argument. Copilot uses `--yolo`, clears routing
+and approval overrides, and parses JSONL; success requires a zero result, a
+final answer, and verification of any explicitly selected model. Gemini
+uses `auto_edit` and parses one JSON response. Native tool, context, token,
+and turn controls are unsupported; runs do not retry. Optional journals
+record redacted metadata, and token usage is provider-reported, not estimated.
+
+Scripted fixtures verified transport selection, literal arguments, metrics,
+journal redaction, and Copilot failures for permission denial, model
+mismatch, missing result, and nonzero process exit. Targeted external-agent,
+startup, public-contract, and headless CLI checks passed. No authenticated
+provider was invoked.
+
+The full Skott suite also ran. Its native control-socket location test and
+the workspace-sandbox test (via Galla's log-routing contract test) failed.
+The targeted fixture results are not component acceptance.

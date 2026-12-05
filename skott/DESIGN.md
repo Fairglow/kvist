@@ -27,6 +27,17 @@ The Ratatui loop handles terminal input. When an in-flight tool executes, the co
 
 Process crashes or signal interrupts are handled cleanly: terminal state is restored to raw mode exit, and active bookmarks are written to `$XDG_STATE_HOME/kvist/` or `.kvist/sessions/`.
 
+The host prompt adapter constructs typed argv with `--yolo` and `--no-ask-user`
+for Copilot, never from provider profile argument templates. It announces that
+policy before dispatch. It retains the existing bounds, provider routing
+isolation, and single-attempt supervision.
+
+Copilot JSONL and Gemini's final JSON are the only sources of provider
+observations. The adapter measures elapsed time on a monotonic clock and uses
+the existing progress and tool events. The journal receives numeric metrics
+and redacted metadata only; command arguments, tool output, and reasoning
+text are not recorded.
+
 ## Security and resource design
 
 No model tool has direct execution privileges. The operator confirmation panel requires physical human keystroke input before executing `cli_invocation`.

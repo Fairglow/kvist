@@ -4,26 +4,23 @@ case "$1" in
         [ "$2" = "--output-format=json" ] && [ "$3" = "--approval-mode=auto_edit" ] &&
             [ "$4" = "--prompt=fixture Gemini" ] && [ "$#" -eq 4 ] || exit 31
         printf 'gemini\n' >> launches
-        printf '%s\n' '{"response":"Gemini fixture answer","stats":{}}'
+        printf '%s\n' '{"response":"Gemini fixture answer","stats":{"models":{"one":{"tokens":{"input":9,"prompt":12,"candidates":6,"total":20,"cached":3}},"two":{"tokens":{"prompt":4,"candidates":1,"total":5}}},"tools":{"totalCalls":3}}}'
         exit 0 ;;
     --model=gpt-6.2-sol) ;;
     *) exit 32 ;;
 esac
 [ -z "${COPILOT_OFFLINE+x}${COPILOT_MODEL+x}${COPILOT_PROVIDER_BASE_URL+x}${COPILOT_ALLOW_ALL+x}${COPILOT_ASSISTED_APPROVAL+x}" ] || exit 33
-write_rule="--allow-tool=write($(pwd)/**)"
-writes=0
-shells=0
+yolo=0
 prompt=
 for arg do
     case "$arg" in
-        "$write_rule") writes=$((writes + 1)) ;;
-        '--allow-tool=shell(cargo build)'|'--allow-tool=shell(cargo check)'|'--allow-tool=shell(cargo clippy)'|'--allow-tool=shell(cargo fmt)'|'--allow-tool=shell(cargo test)') shells=$((shells + 1)) ;;
+        --yolo) yolo=$((yolo + 1)) ;;
         --prompt=*) [ -z "$prompt" ] || exit 34; prompt=${arg#--prompt=} ;;
-        --model=gpt-6.2-sol|--reasoning-effort=high|--output-format=json|--stream=off|--disable-builtin-mcps|--disable-client-telemetry|--no-auto-update|--no-ask-user|--disallow-temp-dir) ;;
+        --model=gpt-6.2-sol|--reasoning-effort=high|--output-format=json|--stream=off|--disable-builtin-mcps|--disable-client-telemetry|--no-auto-update|--no-ask-user) ;;
         *) exit 35 ;;
     esac
 done
-[ "$writes" -eq 1 ] && [ "$shells" -eq 5 ] || exit 36
+[ "$yolo" -eq 1 ] || exit 36
 newline='
 '
 prompt=${prompt%"$newline"}
@@ -42,7 +39,8 @@ printf '%s\n' \
     '{"type":"session.start","data":{"selectedModel":"gpt-6.2-sol"}}' \
     '{"type":"session.info","data":{"message":"private startup warning"}}' \
     '{"type":"assistant.turn_start","data":{}}' \
-    '{"type":"tool.execution_start","data":{"toolCallId":"call-1","toolName":"bash","arguments":{"command":"private tool arguments"}}}'
+    '{"type":"assistant.reasoning","data":{"content":"Fixture reasoning summary"}}' \
+    '{"type":"tool.execution_start","data":{"toolCallId":"call-1","toolName":"bash","arguments":{"command":"cargo test private-shell-argument"}}}'
 printf '{"type":"unknown_extension","data":{"private":"%05000d"}}\r\n' 0
 case "$prompt" in
     'fixture permission denied')
@@ -53,7 +51,12 @@ case "$prompt" in
             '{"type":"result","exitCode":0}'
         exit 0 ;;
     '--fixture literal $(touch should-not-exist)'|'fixture missing result'|'fixture process exit')
-        printf '%s\n' '{"type":"tool.execution_complete","data":{"toolCallId":"call-1","success":true}}' ;;
+        printf '%s\n' \
+            '{"type":"tool.execution_complete","data":{"toolCallId":"call-1","success":true}}' \
+            '{"type":"tool.execution_start","data":{"toolCallId":"call-2","toolName":"edit","arguments":{"path":"src/lib.rs","new_str":"private file content"}}}' \
+            '{"type":"tool.execution_complete","data":{"toolCallId":"call-2","success":true,"result":{"content":"private tool output"}}}' \
+            '{"type":"assistant.usage","data":{"inputTokens":20,"outputTokens":3,"cacheReadTokens":8}}' \
+            '{"type":"assistant.usage","data":{"inputTokens":10,"outputTokens":7,"cacheReadTokens":2}}' ;;
     *) exit 37 ;;
 esac
 printf '%s\n' \

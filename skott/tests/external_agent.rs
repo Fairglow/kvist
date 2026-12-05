@@ -209,9 +209,9 @@ fn cli_lists_external_profiles_but_refuses_unconfined_batch_execution() {
 }
 
 #[test]
-fn host_prompt_mode_preserves_provider_and_narrow_approvals() {
+fn host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics() {
     let root = tempfile::tempdir().unwrap();
-    let work = root.path().join("workspace with spaces");
+    let work = root.path().join("workspace with spaces (and [brackets])");
     let logs = root.path().join("logs");
     let executable = root.path().join("fake-provider");
     fs::create_dir(&work).unwrap();
@@ -265,14 +265,43 @@ fn host_prompt_mode_preserves_provider_and_narrow_approvals() {
         "copilot",
         true,
         "--fixture literal $(touch should-not-exist)",
-        false,
+        true,
     );
     assert!(success.status.success(), "{success:?}");
-    assert_eq!(success.stdout, b"Copilot fixture answer");
+    let output = String::from_utf8(success.stdout).unwrap();
+    let events: Vec<serde_json::Value> = output
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
+        .collect();
+    let event = |kind: &str| &events.iter().find(|event| event["type"] == kind).unwrap()["data"];
+    assert_eq!(event("finished")["message"], "Copilot fixture answer");
+    assert_eq!(event("reasoning"), "Fixture reasoning summary");
+    assert_eq!(event("progress")["token_accounting"], "provider");
+    assert_eq!(event("progress")["total_tokens"], 40);
+    assert_eq!(event("progress")["telemetry"]["cached_input_tokens"], 10);
+    assert!(event("progress")["elapsed_secs"].as_f64().unwrap() >= 0.0);
+    assert_eq!(event("run_summary")["turns"], 1);
+    assert_eq!(event("run_summary")["tools_executed"], 2);
+    for visible in ["--yolo", "bash: cargo", "edit: src/lib.rs"] {
+        assert!(output.contains(visible), "{output}");
+    }
+    for private in [
+        "private-shell-argument",
+        "private file content",
+        "private tool output",
+    ] {
+        assert!(!output.contains(private), "{output}");
+    }
     assert!(!work.join("should-not-exist").exists());
     let gemini = run("gemini", true, "fixture Gemini", false);
     assert!(gemini.status.success(), "{gemini:?}");
     assert_eq!(gemini.stdout, b"Gemini fixture answer");
+    let stderr = String::from_utf8_lossy(&gemini.stderr);
+    assert!(
+        stderr.contains("3 reported tool calls; 25 reported tokens"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("--yolo"), "{stderr}");
     for (prompt, error) in [
         (
             "fixture permission denied",
@@ -288,6 +317,10 @@ fn host_prompt_mode_preserves_provider_and_narrow_approvals() {
         assert!(stdout.contains(error), "{output:?}");
         assert!(!stdout.contains("\"type\":\"finished\""), "{stdout}");
         assert!(stdout.contains("\"disposition\":\"failed\""), "{stdout}");
+        assert!(
+            stdout.contains("\"token_accounting\":\"unavailable\""),
+            "{stdout}"
+        );
     }
     assert_eq!(
         fs::read_to_string(work.join("launches")).unwrap(),
@@ -298,6 +331,11 @@ fn host_prompt_mode_preserves_provider_and_narrow_approvals() {
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
     assert_eq!(journals.len(), 6);
+    assert!(journals.iter().any(|log| {
+        log.contains("\"permission_mode\":\"yolo\"")
+            && log.contains("\"type\":\"prompt_metrics\"")
+            && log.contains("\"total_tokens\":40")
+    }));
     assert_eq!(
         journals
             .iter()
@@ -307,6 +345,9 @@ fn host_prompt_mode_preserves_provider_and_narrow_approvals() {
     );
     for forbidden in [
         "private ",
+        "private-shell-argument",
+        "Fixture reasoning summary",
+        "src/lib.rs",
         "Copilot fixture answer",
         "Gemini fixture answer",
         "should-not-exist",

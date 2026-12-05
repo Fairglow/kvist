@@ -231,6 +231,16 @@ mod hosted_acp {
     const HOST_AGENT: &str = r#"#!/bin/sh
 set -eu
 printf '%s\n' "$0" "$@" >> "${0%/*}/host-argv"
+for arg do
+    case "$arg" in
+        --prompt|--prompt=*)
+            printf '%s\n' \
+                '{"type":"session.start","data":{"selectedModel":"explicit-hosted-model"}}' \
+                '{"type":"assistant.message","data":{"content":"fixture prompt answer"}}' \
+                '{"type":"result","exitCode":0}'
+            exit 0 ;;
+    esac
+done
 while IFS= read -r request; do
     id=$(printf '%s\n' "$request" | sed -nE 's/.*"id"[[:space:]]*:[[:space:]]*("[^"]*"|-?[0-9]+).*/\1/p')
     case "$request" in
@@ -456,6 +466,49 @@ path = "registry.toml"
     }
 
     #[test]
+    fn host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage() {
+        let fixture = Fixture::new();
+        let output = fixture
+            .command("")
+            .args([
+                "--allow-host-execution",
+                "--headless",
+                "--model",
+                PROFILE,
+                PROMPT,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "fixture prompt answer"
+        );
+        let argv = fs::read_to_string(fixture.host_argv()).expect("shared executable ran on host");
+        assert!(argv.lines().any(|arg| arg == "--yolo"), "{argv}");
+        assert!(!argv.lines().any(|arg| arg == "--acp"), "{argv}");
+
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let metrics = stderr.to_ascii_lowercase();
+        assert!(
+            metrics
+                .lines()
+                .any(|line| line.contains("usage") && line.contains("unavailable")),
+            "missing unavailable usage indication: {stderr}"
+        );
+        assert!(
+            metrics
+                .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
+                .any(|field| ["ms", "s"].into_iter().any(|unit| {
+                    field
+                        .strip_suffix(unit)
+                        .is_some_and(|value| value.parse::<f64>().is_ok_and(f64::is_finite))
+                })),
+            "missing elapsed time: {stderr}"
+        );
+    }
+
+    #[test]
     fn explicit_host_acp_uses_shared_executable_and_model_without_sandbox_or_adapter() {
         for (id, _, model) in PROFILES {
             let fixture = Fixture::new();
@@ -496,6 +549,7 @@ path = "registry.toml"
                 !args.contains(&"--one-shot-only") && !argv.contains(PROMPT),
                 "{argv}"
             );
+            assert!(!args.contains(&"--yolo"), "{argv}");
         }
     }
 }

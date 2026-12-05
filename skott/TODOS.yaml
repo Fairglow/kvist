@@ -10,6 +10,26 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "improve-host-external-prompt-runs"
+    title: "Use host acknowledgement and surface external prompt observations"
+    description: "Use Copilot YOLO only in acknowledged host prompt mode. Project bounded tool details and reasoning, elapsed time, and available usage through existing events without persisting provider payloads. Verify with scripted provider tests, followed by independent contract tests, source review, security audit, and compliance review."
+    context: "Non-interactive Copilot cannot obtain per-tool confirmation; the operator has already acknowledged unconfined host effects."
+    purpose: "Avoid redundant approvals and make prompt runs easier to inspect without changing ACP or the sandbox."
+    expected_outcome: "Host Copilot runs with explicit auto-approval, prompt observations are visible, and unavailable provider metrics are not inferred."
+    kind: implementation
+    status: blocked
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
+    regression_tests:
+      - "host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics"
+      - "host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage"
+    timestamps:
+      created_at: "2026-12-05T10:36:00Z"
+      updated_at: "2026-12-05T10:44:54Z"
+      completed_at: null
+    blocked_reason: "Prompt regressions and public contract tests pass. The approved Skott suite fails headless_refuses_an_agent_writable_control_socket_location and native_repository_tests_execute_inside_the_workspace_sandbox (the nested Galla log-routing contract); acceptance remains blocked."
+    recovery_state: null
   - id: "restore-host-external-prompt-mode"
     title: "Restore external agent prompt mode on the host"
     description: "Select the host prompt adapter before dispatch for shared Copilot and Gemini profiles and retain explicit ACP. Verify typed argv and narrow approvals, provider result handling, redacted recording, and no retry on incomplete outcomes across the TUI and headless frontends."
@@ -22,7 +42,7 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     regression_tests:
-      - "host_prompt_mode_preserves_provider_and_narrow_approvals"
+      - "host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics"
       - "setup_external_profile_opens_the_normal_picker_and_streams_progress"
     timestamps:
       created_at: "2026-12-01T22:19:26Z"

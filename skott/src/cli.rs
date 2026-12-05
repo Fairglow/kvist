@@ -168,6 +168,7 @@ pub struct Cli {
 
     /// Bypass the Bubblewrap sandbox and run the agent's commands directly on
     /// the host. The agent has host privileges and no default turn limit.
+    /// Copilot prompt mode also auto-approves tools, paths, and URLs.
     #[arg(long)]
     pub allow_host_execution: bool,
 

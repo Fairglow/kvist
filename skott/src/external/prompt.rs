@@ -1,20 +1,27 @@
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use sav::{
     CancellationToken, CommandSpec, OutputStream, ReasoningEffort, SupervisionPolicy,
     observation::RunJournal,
     registry::{ExternalAgent, ExternalProvider},
+    runtime::ProgressTelemetry,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
     Error, Result,
     config::Config,
-    session::{Event, EventSink, RunSummary, StopReason},
+    session::{Event, EventSink, RunSummary, StopReason, TokenAccounting},
     tui::Overrides,
 };
 
-const PERMISSION_DENIED: &str = "Copilot denied a tool permission. Inspect any completed effects before retrying; use interactive Copilot for additional approvals.";
+const PERMISSION_DENIED: &str = "Copilot denied a tool permission despite --yolo. Inspect any completed effects before retrying; check Copilot's permission policy or use interactive Copilot.";
+const COPILOT_PERMISSION_NOTICE: &str = "HOST UNCONFINED: Copilot auto-approves tools, paths, and URLs (--yolo); provider policies still apply.";
 
 pub(super) struct Agent {
     id: String,
@@ -61,17 +68,6 @@ impl Agent {
         .in_directory(&workspace);
         match agent.provider {
             ExternalProvider::Copilot => {
-                let path = workspace
-                    .to_str()
-                    .filter(|path| {
-                        *path != "/"
-                            && !path.chars().any(|ch| {
-                                ch.is_control() || matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '*' | '?' | '\\' | ',' )
-                            })
-                    })
-                    .ok_or_else(|| config_error(
-                        "Copilot prompt mode needs a non-root UTF-8 workspace without permission glob metacharacters",
-                    ))?;
                 command.arguments.extend([
                     "--output-format=json".into(),
                     "--stream=off".into(),
@@ -79,20 +75,9 @@ impl Agent {
                     "--disable-client-telemetry".into(),
                     "--no-auto-update".into(),
                     "--no-ask-user".into(),
-                    "--disallow-temp-dir".into(),
+                    "--yolo".into(),
                     format!("--reasoning-effort={}", effort.as_str()),
-                    format!("--allow-tool=write({path}/**)"),
                 ]);
-                command.arguments.extend(
-                    [
-                        "cargo build",
-                        "cargo check",
-                        "cargo clippy",
-                        "cargo fmt",
-                        "cargo test",
-                    ]
-                    .map(|name| format!("--allow-tool=shell({name})")),
-                );
                 command = command
                     .without_env(super::COPILOT_ROUTING_ENV)
                     .without_env(&["COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"]);
@@ -155,13 +140,21 @@ impl Agent {
         }
         let mut command = self.command.clone();
         command.arguments.push(format!("--prompt={prompt}"));
+        let is_copilot = self.provider == ExternalProvider::Copilot;
+        if is_copilot {
+            sink.send(Event::Note(COPILOT_PERMISSION_NOTICE.into()))?;
+        }
         let mut journal = self.open_journal(sink)?;
         let mut copilot = Copilot::default();
+        let mut metrics = Metrics::default();
+        let started = Instant::now();
         let result = sink
-            .send(Event::TurnStart { model: self.id.clone() })
+            .send(Event::TurnStart {
+                model: self.id.clone(),
+            })
             .and_then(|()| {
                 sav::run_supervised_observed(&self.policy, &command, cancel, &mut |stream, bytes| {
-                    if stream == OutputStream::Stdout && self.provider == ExternalProvider::Copilot {
+                    if stream == OutputStream::Stdout && is_copilot {
                         copilot.ingest(bytes, self.model.as_deref(), &mut journal, sink)
                     } else {
                         record(&mut journal, json!({"type":"prompt_output","data":{
@@ -177,17 +170,42 @@ impl Agent {
                 source: sav::Error::Cancelled,
             }) => Ok(cancelled()),
             Err(error) => Err(error),
-            Ok(_) if self.provider == ExternalProvider::Copilot => copilot
+            Ok(_) if is_copilot => copilot
                 .ingest(b"\n", self.model.as_deref(), &mut journal, sink)
                 .map(|()| copilot.summary(self.model.as_deref()))
                 .map_err(|source| Error::ExternalAgent { source }),
             Ok(report) => {
-                let summary = gemini_summary(&report.stdout);
+                let (summary, reported) = gemini_summary(&report.stdout);
+                metrics = reported;
                 if let Some(answer) = &summary.answer {
                     sink.send(Event::Text(answer.clone())).map(|()| summary)
                 } else {
                     Ok(summary)
                 }
+            }
+        };
+        if is_copilot {
+            metrics = Metrics {
+                turns: Some(copilot.turns),
+                tool_calls: Some(u64::from(copilot.tools_executed)),
+                usage: copilot.usage,
+            };
+        }
+        let reported = metrics.report(
+            started.elapsed(),
+            !copilot.incomplete_usage && summary.as_ref().is_ok_and(RunSummary::success),
+            &mut journal,
+            sink,
+        );
+        let summary = match (summary, reported) {
+            (Ok(summary), Ok(())) => Ok(summary),
+            (Ok(summary), Err(Error::Cancelled)) if summary.cancelled => Ok(summary),
+            (Ok(_), Err(error)) => Err(error),
+            (Err(error), reported) => {
+                if let Err(report_error) = reported {
+                    tracing::warn!(%report_error, "could not report external prompt metrics");
+                }
+                Err(error)
             }
         };
         if let Some(mut journal) = journal {
@@ -221,6 +239,7 @@ impl Agent {
             json!({
                 "execution_scope":"host_unconfined", "profile":self.id, "provider":self.provider,
                 "model":self.model, "transport":"prompt", "canonical_evidence":false,
+                "permission_mode": if self.provider == ExternalProvider::Copilot { "yolo" } else { "auto_edit" },
             }),
         )?;
         sink.send(Event::Note(format!(
@@ -239,6 +258,8 @@ struct Copilot {
     tools: BTreeMap<String, String>,
     tools_executed: u32,
     turns: u32,
+    usage: Option<Usage>,
+    incomplete_usage: bool,
     model_verified: bool,
     denied: bool,
     failed: bool,
@@ -291,6 +312,25 @@ impl Copilot {
             }
             Some("assistant.turn_start") => self.answer.clear(),
             Some("assistant.turn_end") => self.turns += 1,
+            Some("assistant.usage") => {
+                if let Some(usage) = Usage::copilot(data) {
+                    self.usage = Some(self.usage.map_or(usage, |total| total.plus(usage)));
+                } else {
+                    self.incomplete_usage = true;
+                }
+            }
+            Some("assistant.reasoning") => {
+                if let Some(text) = data["content"]
+                    .as_str()
+                    .filter(|text| !text.trim().is_empty())
+                {
+                    send(sink, Event::Reasoning(crate::operational::printable(text)))?;
+                    record(
+                        journal,
+                        json!({"type":"prompt_reasoning","data":{"redacted_bytes":text.len()}}),
+                    )?;
+                }
+            }
             Some("assistant.message") => {
                 if let Some(text) = data["content"]
                     .as_str()
@@ -315,9 +355,7 @@ impl Copilot {
             Some("tool.execution_start") => {
                 self.answer.clear();
                 if let Some(id) = data["toolCallId"].as_str() {
-                    let description = data["toolName"]
-                        .as_str()
-                        .map_or_else(|| "Copilot tool".into(), crate::operational::printable);
+                    let description = tool_description(data);
                     self.tools.insert(id.into(), description.clone());
                     send(
                         sink,
@@ -390,25 +428,167 @@ impl Copilot {
     }
 }
 
+fn tool_description(data: &Value) -> String {
+    let name = data["toolName"].as_str().unwrap_or("Copilot tool");
+    let args = &data["arguments"];
+    let path = args["path"]
+        .as_str()
+        .or_else(|| args["filePath"].as_str())
+        .filter(|path| !path.trim().is_empty() && !path.chars().any(char::is_control));
+    let command = args["command"]
+        .as_str()
+        .and_then(|command| command.split_whitespace().next())
+        .filter(|name| {
+            name.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"/-._".contains(&byte))
+        });
+    let name = crate::operational::printable(name);
+    match path.or(command) {
+        Some(detail) => crate::operational::printable(&format!(
+            "{name}: {}",
+            crate::operational::printable(detail)
+        )),
+        None => name,
+    }
+}
+
 fn explicit_model(model: Option<&str>) -> Option<&str> {
     model.filter(|model| *model != "auto")
 }
 
-fn gemini_summary(output: &[u8]) -> RunSummary {
+fn gemini_summary(output: &[u8]) -> (RunSummary, Metrics) {
     let Ok(data) = serde_json::from_slice::<Value>(output) else {
-        return failure("invalid Gemini prompt JSON response");
-    };
-    if !data["error"].is_null() {
-        return failure(
-            "Gemini prompt mode reported an error. Run Gemini directly for provider diagnostics.",
+        return (
+            failure("invalid Gemini prompt JSON response"),
+            Metrics::default(),
         );
-    }
-    match data["response"]
+    };
+    let stats = &data["stats"];
+    let metrics = Metrics {
+        tool_calls: stats["tools"]["totalCalls"].as_u64(),
+        usage: Usage::gemini(&stats["models"]),
+        ..Metrics::default()
+    };
+    let summary = if !data["error"].is_null() {
+        failure(
+            "Gemini prompt mode reported an error. Run Gemini directly for provider diagnostics.",
+        )
+    } else if let Some(answer) = data["response"]
         .as_str()
         .filter(|text| !text.trim().is_empty())
     {
-        Some(answer) => completed(crate::error::terminal_text(answer).into_owned()),
-        None => failure("Gemini prompt mode returned no final answer"),
+        completed(crate::error::terminal_text(answer).into_owned())
+    } else {
+        failure("Gemini prompt mode returned no final answer")
+    };
+    (summary, metrics)
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    total_tokens: u64,
+    cached_input_tokens: Option<u64>,
+}
+
+impl Usage {
+    fn copilot(data: &Value) -> Option<Self> {
+        let input_tokens = data["inputTokens"].as_u64()?;
+        let output_tokens = data["outputTokens"].as_u64()?;
+        Some(Self {
+            input_tokens,
+            output_tokens,
+            total_tokens: input_tokens.saturating_add(output_tokens),
+            cached_input_tokens: data["cacheReadTokens"].as_u64(),
+        })
+    }
+
+    fn gemini(models: &Value) -> Option<Self> {
+        let mut usages = models.as_object()?.values().map(|model| {
+            let tokens = &model["tokens"];
+            Some(Self {
+                input_tokens: tokens["prompt"].as_u64()?,
+                output_tokens: tokens["candidates"].as_u64()?,
+                total_tokens: tokens["total"].as_u64()?,
+                cached_input_tokens: tokens["cached"].as_u64(),
+            })
+        });
+        let first = usages.next()??;
+        usages.try_fold(first, |total, usage| Some(total.plus(usage?)))
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self {
+            input_tokens: self.input_tokens.saturating_add(other.input_tokens),
+            output_tokens: self.output_tokens.saturating_add(other.output_tokens),
+            total_tokens: self.total_tokens.saturating_add(other.total_tokens),
+            cached_input_tokens: self
+                .cached_input_tokens
+                .zip(other.cached_input_tokens)
+                .map(|(left, right)| left.saturating_add(right)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Metrics {
+    turns: Option<u32>,
+    tool_calls: Option<u64>,
+    usage: Option<Usage>,
+}
+
+impl Metrics {
+    fn report(
+        &self,
+        elapsed: Duration,
+        completed: bool,
+        journal: &mut Option<RunJournal>,
+        sink: &impl EventSink,
+    ) -> Result<()> {
+        let elapsed_secs = elapsed.as_secs_f64();
+        record(
+            journal,
+            json!({"type":"prompt_metrics","data":{
+                "elapsed_secs":elapsed_secs, "turns":self.turns, "tool_calls":self.tool_calls,
+                "reported_usage":self.usage
+            }}),
+        )?;
+        let usage = self.usage;
+        sink.send(Event::Progress {
+            token_accounting: if usage.is_some() && completed {
+                TokenAccounting::Provider
+            } else {
+                TokenAccounting::Unavailable
+            },
+            input_tokens: usage.map_or(0, |usage| usage.input_tokens),
+            output_tokens: usage.map_or(0, |usage| usage.output_tokens),
+            total_tokens: usage.map_or(0, |usage| usage.total_tokens),
+            elapsed_secs,
+            context_tokens: 0,
+            context_limit: 0,
+            context_utilization: 0.0,
+            compaction_progress: 0.0,
+            compactions: 0,
+            generation_tokens_per_sec: 0.0,
+            average_tokens_per_sec: 0.0,
+            telemetry: ProgressTelemetry {
+                cached_input_tokens: usage.and_then(|usage| usage.cached_input_tokens),
+                ..ProgressTelemetry::default()
+            },
+        })?;
+        let mut parts = vec![format!("{elapsed_secs:.2}s elapsed")];
+        if let Some(turns) = self.turns {
+            parts.push(format!("{turns} turns"));
+        }
+        if let Some(calls) = self.tool_calls {
+            parts.push(format!("{calls} reported tool calls"));
+        }
+        parts.push(usage.map_or_else(
+            || "provider token usage unavailable".into(),
+            |usage| format!("{} reported tokens", usage.total_tokens),
+        ));
+        sink.send(Event::Note(format!("Prompt run: {}", parts.join("; "))))
     }
 }
 

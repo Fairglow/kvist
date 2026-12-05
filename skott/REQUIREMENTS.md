@@ -180,6 +180,10 @@ Inference MUST be mediated by a run-private relay broker on sandbox loopback all
 MUST NOT expose host tokens, credentials, or arbitrary network access.
 External tool observations MUST NOT be treated as native tool execution or effect evidence.
 
+Explicitly acknowledged host Copilot prompt runs MUST work without per-tool
+confirmation from Skott. Prompt sessions MUST expose elapsed time and available
+provider activity and usage without persisting raw tool arguments or outputs.
+
 ### RUN-REQ-PROMPT-STEERING
 
 When a user submits a prompt while an autonomous task is running, the submission MUST be

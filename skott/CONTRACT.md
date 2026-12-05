@@ -43,6 +43,19 @@ Skott provides the terminal user interface, prompt composer, multi-tab session m
 2. **Copy-paste cleanliness:** Viewports omit vertical scrollbars, reporting window location in status line.
 3. **Multi-tab background execution:** Inactive tabs continue background execution up to provider concurrency limits.
 
+### External host prompt sessions
+
+For shared Copilot profiles, `--allow-host-execution` without `--acp` grants
+Copilot automatic approval for tools, paths, and URLs. Copilot's trust and
+organization policies still apply. This does not change Gemini approvals,
+explicit ACP sessions, or Galla execution. A provider permission failure does
+not complete a prompt or cause a retry.
+
+Prompt sessions report elapsed time and available usage and activity counts.
+Copilot may also show provider reasoning summaries, reported file paths, and
+command names. Missing provider usage is not estimated. These observations
+are not evidence of native tool execution or effects.
+
 ## Errors and failure semantics
 
 - Stale plan digests or drifted targets reject execution without corrupting workspace files.
