@@ -52,6 +52,7 @@ pub mod decisions;
 mod regression;
 mod repair;
 pub mod review;
+mod run_reporting;
 pub(crate) mod task_brief;
 mod verification_pause;
 
@@ -6767,12 +6768,18 @@ fn execute_task_under_lock(
                             } else {
                                 ""
                             };
+                            let failed_contract =
+                                task.kind == TaskKind::ContractTest && verify_res.tests_failed;
+                            let summary = if failed_contract {
+                                run_reporting::contract_failure(&verify_res)
+                            } else {
+                                format!("{verification_label} failed{timed_out_msg}.")
+                            };
                             let blocker_reason = attempt.cause(Some(&history.cause()), &redact_bounded(
                                 format!(
-                                    "{verification_label} failed{}.{} Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
-                                    timed_out_msg,
-                                    if task.kind == TaskKind::ContractTest {
-                                        " Retain the contract tests and schedule a separate development task to resolve any behavior discrepancy before retrying."
+                                    "{summary}\n{}Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
+                                    if failed_contract {
+                                        "Retain the contract tests and schedule a separate development task to resolve the behavior discrepancy before retrying.\n"
                                     } else {
                                         ""
                                     },
@@ -6789,9 +6796,7 @@ fn execute_task_under_lock(
                                 &run_result.log_path,
                                 &verify_res,
                                 continuous
-                                    && (mode.projected().is_some()
-                                        || !(task.kind == TaskKind::ContractTest
-                                            && verify_res.tests_failed))
+                                    && (mode.projected().is_some() || !failed_contract)
                                     && !sequence.cancellation().is_cancelled(),
                             )?)
                         }
@@ -7135,16 +7140,19 @@ pub(crate) fn run_selection(
         .detached_shelves;
     let mut settled = BTreeSet::new();
     let mut deferred = BTreeMap::<PathBuf, BTreeSet<String>>::new();
-    let (awaiting, components) = loop {
+    let (awaiting, blocked, pending, in_progress, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
         let mut awaiting = 0;
+        let mut blocked = 0;
+        let mut pending = 0;
+        let mut in_progress = 0;
         let mut components = Vec::new();
         for context in &contexts {
             if sav::take_interrupted() {
                 return Err(KvistError::TaskRunFailed {
                     task_id: "project-wide run".to_owned(),
-                    reason: "interrupted between components; completed work was retained"
+                    reason: "Project run stopped: interrupted between components; completed work was retained."
                         .to_owned(),
                 });
             }
@@ -7187,7 +7195,21 @@ pub(crate) fn run_selection(
                     Err(error) if continuous::is_component_fence(&error) => {
                         report_workspace_skip(context, &error, &mut skipped, &mut reports);
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        eprintln!(
+                            "Project run stopped in `{}`. No further work was scheduled. Inspect `kvist status --unfinished` before retrying.",
+                            context.component_path.display()
+                        );
+                        return Err(error);
+                    }
+                }
+            }
+            for task in crate::task_queue::current_phases(&queue.tasks) {
+                match task.status {
+                    TaskStatus::Blocked => blocked += 1,
+                    TaskStatus::Pending => pending += 1,
+                    TaskStatus::InProgress => in_progress += 1,
+                    _ => {}
                 }
             }
             let count = crate::task_queue::awaiting_decision_count(&queue.tasks);
@@ -7198,7 +7220,7 @@ pub(crate) fn run_selection(
             }
         }
         if !ran {
-            break (awaiting, components);
+            break (awaiting, blocked, pending, in_progress, components);
         }
     };
     let exhaustion = if deferred.values().any(|tasks| !tasks.is_empty()) {
@@ -7211,7 +7233,10 @@ pub(crate) fn run_selection(
     reports.push(format!(
         "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
     ));
-    let mut summary = format!("Project tasks awaiting decisions: {awaiting}.");
+    let mut summary = format!(
+        "Project tasks awaiting decisions: {awaiting}.\n\
+         Remaining in inspected queues: {blocked} blocked, {pending} pending, {in_progress} in progress."
+    );
     if awaiting > 0 {
         summary.push_str("\n\nReview queued decisions:\n");
         summary.push_str(&components.join("\n"));

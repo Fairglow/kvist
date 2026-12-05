@@ -352,7 +352,10 @@ fn run_locked(
             },
         )
         .map_err(|error| {
-            if matches!(error, KvistError::TaskRunCancelled { .. }) {
+            if matches!(
+                error,
+                KvistError::TaskRunCancelled { .. } | KvistError::TaskRunFailed { .. }
+            ) {
                 error
             } else {
                 component_fence(error)
@@ -768,9 +771,9 @@ fn run_locked(
         );
         ledger.expected_effects = effect_digest(context)?;
         let after = read_queue(&context.component_dir)?;
-        let status = task_by_id(&after.tasks, &task.id)
-            .ok_or_else(|| error(context, "executed task disappeared"))?
-            .status;
+        let recorded = task_by_id(&after.tasks, &task.id)
+            .ok_or_else(|| error(context, "executed task disappeared"))?;
+        let status = recorded.status;
         ledger.phase = if outcome.is_ok() && status == TaskStatus::Completed {
             Phase::Running
         } else {
@@ -793,23 +796,45 @@ fn run_locked(
                 deferred.insert(task.id.clone());
             }
             eprintln!("{diagnostic}");
-            if item.is_none() {
-                eprintln!("Continuing with independent ready work.");
-            }
+            let next = if item.is_none() {
+                "Continuing with independent ready work."
+            } else {
+                "No later phase of the selected task will run."
+            };
+            let outcome = if status == TaskStatus::Pending {
+                "pending (deferred)"
+            } else {
+                "blocked"
+            };
+            let reason = run_reporting::reason(recorded.blocked_reason.as_deref());
+            run_reporting::phase(context, task, outcome, &format!("{next}{reason}"));
             continue;
         }
-        let output = outcome?;
+        let output = outcome.inspect_err(|_| {
+            let reason = run_reporting::reason(recorded.blocked_reason.as_deref());
+            run_reporting::phase(
+                context,
+                task,
+                status_name(status),
+                &format!("Run stopped; inspect retained state before retrying.{reason}"),
+            );
+        })?;
         if task.item.is_some() && status == TaskStatus::Completed {
-            eprintln!("{} — {} passed.", task.public_id(), task.phase_label());
+            run_reporting::phase(context, task, "phase completed", "Not human acceptance.");
         } else {
             eprintln!("{output}");
         }
         match status {
             TaskStatus::Completed => {}
-            TaskStatus::AwaitingDecision => eprintln!(
-                "Tasks awaiting decisions in `{}`: {}. Looking for independent ready work.",
-                context.component_path.display(),
-                crate::task_queue::awaiting_decision_count(&after.tasks),
+            TaskStatus::AwaitingDecision => run_reporting::phase(
+                context,
+                task,
+                "awaiting decision",
+                if item.is_none() {
+                    "Waiting for human input. Continuing with independent ready work."
+                } else {
+                    "Waiting for human input. No later phase of the selected task will run."
+                },
             ),
             _ => {
                 return Err(error(

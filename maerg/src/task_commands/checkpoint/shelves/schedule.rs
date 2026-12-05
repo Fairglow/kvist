@@ -3,7 +3,7 @@ use crate::task_commands::{
     ExecutionApproval, ProjectedRun, TaskRunMode, checked_execution_approval,
     continuous::{self, Pass},
     evidence_redactions, read_queue, redact_bounded, require_current_verification_scopes,
-    require_green, task_role, verification_interrupted,
+    require_green, run_reporting, task_role, verification_interrupted,
     verification_pause::Pause,
     verification_source_scopes, verify_task_controlled,
 };
@@ -20,6 +20,10 @@ pub(in crate::task_commands) fn run(
 ) -> Result<String> {
     let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
     let definition = continuous::definition_digest(&read_queue(&context.component_dir)?)?;
+    eprintln!(
+        "Execution mode for `{}`: detached task shelves (committed inputs, local item checkpoints).",
+        context.component_path.display()
+    );
     'dispatch: loop {
         lock.revalidate()?;
         if sav::take_interrupted() {
@@ -124,16 +128,22 @@ pub(in crate::task_commands) fn run(
                     != queue,
                 "canonical queue changed before detached publication",
             )?;
-            store.prepare_landing(super::landing::QueueUpdate {
-                before: before.as_bytes(),
-                live_after: before.as_bytes(),
-            })?;
+            store
+                .prepare_landing(super::landing::QueueUpdate {
+                    before: before.as_bytes(),
+                    live_after: before.as_bytes(),
+                })
+                .map_err(|error| stopped_operation(item, error))?;
             let baseline = tree::entries(context, &store.binding.base)?;
-            let commit = store.publish_landing(|| {
-                let config = store.require_current_policy()?;
-                store.require_controlled_inputs(&config, &queue, &baseline)
-            })?;
-            store.retire_published()?;
+            let commit = store
+                .publish_landing(|| {
+                    let config = store.require_current_policy()?;
+                    store.require_controlled_inputs(&config, &queue, &baseline)
+                })
+                .map_err(|error| stopped_operation(item, error))?;
+            store
+                .retire_published()
+                .map_err(|error| stopped_operation(item, error))?;
             eprintln!("Local unaccepted detached checkpoint for `{item}`: {commit}");
             continue 'dispatch;
         }
@@ -188,20 +198,42 @@ pub(in crate::task_commands) fn run(
                     "detached scheduling does not adopt retained shared-worktree phases",
                 )?;
             }
-            match store.execute_phase(
-                &current,
-                task,
-                &queue,
-                (pass.stream, pass.allow_control),
-                &mut baseline_cache,
-            )? {
-                PhaseDisposition::Completed(output) | PhaseDisposition::Decision(output) => {
-                    eprintln!("{output}")
+            let outcome = store
+                .execute_phase(
+                    &current,
+                    task,
+                    &queue,
+                    (pass.stream, pass.allow_control),
+                    &mut baseline_cache,
+                )
+                .map_err(|error| stopped_operation(task.public_id(), error))?;
+            let next = if pass.item.is_none() {
+                "Continuing with independent ready work."
+            } else {
+                "No later phase of the selected task will run."
+            };
+            match outcome {
+                PhaseDisposition::Completed(output) => {
+                    eprintln!("{output}");
+                    run_reporting::phase(
+                        context,
+                        task,
+                        "phase completed",
+                        "Saved privately; not yet published.",
+                    );
                 }
-                PhaseDisposition::LocallyBlocked(error) => eprintln!("{error}"),
+                PhaseDisposition::Decision(output) => {
+                    eprintln!("{output}");
+                    run_reporting::phase(context, task, "awaiting decision (parked)", next);
+                }
+                PhaseDisposition::LocallyBlocked(error) => {
+                    eprintln!("{error}");
+                    run_reporting::phase(context, task, "blocked (parked)", next);
+                }
                 PhaseDisposition::Deferred(error) => {
                     pass.deferred.insert(task.id.clone());
                     eprintln!("{error}");
+                    run_reporting::phase(context, task, "pending (deferred)", next);
                 }
             }
             continue 'dispatch;
@@ -215,14 +247,42 @@ pub(in crate::task_commands) fn run(
             );
         }
         if let Some(item) = pass.item {
+            let component =
+                crate::task_commands::decisions::component_argument(&context.component_path);
+            if let Some(task) = crate::task_queue::current_phase(&queue.tasks, item) {
+                let state = crate::task_queue::visible_status(
+                    task,
+                    crate::task_commands::status_name(task.status),
+                );
+                if task.status == TaskStatus::Completed && !unpublished.contains(item) {
+                    return Ok(format!(
+                        "Delivery task `{item}` completed; no work was accepted automatically."
+                    ));
+                }
+                return Ok(format!(
+                    "Delivery task `{item}` is {state}; no eligible phase remains in this run. Inspect `kvist status {component}`."
+                ));
+            }
             return Ok(format!(
-                "Delivery task `{item}` has no eligible phase; inspect `kvist status`. No work was accepted."
+                "Delivery task `{item}` has no eligible phase; inspect `kvist status {component}`. No work was accepted."
             ));
         }
         return Ok(format!(
             "Component `{}` has no more eligible detached work; inspect `kvist status` for remaining tasks.",
             context.component_path.display()
         ));
+    }
+}
+
+fn stopped_operation(task_id: &str, error: KvistError) -> KvistError {
+    match error {
+        KvistError::TaskRunCancelled { .. } | KvistError::TaskRunFailed { .. } => error,
+        _ => KvistError::TaskRunFailed {
+            task_id: task_id.to_owned(),
+            reason: format!(
+                "{error}\nDetached operation did not finish. Inspect retained state before retrying."
+            ),
+        },
     }
 }
 

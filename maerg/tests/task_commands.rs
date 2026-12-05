@@ -3767,6 +3767,13 @@ fn assert_workspace_run_isolates_verification_failure(
     assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
     assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
     assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "Task `one-implement-code` in `src` (implementation): blocked. Continuing with independent ready work."
+        ),
+        "{stderr}"
+    );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         stdout.contains("one-implement-code") && stdout.contains("blocked"),

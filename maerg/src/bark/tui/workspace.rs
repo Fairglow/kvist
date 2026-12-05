@@ -707,8 +707,20 @@ impl Workspace {
             }
             self.task_skott.feed.take();
             self.last_failed = self.capture_failed || !status.success();
+            let command = self
+                .running
+                .as_ref()
+                .and_then(|run| run.command_label.as_deref())
+                .map_or_else(String::new, |label| format!(": `{label}`"));
+            let detail = if self.capture_failed {
+                " Output capture was incomplete; inspect the retained evidence."
+            } else if self.task_progress.is_some() {
+                " This is the command's exit status, not task completion or acceptance."
+            } else {
+                ""
+            };
             self.append(&format!(
-                "\n\n**Command {}** ({status}).\n\n",
+                "\n\n**Command {}**{command} ({status}).{detail}\n\n",
                 if !self.last_failed {
                     "finished"
                 } else {

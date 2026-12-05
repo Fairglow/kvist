@@ -113,6 +113,14 @@ fn render_context(
             );
         }
     }
+    if let Ok(config) = crate::config::load(&inspection.project_dir) {
+        let shelving = if config.task_run.detached_shelves {
+            "enabled in project policy (requires current approval and no retained shared-checkout run)"
+        } else {
+            "off in project policy"
+        };
+        let _ = writeln!(output, "\n**Detached task shelves:** {shelving}");
+    }
     output
 }
 

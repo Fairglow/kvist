@@ -390,7 +390,27 @@ fn contract_detached_task_shelves_retries_assertions_after_committed_correction(
     }
 }
 
-fn request_retry_of_failed_assertions(project: &Project) -> String {
+#[test]
+fn contract_detached_task_shelves_stops_on_unclassified_verification_failure() {
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    enable_shelves(&project);
+    fs::write(project.scratch.path().join("abort-first-contract"), "").unwrap();
+    let baseline = project.head();
+
+    let output = project.run(&["task", "run"]);
+    let stopped = output_text(&output);
+    assert!(
+        !output.status.success() && stopped.contains("Project run stopped in `.`"),
+        "{stopped}"
+    );
+    project.assert_phase(SECOND, "implement-code", "pending", &stopped);
+    assert_shelf_status(&project.run(&["status", "src"]), "fenced");
+    assert_eq!(project.head(), baseline);
+    project.assert_unpublished_first(ORIGINAL);
+}
+
+fn enable_shelves(project: &Project) {
     project.write(
         "kvist.toml",
         &project
@@ -399,11 +419,20 @@ fn request_retry_of_failed_assertions(project: &Project) -> String {
     );
     project.commit("Opt in to detached shelves", &["kvist.toml"]);
     project.checked(&["task", "approve-policy"]);
+}
+
+fn request_retry_of_failed_assertions(project: &Project) -> String {
+    enable_shelves(project);
     fs::write(project.scratch.path().join("fail-first-contract"), "").unwrap();
     let baseline = project.head();
 
     let paused = project.checked(&["task", "run", "src", FIRST]);
     project.assert_phase(FIRST, "contract-tests", "blocked", &paused);
+    assert!(
+        paused.contains("Authoring finished; public contract tests failed. Failing test: first_shelf_public_case. fixture assertion failed")
+            && paused.contains("Task `first-shelf` in `.` (public contract tests): blocked (parked). No later phase of the selected task will run."),
+        "{paused}"
+    );
     assert_shelf_status(&project.run(&["status", "src"]), "parked");
     let hold = project.journal(FIRST, "contract-tests");
     assert!(hold.contains("contract-assertion-failed"), "{paused}");
@@ -1061,8 +1090,11 @@ contract_result() {
             for name in "$@"; do
                 case "$name" in
                     first_shelf_public_case)
+                        if [ -f '@SCRATCH@/abort-first-contract' ]; then
+                            exit 137
+                        fi
                         if [ -f '@SCRATCH@/fail-first-contract' ]; then
-                            printf '\nrunning 1 test\ntest %s ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n' "$name"
+                            printf '\nrunning 1 test\ntest %s ... FAILED\n\nthread \047%s\047 (42) panicked at tests/fixture.rs:1:1:\nfixture assertion failed\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n' "$name" "$name"
                             return 101
                         fi
                         expected=first-added.txt

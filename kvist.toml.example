@@ -47,6 +47,8 @@ environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "TERM"
 # Local unaccepted checkpoints: task, item (default), component, or manual.
 # Changes require `kvist task approve-policy`.
 commit = "item"
+# Opt in after closing all retained shared-checkout runs. Requires Git.
+# detached_shelves = true
 
 [test_policy]
 schema_version = 1

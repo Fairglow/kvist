@@ -1,5 +1,15 @@
 # Artifact recovery
 
+During `task run`, use the task outcome line, not the command exit code, to
+tell whether a phase completed, was deferred, paused for a decision, or
+blocked. A completed phase is not a published task or human acceptance.
+If authoring succeeds but a contract assertion fails, the diagnostic names
+the failing test and retains the full evidence. Shared-checkout runs stop
+before starting more work in that case; a safely parked detached failure
+allows independent tasks to proceed. Krona labels the exit record for each
+command separately, so a subsequent successful `status` does not imply
+the task run succeeded.
+
 ## Stale component intent
 
 Start with `kvist status COMPONENT`. If the requirements, contract, design, or

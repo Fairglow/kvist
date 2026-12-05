@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use clap::CommandFactory;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
@@ -21,6 +22,7 @@ pub(super) enum Output {
 
 pub(super) struct Running {
     child: Child,
+    pub(super) command_label: Option<String>,
     input: Option<SyncSender<String>>,
     output: Option<Receiver<Output>>,
     readers: Vec<JoinHandle<()>>,
@@ -91,13 +93,23 @@ impl Running {
         feed: Option<&Path>,
         authored_prompt: Option<String>,
     ) -> io::Result<Self> {
-        Self::spawn_inner(
+        let mut running = Self::spawn_inner(
             &std::env::current_exe()?,
             directory,
             arguments,
             feed,
             authored_prompt,
-        )
+        )?;
+        if let Ok(matches) = crate::cli::Cli::command().try_get_matches_from(
+            std::iter::once("kvist").chain(arguments.iter().map(String::as_str)),
+        ) && let Some((command, submatches)) = matches.subcommand()
+        {
+            running.command_label = Some(match submatches.subcommand_name() {
+                Some(subcommand) => format!("{command} {subcommand}"),
+                None => command.to_owned(),
+            });
+        }
+        Ok(running)
     }
 
     #[cfg(test)]
@@ -170,6 +182,7 @@ impl Running {
         ];
         Ok(Self {
             child,
+            command_label: None,
             input: accepts_answers.then_some(answers),
             output: Some(receiver),
             readers,

@@ -322,7 +322,10 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     write(&pty.master, b"task run\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         let stored = transcript(dir.path());
-        stored.contains("No more ready tasks") && stored.matches("Command finished").count() >= 2
+        stored.contains("No more ready tasks")
+            && stored.contains("**Command finished**: `status` (exit status: 0)")
+            && stored.contains("**Command finished**: `task run` (exit status: 0)")
+            && stored.contains("not task completion or acceptance")
     });
     write(&pty.master, b"cd .\r").unwrap();
     wait_for(&pty.master, &mut output, || {
