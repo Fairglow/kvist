@@ -78,6 +78,58 @@ fn baseline_request() -> Value {
     })
 }
 
+/// Asserts that `variant` differs from the fixed `baseline` request in the
+/// `network` field and nowhere else.
+///
+/// The brief for this lane requires keeping a valid request fixed while varying
+/// only the network declaration, so that any admission result is attributable to
+/// the network profile rather than to an unrelated edit. A deep comparison that
+/// reports the first differing path makes a silent baseline drift fail loudly
+/// instead of quietly weakening the rejection cases into spurious passes.
+fn assert_only_network_varied(baseline: &Value, variant: &Value) {
+    let mut differences = Vec::new();
+    compare_values("$", baseline, variant, &mut differences);
+    let unexpected: Vec<&String> = differences
+        .iter()
+        .filter(|path| !path.starts_with("$.network"))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "only the `network` declaration may be varied, but the request also \
+         changed: {unexpected:?}"
+    );
+    assert!(
+        differences.iter().any(|path| path.starts_with("$.network")),
+        "the request under test must actually vary `network`"
+    );
+}
+
+/// Walks two JSON values in parallel, recording the JSON-pointer-ish path of
+/// every difference. Object key order is irrelevant; missing keys and type
+/// changes are recorded as differences.
+fn compare_values(path: &str, left: &Value, right: &Value, out: &mut Vec<String>) {
+    match (left, right) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (key, left_value) in a {
+                match b.get(key) {
+                    Some(right_value) => {
+                        let nested = format!("{path}.{key}");
+                        compare_values(&nested, left_value, right_value, out);
+                    }
+                    None => out.push(format!("{path}.{key} (removed)")),
+                }
+            }
+            for key in b.keys() {
+                if !a.contains_key(key) {
+                    out.push(format!("{path}.{key} (added)"));
+                }
+            }
+        }
+        (left, right) if left != right => out.push(path.to_string()),
+        _ => {}
+    }
+}
+
 fn admit(request: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(request).expect("baseline request serializes");
     parse_and_validate(&bytes)
@@ -86,9 +138,10 @@ fn admit(request: &Value) -> Result<(), String> {
 }
 
 /// CONTRACT.md:5-9 states that `network.mode = "deny"` with an empty
-/// `allowed_sources` is the only accepted network policy, and CONTRACT.md:148
-/// publishes the network profile as "`deny` with no allowed sources".
-/// SR-REQ-PROTOCOL-BOUNDARY (REQUIREMENTS.md:160-173) narrows the same profile
+/// `allowed_sources` is the only accepted network policy, and CONTRACT.md:154
+/// publishes the network profile as "Network profile (`deny` with no allowed
+/// sources)".
+/// SR-REQ-PROTOCOL-BOUNDARY (REQUIREMENTS.md:165-178) narrows the same profile
 /// to "`deny` with no sources" and requires strict parsing of the closed
 /// version-one request.
 ///
@@ -111,6 +164,7 @@ fn contract_deny_egress() {
     //    closed profile, so strict parsing fails per SR-REQ-PROTOCOL-BOUNDARY.
     let mut another_mode = baseline.clone();
     another_mode["network"]["mode"] = json!("allow");
+    assert_only_network_varied(&baseline, &another_mode);
     assert!(
         admit(&another_mode).is_err(),
         "a network mode other than `deny` must be rejected, \
@@ -134,13 +188,8 @@ fn contract_deny_egress() {
         "download_origin": download,
         "identity": digest(format!("kvist/cargo-registry/v1\0{name}{index}{download}"))
     }]);
-    let mode = populated_sources
-        .get("network")
-        .and_then(|network| network.get("mode"))
-        .and_then(Value::as_str)
-        .expect("network mode is still present")
-        .to_string();
-    assert_eq!(mode, "deny", "only the network declaration was varied");
+    assert_only_network_varied(&baseline, &populated_sources);
+    assert_eq!(populated_sources["network"]["mode"], "deny");
     assert!(
         admit(&populated_sources).is_err(),
         "deny with a populated source list must be rejected"
@@ -172,11 +221,10 @@ fn test_galla_scope_aware_log_routing() {
 
     // Runs `galla --kvist-sandbox-request-v1` in `workdir` with the given
     // `XDG_STATE_HOME`/`XDG_DATA_HOME`/`XDG_CONFIG_HOME` roots and feeds a
-    // bounded invalid request on stdin, exactly as CONTRACT.md:76-78 documents.
-    // The body is a deliberately malformed JSON document: CONTRACT.md:76-80
-    // requires strict parsing with an actionable diagnostic and no fallback,
-    // so the runner must reject it before any enforcement.
-    let run_request =
+    // malformed JSON on the host. In the portable sandbox lane the runner
+    // rejects nesting before reading stdin, but still routes its diagnostic.
+    let nested = std::path::Path::new(galla::context::SANDBOX_MARKER).exists();
+    let check_request =
         |workdir: &std::path::Path, xdg_state: &std::path::Path, xdg_data: &std::path::Path| {
             use std::io::Write;
             use std::process::{Command, Stdio};
@@ -188,19 +236,33 @@ fn test_galla_scope_aware_log_routing() {
                 .env("XDG_STATE_HOME", xdg_state)
                 .env("XDG_DATA_HOME", xdg_data)
                 .env("XDG_CONFIG_HOME", &xdg_config)
-                .stdin(Stdio::piped())
+                .stdin(if nested {
+                    Stdio::null()
+                } else {
+                    Stdio::piped()
+                })
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .expect("spawn the public galla binary");
-            {
-                let mut stdin = child.stdin.take().expect("stdin is piped");
+            if let Some(mut stdin) = child.stdin.take() {
                 stdin
                     .write_all(b"{ not valid json")
                     .expect("write bounded request to stdin");
             }
             let output = child.wait_with_output().expect("await galla exit");
-            (output.status, output.stdout, output.stderr)
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if nested {
+                assert_eq!(output.status.code(), Some(3), "{stderr}");
+                assert!(
+                    stderr.contains("already inside a Galla sandbox"),
+                    "{stderr}"
+                );
+            } else {
+                assert_eq!(output.status.code(), Some(2), "{stderr}");
+                assert!(!stderr.is_empty(), "missing request diagnostic");
+            }
+            assert!(output.stdout.is_empty(), "{output:?}");
         };
 
     // --- Standalone scope: an arbitrary working directory outside any project.
@@ -208,30 +270,7 @@ fn test_galla_scope_aware_log_routing() {
     std::fs::create_dir_all(&standalone).expect("create standalone workdir");
     let state = standalone.join("xdg-state");
     let data = standalone.join("xdg-data");
-    let (status, stdout, stderr) = run_request(&standalone, &state, &data);
-
-    // Preserved runner protocol (CONTRACT.md:216-219): a rejected invocation
-    // exits nonzero, emits nothing on stdout, and writes a concise non-secret
-    // diagnostic to stderr. Status 2 is the documented parse/validation exit.
-    assert!(
-        !status.success(),
-        "a bounded invalid request must be rejected with a nonzero exit, \
-         but galla exited successfully in the standalone working directory"
-    );
-    assert_eq!(
-        status.code(),
-        Some(2),
-        "parse or validation failures exit status 2 per CONTRACT.md:219"
-    );
-    assert!(
-        stdout.is_empty(),
-        "a rejected invocation emits nothing on stdout, got {:?}",
-        String::from_utf8_lossy(&stdout)
-    );
-    assert!(
-        !stderr.is_empty(),
-        "a rejected invocation writes an actionable non-secret diagnostic to stderr"
-    );
+    check_request(&standalone, &state, &data);
 
     // Standalone scope (CONTRACT.md:67-69): runtime state routes to
     // `$XDG_STATE_HOME/kvist/`, and the arbitrary working directory never
@@ -268,20 +307,7 @@ fn test_galla_scope_aware_log_routing() {
         .expect("mark project root with kvist.toml");
     let proj_state = project.join("xdg-state");
     let proj_data = project.join("xdg-data");
-    let (status, stdout, stderr) = run_request(&project, &proj_state, &proj_data);
-
-    assert!(
-        !status.success(),
-        "the same bounded invalid request must be rejected inside the project, \
-         but galla exited successfully"
-    );
-    assert_eq!(
-        status.code(),
-        Some(2),
-        "parse or validation failures exit status 2 per CONTRACT.md:219"
-    );
-    assert!(stdout.is_empty());
-    assert!(!stderr.is_empty());
+    check_request(&project, &proj_state, &proj_data);
 
     // Project-scope state lives under `<project>/.kvist/` and must not leak
     // into the isolated XDG roots.
