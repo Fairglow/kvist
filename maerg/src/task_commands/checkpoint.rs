@@ -468,19 +468,25 @@ pub(super) fn head_branch(context: &TaskContext) -> Result<(String, String)> {
         !metadata.is_dir() && (!metadata.is_file() || metadata.nlink() != 1),
         "Git metadata must be a non-link directory or worktree pointer file",
     )?;
-    let top = git_text(context, None, &["rev-parse", "--show-toplevel"])?;
+    let revision = git_text(
+        context,
+        None,
+        &["rev-parse", "--verify", "--show-toplevel", "HEAD^{commit}"],
+    )
+    .map_err(|error| {
+        fail(format!(
+            "cannot resolve Git worktree and HEAD; create an initial commit or repair Git if missing: {error}"
+        ))
+    })?;
+    let (top, head) = revision
+        .rsplit_once('\n')
+        .ok_or_else(|| fail("Git did not return a worktree root and HEAD"))?;
     reject(
-        Path::new(&top) != context.project_dir,
+        Path::new(top) != context.project_dir,
         "project root must be the Git worktree root",
     )?;
-    let head =
-        git_text(context, None, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(|error| {
-            fail(format!(
-                "cannot resolve HEAD; create an initial commit or repair Git if missing: {error}"
-            ))
-        })?;
     reject(
-        !valid_oid(&head),
+        !valid_oid(head),
         "invalid HEAD; create an initial commit first",
     )?;
     let branch = git_text(context, None, &["symbolic-ref", "-q", "HEAD"]).map_err(|error| {
@@ -489,7 +495,7 @@ pub(super) fn head_branch(context: &TaskContext) -> Result<(String, String)> {
         ))
     })?;
     validate_branch(&branch)?;
-    Ok((head, branch))
+    Ok((head.to_owned(), branch))
 }
 
 fn validate_branch(branch: &str) -> Result<()> {

@@ -1,9 +1,6 @@
 //! Deterministic, read-only project status rendering.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use clap::ValueEnum;
 
@@ -165,9 +162,10 @@ fn render_text(
                     escape_text(&component.recovery_blockers.join(", "))
                 ));
             }
-            let component_dir = component_directory(inspection, &component.path);
-            let (blocked, decisions) =
-                guidance_entries_for(&component_dir, &component.path.to_string_lossy());
+            let (blocked, decisions) = queue
+                .as_ref()
+                .map(|queue| guidance_entries(queue, &component.path.to_string_lossy()))
+                .unwrap_or_default();
             if !blocked.is_empty() {
                 output.push_str(&format!(
                 "\n  Next Step: {} blocked task(s) need resolution; 'kvist help task-states' explains states and transitions.",
@@ -585,21 +583,6 @@ pub(super) fn checkpoint_path_state(staged: bool, worktree: bool) -> &'static st
         (false, true) => "worktree",
         (false, false) => "unchanged",
     }
-}
-
-/// Reads and parses a component's queue best-effort; a missing or malformed
-/// queue yields no entries rather than an error (status stays read-only).
-fn guidance_entries_for(
-    component_dir: &Path,
-    component_path: &str,
-) -> (Vec<GuidanceEntry>, Vec<GuidanceEntry>) {
-    let Ok(content) = fs::read_to_string(component_dir.join("TODOS.yaml")) else {
-        return (Vec::new(), Vec::new());
-    };
-    let Ok(queue) = crate::task_queue::parse(&content) else {
-        return (Vec::new(), Vec::new());
-    };
-    guidance_entries(&queue, component_path)
 }
 
 /// Collects the guidance entries for a parsed queue: each blocked task with
@@ -1343,6 +1326,7 @@ mod tests {
     use super::*;
     use crate::project_state::{ComponentArtifactInspection, ComponentArtifactState};
     use crate::vcs::VcsInspection;
+    use std::fs;
 
     fn inspection_with_component(dir: &Path, component: ComponentInspection) -> ProjectInspection {
         ProjectInspection {
@@ -1382,6 +1366,51 @@ mod tests {
             }],
             recovery_blockers: Vec::new(),
         }
+    }
+
+    #[test]
+    fn status_leaves_a_live_task_lock_and_git_index_untouched() {
+        use std::process::Command;
+
+        let project = tempfile::tempdir().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        for args in [&["init", "--quiet"][..], &["add", "."][..]] {
+            let output = Command::new("git")
+                .current_dir(project.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        let component = project.path().join("src");
+        let queue = component.join("TODOS.yaml");
+        let index = project.path().join(".git/index");
+        let index_lock = index.with_extension("lock");
+        let queue_before = fs::read(&queue).unwrap();
+        let index_before = fs::read(&index).unwrap();
+        fs::write(&index_lock, b"concurrent Git writer").unwrap();
+        let task_lock = task_commands::lock_for_repair(project.path(), &component).unwrap();
+
+        let inspection = crate::project_state::inspect(project.path()).unwrap();
+        assert_eq!(
+            inspection.vcs.summary,
+            "all required durable artifacts are tracked"
+        );
+        for report in [
+            render_summary_markdown(&inspection, false),
+            render(&inspection, StatusFormat::Text, false, false, false),
+            render(&inspection, StatusFormat::Json, false, false, false),
+        ] {
+            assert!(
+                report.contains("a retained task lock prevents a new run"),
+                "{report}"
+            );
+        }
+        task_commands::revalidate_repair_lock(&task_lock).unwrap();
+        assert_eq!(fs::read(queue).unwrap(), queue_before);
+        assert_eq!(fs::read(index).unwrap(), index_before);
+        assert_eq!(fs::read(index_lock).unwrap(), b"concurrent Git writer");
+        task_commands::release_repair_lock(task_lock).unwrap();
     }
 
     #[test]

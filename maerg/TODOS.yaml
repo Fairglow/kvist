@@ -2056,6 +2056,112 @@ tasks:
       completed_at: "2026-11-16T16:34:15Z"
     blocked_reason: null
     recovery_state: null
+  - id: "status-inspection-scaling-implement"
+    item: "status-inspection-scaling"
+    title: "Measure and reduce repeated status inspection work"
+    description: "Add a repeatable release-mode status benchmark with project-wide and selected-component fixtures, including a 10,000-component structural case and separate active, checkpoint and retained-evidence cases. Attribute wall time and process/read counts before changing code. Optimize the dominant repeated work without weakening diagnostics or changing command output formats."
+    context: "A full JSON report on the development workspace took about 1.3 seconds before the local optimization; a scoped Blad report took about 0.25 seconds. A process trace showed repeated per-component Git shelf, HEAD, index and blob queries. Start with src/project_state.rs and src/status.rs, then trace run diagnostics through src/task_commands.rs and src/task_commands/checkpoint/inspection.rs. Compare repeated structural reads, checkpoint scope captures, shelf lookups and full attempt-journal replay; do not assume the same bottleneck on every fixture."
+    purpose: "Approach the existing status latency goal while preserving actionable, current diagnostics."
+    expected_outcome: "Record baseline and revised timings plus work counts and fixture characteristics; show a reproducible improvement. Reuse observations only within the invocation unless stronger invalidation is independently justified. Scoped status still reports project-wide faults, and changing inputs remain visible as uncertain rather than clean. Do not acquire or clear locks, alter Git or workspace state, start tasks, skip evidence authentication or relax dispatch checks. Record any remaining gap to the 500 ms target."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "scoped-status-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    regression_tests:
+      - "status_inspection_preserves_checkpoint_and_fence_diagnostics"
+    required_read_paths:
+      - "src/project_state.rs"
+      - "src/status.rs"
+      - "src/task_commands.rs"
+      - "src/task_commands/checkpoint/inspection.rs"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "status-inspection-scaling-contract-tests"
+    item: "status-inspection-scaling"
+    title: "Verify status while another process owns live state"
+    description: "Independently add test_status_observes_running_tasks_without_mutating_state to the external Maerg CLI contract suite. Observe project and selected-component status while a live task owns the lock; cover overview, text and JSON, then observe again after an atomic queue update."
+    context: "Use a synchronized, isolated fixture, not an arbitrary sleep or the development worktree. Compare queue, lock, retained recovery evidence and Git state before and after status while the writer is paused; let the writer advance only to exercise freshness. Include a retained or dirty-checkpoint case to ensure speed does not come from hiding diagnostics."
+    purpose: "Prove status remains an observational command while Kvist runs."
+    expected_outcome: "Status returns without waiting for ownership, reports live execution and relevant fences, and makes no writes. A subsequent invocation reflects new state with stable formats and scoping. Keep timing measurements separate from correctness assertions to avoid CI load flakiness."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "status-inspection-scaling-implement"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    regression_tests:
+      - "test_status_observes_running_tasks_without_mutating_state"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "status-inspection-scaling-source-review"
+    item: "status-inspection-scaling"
+    title: "Review status work reuse and race handling"
+    description: "Independently review the measured hot paths and the lifetime of reused observations. Compare unchanged diagnostics and filtering across output modes and check how failures and concurrent writes are surfaced."
+    context: "Status is not dispatch authority. No optimization may turn inconsistent or missing evidence into a clean or ready result."
+    purpose: "Catch speed improvements that produce misleading advice or trade latency for unbounded work."
+    expected_outcome: "Source review cites performance evidence, race boundaries and any correctness or maintainability gaps."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "status-inspection-scaling-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "status-inspection-scaling-security-audit"
+    item: "status-inspection-scaling"
+    title: "Audit status isolation from concurrent work"
+    description: "Verify that inspection remains read-only, does not acquire or clear task or index locks, and preserves authentication, path safety, subprocess confinement and resource bounds."
+    context: "Pay particular attention to shared Git and retained-effect observations, changes between reads, and the distinction between a stale snapshot and valid permission to dispatch."
+    purpose: "Keep concurrent use safe without disabling recovery safeguards."
+    expected_outcome: "Audit reports verified invariants, evidence limits and any concrete follow-up."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "status-inspection-scaling-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "status-inspection-scaling-compliance-review"
+    item: "status-inspection-scaling"
+    title: "Compare status latency and concurrency evidence with intent"
+    description: "Derive runtime behavior from source and tests in a clean-slate context, then have a separate source-blind reviewer compare the result with approved requirements, contract and design."
+    context: "Treat fixture-qualified timings as performance evidence, not a safety proof. Distinguish retained diagnostics, successful concurrent reads and any remaining latency gap."
+    purpose: "Make the claimed speedup and concurrency guarantees independently inspectable."
+    expected_outcome: "Record applicable evidence and discrepancies, including unmet latency targets, for human arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "status-inspection-scaling-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#Quality-requirements-and-constraints"
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "workspace-settings-write-tests"
     title: "write_tests: specify accessible hierarchical settings and model management"
     description: "Pin RGB contrast, Esc/back/quit semantics, current markers, searchable component shortcuts, all-role assignment/effort inheritance and provenance-aware registry model lifecycle before implementation."

@@ -384,14 +384,7 @@ impl TaskQueueError {
 
 /// Parses and fully validates a version-1 queue without reading the filesystem.
 pub fn parse(contents: &str) -> std::result::Result<TaskQueue, TaskQueueError> {
-    let version: VersionProbe = serde_yaml::from_str(contents)?;
-    if version.schema_version != TODO_QUEUE_VERSION {
-        return Err(TaskQueueError::UnsupportedVersion {
-            found: version.schema_version,
-            supported: TODO_QUEUE_VERSION,
-        });
-    }
-    let queue: TaskQueue = serde_yaml::from_str(contents)?;
+    let queue = decode(contents)?;
     validate(&queue)?;
     tracing::trace!(
         tasks_count = queue.tasks.len(),
@@ -405,16 +398,26 @@ pub fn parse(contents: &str) -> std::result::Result<TaskQueue, TaskQueueError> {
 /// canonicalize a queue whose only defect is set ordering; every other
 /// invariant is enforced exactly as by [`parse`].
 pub fn parse_repairable(contents: &str) -> std::result::Result<TaskQueue, TaskQueueError> {
-    let version: VersionProbe = serde_yaml::from_str(contents)?;
-    if version.schema_version != TODO_QUEUE_VERSION {
-        return Err(TaskQueueError::UnsupportedVersion {
-            found: version.schema_version,
-            supported: TODO_QUEUE_VERSION,
-        });
-    }
-    let queue: TaskQueue = serde_yaml::from_str(contents)?;
+    let queue = decode(contents)?;
     validate_repairable(&queue)?;
     Ok(queue)
+}
+
+fn decode(contents: &str) -> std::result::Result<TaskQueue, TaskQueueError> {
+    match serde_yaml::from_str(contents) {
+        Ok(queue) => Ok(queue),
+        Err(error) => {
+            // A different schema can be missing fields required by the current one.
+            let version: VersionProbe = serde_yaml::from_str(contents)?;
+            if version.schema_version != TODO_QUEUE_VERSION {
+                return Err(TaskQueueError::UnsupportedVersion {
+                    found: version.schema_version,
+                    supported: TODO_QUEUE_VERSION,
+                });
+            }
+            Err(error.into())
+        }
+    }
 }
 
 /// Validates a parsed queue's schema-independent semantic invariants.

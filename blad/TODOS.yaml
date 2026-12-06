@@ -3401,6 +3401,130 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "blad-polyglot-files-implement-code"
+    item: "polyglot-file-rendering"
+    title: "Complete whole-file source and structured-data highlighting"
+    description: "Use shared document syntax selection and theme assets across standalone files, dump/redirected output, the interactive pager, and DocumentViewer::from_file. Cover the bundled syntect grammar set through normal name/extension lookup, not a hand-maintained allowlist. Supply a local, offline TOML grammar if the bundled set lacks one; keep unified diff/patch on its dedicated renderer. Preserve Markdown rendering only on Markdown routes."
+    context: "The earlier polyglot items completed selector, viewer and Rust/Python coverage. Installed Blad 0.3.4 reproduces the reported Rust-as-Markdown output; workspace Blad 0.3.5 preserves and highlights .rs, .json and .yaml, but .toml and --syntax toml produce plain text even with --color always. TOML frontmatter is a separate Markdown feature, not proof of standalone TOML highlighting. Start at src/syntax.rs, then trace the selected syntax into src/markdown.rs, src/display.rs and src/viewer.rs."
+    purpose: "Make Blad a faithful, highlighted viewer for complete source and data files without changing their meaning or layout."
+    expected_outcome: "With color enabled, JSON, TOML, YAML (.yaml and .yml), Rust, Go, C, C++, JavaScript and unified .diff/.patch samples are visibly styled. All other bundled syntect syntaxes remain selectable. A recognized file is treated as one document in its selected language, including multiline constructs; indentation, blank lines, comments, punctuation and Markdown-looking text stay literal. No parser-driven reserialization or indentation changes. Explicit syntax still wins, known extensions precede shebangs, unsupported input remains inert, and existing wrapping, line numbers, color-off behavior and Markdown stay intact."
+    kind: implementation
+    status: pending
+    depends_on:
+      - "blad-diff-log-contract-tests"
+      - "blad-polyglot-source-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+      - "REQUIREMENTS.md#R-018"
+      - "REQUIREMENTS.md#R-019"
+    regression_tests:
+      - "syntax::tests::whole_file_syntax_covers_source_and_data_formats"
+    required_read_paths:
+      - "Cargo.toml"
+      - "src/display.rs"
+      - "src/markdown.rs"
+      - "src/syntax.rs"
+      - "src/viewer.rs"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-files-contract-tests"
+    item: "polyglot-file-rendering"
+    title: "Verify public whole-file highlighting across formats"
+    description: "Add test_polyglot_files_preserve_source_and_highlight to the external Blad contract suite. Use public CLI and library inputs only: cover named files via redirected color/plain output, a PTY view and a DocumentViewer::from_file buffer. Include explicit syntax on extensionless input and a mismatched extension."
+    context: "Use representative JSON, TOML, YAML, Rust, Go, C/C++, JavaScript and diff/patch fixtures. Include real token classes, leading whitespace, blank lines and content that Markdown would reinterpret (for example Rust doc comments with backticks and YAML block scalars). Base checks on visible text and relative styles, not theme-specific SGR codes. Test a multiline construct to detect highlighter state lost at a line boundary."
+    purpose: "Catch regressions missed by selector-only and fenced-code fixtures."
+    expected_outcome: "All named example formats have meaningful token styles, not just an ANSI reset or uniform color. Stripping SGR leaves original layout (apart from documented display policies such as wrapping), including on the Rust reproducer. Unknown/plain input and real Markdown retain their existing behavior."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-polyglot-files-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-006"
+      - "REQUIREMENTS.md#R-018"
+      - "REQUIREMENTS.md#R-019"
+    regression_tests:
+      - "test_polyglot_files_preserve_source_and_highlight"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-files-source-review"
+    item: "polyglot-file-rendering"
+    title: "Review whole-file syntax selection and projection"
+    description: "Independently trace classification and source projection through CLI, interactive paging and the embedded viewer. Check TOML grammar packaging, stateful highlighting, Markdown separation and compatibility of theme and layout options."
+    context: "Selector success alone did not establish that installed and embedded viewers render a whole file correctly. Use the diff and named fixtures to distinguish grammar resolution, token styling and text preservation."
+    purpose: "Find regressions or duplicated routing before acceptance."
+    expected_outcome: "Source review reports concrete findings or evidence limits for each rendering route and any follow-up needed."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-polyglot-files-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-006"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-files-security-audit"
+    item: "polyglot-file-rendering"
+    title: "Audit untrusted input on the whole-file syntax routes"
+    description: "Verify terminal control sanitization, bounded highlighting failure behavior, offline grammar packaging, and absence of input-driven execution or writes."
+    context: "Inspect the TOML grammar and its loading boundary as well as the existing syntect paths. Structured data is display input, never Blad configuration."
+    purpose: "Keep polyglot viewing inert for untrusted files."
+    expected_outcome: "Audit identifies verified boundaries, gaps and required follow-up with source and test evidence."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-polyglot-files-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-005"
+      - "REQUIREMENTS.md#R-021"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-polyglot-files-compliance-review"
+    item: "polyglot-file-rendering"
+    title: "Compare whole-file viewing with the approved Blad intent"
+    description: "Derive actual document routing and rendering from source and tests in a clean-slate context, then have a separate source-blind reviewer compare the record and public verification with the approved intent."
+    context: "Separate support by grammar and surface; do not infer whole-file TOML from frontmatter or correctness on one output path from results on another."
+    purpose: "Keep the final compatibility and layout claims independently inspectable."
+    expected_outcome: "The comparison records where format detection, whole-file literal layout, and visible highlighting are verified and retains discrepancies for human arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-polyglot-files-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-002"
+      - "REQUIREMENTS.md#R-003"
+      - "REQUIREMENTS.md#R-006"
+      - "REQUIREMENTS.md#R-018"
+      - "REQUIREMENTS.md#R-019"
+    timestamps:
+      created_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-06T22:13:41Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: omit the vertical scrollbar"

@@ -496,7 +496,15 @@ pub(crate) fn inspect_artifacts(project_dir: &Path) -> Result<ProjectInspection>
     // Always discover and inspect components, even when the project root state
     // is not current. One invalid component artifact must not block discovery
     // of other valid components or prevent selecting them with `cd`.
-    let (component_root, components, discovery_error) = inspect_components(project_dir)?;
+    let (config, components, discovery_error) = inspect_configured_components(project_dir)?;
+    let vcs = inspect_vcs(
+        project_dir,
+        state,
+        config.as_ref(),
+        &components,
+        discovery_error.as_deref(),
+    );
+    let component_root = config.map(|config| config.component_root);
     tracing::debug!(
         project_dir = %project_dir.display(),
         state = state.name(),
@@ -527,7 +535,7 @@ pub(crate) fn inspect_artifacts(project_dir: &Path) -> Result<ProjectInspection>
         state,
         artifacts,
         root_diagnostic: None,
-        vcs: inspect_vcs(project_dir, state),
+        vcs,
         toolchain: None,
         guidance: guidance(state).to_owned(),
         component_root,
@@ -667,24 +675,37 @@ fn invalid_root_inspection(project_dir: &Path) -> ProjectInspection {
 pub(crate) fn inspect_components(
     project_dir: &Path,
 ) -> Result<(Option<PathBuf>, Vec<ComponentInspection>, Option<String>)> {
+    let (config, components, error) = inspect_configured_components(project_dir)?;
+    Ok((
+        config.map(|config| config.component_root),
+        components,
+        error,
+    ))
+}
+
+fn inspect_configured_components(
+    project_dir: &Path,
+) -> Result<(
+    Option<config::ProjectConfig>,
+    Vec<ComponentInspection>,
+    Option<String>,
+)> {
     let config = match config::load(project_dir) {
         Ok(config) => config,
         Err(error) => return Ok((None, Vec::new(), Some(error.to_string()))),
     };
-    let component_root = config.component_root.clone();
-    let discovery =
-        match discovery::discover_with_limits(&project_dir.join(&component_root), config.discovery)
-        {
-            Ok(discovery) => discovery,
-            Err(error) => return Ok((Some(component_root), Vec::new(), Some(error.to_string()))),
-        };
+    let component_root = project_dir.join(&config.component_root);
+    let discovery = match discovery::discover_with_limits(&component_root, config.discovery) {
+        Ok(discovery) => discovery,
+        Err(error) => return Ok((Some(config), Vec::new(), Some(error.to_string()))),
+    };
 
     let components = discovery
         .components
         .iter()
-        .map(|component| inspect_component(&project_dir.join(&component_root), component))
+        .map(|component| inspect_component(&component_root, component))
         .collect::<Result<Vec<_>>>()?;
-    Ok((Some(component_root), components, None))
+    Ok((Some(config), components, None))
 }
 
 fn inspect_component(
@@ -1078,45 +1099,46 @@ fn markdown_component_state(
     }
 }
 
-fn inspect_vcs(project_dir: &Path, state: ProjectState) -> VcsInspection {
+fn inspect_vcs(
+    project_dir: &Path,
+    state: ProjectState,
+    config: Option<&config::ProjectConfig>,
+    components: &[ComponentInspection],
+    discovery_error: Option<&str>,
+) -> VcsInspection {
     if state != ProjectState::Current {
         return VcsInspection::not_checked(
             "root artifact state is not current; repair it before checking durable-artifact tracking",
         );
     }
-
-    let config = match config::load(project_dir) {
-        Ok(config) => config,
-        Err(error) => {
-            return VcsInspection::not_checked(format!(
-                "cannot load current project configuration for VCS inspection: {error}"
-            ));
-        }
+    if let Some(error) = discovery_error {
+        let operation = if config.is_some() {
+            "discover component artifacts"
+        } else {
+            "load current project configuration"
+        };
+        return VcsInspection::not_checked(format!(
+            "cannot {operation} for VCS inspection: {error}"
+        ));
+    }
+    let Some(config) = config else {
+        return VcsInspection::not_checked(
+            "project configuration is unavailable for VCS inspection",
+        );
     };
-    let discovery = match discovery::discover_with_limits(
-        &project_dir.join(&config.component_root),
-        config.discovery,
-    ) {
-        Ok(discovery) => discovery,
-        Err(error) => {
-            return VcsInspection::not_checked(format!(
-                "cannot discover component artifacts for VCS inspection: {error}"
-            ));
-        }
-    };
-
+    let component_root = &config.component_root;
     let mut required_paths = REQUIRED_ROOT_ARTIFACT_PATHS[..4]
         .iter()
         .filter(|path| **path != LOCAL_ROOT_ARTIFACT_PATH)
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    for component in discovery.components {
-        let component_dir = if component.relative_path == Path::new(".") {
-            config.component_root.clone()
-        } else if config.component_root == Path::new(".") {
-            component.relative_path.clone()
+    for component in components {
+        let component_dir = if component.path == Path::new(".") {
+            component_root.to_path_buf()
+        } else if component_root == Path::new(".") {
+            component.path.clone()
         } else {
-            config.component_root.join(component.relative_path)
+            component_root.join(&component.path)
         };
         for artifact in [
             ComponentArtifact::Requirements,

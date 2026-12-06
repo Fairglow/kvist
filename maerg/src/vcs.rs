@@ -641,13 +641,22 @@ fn run<const N: usize>(program: &str, args: [&str; N], directory: &Path) -> Comm
     run_owned(program, &args, directory)
 }
 
-fn run_owned(program: &str, args: &[OsString], directory: &Path) -> CommandResult {
-    let output = Command::new(program)
-        .args(args)
+fn inspection_command(program: &str, directory: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
         .current_dir(directory)
         .env("LC_ALL", "C")
-        .env("LANG", "C")
-        .output();
+        .env("LANG", "C");
+    if program == "git" {
+        command
+            .args(["-c", "core.fsmonitor=false"])
+            .env("GIT_OPTIONAL_LOCKS", "0");
+    }
+    command
+}
+
+fn run_owned(program: &str, args: &[OsString], directory: &Path) -> CommandResult {
+    let output = inspection_command(program, directory).args(args).output();
     match output {
         Ok(output) if output.status.success() => CommandResult::Success(output.stdout),
         Ok(output) => {
@@ -664,11 +673,8 @@ fn run_with_input(
     directory: &Path,
     input: &[u8],
 ) -> std::result::Result<Vec<u8>, String> {
-    let mut child = Command::new(program)
+    let mut child = inspection_command(program, directory)
         .args(args)
-        .current_dir(directory)
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
