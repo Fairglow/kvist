@@ -644,9 +644,12 @@ fn test_document_viewer_library_embedding() {
         },
     );
 
+    let columns = VP.left..VP.left + VP.width;
+    let rows = VP.top..VP.top + VP.height;
+    let inside = |x, y| columns.contains(&x) && rows.contains(&y);
     let sentinel = |x: u16, y: u16| -> String {
-        let horizontal = y < VP.top || y >= VP.top + VP.height;
-        let vertical = x < VP.left || x >= VP.left + VP.width;
+        let horizontal = !rows.contains(&y);
+        let vertical = !columns.contains(&x);
         if horizontal && vertical {
             ".".to_string()
         } else if horizontal {
@@ -658,9 +661,7 @@ fn test_document_viewer_library_embedding() {
     let check_sentinels = |buffer: &Buffer, frame: &str| {
         for y in 0..host_height {
             for x in 0..host_width {
-                let inside =
-                    x >= VP.left && x < VP.left + VP.width && y >= VP.top && y < VP.top + VP.height;
-                if !inside {
+                if !inside(x, y) {
                     assert_eq!(
                         buffer[(x, y)].symbol(),
                         sentinel(x, y),
@@ -675,9 +676,7 @@ fn test_document_viewer_library_embedding() {
     let mut buffer = Buffer::empty(Rect::new(0, 0, host_width, host_height));
     for y in 0..host_height {
         for x in 0..host_width {
-            let inside =
-                x >= VP.left && x < VP.left + VP.width && y >= VP.top && y < VP.top + VP.height;
-            if !inside {
+            if !inside(x, y) {
                 buffer[(x, y)].set_symbol(&sentinel(x, y));
             }
         }
@@ -714,9 +713,7 @@ fn test_document_viewer_library_embedding() {
     let mut scrolled = Buffer::empty(Rect::new(0, 0, host_width, host_height));
     for y in 0..host_height {
         for x in 0..host_width {
-            let inside =
-                x >= VP.left && x < VP.left + VP.width && y >= VP.top && y < VP.top + VP.height;
-            if !inside {
+            if !inside(x, y) {
                 scrolled[(x, y)].set_symbol(&sentinel(x, y));
             }
         }
