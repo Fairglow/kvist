@@ -151,7 +151,7 @@ tasks:
     item: "acp-session"
     title: "Public contract: acp session"
     description: "Add contract_acp_session in tests/contract.rs. Drive the public sav::acp session API with an independently scripted in-memory peer. Assert v1 negotiation, selected cwd, capability declarations, and ordered prompt observations including reasoning, context capacity, and optional usage."
-    context: "Send a correlated startup text notification before the session opens, then distinct text during the first prompt. Only prompt text belongs to the answer."
+    context: "Start at the ACP fixture in tests/public-inputs.md. Send a correlated startup text notification before the session opens, then distinct text during the first prompt. Only prompt text belongs to the answer."
     purpose: "Verify ACP negotiation and the ordering and attribution of prompt observations."
     expected_outcome: "Negotiation uses the selected cwd and documented capabilities; the observed answer contains only the prompt text and its ordered progress events."
     kind: contract-test
@@ -165,6 +165,7 @@ tasks:
       - "contract_acp_session"
     required_read_paths:
       - "REQUIREMENTS.md"
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
       updated_at: "2026-12-04T11:03:46Z"
@@ -2244,7 +2245,7 @@ tasks:
     item: "sa-10"
     title: "Public contract: sa 10"
     description: "Add contract_sa_10 in tests/contract.rs. Verify that the native runtime exposes bounded events and does not apply an effect without host approval."
-    context: "Use a deterministic native turn that proposes an effect and a host broker that records its decisions."
+    context: "Use the NativeRuntime and ToolExecutor handoff in tests/public-inputs.md. A scripted ModelTransport proposes an effect, the test host declines it, and the sink records the result."
     purpose: "Independently verify native runtime effect mediation through its public interface."
     expected_outcome: "The public fixture verifies native turn events and host-owned effect authorization."
     kind: contract-test
@@ -2256,6 +2257,8 @@ tasks:
       - "REQUIREMENTS.md#AR-REQ-NATIVE-RUNTIME"
     regression_tests:
       - "contract_sa_10"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
       updated_at: "2026-12-04T11:03:46Z"
@@ -2352,7 +2355,7 @@ tasks:
     item: "sa-11"
     title: "Public contract: sa 11"
     description: "Add contract_sa_11 in tests/contract.rs. Verify that the selected external-agent tier fails closed when enforcement is unavailable and records bounded launch evidence."
-    context: "Use a fixture with a named external runtime and a backend that reports unavailable enforcement."
+    context: "Use the ExternalAgentLaunch fixture in tests/public-inputs.md. The selected tier and capability evidence are explicit constructor inputs; testing the launch decision does not spawn an agent."
     purpose: "Independently verify explicit selection of supervised external runtimes through its public interface."
     expected_outcome: "The public fixture verifies classification, capability refusal, cancellation, and launch evidence."
     kind: contract-test
@@ -2364,6 +2367,8 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     regression_tests:
       - "contract_sa_11"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
       updated_at: "2026-11-29T14:53:22Z"
@@ -2682,7 +2687,7 @@ tasks:
     item: "sa-16"
     title: "Verify Sav registry selection through the public CLI"
     description: "Add contract_sa_16_registry_selection in tests/contract.rs. Invoke the public Sav registry command with different valid definitions for one profile across explicit, project and user registries. Check precedence and the diagnostic for a missing explicit file."
-    context: "Give one profile different values in explicit, project, and user registries with isolated environment roots."
+    context: "Use sav registry --profile with the schema and output field in tests/public-inputs.md. Give one profile different values in explicit, project, and user registries with isolated environment roots."
     purpose: "Verify the configuration-selection behavior visible to a standalone consumer."
     expected_outcome: "contract_sa_16_registry_selection and the approved component suite pass."
     kind: contract-test
@@ -2694,6 +2699,8 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
     regression_tests:
       - "contract_sa_16_registry_selection"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-12-04T11:03:46Z"
@@ -2808,7 +2815,7 @@ tasks:
     item: "sa-17"
     title: "Verify llama-server discovery through the public CLI"
     description: "Add contract_sa_17_llama_catalog in tests/contract.rs. Point sav models at an isolated numeric-loopback fixture serving documented llama-server catalog responses. Assert that valid models keep their first occurrence in provider order and a wholly invalid list produces a specific diagnostic."
-    context: "Serve duplicate entries and then an invalid catalogue through a numeric-loopback fixture."
+    context: "Use the exact sav models invocation and /v1/models response examples in tests/public-inputs.md. Serve valid duplicates and an empty catalogue with a bounded numeric-loopback fixture."
     purpose: "Verify that a discovery consumer can distinguish an ordered usable catalog from an invalid one."
     expected_outcome: "contract_sa_17_llama_catalog and the approved component suite pass."
     kind: contract-test
@@ -2820,6 +2827,8 @@ tasks:
       - "CONTRACT.md#Provided-interfaces"
     regression_tests:
       - "contract_sa_17_llama_catalog"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-12-04T11:03:46Z"
@@ -3057,7 +3066,7 @@ tasks:
     item: "sa-01-reverification"
     title: "Verify Sav's public host-execution consent boundary"
     description: "Add contract_sa_01_host_consent to the external suite. Pass sav run a deterministic local command that writes a sentinel. Verify the CLI refuses to run it without explicit host-execution acknowledgement and produces no sentinel, then verify the acknowledged invocation can run the same command. Use only a temporary fixture and the public CLI."
-    context: "Use a temporary local command with a sentinel output and compare the public CLI with and without acknowledgement."
+    context: "Use the sav run --command template and --allow-host-execution examples in tests/public-inputs.md. Compare refusal, sentinel absence, then acknowledged execution."
     purpose: "Check that explicit consent distinguishes refusal from actual host execution."
     expected_outcome: "contract_sa_01_host_consent and the approved component suite pass."
     kind: contract-test
@@ -3069,6 +3078,8 @@ tasks:
       - "CONTRACT.md#Security-and-authority"
     regression_tests:
       - "contract_sa_01_host_consent"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
       updated_at: "2026-12-04T11:03:46Z"
@@ -3161,7 +3172,7 @@ tasks:
     item: "msrv-195-docs-align"
     title: "Verify a Sav consumer builds and runs at the supported Rust floor"
     description: "Add contract_msrv_195_consumer to the external suite. Write a small downstream-style example that uses Sav's public Registry parser and named-profile resolution to load and select a valid in-memory profile, then asserts an observable selection result. Use the existing exact Rust 1.95.0 CI or just msrv lane to confirm the public example builds and passes at the advertised floor; a run on newer stable alone is not MSRV evidence."
-    context: "Build the downstream Registry example in the exact Rust 1.95.0 lane."
+    context: "Use the in-memory Registry parser fixture in tests/public-inputs.md. Build it in the exact Rust 1.95.0 lane."
     purpose: "Catch public API or build compatibility drift at Sav's documented minimum compiler."
     expected_outcome: "contract_msrv_195_consumer and the approved component suite pass, with a separate Rust 1.95.0 run recorded."
     kind: contract-test
@@ -3174,6 +3185,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     regression_tests:
       - "contract_msrv_195_consumer"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
       updated_at: "2026-11-29T15:57:11Z"
@@ -3263,7 +3276,7 @@ tasks:
     item: "provider-timings"
     title: "Public contract: provider timings"
     description: "Add contract_provider_timings in tests/contract.rs. Verify that a public transport result distinguishes optional phase timings from token usage."
-    context: "Use usage and timing values that are deliberately distinct in a scripted streaming response."
+    context: "Use the public transport and SSE fixture in tests/public-inputs.md; report deliberately distinct usage and measured timing values."
     purpose: "Independently verify measured provider phase timings through its public interface."
     expected_outcome: "The public fixture verifies provider-measured prompt and generation timing, distinct from token usage."
     kind: contract-test
@@ -3274,6 +3287,8 @@ tasks:
       - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
     regression_tests:
       - "contract_provider_timings"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
       updated_at: "2026-11-29T14:53:22Z"
@@ -3363,7 +3378,7 @@ tasks:
     item: "sav-xdg-providers"
     title: "Public contract: Sav decoupled XDG providers loading"
     description: "Add test_sav_decoupled_xdg_providers_loading in tests/contract.rs. Assert that Sav loads provider endpoints from user and system XDG locations."
-    context: "Use distinct definitions of the same provider/profile in isolated user and system registries."
+    context: "Use the RegistryPaths and registry TOML fixtures in tests/public-inputs.md. Use isolated system, user, and project roots; never write to /etc."
     purpose: "Independently verify Sav provider registry resolution through its public interface."
     expected_outcome: "Registry loading tests verify provider resolution and fallback precedence."
     kind: contract-test
@@ -3374,6 +3389,8 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
     regression_tests:
       - "test_sav_decoupled_xdg_providers_loading"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -3462,7 +3479,7 @@ tasks:
     item: "sav-concurrency-budget"
     title: "Public contract: Sav provider concurrency queueing"
     description: "Add test_sav_provider_concurrency_queueing in tests/contract.rs. Assert that requests exceeding max_concurrent_requests queue in FIFO order."
-    context: "Use a controlled provider with one slot and three requests; release the first request while recording admission order."
+    context: "Use the one-slot DirectModelTransport and bounded HTTP fixture in tests/public-inputs.md. Confirm enqueue order before releasing the first request."
     purpose: "Independently verify Sav per-provider FIFO request admission through its public interface."
     expected_outcome: "Concurrency stress tests verify request queueing without dropping connections."
     kind: contract-test
@@ -3473,6 +3490,8 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
     regression_tests:
       - "test_sav_provider_concurrency_queueing"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -3561,7 +3580,7 @@ tasks:
     item: "sav-navigator-role"
     title: "Public contract: Sav navigator role configuration"
     description: "Add test_sav_navigator_role_configuration in tests/contract.rs. Assert that navigator role requests apply correct model profile and thinking parameters."
-    context: "Resolve a navigator binding with distinct model, reasoning effort, and output reserve values."
+    context: "Use the registry role bindings and role execution surface in tests/public-inputs.md. Compare navigator and developer model, reasoning effort, and reserve."
     purpose: "Independently verify Sav navigator profile resolution through its public interface."
     expected_outcome: "Role profile tests verify parameter binding and response streaming."
     kind: contract-test
@@ -3572,6 +3591,8 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
     regression_tests:
       - "test_sav_navigator_role_configuration"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"
@@ -3656,21 +3677,45 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
-  - id: "sav-runtime-routing-contract-tests"
+  - id: "sav-runtime-routing-journal-implement-code"
     item: "sav-runtime-routing"
-    title: "Public contract: Sav standalone journal routing"
-    description: "Add test_sav_standalone_journal_routing in tests/contract.rs. Assert that standalone model runs store journals in XDG directories without local pollution."
-    context: "Use an isolated working directory and XDG roots; run against a deterministic local provider and observe the resulting journal path."
-    purpose: "Independently verify Sav diagnostic journal destinations through its public interface."
-    expected_outcome: "The public fixture verifies project journal destinations, standalone XDG paths, and clean working directories."
-    kind: contract-test
+    title: "Connect standalone model runs to the scope-aware diagnostic journal"
+    description: "Wire sav model in src/main.rs to the existing sav::observation journal and routing API. Resolve project scope without writing in standalone working directories, use the XDG state directory when standalone, and record bounded redacted lifecycle events. Test both destinations and the absence of local pollution. Use the public invocation selected in the journal-routing contract test."
+    context: "The prior phase supplied routing helpers, but sav model does not create a journal. Check for retained helper edits before adding an API. No credentials, prompt text, or provider reply text are needed for the lifecycle check."
+    purpose: "Give the independent test a real CLI event and journal destination to observe."
+    expected_outcome: "A deterministic local model run creates one readable diagnostic journal in the selected scope, with start and terminal records and no standalone worktree writes."
+    kind: implementation
     status: pending
     depends_on:
       - "sav-runtime-routing-implement-code"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
+    required_read_paths:
+      - "src/main.rs"
+      - "src/observation/mod.rs"
+    timestamps:
+      created_at: "2026-12-06T00:00:00Z"
+      updated_at: "2026-12-06T00:00:00Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "sav-runtime-routing-contract-tests"
+    item: "sav-runtime-routing"
+    title: "Public contract: Sav standalone journal routing"
+    description: "Add test_sav_standalone_journal_routing in tests/contract.rs. Assert that standalone model runs store journals in XDG directories without local pollution."
+    context: "Use the sav model invocation, registry and SSE fixture in tests/public-inputs.md. Run with isolated project and XDG roots; inspect the actual journals, not only stdout."
+    purpose: "Independently verify Sav diagnostic journal destinations through its public interface."
+    expected_outcome: "The public fixture verifies project journal destinations, standalone XDG paths, and clean working directories."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "sav-runtime-routing-journal-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
     regression_tests:
       - "test_sav_standalone_journal_routing"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"

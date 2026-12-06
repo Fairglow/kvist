@@ -449,19 +449,33 @@ pub struct Registry {
 
 impl Registry {
     pub fn parse(path: &Path, contents: &str) -> Result<Self> {
-        Self::parse_inner(path, contents).map_err(|error| Error::InvalidProfileConfiguration {
-            path: path.to_path_buf(),
-            reason: error.to_string(),
+        Self::parse_source(path, contents, false)
+    }
+
+    fn parse_source(path: &Path, contents: &str, embedded: bool) -> Result<Self> {
+        Self::parse_inner(path, contents, embedded).map_err(|error| {
+            Error::InvalidProfileConfiguration {
+                path: path.to_path_buf(),
+                reason: error.to_string(),
+            }
         })
     }
 
-    fn parse_inner(path: &Path, contents: &str) -> Result<Self> {
+    fn parse_inner(path: &Path, contents: &str, embedded: bool) -> Result<Self> {
         if contents.len() as u64 > MAX_REGISTRY_BYTES {
             return Err(invalid("registry exceeds 64 KiB"));
         }
-        let document = contents
+        let mut document = contents
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| invalid("invalid registry TOML"))?;
+        if embedded {
+            if document.get("profiles").is_none() {
+                return Ok(Self::default());
+            }
+            document
+                .as_table_mut()
+                .retain(|name, _| matches!(name, "schema_version" | "profiles"));
+        }
         let decoded: Document = serde_json::from_value(encoding::decode(document.as_item())?)
             .map_err(|_| {
                 invalid("invalid registry fields or types; check the schema-one registry contract")
@@ -515,11 +529,13 @@ impl Registry {
     }
 }
 
-/// Complete definitions override by name: explicit > project > user.
+/// Complete definitions override by name: explicit > project local > project root > user.
 #[derive(Debug, Clone, Default)]
 pub struct RegistryPaths {
     pub explicit: Option<PathBuf>,
     pub project: Option<PathBuf>,
+    /// Project configuration with optional top-level registry profiles.
+    pub project_root: Option<PathBuf>,
     pub user: Option<PathBuf>,
 }
 
@@ -528,23 +544,27 @@ impl RegistryPaths {
         Self {
             explicit: None,
             project: Some(project.join(".kvist/providers.toml")),
+            project_root: Some(project.join("kvist.toml")),
             user: default_registry_path(),
         }
     }
 
     pub fn load(&self) -> Result<Registry> {
         let mut registry = Registry::default();
-        for (path, required) in [
-            (&self.user, false),
-            (&self.project, false),
-            (&self.explicit, true),
+        for (path, required, embedded) in [
+            (&self.user, false, false),
+            (&self.project_root, false, true),
+            (&self.project, false, false),
+            (&self.explicit, true, false),
         ] {
             let Some(path) = path else { continue };
             match std::fs::symlink_metadata(path) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => continue,
                 _ => {}
             }
-            registry.profiles.extend(Registry::load(path)?.profiles);
+            let source =
+                Registry::parse_source(path, &crate::profile::read_configuration(path)?, embedded)?;
+            registry.profiles.extend(source.profiles);
             if registry.profiles.len() > MAX_PROFILES {
                 return Err(invalid("merged registry exceeds 128 profiles"));
             }

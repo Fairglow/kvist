@@ -8,7 +8,7 @@ Offer execution approval at the interactive run boundary, not on workspace
 open or between phases. Consult the selected queue or initial workspace
 selection to avoid prompts for empty runs. Preview the canonical project and
 worktree, runner/backend identities, the approval digest, and the reason for
-renewal without rendering command arguments, environment values or secrets.
+the change without rendering command arguments, environment values or secrets.
 Only missing records and stale authenticated records are eligible. Resolve
 the current effective configuration again on confirmation, compare the exact
 previewed record, and reuse the existing user-owned signing and persistence
@@ -17,14 +17,11 @@ unsafe state, or an input change between preview and confirmation starts no
 work when project policy needs approval. Inspect pending shared handoffs
 independently of dependency readiness and use the same classification at
 status, next-task selection, admission and dispatch. Authenticate the pause
-before distinguishing reset-only drift from policy-only drift. Present all known holds and number the
-eligible renewals in the one run prompt; allow consent to just the stale
-shared policy without granting renewals. Do not infer permission from Enter
-or repair under a different task definition or source snapshot. Store
-explicit renewals in user-owned approval state, bound to the authenticated pause
-and the new approval digest. Recheck the policy, selected evidence and scopes
-before renewal, and again under the operation lock before verification. Keep
-detached projections on their existing reconciliation path.
+before classifying drift. Surface all known holds before dispatch. A changed
+execution policy requires approval once for the project; it does not require
+another approval for each authenticated handoff. Do not infer policy consent
+from Enter. Recheck current policy and evidence under the operation lock;
+keep detached projections on their existing reconciliation path.
 Do not fetch dependencies or install a toolchain while preparing consent.
 Reject a test-policy working directory that cannot be mounted by the
 component-only sandbox before creating a task attempt.
@@ -2160,6 +2157,19 @@ Revalidate a continuously selected task for verification using the same
 component admission rules as selection. Use that admission predicate for
 Markdown status, while leaving standalone verification and explicit task
 selection unchanged.
+For a recovered shared verification handoff, authenticate the prior record,
+require the accepted definition and original disposition, and use current
+approved execution authority. Do not maintain a second approval store for
+this read-only retry. When component input digests differ, check the retained
+inventory and require exact named regressions. Never rebase a contract-test
+writer's retained suite or a detached projection this way. Snapshot the
+admitted current inputs and compare before and after verification. Without
+a passing result, keep the handoff and defer independent of other work.
+Prepare the ordinary authoring context and validate required reads through
+the same broker view before transition; recheck at inference as well.
+In the protected Cargo verification snapshot, include the selected package's
+regular requirements and contract files as individual read-only grants.
+Keep intent exclusions in authoring, admission, and dependency packages.
 Parse the shared-registry role's `redaction_values` array through the existing
 bounded nonblank/unique policy validation; reject simultaneous policy forms.
 Review redaction patterns include literal and JSON-escaped values. Redact

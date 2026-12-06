@@ -1,4 +1,5 @@
 use super::*;
+use crate::task_queue::next_ready_task_id;
 use std::process::Command;
 use tempfile::TempDir;
 

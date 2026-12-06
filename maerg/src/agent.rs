@@ -1098,6 +1098,20 @@ fn effect_request<'a>(
     }
 }
 
+pub(crate) fn missing_required_authoring_input(
+    request: &AgentExecutionRequest<'_>,
+    workspace: crate::sandbox::AuthoringWorkspace<'_>,
+) -> Result<Option<String>> {
+    let mut context = context::system_context(request, "")?;
+    let (root, policy) = if let Some(suite) = workspace.suite {
+        context.add_contract_harness(workspace.source, request.prompt)?;
+        (suite, BrokerPolicy::contract_suite())
+    } else {
+        (workspace.source.component_dir, BrokerPolicy::default())
+    };
+    Ok(context.missing_required_read(root, &policy))
+}
+
 pub(crate) fn preflight_authoring_effect(
     profile: &AgentProfile,
     config: &SandboxConfig,
@@ -1908,31 +1922,16 @@ fn execute_agent_inner(
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
         }
-        for path in &task_context.required_read_paths {
-            if let Err(reason) = authoring::check_required_read(
-                authoring_root,
-                path,
-                &broker_policy,
-                &task_context.documents,
-            ) {
-                let reason = redact_bounded(
-                    &format!(
-                        "Required authoring input `{}` is unavailable through `read_file`: {reason}. Supply a readable artifact at the declared path or correct the task definition before retrying. No model was invoked.",
-                        crate::presentation::literal(&redact(path, &redactions)),
-                        reason = crate::presentation::literal(&redact(&reason, &redactions)),
-                    ),
-                    &redactions,
-                    2048,
-                );
-                live.record(
-                    &serde_json::json!({"type":"required_input_unavailable","data":{
-                        "notice":reason,
-                    }}),
-                    true,
-                )?;
-                information_blocked = true;
-                return Ok(Some(TurnFailure::blocked_information(reason)));
-            }
+        if let Some(reason) = task_context.missing_required_read(authoring_root, &broker_policy) {
+            let reason = redact_bounded(&reason, &redactions, 2048);
+            live.record(
+                &serde_json::json!({"type":"required_input_unavailable","data":{
+                    "notice":reason,
+                }}),
+                true,
+            )?;
+            information_blocked = true;
+            return Ok(Some(TurnFailure::blocked_information(reason)));
         }
         live.record(
             &serde_json::json!({"type":"task_context_prepared","data":{

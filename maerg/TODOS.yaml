@@ -1,22 +1,22 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:1d689906eb87869272827b4e23d5b99cf9f4d6d0371c261b0935fd1b05b7f7ae"
-  contract_revision: "sha256:d84de4d677d6ff45894ad7c5c6002d1cbb0adeb09668970396fdd263f86ce0f4"
-  design_revision: "sha256:13e2aa6060ffc5b954fb80baf54c98e2521b25b0ff99583d5ea7ade85ac9dd9a"
+  requirements_revision: "sha256:b0d091464d75eba2821fb7969c11ed6030b2dccadf3c5ec60223827f308338cf"
+  contract_revision: "sha256:62690b51e0bd7ed5957ae2ec2d32ca864b94073121af901fc4244c068b19a36c"
+  design_revision: "sha256:04627fc1d3ee04cbe69c04f5f632a500aaebd272e4267e68968f292307c7dbb2"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-05T16:15:08Z"
+    checked_at: "2026-12-06T00:01:58Z"
     stale_since: null
     causes: []
 tasks:
   - id: "early-task-admission-implementation"
     item: "early-task-admission"
     title: "Surface and resolve task verification holds before dispatch"
-    description: "Classify authenticated shared handoffs for status and run admission, support one exact selective renewal, and refresh named public-contract evidence before comparison."
+    description: "Classify authenticated shared handoffs before dispatch. Reverify current inputs without separate handoff consent when the retained changes and definition allow it. Preflight required reads, align task next with status, and refresh named public-contract evidence before comparison."
     context: "Advisory review exception for this operator-directed correction to the existing workflow; no intent acceptance or review receipt is recorded."
     purpose: "Keep known blockers out of ready work without delaying independent tasks."
-    expected_outcome: "Policy-only renewals are exact and optional; evidence gaps produce verification holds instead of arbitration."
+    expected_outcome: "A run under approved authority reverifies eligible handoffs without inference; missing inputs or evidence hold only the affected work."
     kind: implementation
     status: pending
     depends_on: []
@@ -34,16 +34,23 @@ tasks:
   - id: "early-task-admission-contract-tests"
     item: "early-task-admission"
     title: "Verify early admission and current evidence through public interfaces"
-    description: "Observe scoped status and run output for stale handoffs, selective renewal, independent continuation, and compliance hold on missing verification evidence."
-    context: "The implementation changes dispatch eligibility without authorizing source or test changes."
+    description: "Drive kvist status, task next and task run through their public CLI. Compare a retained handoff under approved current inputs with one missing its named assertions or retained files. Check that required-read failures create no attempt and do not stop unrelated ready work."
+    context: "Use the approved execution-policy prompt for changed authority; do not look for a separate renewal prompt. Use a temporary project with a local runner fixture and no live model."
     purpose: "Independently verify what the operator sees before dispatch and during review."
-    expected_outcome: "Public tests preserve declined attempts and prove that only exact approved handoffs resume."
+    expected_outcome: "Public tests show a single approval for changed authority, a fresh verification pass, and local actionable holds where evidence is insufficient."
     kind: contract-test
     status: pending
-    depends_on: ["early-task-admission-implementation"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
-    regression_tests: ["protected_authoring::contract_task_run_approval_preflight"]
-    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    depends_on:
+      - "early-task-admission-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    regression_tests:
+      - "protected_authoring::contract_task_next_reports_ready_work_with_unrelated_blocker"
+      - "protected_authoring::contract_task_run_approval_preflight"
+    timestamps:
+      created_at: "2026-12-05T18:39:48Z"
+      updated_at: "2026-12-05T18:39:48Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "early-task-admission-source-review"
@@ -55,9 +62,14 @@ tasks:
     expected_outcome: "Record actionable findings without changing operator consent."
     kind: source-review
     status: pending
-    depends_on: ["early-task-admission-contract-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
-    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    depends_on:
+      - "early-task-admission-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-05T18:39:48Z"
+      updated_at: "2026-12-05T18:39:48Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "early-task-admission-security-audit"
@@ -69,9 +81,14 @@ tasks:
     expected_outcome: "Retained evidence cannot bypass current approval or acquire source access."
     kind: security-audit
     status: pending
-    depends_on: ["early-task-admission-source-review"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
-    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    depends_on:
+      - "early-task-admission-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-05T18:39:48Z"
+      updated_at: "2026-12-05T18:39:48Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "early-task-admission-compliance-review"
@@ -83,9 +100,14 @@ tasks:
     expected_outcome: "Record matches and discrepancies for human arbitration."
     kind: compliance-review
     status: pending
-    depends_on: ["early-task-admission-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"]
-    timestamps: { created_at: "2026-12-05T18:39:48Z", updated_at: "2026-12-05T18:39:48Z", completed_at: null }
+    depends_on:
+      - "early-task-admission-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-05T18:39:48Z"
+      updated_at: "2026-12-05T18:39:48Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "automatic-quality-repair-implementation"

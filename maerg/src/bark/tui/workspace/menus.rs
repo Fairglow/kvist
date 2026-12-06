@@ -495,7 +495,6 @@ impl Workspace {
             Overlay::RunPolicy {
                 prompt,
                 approval,
-                mut answer,
                 arguments,
                 progress,
                 mut scroll,
@@ -506,34 +505,11 @@ impl Workspace {
                     {
                         Some("y")
                     }
-                    KeyCode::Char('p' | 'P')
-                        if approval.offers_policy_only()
-                            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
-                    {
-                        Some("p")
-                    }
-                    KeyCode::Char('n' | 'N') => Some("n"),
-                    KeyCode::Enter if approval.has_renewals() => {
-                        if approval.valid_answer(&answer) {
-                            Some(answer.as_str())
-                        } else {
-                            self.notice =
-                                "Enter displayed renewal numbers, y for all, or n for none.".into();
-                            None
-                        }
-                    }
+                    KeyCode::Char('n' | 'N') | KeyCode::Enter => Some("n"),
                     KeyCode::Esc => {
                         self.back();
                         self.append("\n\nOperation cancelled.\n")?;
                         return Ok(());
-                    }
-                    KeyCode::Char(c @ ('0'..='9' | ',' | ' ')) if approval.has_renewals() => {
-                        answer.push(c);
-                        None
-                    }
-                    KeyCode::Backspace if approval.has_renewals() => {
-                        answer.pop();
-                        None
                     }
                     _ => {
                         scroll = document_scroll(scroll, key.code, self.viewport);
@@ -557,7 +533,6 @@ impl Workspace {
                     self.overlay = Some(Overlay::RunPolicy {
                         prompt,
                         approval,
-                        answer,
                         arguments,
                         progress,
                         scroll,

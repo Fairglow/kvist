@@ -126,6 +126,16 @@ task deferred at preflight needs no task reset. If the failure arose after
 authoring, follow the retained attempt's recovery instructions instead. These
 checks do not park work or isolate the shared checkout.
 
+For a recovered shared-checkout verification handoff, rerun the task under
+the current approved execution policy. There is no second consent step for
+the handoff. Kvist always reruns verification; it does not replay authoring or
+reuse an older pass. If component inputs changed, the retained files must
+still match, the task must name regression tests, and retained public
+assertions must be unchanged. If the task definition changed or the retained
+evidence is insufficient, status gives the exact reset command; reset keeps
+the files and journal. None of this reconciles a pending commit or a detached
+worktree.
+
 ## Detached task shelves
 
 Set `kind = "git"` in `[vcs]`, and set `detached_shelves = true` and

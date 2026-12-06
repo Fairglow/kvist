@@ -60,7 +60,6 @@ enum Overlay {
     RunPolicy {
         prompt: String,
         approval: Box<crate::task_commands::RunPolicyApproval>,
-        answer: String,
         arguments: Vec<String>,
         progress: RunProgress,
         scroll: usize,

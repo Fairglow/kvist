@@ -49,6 +49,26 @@ fn contract_protected_authoring_context_recovery() {
 }
 
 #[test]
+fn contract_task_next_reports_ready_work_with_unrelated_blocker() {
+    let project = Project::with_setup("http://127.0.0.1:1", 65_535, |project| {
+        project.populate_queue("src");
+        let queue = project
+            .queue()
+            .replacen("status: pending", "status: blocked", 1)
+            .replacen("blocked_reason: null", "blocked_reason: Operator hold", 1);
+        fs::write(project.root.join("src/TODOS.yaml"), queue).unwrap();
+    });
+    let before = project.queue();
+    let next = project.checked(&["task", "next", "src"]);
+    assert_eq!(next.lines().last(), Some("second"), "{next}");
+    assert_eq!(
+        project.queue(),
+        before,
+        "task next must not change the queue"
+    );
+}
+
+#[test]
 fn contract_task_deadline_recovery_is_task_local() {
     let target = "src/alder";
     let peer = "src/birch";
@@ -601,9 +621,69 @@ const WRITER_ENV: &str = "TEST_WRITER_FIXTURE";
 const WRITER_SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 #[test]
+fn contract_task_run_approval_preflight() {
+    // This file exists in the component, but its source is not in the writer view.
+    const INPUT: &str = "src/lib.rs";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = registered_test_writer(&listener, true, Some(INPUT));
+    let component = project.root.join(WRITER_COMPONENT);
+    assert!(component.join(INPUT).is_file());
+    let queue = component.join("TODOS.yaml");
+    let pending = fs::read(&queue).unwrap();
+    let assert_not_started = || {
+        assert_eq!(fs::read(&queue).unwrap(), pending, "writer queue changed");
+        assert!(
+            !component.join(".kvist-attempts").exists(),
+            "writer created an attempt"
+        );
+    };
+    let run = |args: &[&str]| {
+        project
+            .command(env!("CARGO_BIN_EXE_kvist"))
+            .args(args)
+            .env("PATH", writer_path(&project))
+            .output()
+            .unwrap()
+    };
+
+    let (stop, provider) = observe_model(listener.try_clone().unwrap(), true);
+    let scoped = run(&["task", "run", WRITER_COMPONENT, "second"]);
+    drop(stop);
+    let requests = provider.join().unwrap();
+    assert!(requests.is_empty(), "{requests:?}: {scoped:?}");
+    assert!(!scoped.status.success(), "{scoped:?}");
+    let diagnostic = String::from_utf8_lossy(&scoped.stderr);
+    assert!(
+        diagnostic.contains(INPUT)
+            && (diagnostic.contains("required_read_paths")
+                || diagnostic.to_ascii_lowercase().contains("provide ")),
+        "expected guidance on the unavailable input: {diagnostic}"
+    );
+    assert_not_started();
+
+    let (stop, provider) = observe_model(listener, true);
+    let workspace = run(&["task", "run"]);
+    drop(stop);
+    let requests = provider.join().unwrap();
+    assert!(requests.is_empty(), "{requests:?}: {workspace:?}");
+    let diagnostic = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&workspace.stdout),
+        String::from_utf8_lossy(&workspace.stderr)
+    );
+    assert!(
+        diagnostic.contains(WRITER_COMPONENT.rsplit('/').next().unwrap())
+            && diagnostic.contains(INPUT)
+            && diagnostic.contains("Running `first` (implementation) in `cedar`"),
+        "{diagnostic}"
+    );
+    assert_not_started();
+}
+
+#[test]
 fn contract_test_writer_preflights_before_inference() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let project = registered_test_writer(&listener, false);
+    let project = registered_test_writer(&listener, false, None);
     let component = project.root.join(WRITER_COMPONENT);
     let queue = component.join("TODOS.yaml");
     let before = fs::read(&queue).unwrap();
@@ -666,7 +746,7 @@ fn contract_test_writer_preflights_before_inference() {
 #[test]
 fn contract_test_writer_preflights_with_dirty_host_path() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let project = registered_test_writer(&listener, true);
+    let project = registered_test_writer(&listener, true, None);
     let (stop, provider) = observe_model(listener, true);
     let output = project
         .command(env!("CARGO_BIN_EXE_kvist"))
@@ -692,7 +772,11 @@ fn contract_test_writer_preflights_with_dirty_host_path() {
     );
 }
 
-fn registered_test_writer(listener: &TcpListener, locked_workspace: bool) -> Project {
+fn registered_test_writer(
+    listener: &TcpListener,
+    locked_workspace: bool,
+    required_read_path: Option<&str>,
+) -> Project {
     Project::with_setup(
         &format!("http://{}", listener.local_addr().unwrap()),
         65_535,
@@ -719,6 +803,15 @@ fn registered_test_writer(listener: &TcpListener, locked_workspace: bool) -> Pro
 
             let dir = project.root.join(WRITER_COMPONENT);
             queue_contract_test(&dir);
+            if let Some(path) = required_read_path {
+                let queue = dir.join("TODOS.yaml");
+                let contents = fs::read_to_string(&queue).unwrap().replacen(
+                    "kind: contract-test",
+                    &format!("kind: contract-test\n    required_read_paths: [{path}]"),
+                    1,
+                );
+                fs::write(queue, contents).unwrap();
+            }
             write_rust_crate(&dir);
             if locked_workspace {
                 lock_writer_workspace(project);

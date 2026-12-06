@@ -19,107 +19,15 @@ pub(super) struct Pause {
     authentication_tag: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Renewal {
-    key: String,
-}
-
-impl Renewal {
-    fn new(pause: &Pause, policy: &str) -> Self {
-        Self {
-            key: digest(
-                format!(
-                    "verification-renewal/v1\n{}\n{policy}",
-                    pause.authentication_tag
-                )
-                .as_bytes(),
-            ),
-        }
-    }
-
-    fn path(&self) -> Result<PathBuf> {
-        let base = user_state_base()
-            .filter(|path| path.is_absolute())
-            .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
-                reason: "cannot locate user-owned verification renewal state".into(),
-            })?;
-        Ok(base
-            .join("kvist")
-            .join(APPROVAL_STATE_DIRECTORY)
-            .join("handoff-renewals")
-            .join(self.key.trim_start_matches("sha256:")))
-    }
-
-    fn contents(&self, secret: &[u8]) -> String {
-        hmac_sha256(secret, self.key.as_bytes())
-    }
-
-    fn approved(&self, secret: &[u8]) -> Result<bool> {
-        let path = self.path()?;
-        let directory = path
-            .parent()
-            .ok_or_else(|| journal_error(&path, "missing renewal directory"))?;
-        let metadata = match fs::symlink_metadata(directory) {
-            Ok(_) => {
-                validate_user_state_directory(directory)?;
-                match fs::symlink_metadata(&path) {
-                    Ok(metadata) => metadata,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-                    Err(source) => {
-                        return Err(KvistError::Io {
-                            operation: "inspect verification renewal",
-                            path,
-                            source,
-                        });
-                    }
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(source) => {
-                return Err(KvistError::Io {
-                    operation: "inspect verification renewal directory",
-                    path: directory.to_path_buf(),
-                    source,
-                });
-            }
-        };
-        let expected = self.contents(secret);
-        let actual = read_bounded_regular_file(&path, &metadata, expected.len() as u64)?;
-        if !bool::from(subtle::ConstantTimeEq::ct_eq(
-            actual.as_slice(),
-            expected.as_bytes(),
-        )) {
-            return Err(journal_error(
-                &path,
-                "verification renewal is not authenticated",
-            ));
-        }
-        Ok(true)
-    }
-
-    pub(super) fn approve(&self, secret: &[u8]) -> Result<()> {
-        if !self.approved(secret)? {
-            let path = self.path()?;
-            let directory = path
-                .parent()
-                .ok_or_else(|| journal_error(&path, "missing renewal directory"))?;
-            ensure_user_state_directory(directory)?;
-            write_new_file_atomically(&path, &self.contents(secret))?;
-            sync_directory(directory)?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(PartialEq, Eq)]
-pub(super) struct Hold {
-    pub reason: String,
-    pub renewal: Option<Renewal>,
+pub(super) struct Resume {
+    pub pause: Pause,
+    pub scopes: Value,
+    pub changed: Vec<&'static str>,
 }
 
 enum Admission {
-    Ready(Pause),
-    Held(Hold),
+    Ready(Box<Resume>),
+    Held(String),
 }
 
 fn task_binding(queue: &TaskQueue, task: &Task) -> Result<String> {
@@ -278,15 +186,15 @@ impl Pause {
         task: &Task,
         policy_identity: &str,
         secret: &[u8],
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<Resume>> {
         match Self::admission(context, source, queue, task, || {
             Ok((policy_identity, secret))
         })? {
             None => Ok(None),
-            Some(Admission::Ready(pause)) => Ok(Some(pause)),
-            Some(Admission::Held(hold)) => Err(KvistError::TaskDeferred {
+            Some(Admission::Ready(resume)) => Ok(Some(*resume)),
+            Some(Admission::Held(reason)) => Err(KvistError::TaskDeferred {
                 task_id: task.public_id().to_owned(),
-                reason: hold.reason,
+                reason,
             }),
         }
     }
@@ -296,7 +204,7 @@ impl Pause {
         queue: &TaskQueue,
         task: &Task,
         policy: impl FnOnce() -> Result<(&'a str, &'a [u8])>,
-    ) -> Result<Option<Hold>> {
+    ) -> Result<Option<String>> {
         match Self::admission(context, context.source(), queue, task, policy)? {
             Some(Admission::Held(hold)) => Ok(Some(hold)),
             _ => Ok(None),
@@ -345,64 +253,98 @@ impl Pause {
         if pause.scopes["lockfile"] != scoped_digest(b"absent", b"") {
             crate::rust_readiness::require_lockfile(source.project_dir)?;
         }
-        let current = verification_source_scopes(source)?;
+        let scopes = verification_source_scopes(source)?;
+        let recorded = pause.scopes.as_object().ok_or_else(|| {
+            journal_error(&path, "retained verification scopes must be an object")
+        })?;
+        let malformed = Self::INPUTS
+            .iter()
+            .any(|(key, _)| match recorded.get(*key) {
+                Some(value) => !value.is_string(),
+                None => *key != "contract_tests" || task.kind == TaskKind::ContractTest,
+            });
+        if malformed || recorded.keys().any(|key| scopes.get(key).is_none()) {
+            return Err(journal_error(
+                &path,
+                "unrecognized retained verification scopes",
+            ));
+        }
         let mut changed = Vec::new();
-        if definition_changed {
-            changed.push("task definition or accepted intent");
-        }
-        if let Err(error) = pause.require_retained_scopes(&current, task.kind) {
-            let scopes = pause.changed_scopes(&current);
-            if !shared || scopes.is_empty() {
-                return Err(error);
+        let mut component_inputs_changed = false;
+        for (key, label) in Self::INPUTS {
+            if recorded
+                .get(key)
+                .is_some_and(|old| scopes.get(key) != Some(old))
+            {
+                changed.push(label);
+                component_inputs_changed |= key != "lockfile";
             }
-            changed.extend(scopes);
         }
-        if !changed.is_empty() {
-            if policy_changed {
-                changed.push("execution policy or runner identity");
-            }
-            return Ok(Some(Admission::Held(Hold {
-                reason: format!(
-                    "Inputs changed since verification was paused: {}. {}",
-                    changed.join(", "),
-                    pause.reset_guidance(context, task),
-                ),
-                renewal: None,
-            })));
+        let mut hold = None;
+        if !shared {
+            pause.require_retained_scopes(&scopes, task.kind)?;
+        } else if definition_changed {
+            changed.insert(0, "task definition or accepted intent");
+            hold = Some("The prior attempt did not verify this definition.");
+        } else if component_inputs_changed {
+            let assertions_changed = task.kind == TaskKind::ContractTest
+                && pause.scopes.get("contract_tests") != scopes.get("contract_tests");
+            hold = if assertions_changed {
+                Some("The retained public-contract suite must remain exact.")
+            } else if task.regression_tests.is_empty() {
+                Some("This task has no named regression tests to verify changed component inputs.")
+            } else if !pause.retained_files_match(source, task.kind)? {
+                Some("Retained files are missing, changed, or not recorded.")
+            } else {
+                None
+            };
         }
         if policy_changed {
-            let renewal = Renewal::new(&pause, policy_identity);
-            if !renewal.approved(secret)? {
-                return Ok(Some(Admission::Held(Hold {
-                    reason: format!(
-                        "Execution approval or runner identity changed since verification was paused. \
-                         Renew this exact attempt interactively with `kvist task run`, or use recovery. {}",
-                        pause.reset_guidance(context, task),
-                    ),
-                    renewal: Some(renewal),
-                })));
-            }
+            changed.push("execution policy or runner identity");
         }
-        Ok(Some(Admission::Ready(pause)))
+        if let Some(reason) = hold {
+            return Ok(Some(Admission::Held(format!(
+                "Inputs changed since verification was paused: {}. {reason} {}",
+                changed.join(", "),
+                pause.reset_guidance(context, task),
+            ))));
+        }
+        Ok(Some(Admission::Ready(Box::new(Resume {
+            pause,
+            scopes,
+            changed,
+        }))))
     }
 
-    fn changed_scopes(&self, current: &Value) -> Vec<&'static str> {
-        [
-            ("src", "component src/"),
-            ("tests", "component tests/"),
-            ("contract_tests", "public contract suite"),
-            ("manifest", "component Cargo.toml"),
-            ("lockfile", "workspace Cargo.lock (Rust build inputs)"),
-            ("build_script", "component build.rs"),
-        ]
-        .into_iter()
-        .filter(|(key, _)| {
-            self.scopes
-                .get(key)
-                .is_some_and(|retained| current.get(key) != Some(retained))
-        })
-        .map(|(_, label)| label)
-        .collect()
+    const INPUTS: [(&str, &str); 6] = [
+        ("src", "component src/"),
+        ("tests", "component tests/"),
+        ("contract_tests", "public contract suite"),
+        ("manifest", "component Cargo.toml"),
+        ("lockfile", "workspace Cargo.lock (Rust build inputs)"),
+        ("build_script", "component build.rs"),
+    ];
+
+    fn retained_files_match(&self, source: TaskSource<'_>, kind: TaskKind) -> Result<bool> {
+        if self.retained_changes.is_empty() {
+            return Ok(false);
+        }
+        let suite = (kind == TaskKind::ContractTest)
+            .then(|| crate::contract_tests::required(source.project_dir, source.component_dir))
+            .transpose()?;
+        let current =
+            completion::changes(source.project_dir, source.component_dir, suite.as_deref())?;
+        let current: BTreeMap<_, _> = current
+            .iter()
+            .map(|file| (file["path"].as_str(), &file["post_digest"]))
+            .collect();
+        Ok(self.retained_changes.iter().all(|file| {
+            file["path"].as_str().is_some_and(|path| {
+                current
+                    .get(&Some(path))
+                    .is_some_and(|digest| **digest == file["post_digest"])
+            })
+        }))
     }
 
     fn reset_guidance(&self, context: &TaskContext, task: &Task) -> String {

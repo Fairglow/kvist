@@ -400,7 +400,7 @@ pub(super) fn dependency_ready(queue: &TaskQueue) -> impl Iterator<Item = &Task>
         .filter(|task| task_commands::task_is_ready(task, &queue.tasks))
 }
 
-pub(super) fn next_dispatch_task<'a>(
+pub(crate) fn next_dispatch_task<'a>(
     queue: &'a TaskQueue,
     run: &RunInspection,
 ) -> Option<&'a Task> {

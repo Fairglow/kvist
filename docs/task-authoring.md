@@ -116,6 +116,8 @@ There is no `outputs` field; describe deliverables in the task prose.
 For a genuinely missing prerequisite, identify the producer or ask for the
 specific artifact, dependency approval, or contract decision. Don't have the
 agent guess a missing interface or create a placeholder just to pass preflight.
+Kvist reports a missing declared input before creating an attempt. A pending
+phase deferred this way needs no reset after the input is available.
 
 ### Give a fresh agent a first move
 
@@ -132,6 +134,12 @@ name the public entry point, input, and observable result. A sentence earns
 its place if it helps choose an input, take the next step, or judge the result.
 Leave unrelated paths, future phases, and hypothetical mistakes out of the
 handoff; mention adjacent behavior only when the change could affect it.
+
+For source-blind tests, point to approved signatures and exact CLI arguments,
+wire shapes, or fixture examples. Put supporting examples in the flat
+suite, such as `tests/public-inputs.md`, and declare the file in
+`required_read_paths`. If the interface or fixture does not exist yet, schedule
+its producer and add that dependency before reopening the test.
 
 Protected authoring can read `TASK_BRIEF.json` for the selected definition,
 clause line hints, and bounded direct-prerequisite observations. The initial

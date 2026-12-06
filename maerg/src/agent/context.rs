@@ -41,6 +41,22 @@ pub(super) struct TaskContext {
 }
 
 impl TaskContext {
+    pub(super) fn missing_required_read(
+        &self,
+        root: &Path,
+        policy: &crate::authoring::BrokerPolicy,
+    ) -> Option<String> {
+        self.required_read_paths.iter().find_map(|path| {
+            crate::authoring::check_required_read(root, path, policy, &self.documents)
+                .err()
+                .map(|reason| format!(
+                    "Required authoring input `{}` in `required_read_paths` is unavailable through `read_file`: {}. Provide it or schedule its producer before retrying. No model was invoked.",
+                    crate::presentation::literal(path),
+                    crate::presentation::literal(&reason),
+                ))
+        })
+    }
+
     pub(super) fn add_contract_harness(
         &mut self,
         source: crate::sandbox::TaskSource<'_>,
@@ -55,8 +71,10 @@ impl TaskContext {
             "\nRead `{HARNESS}` for the test target, broker entry, dependency aliases, and executable names. \
              For CLI contracts use `std::process::Command::new(env!(\"CARGO_BIN_EXE_<name>\"))` with an \
              isolated temporary working directory and controlled inputs; assert exit status, output \
-             and observable files. Do not look for the CLI's implementation. A library API that \
-             belongs to a later prerequisite is not available merely because the contract describes it."
+             and observable files. Use CONTRACT.md and the selected brief for signatures, commands \
+             and fixture formats. This view cannot read component source, internal tests, or the \
+             manifest. If a public entry point or fixture is not described, request that input \
+             rather than guessing or searching implementation."
         ));
         self.message_bytes = check_message_size(&self.system, prompt)?;
         Ok(())

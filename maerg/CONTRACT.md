@@ -80,7 +80,8 @@ all capitals.
 - **`kvist component accept [COMPONENT_DIR] [--commit]`**: Structurally validates
   and records local intent and parent contract revisions as the new baseline.
 - **`kvist task next [COMPONENT_DIR]`**: Selects the next dependency-ready task
-  without a shared verification handoff hold, without changing state.
+  not held by task or checkpoint admission, without changing state. An
+  unrelated blocked task does not by itself make the component ineligible.
 - **`kvist task transition [COMPONENT_DIR] <TASK_ID> <STATUS>`**: Records a verified
   state transition with append-only attempt evidence.
 - **`kvist task run [COMPONENT_DIR [TASK_ID]]`**: Executes ready tasks under
@@ -110,19 +111,19 @@ all capitals.
   passes but the task deadline expires before publishing completion, the task
   is blocked without discarding its changes. Continuous runs continue
   independent work after safe reconciliation. Explicit recovery to pending
-  allows a verification-only retry with the same inputs, approved policy,
-  and original run mode; the earlier pass never substitutes for a fresh run.
+  allows a verification-only retry under the current approved policy and
+  original run mode; the earlier pass never substitutes for a fresh run.
   `status` and run admission report stale verification handoffs in the
-  shared checkout, including those behind prerequisites. A single interactive
-  prompt can renew all or selected policy-only handoffs under the displayed
-  execution policy, or approve just the shared policy and skip all renewals.
-  The project policy itself remains a shared prerequisite: declining it starts
-  no work. Declining handoff renewal under a current project policy skips those
-  phases, not independent work. Renewal authorizes
-  only fresh verification of the exact retained attempt, never authoring
-  replay, completed-result reuse, or recovery of a detached shelf. If task
-  definitions or verification inputs also changed, inspect the exact reset
-  command instead. Headless runs do not grant new handoff consent.
+  shared checkout, including those behind prerequisites. Once project policy
+  is approved, the requested run is sufficient consent for fresh verification
+  after policy or lockfile changes. With other checkout changes, the retained
+  files must still match, the task must pin named regressions, and retained
+  public-contract assertions must not change. No authoring replay, old result
+  reuse, or detached shelf reconciliation is implied. A hold names the changed
+  inputs and the recovery action; independent work may proceed.
+  A declared authoring input that cannot be read leaves the phase pending
+  before it creates an attempt. The diagnostic names the input to provide
+  or the task declaration to correct.
   Compliance comparison requires current passing evidence and complete named
   public-contract cases from the registered test suite. If the evidence cannot
   be collected, the phase is held for verification, not queued for arbitration.
@@ -259,6 +260,11 @@ requires recovery.
      `/proc` filesystem, and anonymous pipes.
 
 ## Data and schemas
+
+Protected Rust verification makes the selected component's local
+`REQUIREMENTS.md` and `CONTRACT.md` available read-only beside its manifest
+when present, so tests can verify published promises against package metadata.
+This does not add either file to authoring build inputs or expose peers' intent.
 
 ### 1. 5-File Configuration Hierarchy
 

@@ -319,21 +319,13 @@ impl Workspace {
                 Overlay::RunPolicy {
                     prompt,
                     approval,
-                    answer,
                     scroll,
                     ..
                 } => {
-                    let title = if approval.offers_policy_only() {
-                        format!("Confirm: y / p / n / Esc | Numbers + Enter: {answer}")
-                    } else if approval.has_renewals() {
-                        format!("Confirm: y / n / Esc | Numbers + Enter: {answer}")
-                    } else {
-                        "Confirm: y / n / Esc".into()
-                    };
                     *scroll = document(
                         frame,
                         popup,
-                        &title,
+                        "Confirm: y / n / Esc",
                         &format!("{prompt}\n\n{}", approval.question()),
                         *scroll,
                         self.theme,

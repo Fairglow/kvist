@@ -131,7 +131,7 @@ impl Store<'_> {
         )?;
         let retained = if let Some(pause) = &pause {
             reject(
-                pause.needs_finalization,
+                pause.pause.needs_finalization,
                 "detached scheduling cannot adopt a standalone verification",
             )?;
             let record = shelf.clone().ok_or_else(|| {
@@ -146,7 +146,7 @@ impl Store<'_> {
             task_id: task.id.clone(),
             kind: task.kind,
             attempt: match &pause {
-                Some(pause) => pause.attempt_id.clone(),
+                Some(resume) => resume.pause.attempt_id.clone(),
                 None => next_attempt_id(&self.context.component_dir, task, &queue.tasks)?,
             },
         };

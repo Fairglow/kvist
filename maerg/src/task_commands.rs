@@ -27,8 +27,8 @@ use crate::{
     project_state::{self, ComponentState, MAX_ROOT_TEXT_ARTIFACT_BYTES, ProjectState},
     sandbox::TaskSource,
     task_queue::{
-        RecoveryState, RecoveryStateKind, Task, TaskKind, TaskQueue, TaskStatus, Timestamp,
-        next_ready_task_id, parse, serialize,
+        RecoveryState, RecoveryStateKind, Task, TaskKind, TaskQueue, TaskStatus, Timestamp, parse,
+        serialize,
     },
     vcs::VcsArtifactState,
 };
@@ -63,19 +63,16 @@ mod verification_pause;
 /// definition as the overview, the shell, and the blank-task `task run`
 /// suggestion.
 pub fn next(project_dir: &Path, component_path: &Path) -> Result<String> {
-    let context = validate_context(project_dir, component_path)?;
-    ensure_component_attempts_recovered(&context.component_dir)?;
+    let context = validate_continuous_context(project_dir, component_path)?;
     let queue = read_queue(&context.component_dir)?;
-    let config = crate::config::load(&context.project_dir)?;
-    let holds = shared_handoff_holds(&context, &queue, &config);
-    let next = if holds.is_empty() {
-        next_ready_task_id(&queue.tasks)
-    } else {
-        crate::task_queue::ready_task_ids(&queue.tasks)
-            .into_iter()
-            .find(|id| !holds.contains_key(id))
-    };
-    Ok(next.unwrap_or_else(|| "no ready task".to_owned()))
+    inspect_execution_fence(&context, &queue)?;
+    let inspection = inspect_run(&context, &queue, true);
+    Ok(
+        crate::status::next_dispatch_task(&queue, &inspection).map_or_else(
+            || "no ready task".to_owned(),
+            |task| task.public_id().to_owned(),
+        ),
+    )
 }
 
 /// Persists a legal task transition with prepared and committed audit records.
@@ -5737,7 +5734,11 @@ fn execute_task_under_lock(
         let reverification =
             contract_gate::ready_for_reverification(&context, source, task, &queue)?;
         let needs_finalization = !continuous && task.kind == TaskKind::Implementation;
-        if let Some(pause) = verification_pause::Pause::load(
+        if let Some(verification_pause::Resume {
+            pause,
+            scopes,
+            changed,
+        }) = verification_pause::Pause::load(
             &context,
             source,
             &queue,
@@ -5753,17 +5754,25 @@ fn execute_task_under_lock(
                 } else {
                     format!("kvist task run {component}")
                 };
-                return Err(journal_error(
-                    &context.component_dir,
-                    &format!("paused verification requires the original run mode; use `{command}`"),
-                ));
+                return Err(KvistError::TaskDeferred {
+                    task_id: task.public_id().to_owned(),
+                    reason: format!(
+                        "Paused verification requires the original run mode; use `{command}`."
+                    ),
+                });
+            }
+            if !changed.is_empty() {
+                eprintln!(
+                    "Rechecking `{}` against current inputs: {}.",
+                    task.public_id(),
+                    changed.join(", ")
+                );
             }
             eprintln!(
                 "Resuming verification for `{}` without model execution...",
                 task.public_id()
             );
-            let scopes = verification_source_scopes(source)?;
-            pause.require_retained_scopes(&scopes, task.kind)?;
+            require_current_verification_scopes(source, &scopes)?;
             let result = verify_task_controlled(
                 component_path,
                 task,
@@ -5801,18 +5810,26 @@ fn execute_task_under_lock(
                     &at,
                     Some(&pause.attempt_id),
                 )?;
-                if mode.projected().is_some() {
-                    return Err(blocked_run_error_with_disposition(
-                        &context,
-                        task_id,
-                        &pause.attempt_id,
-                        reason,
-                        None,
-                        true,
-                    ));
-                }
+                return Err(blocked_run_error_with_disposition(
+                    &context,
+                    task_id,
+                    &pause.attempt_id,
+                    reason,
+                    None,
+                    true,
+                ));
             }
-            require_green(&config, &result)?;
+            if let Err(error) = require_green(&config, &result) {
+                if mode.projected().is_none() {
+                    return Err(KvistError::TaskDeferred {
+                        task_id: task.public_id().to_owned(),
+                        reason: format!(
+                            "Fresh verification did not pass; the handoff was retained. {error}"
+                        ),
+                    });
+                }
+                return Err(error);
+            }
             transition_locked(
                 &context,
                 lock,
@@ -5842,7 +5859,8 @@ fn execute_task_under_lock(
                     "command": result.command, "exit_code": result.exit_code,
                     "regression_tests": task.regression_tests,
                     "expected_test_result": (!task.regression_tests.is_empty()).then_some("green"),
-                    "source_scopes": scopes,
+                    "source_scopes": scopes, "policy_identity": policy_identity,
+                    "reverified_after": changed,
                     "stdout": redact_bounded(result.stdout, &redactions, 16384),
                     "stderr": redact_bounded(result.stderr, &redactions, 16384),
                 }),
@@ -5929,11 +5947,34 @@ fn execute_task_under_lock(
                 "/workspace/context/PARENT_CONTRACT.md".to_owned(),
             ));
         }
+        let review = task.kind.is_review();
+        let mut context_files = vec![
+            PathBuf::from("/workspace/component/REQUIREMENTS.md"),
+            PathBuf::from("/workspace/component/CONTRACT.md"),
+            PathBuf::from("/workspace/component/TODOS.yaml"),
+            PathBuf::from("/workspace/context/ROOT_CONTRACT.md"),
+        ];
+        if suite.is_none() {
+            context_files.extend([
+                PathBuf::from("/workspace/component/DESIGN.md"),
+                PathBuf::from("/workspace/component/IMPL.md"),
+            ]);
+        }
+        if queue.component.parent_contract.is_some() {
+            context_files.push(PathBuf::from("/workspace/context/PARENT_CONTRACT.md"));
+        }
+        let language = detect_language(source.component_dir);
+        if !review && suite.is_none() && !reverification {
+            context_files.extend(crate::agent::guidance_path(
+                &context.component_dir,
+                language,
+            )?);
+        }
         let mut agent_request = crate::agent::AgentExecutionRequest {
             project_root: project_dir,
             vcs_selection: config.vcs,
             prompt: "",
-            context_paths: &[],
+            context_paths: &context_files,
             read_only_mounts: &read_only_mounts,
             target_dir: &context.component_dir,
             task_id,
@@ -5947,6 +5988,18 @@ fn execute_task_under_lock(
                 TaskKind::Implementation | TaskKind::Test | TaskKind::ContractTest
             )
         {
+            if !task.required_read_paths.is_empty()
+                && let Some(reason) = crate::agent::missing_required_authoring_input(
+                    &agent_request,
+                    authoring_workspace,
+                )
+                .map_err(continuous::component_fence)?
+            {
+                return Err(KvistError::TaskDeferred {
+                    task_id: task.public_id().to_owned(),
+                    reason: redact_bounded(reason, &evidence_redactions(&config), 2048),
+                });
+            }
             crate::agent::preflight_authoring_effect(
                 agent_profile,
                 sandbox_config,
@@ -6148,22 +6201,6 @@ fn execute_task_under_lock(
         )?;
         active_attempt = Some((attempt_id.clone(), task.public_id().to_owned()));
 
-        let mut context_files = vec![
-            PathBuf::from("/workspace/component/REQUIREMENTS.md"),
-            PathBuf::from("/workspace/component/CONTRACT.md"),
-            PathBuf::from("/workspace/component/TODOS.yaml"),
-            PathBuf::from("/workspace/context/ROOT_CONTRACT.md"),
-        ];
-        if suite.is_none() {
-            context_files.extend([
-                PathBuf::from("/workspace/component/DESIGN.md"),
-                PathBuf::from("/workspace/component/IMPL.md"),
-            ]);
-        }
-        if queue.component.parent_contract.is_some() {
-            context_files.push(PathBuf::from("/workspace/context/PARENT_CONTRACT.md"));
-        }
-
         tracing::info!(
             task_id = %task_id,
             component = %component_path.display(),
@@ -6181,7 +6218,6 @@ fn execute_task_under_lock(
         // The approved runner identity and capability-confirmed probe are passed
         // so a successful non-loopback turn can be authorized and applied as a
         // bounded authoring sandbox request.
-        let review = task.kind.is_review();
         let reviewed_scopes = (review && task.item.is_some())
             .then(|| verification_source_scopes(source))
             .transpose()?;
@@ -6190,10 +6226,8 @@ fn execute_task_under_lock(
         } else if suite.is_some() {
             contract_authoring_prompt(&context.component_path)
         } else {
-            let lang = detect_language(source.component_dir);
-            context_files.extend(crate::agent::guidance_path(&context.component_dir, lang)?);
             let mut prompt = authoring_prompt(&context.component_path, &write_scope);
-            if lang == "rust" {
+            if language == "rust" {
                 // Teach the correct test lane so a nested Galla refusal stays a
                 // focused diagnostic instead of a first-time discovery.
                 prompt.push('\n');
@@ -6207,7 +6241,6 @@ fn execute_task_under_lock(
             Some(crate::agent::AuthoringSequence::for_task(agent_profile)?)
         };
         agent_request.prompt = &prompt;
-        agent_request.context_paths = &context_files;
         let execution = if let Some(sequence) = sequence.as_mut() {
             crate::agent::execute_agent_in_sequence(
                 agent_profile,
@@ -7306,7 +7339,7 @@ pub(crate) fn run_selection(
         if policy.is_current() && hold.phase.is_some() && task_spec.is_some() {
             return Err(KvistError::TaskDeferred {
                 task_id: hold.item,
-                reason: hold.hold.reason,
+                reason: hold.reason,
             });
         }
         let diagnostic = hold.diagnostic();
@@ -7563,7 +7596,7 @@ fn shared_handoff_holds(
             let reason = match verification_pause::Pause::inspect(context, queue, task, || {
                 policy.inputs()
             }) {
-                Ok(Some(hold)) => hold.reason,
+                Ok(Some(reason)) => reason,
                 Ok(None) => return None,
                 Err(error) => error.to_string(),
             };
@@ -7572,12 +7605,11 @@ fn shared_handoff_holds(
         .collect()
 }
 
-#[derive(PartialEq, Eq)]
 struct RunHandoff {
     component: PathBuf,
     item: String,
     phase: Option<String>,
-    hold: verification_pause::Hold,
+    reason: String,
 }
 
 impl RunHandoff {
@@ -7587,14 +7619,14 @@ impl RunHandoff {
                 "Detached task shelf in `{}` ({}): {}",
                 self.component.display(),
                 self.item,
-                self.hold.reason,
+                self.reason,
             );
         }
         format!(
             "Deferred until a later run: verification handoff for `{}` in `{}`. {}",
             self.item,
             self.component.display(),
-            self.hold.reason,
+            self.reason,
         )
     }
 }
@@ -7651,10 +7683,7 @@ fn inspect_run_handoffs<'a>(
                     component: context.component_path.clone(),
                     item: shelf.item.unwrap_or_else(|| "component".into()),
                     phase: None,
-                    hold: verification_pause::Hold {
-                        reason,
-                        renewal: None,
-                    },
+                    reason,
                 })
             }));
         }
@@ -7663,13 +7692,14 @@ fn inspect_run_handoffs<'a>(
             if config.task_run.detached_shelves && (task.item.is_some() || task_spec.is_none()) {
                 continue;
             }
-            if let Some(hold) = verification_pause::Pause::inspect(&context, &queue, task, &policy)?
+            if let Some(reason) =
+                verification_pause::Pause::inspect(&context, &queue, task, &policy)?
             {
                 holds.push(RunHandoff {
                     component: context.component_path.clone(),
                     item: task.public_id().to_owned(),
                     phase: Some(task.id.clone()),
-                    hold,
+                    reason,
                 });
             }
         }
@@ -8144,41 +8174,20 @@ fn persist_execution_approval(
 /// Exact, non-persisted approval offered by an interactive task run.
 pub(crate) struct RunPolicyApproval {
     preview: ExecutionApproval,
-    policy_change: Option<String>,
-    component: Option<PathBuf>,
-    task_spec: Option<String>,
-    holds: Vec<RunHandoff>,
+    policy_change: String,
 }
 
 impl RunPolicyApproval {
-    pub(crate) fn has_renewals(&self) -> bool {
-        self.holds.iter().any(|entry| entry.hold.renewal.is_some())
-    }
-
     pub(crate) fn question(&self) -> &'static str {
-        if self.offers_policy_only() {
-            "Approve all [y], enter renewal numbers separated by commas, approve shared policy only [p], or decline [N]? "
-        } else if self.has_renewals() {
-            "Approve all [y], enter renewal numbers separated by commas, or decline [N]? "
-        } else {
-            "Approve and run? [y/N] "
-        }
-    }
-
-    pub(crate) fn offers_policy_only(&self) -> bool {
-        self.policy_change.is_some() && self.has_renewals()
+        "Approve and run? [y/N] "
     }
 
     pub(crate) fn prompt(&self) -> String {
         let approval = &self.preview;
         let material = &approval.material;
-        let reason = self
-            .policy_change
-            .as_deref()
-            .unwrap_or("project policy is current; retained attempts need separate consent");
-        let mut prompt = format!(
+        let prompt = format!(
             "Review execution approval before the requested run.\n\
-             Reason: {reason}\n\
+             Reason: {}\n\
              Project: {:?}\n\
              Worktree: {:?}\n\
              Galla runner: {:?} ({})\n\
@@ -8189,6 +8198,7 @@ impl RunPolicyApproval {
              Approval persists for this project/worktree until the policy changes. \
              Only approve if you trust these executables and have reviewed the effective \
              sandbox, role and test settings and ROOT_CONTRACT.md.",
+            self.policy_change,
             approval.canonical_project,
             approval.canonical_worktree,
             material.runner_path,
@@ -8203,55 +8213,14 @@ impl RunPolicyApproval {
             },
             approval.approval_digest,
         );
-        if self.has_renewals() {
-            prompt.push_str(
-                "\n\nRenewal permits verification only. Unselected handoffs remain pending.\n",
-            );
-            if self.policy_change.is_some() {
-                prompt.push_str("Approving any renewal also approves the shared project/worktree policy; declining that policy starts no tasks.\n");
-            } else {
-                prompt
-                    .push_str("Declining all renewals continues with independent eligible work.\n");
-            }
-        }
-        let mut next = 0;
-        for entry in &self.holds {
-            let label = if entry.hold.renewal.is_some() {
-                next += 1;
-                format!("[{next}]")
-            } else {
-                "Not renewable".into()
-            };
-            let _ = writeln!(
-                prompt,
-                "\n{label} {} / {}: {}",
-                entry.component.display(),
-                entry.item,
-                entry.hold.reason
-            );
-        }
         crate::presentation::sanitize(&prompt)
     }
 
-    fn selection(&self, answer: &str) -> Option<BTreeSet<usize>> {
-        let count = self
-            .holds
-            .iter()
-            .filter(|entry| entry.hold.renewal.is_some())
-            .count();
+    fn selection(&self, answer: &str) -> Option<bool> {
         match answer.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => Some((1..=count).collect()),
-            "" | "n" | "no" => Some(BTreeSet::new()),
-            "p" if self.offers_policy_only() => Some(BTreeSet::new()),
-            answer => answer
-                .split(',')
-                .map(|part| {
-                    part.trim()
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|index| (1..=count).contains(index))
-                })
-                .collect(),
+            "y" | "yes" => Some(true),
+            "" | "n" | "no" => Some(false),
+            _ => None,
         }
     }
 
@@ -8260,18 +8229,13 @@ impl RunPolicyApproval {
     }
 
     pub(crate) fn approve(&self, project_dir: &Path, answer: &str) -> Result<bool> {
-        let selected =
+        let accepted =
             self.selection(answer)
                 .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
                     reason: "choose one of the displayed approval options".into(),
                 })?;
-        let accepted = !selected.is_empty()
-            || matches!(
-                answer.trim().to_ascii_lowercase().as_str(),
-                "y" | "yes" | "p"
-            );
         if !accepted {
-            return Ok(self.policy_change.is_none());
+            return Ok(false);
         }
         let config = crate::config::load(project_dir)?;
         task_verification_policy(&config)?;
@@ -8280,45 +8244,12 @@ impl RunPolicyApproval {
         if current != self.preview {
             return Err(KvistError::TaskRunApprovalChanged);
         }
-        let project = context::ProjectContext {
-            project_dir: project_dir.to_path_buf(),
-        };
-        let actual = inspect_run_handoffs(
-            &project,
-            self.component.as_deref(),
-            self.task_spec.as_deref(),
-            &config,
-            || {
-                let (_, secret) = stored
-                    .authenticated
-                    .as_ref()
-                    .ok_or_else(|| KvistError::TaskRunApprovalChanged)?;
-                Ok((&current.approval_digest, secret))
-            },
-        )?;
-        if self.holds != actual {
-            return Err(KvistError::TaskRunApprovalChanged);
-        }
         if stored
             .authenticated
             .as_ref()
             .is_none_or(|(approved, _)| approved.material != current.material)
         {
             persist_execution_approval(project_dir, &config, current)?;
-        }
-        if !selected.is_empty() {
-            let (_, secret) = stored
-                .authenticated
-                .ok_or(KvistError::TaskRunApprovalChanged)?;
-            for (index, renewal) in actual
-                .iter()
-                .filter_map(|entry| entry.hold.renewal.as_ref())
-                .enumerate()
-            {
-                if selected.contains(&(index + 1)) {
-                    renewal.approve(&secret)?;
-                }
-            }
         }
         Ok(true)
     }
@@ -8331,48 +8262,21 @@ pub(crate) fn prepare_run_policy_approval(
 ) -> Result<Option<RunPolicyApproval>> {
     let project_dir = &project.project_dir;
     let config = crate::config::load(project_dir)?;
-    let needs_policy = selection_needs_execution_policy(project, component, task_spec)?;
-    if !needs_policy {
-        // A future phase may already have a pause even though its prerequisite is not ready.
-        let policy = HandoffPolicy::new(project_dir, &config);
-        if !inspect_run_handoffs(project, component, task_spec, &config, || policy.inputs())?
-            .iter()
-            .any(|entry| entry.hold.renewal.is_some())
-        {
-            return Ok(None);
-        }
+    if !selection_needs_execution_policy(project, component, task_spec)? {
+        return Ok(None);
     }
     task_verification_policy(&config)?;
     let stored = inspect_execution_approval(project_dir, &config)?;
     let (preview, _) = build_execution_approval(project_dir, &config)?;
-    let holds =
-        inspect_run_handoffs(project, component, task_spec, &config, || {
-            let (_, secret) = stored.authenticated.as_ref().ok_or_else(|| {
-                KvistError::UnapprovedExecutionPolicy {
-                    reason: "no authenticated approval record for retained verification handoff"
-                        .into(),
-                }
-            })?;
-            Ok((&preview.approval_digest, secret))
-        })?;
     let policy_change = match &stored.authenticated {
-        Some((approved, _)) if approved.material == preview.material => None,
-        Some((approved, _)) => Some(execution_approval_difference(
-            &approved.material,
-            &preview.material,
-        )),
-        None => Some("execution policy has no local approval record".to_owned()),
+        Some((approved, _)) if approved.material == preview.material => return Ok(None),
+        Some((approved, _)) => execution_approval_difference(&approved.material, &preview.material),
+        None => "execution policy has no local approval record".to_owned(),
     };
-    if policy_change.is_none() && !holds.iter().any(|entry| entry.hold.renewal.is_some()) {
-        return Ok(None);
-    }
     crate::rust_readiness::inspect(project_dir)?;
     Ok(Some(RunPolicyApproval {
         preview,
         policy_change,
-        component: component.map(Path::to_path_buf),
-        task_spec: task_spec.map(str::to_owned),
-        holds,
     }))
 }
 
@@ -9807,8 +9711,8 @@ mod tests {
         pending.status = TaskStatus::Pending;
         assert!(load(&pending, b"other secret").is_err());
         let pause = load(&pending, b"fixture secret").unwrap().unwrap();
-        assert_eq!(pause.attempt_id, attempt.attempt_id);
-        assert!(pause.needs_finalization);
+        assert_eq!(pause.pause.attempt_id, attempt.attempt_id);
+        assert!(pause.pause.needs_finalization);
         fs::write(project.path().join("Cargo.lock"), "version = 3\n").unwrap();
         let shared_load = |policy, secret: &[u8]| {
             verification_pause::Pause::load(
@@ -9833,7 +9737,7 @@ mod tests {
                 if reason.contains("execution policy or runner identity")
                     && reason.contains("workspace Cargo.lock")
                     && reason.contains("kvist task finalize . code attempt-0001 reset")
-                    && !reason.contains("Renew this exact attempt")
+                    && reason.contains("no named regression tests")
         ));
         assert!(matches!(
             shared_load("policy", b"other secret"),
@@ -9889,6 +9793,95 @@ mod tests {
         pending.disposition = Some(crate::task_queue::FinalizeDispositionArgument::Reset);
         assert!(load_candidate(&pending).unwrap().is_none());
         lock.release().unwrap();
+    }
+
+    #[test]
+    fn shared_verification_can_recheck_source_drift_with_retained_regressions() {
+        let project = TempDir::new().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: ".".into(),
+        };
+        let source = context.source();
+        let mut task = task("code", TaskStatus::Pending, &[]);
+        task.regression_tests = vec!["pinned".into()];
+        let queue = read_queue(&context.component_dir).unwrap();
+        let tests = source.component_dir.join("tests");
+        fs::create_dir(&tests).unwrap();
+        let retained = tests.join("owned.rs");
+        fs::write(&retained, "#[test]\nfn pinned() {}\n").unwrap();
+        let journal = attempt_path(&context.component_dir, &task.id).unwrap();
+        let at = Timestamp::now().unwrap();
+        let lock = TaskLock::for_context(&context, &task.id, &at).unwrap();
+        let attempt = agent_outcome::AgentAttempt {
+            context: &context,
+            source,
+            lock: &lock,
+            task_id: &task.id,
+            item: &task.id,
+            attempt_id: "attempt-0001",
+            journal: &journal,
+            redactions: &[],
+        };
+        append_json_attempt(
+            &journal,
+            &serde_json::json!({
+                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                "phase": "prepared", "task_id": task.id, "attempt_id": attempt.attempt_id,
+            }),
+            "write fixture attempt",
+        )
+        .unwrap();
+        let secret = b"fixture secret";
+        verification_pause::Pause::record(
+            &attempt,
+            &queue,
+            &task,
+            "prior policy",
+            secret,
+            false,
+            None,
+            verification_source_scopes(source).unwrap(),
+            super::completion::changes(source.project_dir, source.component_dir, None).unwrap(),
+            false,
+        )
+        .unwrap();
+        fs::create_dir(source.component_dir.join("src")).unwrap();
+        fs::write(
+            source.component_dir.join("src/lib.rs"),
+            "pub fn changed() {}\n",
+        )
+        .unwrap();
+        let admit = |task: &Task| {
+            verification_pause::Pause::load(
+                &context,
+                source,
+                &queue,
+                task,
+                "current policy",
+                secret,
+            )
+        };
+        let resume = admit(&task).unwrap().unwrap();
+        assert_eq!(
+            resume.changed,
+            ["component src/", "execution policy or runner identity"]
+        );
+        assert_eq!(resume.scopes, verification_source_scopes(source).unwrap());
+
+        let mut edited = task.clone();
+        edited.title.push_str(" revised");
+        assert!(matches!(
+            admit(&edited),
+            Err(super::KvistError::TaskDeferred { reason, .. }) if reason.contains("task definition")
+        ));
+        fs::write(&retained, "#[test]\nfn replaced() {}\n").unwrap();
+        assert!(matches!(
+            admit(&task),
+            Err(super::KvistError::TaskDeferred { reason, .. }) if reason.contains("Retained files")
+        ));
     }
 
     #[test]

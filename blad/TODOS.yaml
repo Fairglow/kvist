@@ -3501,7 +3501,7 @@ tasks:
     item: "tool-call-inspection"
     title: "Public contract: tool call formatting and CLI mapping"
     description: "Add test_tool_call_inspection_and_cli_mapping in tests/contract.rs. Assert that MCP tool records render with JSON highlighting and equivalent CLI command lines."
-    context: "Use a documented tool record with distinct stdout and stderr plus a file patch; compare the exact CLI header and rendered payload."
+    context: "Start with the Rust library signature and kvist.task_list fixture in tests/public-inputs.md. Render into Vec<u8>; compare heading, section order, visible text, and styles. The standalone CLI does not take structured tool records."
     purpose: "Independently verify structured tool inspection and CLI equivalency through its public interface."
     expected_outcome: "Tool inspection fixtures verify formatting and command headers."
     kind: contract-test
@@ -3513,6 +3513,8 @@ tasks:
       - "REQUIREMENTS.md#R-010"
     regression_tests:
       - "test_tool_call_inspection_and_cli_mapping"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"

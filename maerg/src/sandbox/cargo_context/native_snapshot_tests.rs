@@ -23,6 +23,53 @@ fn destination() -> tempfile::TempDir {
 }
 
 #[test]
+fn verification_projects_only_local_intent_documents_read_only() {
+    let project = fixture();
+    let component = project.path().join("member");
+    fs::create_dir(&component).unwrap();
+    fs::write(
+        project.path().join("Cargo.toml"),
+        "[workspace]\nmembers=['member', 'peer']\n",
+    )
+    .unwrap();
+    for name in ["member", "peer"] {
+        let package = project.path().join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\n"),
+        )
+        .unwrap();
+        for doc in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {
+            fs::write(package.join(doc), name).unwrap();
+        }
+    }
+    let config = config();
+    let verification =
+        prepare_verification(&config, project.path(), &component, Instant::now()).unwrap();
+    let docs: Vec<_> = verification
+        .grants
+        .iter()
+        .filter(|grant| grant.destination.ends_with(".md"))
+        .map(|grant| (grant.destination.as_str(), grant.access))
+        .collect();
+    assert_eq!(
+        docs,
+        [
+            ("/rust/project/member/CONTRACT.md", "read-only"),
+            ("/rust/project/member/REQUIREMENTS.md", "read-only"),
+        ]
+    );
+    let authoring = prepare(&config, project.path(), &component, Instant::now()).unwrap();
+    assert!(
+        authoring
+            .grants
+            .iter()
+            .all(|grant| !grant.destination.ends_with(".md"))
+    );
+}
+
+#[test]
 fn native_snapshot_ignores_unrelated_socket_and_deep_module_tree() {
     let project = fixture();
     let output = destination();

@@ -670,6 +670,7 @@ fn prepare_with_policy(
         if value.get("package").is_none() {
             continue;
         }
+        let local_verification = purpose == SnapshotPurpose::Verification && root == &component;
         if purpose == SnapshotPurpose::Verification
             && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
         {
@@ -686,7 +687,17 @@ fn prepare_with_policy(
                 .to_str()
                 .ok_or_else(|| failure(config, "Cargo resource names must be UTF-8"))?;
             let path = entry.path();
+            let local_document =
+                local_verification && matches!(name, "REQUIREMENTS.md" | "CONTRACT.md");
+            if local_document && !inspect(config, &path)?.is_file() {
+                return Err(path_failure(
+                    config,
+                    &path,
+                    "verification documentation must be a regular file",
+                ));
+            }
             if (excluded(name)
+                && !local_document
                 && !(purpose == SnapshotPurpose::Verification && name == "TODOS.yaml"))
                 || (purpose == SnapshotPurpose::Verification
                     && matches!(name, "kvist.toml" | "skott.toml"))

@@ -21,6 +21,7 @@ fn registry_resolution_is_ordered_pinned_and_does_not_probe() {
     let paths = RegistryPaths {
         explicit: Some(explicit.clone()),
         project: Some(project),
+        project_root: None,
         user: Some(user),
     };
     let registry = paths.load().unwrap();
@@ -162,6 +163,7 @@ fn disabled_profiles_and_invalid_present_sources_fail_closed() {
         RegistryPaths {
             explicit: None,
             project: Some(bad),
+            project_root: None,
             user: None
         }
         .load()
@@ -253,11 +255,38 @@ fn explicit_source_is_required_and_whole_profiles_override_not_fields() {
     let mut paths = RegistryPaths {
         explicit: None,
         project: Some(project),
+        project_root: None,
         user: Some(user),
     };
     let selected = paths.load().unwrap().resolve("coder").unwrap();
     assert_eq!(selected.native().unwrap().context_limit, None);
     paths.explicit = Some(directory.path().join("missing.toml"));
+    assert!(paths.load().is_err());
+}
+
+#[test]
+fn project_root_reads_profiles_without_treating_project_settings_as_registry_keys() {
+    let directory = tempfile::tempdir_in(".").unwrap();
+    let project_root = directory.path().join("kvist.toml");
+    let user = directory.path().join("user.toml");
+    fs::write(&user, native("user")).unwrap();
+    let paths = RegistryPaths {
+        project_root: Some(project_root.clone()),
+        user: Some(user.clone()),
+        ..RegistryPaths::default()
+    };
+    let settings = "[agent.registry]\npath = 'other.toml'\n[sandbox]\nnetwork = 'deny'\n";
+    fs::write(&project_root, settings).unwrap();
+    assert_eq!(paths.load().unwrap().resolve("coder").unwrap().source, user);
+
+    let embedded = native("project") + settings;
+    fs::write(&project_root, &embedded).unwrap();
+    assert_eq!(
+        paths.load().unwrap().resolve("coder").unwrap().source,
+        project_root
+    );
+    assert!(Registry::parse(&project_root, &embedded).is_err());
+    fs::write(&project_root, "schema_version = 1\nprofiles = 5\n").unwrap();
     assert!(paths.load().is_err());
 }
 

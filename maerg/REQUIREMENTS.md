@@ -371,8 +371,8 @@ and concurrent landing edits including permission-only drift.
    offline dependency readiness. A shared blocker MUST stop dispatch without inference
    or queue changes, and be diagnosable without installing anything. Recheck
    on use. If readiness is lost after successful authoring, preserve the
-   effects and allow verification to resume without inference for the same
-   approved inputs and original disposition rules. Loss of the Rust lock file
+   effects and allow fresh verification without inference under the current
+   approved policy and original disposition rules. Loss of the Rust lock file
    MUST NOT downgrade verification. Verify both the pre-dispatch and mid-attempt paths.
 7. **Verification Policy Readiness**: An unsupported verification working
    directory MUST be reported before a task attempt starts, not after authoring.
@@ -387,24 +387,31 @@ and concurrent landing edits including permission-only drift.
    scheduling, keep the task in progress, and retain its evidence for explicit
    recovery. A cancellation is not a technical blocker and MUST NOT authorize
    automatic replay of possible writes.
-10. **Stale verification handoff**: If an authenticated, pending handoff in
-    the shared checkout no longer matches verification inputs or approval,
-    status and next-task selection MUST distinguish it from ready work. Run
-    admission MUST surface known handoff holds across the selection before
-    dispatch, including work waiting on prerequisites. Offer one default-no
-    decision for all or a subset of exact policy-only renewals, including
-    shared-policy consent without renewals when that policy is stale. Do not
-    offer renewal for changed task or source inputs; report affected inputs
-    and the exact reset action instead.
-    Unapproved handoffs stay pending, unchanged, and hold their dependents
-    without stopping independent eligible work. Untrusted evidence, unresolved
-    effects, and invalid current approval MUST still fail closed.
+10. **Verification handoff admission**: An explicit run under current approved
+    authority MUST NOT require separate consent to reverify a recovered shared
+    checkout handoff after policy or lockfile drift. Changed component inputs
+    MAY use this path when retained files still match, the task has named
+    regressions, and retained public-contract assertions are intact. Always
+    verify current inputs from scratch, recheck them before completion, and
+    preserve the original disposition. Run admission MUST surface known
+    holds before dispatch, including those waiting on prerequisites.
+    Changed task definitions, missing or changed retained files, and
+    insufficient evidence MUST get task-local recovery guidance; untrusted
+    evidence, uncertain effects and invalid authority MUST still fail closed.
+    Detached handoffs retain their stricter projection rules.
 11. **Current review evidence**: Before independent comparison, collect the
     complete assertions and current passing results for named public-contract
     prerequisite cases. Reuse matching evidence or rerun approved verification
     against the review snapshot. Missing, ambiguous, failed, or over-budget
     evidence MUST produce an actionable verification hold, not a human decision
     or a successful compliance review. Preserve the source-blind boundary.
+12. **Authoring inputs**: Check declared readable inputs before queue
+    transitions, attempt creation or model calls. Missing inputs MUST identify
+    the path and leave the phase pending while independent work can proceed.
+    A contract test's brief MUST use published consumer interfaces and
+    source-free fixtures. When those are missing, prepare them first and
+    order the test after its producer instead of asking the test writer to
+    infer the interface from implementation.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

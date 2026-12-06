@@ -65,7 +65,7 @@ fn answer_run_preflight(project: &TempDir, args: &[&str], answer: &[u8]) -> (boo
             }
             Err(error) => panic!("read terminal: {error}"),
         }
-        if !answered && String::from_utf8_lossy(&output).contains("enter renewal numbers") {
+        if !answered && String::from_utf8_lossy(&output).contains("Approve and run?") {
             write(pty.master.as_fd(), answer).unwrap();
             answered = true;
         }
@@ -5803,28 +5803,9 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
         format!("{original_runner}\n# new runner identity\n"),
     )
     .unwrap();
-    let status = run_kvist(&project, &["--json", "status"]);
-    assert!(status.status.success(), "{status:?}");
-    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    let src = status["components"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|component| component["path"] == "src")
-        .unwrap();
-    let reason = src["handoff_holds"]["one-write-tests"].as_str().unwrap();
-    assert!(
-        reason.contains("Execution approval or runner identity changed"),
-        "{reason}"
-    );
-    assert!(reason.contains("kvist task finalize src one-write-tests attempt-0001 reset"));
-    let next = run_kvist(&project, &["task", "next", "src"]);
-    assert!(next.status.success(), "{next:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&next.stdout).lines().last(),
-        Some("no ready task")
-    );
-
+    let lockfile = root.join("Cargo.lock");
+    let lockfile_contents = fs::read_to_string(&lockfile).unwrap();
+    fs::write(lockfile, format!("{lockfile_contents}\n# current inputs\n")).unwrap();
     let (ok, unapproved) = answer_run_preflight(&project, &["task", "run"], b"n\n");
     assert!(!ok, "{unapproved}");
     assert!(
@@ -5833,32 +5814,20 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     );
     assert_eq!(fs::read(&attempt).unwrap(), journal);
 
-    let (ok, policy_only) = answer_run_preflight(&project, &["task", "run"], b"p\n");
-    assert!(ok, "{policy_only}");
-    assert!(
-        policy_only.contains("approve shared policy only [p]"),
-        "{policy_only}"
-    );
-    assert!(
-        policy_only.contains("Deferred until a later run"),
-        "{policy_only}"
-    );
-    assert_eq!(fs::read(&attempt).unwrap(), journal);
-
-    let (ok, declined) = answer_run_preflight(&project, &["task", "run"], b"n\n");
-    assert!(ok, "{declined}");
-    assert!(
-        declined.contains("Deferred until a later run"),
-        "{declined}"
-    );
-    assert!(!declined.contains("Running protected task"), "{declined}");
+    let headless = run();
+    assert!(!headless.status.success(), "{headless:?}");
     assert_eq!(fs::read(&attempt).unwrap(), journal);
 
     let (ok, resumed) =
-        answer_run_preflight(&project, &["task", "run", "src", "one-write-tests"], b"1\n");
+        answer_run_preflight(&project, &["task", "run", "src", "one-write-tests"], b"y\n");
     fs::remove_file(runner).unwrap();
     assert!(ok, "{resumed}");
-    assert!(resumed.contains("[1] src / one-write-tests"), "{resumed}");
+    assert_eq!(resumed.matches("Approve and run?").count(), 1, "{resumed}");
+    assert!(resumed.contains("workspace Cargo.lock"), "{resumed}");
+    assert!(
+        resumed.contains("execution policy or runner identity"),
+        "{resumed}"
+    );
     assert!(resumed.contains("without replaying authoring"), "{resumed}");
     assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
     assert_eq!(fs::read(retained).unwrap(), generated);
