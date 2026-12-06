@@ -133,14 +133,14 @@ jobs:
       - name: Test workspace documentation
         run: cargo test --offline --locked --workspace --all-features --doc
 
-      - name: Test the native Rust sandbox chain
+      - name: Test the Maerg host lane
+        if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
         run: |
           KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
-            cargo test --locked -p kvist-maerg --test sandbox_toolchain -- \
-            --ignored --test-threads=1 --nocapture
+            bash tools/test-maerg-host.sh
 
       - name: Test the Galla host lane
-        if: ${{ success() || steps.workspace-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
         shell: bash
         run: |
           KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
@@ -285,8 +285,14 @@ jobs:
       - name: Test workspace documentation
         run: cargo test --offline --locked --workspace --all-features --doc
 
+      - name: Test the Maerg host lane
+        if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
+        run: |
+          KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
+            bash tools/test-maerg-host.sh
+
       - name: Test the Galla host lane
-        if: ${{ success() || steps.workspace-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
         shell: bash
         run: |
           KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \

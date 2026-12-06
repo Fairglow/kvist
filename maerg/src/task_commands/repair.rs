@@ -286,6 +286,78 @@ pub(super) fn failure_excerpt(value: String, redactions: &[String], limit: usize
     format!("{}{OMITTED}{}", &value[..head], &value[tail..])
 }
 
+pub(super) fn failed_test_output(value: String, redactions: &[String], limit: usize) -> String {
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+
+    let value = super::redact_bounded(value, redactions, usize::MAX);
+    let mut cases: BTreeMap<_, _> = value
+        .lines()
+        .filter_map(|line| {
+            Some((
+                line.strip_prefix("test ")?.strip_suffix(" ... FAILED")?,
+                None,
+            ))
+        })
+        .collect();
+    if cases.is_empty() {
+        return failure_excerpt(value, &[], limit);
+    }
+
+    let mut lines = value.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((thread, location)) = line
+            .trim_start()
+            .strip_prefix("thread '")
+            .and_then(|line| line.split_once("'"))
+            .and_then(|(thread, rest)| Some((thread, rest.split_once(" panicked at ")?.1)))
+        else {
+            continue;
+        };
+        if let Some(evidence) = cases.get_mut(thread) {
+            let message = lines.peek().copied().map(str::trim).filter(|line| {
+                !line.is_empty()
+                    && !["---- ", "thread ", "note: "]
+                        .iter()
+                        .any(|prefix| line.starts_with(prefix))
+            });
+            *evidence = Some((location, message));
+        }
+    }
+
+    let mut summary = format!("Failing libtest cases ({} observed):\n", cases.len());
+    let mut shown = 0;
+    for (case, evidence) in &cases {
+        let mut entry = format!("- {}", crate::bark::truncate(case, 180));
+        if let Some((location, message)) = evidence {
+            let _ = write!(
+                entry,
+                " panicked at {}",
+                crate::bark::truncate(location, 160)
+            );
+            if let Some(message) = message {
+                let _ = write!(entry, " {}", crate::bark::truncate(message, 220));
+            }
+        }
+        if summary.len() + entry.len() + 1 > (limit / 2).min(4096) {
+            break;
+        }
+        summary.push_str(&entry);
+        summary.push('\n');
+        shown += 1;
+    }
+    if shown == 0 {
+        return failure_excerpt(value, &[], limit);
+    }
+    if shown < cases.len() {
+        let _ = writeln!(summary, "... {} additional case(s)", cases.len() - shown);
+    }
+    summary.push('\n');
+    let excerpt = failure_excerpt(value, &[], limit.saturating_sub(summary.len()));
+    summary.push_str(&excerpt);
+    summary
+}
+
 pub(super) fn failure_details(outcome: &VerificationResult, redactions: &[String]) -> String {
     let stdout = failure_excerpt(outcome.stdout.clone(), redactions, 16384);
     let stderr = failure_excerpt(outcome.stderr.clone(), redactions, 16384);
@@ -444,6 +516,24 @@ mod tests {
         assert!(!excerpt.contains("secret"));
         assert!(excerpt.starts_with("cargo test\n"));
         assert!(excerpt.ends_with("assertion failed: final case\n"));
+    }
+
+    #[test]
+    fn failed_test_output_finds_panics_in_the_clipped_middle() {
+        let passing = "test passing ... ok\n".repeat(200);
+        let raw = format!(
+            "{passing}test fixture::denial ... FAILED\n{passing}\
+             thread 'fixture::denial' (5) panicked at tests/example.rs:7:9:\n\
+             assertion failed with secret\n{passing}test result: FAILED. 400 passed; 1 failed\n"
+        );
+        let output = failed_test_output(raw, &["secret".into()], 700);
+        assert!(output.starts_with("Failing libtest cases (1 observed):"));
+        assert!(
+            output.contains("fixture::denial panicked at tests/example.rs:7:9: assertion failed")
+        );
+        assert!(output.contains("test result: FAILED."));
+        assert!(!output.contains("secret"));
+        assert!(output.len() <= 700);
     }
 
     #[test]

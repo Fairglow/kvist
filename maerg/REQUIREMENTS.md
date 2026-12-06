@@ -412,6 +412,13 @@ and concurrent landing edits including permission-only drift.
     source-free fixtures. When those are missing, prepare them first and
     order the test after its producer instead of asking the test writer to
     infer the interface from implementation.
+13. **Verification lanes**: Protected Rust verification MUST run portable
+    checks in the existing Galla namespace. Check the fixed runtime's required
+    test utilities before authoring, without inheriting the host `PATH`.
+    Checks that start real Galla belong to a mandatory outer Linux host lane;
+    neither an unavailable prerequisite nor a nesting refusal is passing
+    evidence. Diagnostics for a failed portable suite MUST prioritize failing
+    case names and representative assertions before routine output.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
 

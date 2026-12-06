@@ -441,36 +441,30 @@ fn active_rustup_cargo() -> Option<String> {
 /// `kvist toolchain` (ADR-0012), and the offline verification resolves
 /// that exact pinned toolchain channel-explicitly and builds against it.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn offline_cargo_verification_uses_pinned_toolchain() {
-    let Some(runner) = locate_runner() else {
-        eprintln!("skip: no built sandbox runner; build it first");
-        return;
-    };
-    let Some(bwrap) = locate_backend() else {
-        eprintln!("skip: no bubblewrap backend on PATH");
-        return;
-    };
-    if Command::new("cargo").arg("--version").output().is_err() {
-        eprintln!("skip: cargo not on PATH");
-        return;
-    }
-    if Command::new("rustup").arg("--version").output().is_err() {
-        eprintln!("skip: rustup not on PATH");
-        return;
-    }
-    let Some(worktree) = git_worktree_root() else {
-        eprintln!("skip: not inside a git worktree");
-        return;
-    };
-    let Some(channel) = active_rustup_channel() else {
-        eprintln!("skip: active rustup toolchain channel not derivable");
-        return;
-    };
+    let runner = locate_runner().expect("set KVIST_GALLA to the installed outer-host runner");
+    let bwrap = locate_backend().expect("install Bubblewrap on the host");
+    let worktree = git_worktree_root().expect("run the host lane inside a Git worktree");
+    let channel = active_rustup_channel().expect("install the active Rust toolchain on the host");
 
     // A throwaway Rust project pinned to the active toolchain, vendored and
     // built inside the worktree so the runner and backend stay outside it.
     let project = tempfile::tempdir_in(&worktree).expect("temp project directory");
-    write_mini_cargo_project(project.path());
+    write_zero_dep_cargo_project(project.path());
+    let test = r#"
+#[test]
+fn portable_utilities_run_inside_galla() {
+    assert!(std::fs::symlink_metadata("/.galla-sandbox").is_ok());
+    for name in ["git", "head", "tr"] {
+        let result = std::process::Command::new(name).arg("--version").output().unwrap();
+        assert!(result.status.success(), "{name}: {result:?}");
+    }
+}
+"#;
+    let lib = project.path().join("src/lib.rs");
+    let original = std::fs::read_to_string(&lib).expect("read fixture source");
+    write_file(lib, format!("{original}{test}").as_bytes());
     write_file(
         project.path().join("rust-toolchain.toml"),
         format!("[toolchain]\nchannel = \"{channel}\"\n").as_bytes(),
@@ -482,16 +476,12 @@ fn offline_cargo_verification_uses_pinned_toolchain() {
     assert_eq!(manifest.channel, channel);
 
     let locked = Command::new("cargo")
-        .arg("generate-lockfile")
+        .args(["generate-lockfile", "--offline"])
         .current_dir(project.path())
         .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false);
-    if !locked {
-        eprintln!("skip: cargo generate-lockfile failed (offline host?)");
-        return;
-    }
-    let report = match vendor_project(
+        .expect("generate zero-dependency lockfile");
+    assert!(locked.status.success(), "{locked:?}");
+    let report = vendor_project(
         project.path(),
         VendorOptions {
             force: false,
@@ -499,13 +489,8 @@ fn offline_cargo_verification_uses_pinned_toolchain() {
             vendored_dir: None,
             sandbox: None,
         },
-    ) {
-        Ok(report) => report,
-        Err(source) => {
-            eprintln!("skip: vendoring unavailable: {source}");
-            return;
-        }
-    };
+    )
+    .expect("prepare zero-dependency offline project");
     assert!(
         report.ready(),
         "vendoring must report the project ready for offline builds"
@@ -563,8 +548,10 @@ fn offline_cargo_verification_uses_pinned_toolchain() {
         panic!("offline cargo verification failed inside bwrap");
     }
     assert!(
-        stdout.contains("test result:") || stderr.contains("test result:"),
-        "cargo must have run at least one test"
+        stdout
+            .lines()
+            .any(|line| line == "test portable_utilities_run_inside_galla ... ok"),
+        "the portable case must run under the fixed test PATH: {stdout}"
     );
 }
 
@@ -616,6 +603,7 @@ fn write_zero_dep_cargo_project(dir: &Path) {
 /// and runs against it. This proves the alternate-toolchain story end to end,
 /// including a nightly toolchain, with the pin as the only input.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn offline_cargo_verification_uses_pinned_nightly_toolchain() {
     let Some(runner) = locate_runner() else {
         eprintln!("skip: no built sandbox runner; build it first");

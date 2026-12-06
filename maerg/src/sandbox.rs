@@ -1725,10 +1725,40 @@ const CARGO_TOOLCHAIN_DEST: &str = "/workspace/toolchain";
 /// actually resolves dependencies from, so the approved home need only be a
 /// real, immutable directory the runner's topology can reference.
 const CARGO_CARGO_HOME_DEST: &str = "/workspace/cargo-home";
-/// Sandbox destination of the provisioned, read-only runtime bin directory that
-/// exposes the toolchain binaries and the system linker, and that `PATH` points
-/// at so a locked build can compile and link offline.
+/// Sandbox destination of the read-only Cargo runtime `PATH`.
 const CARGO_RUNTIME_BIN_DEST: &str = "/workspace/bin";
+const REQUIRED_TEST_UTILITIES: &[&str] = &["git", "head", "tr"];
+const FIXTURE_UTILITIES: &[&str] = &[
+    "awk",
+    "basename",
+    "bash",
+    "cat",
+    "cmp",
+    "cp",
+    "cut",
+    "dirname",
+    "env",
+    "find",
+    "grep",
+    "id",
+    "ln",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "readlink",
+    "realpath",
+    "rm",
+    "sed",
+    "sh",
+    "sha256sum",
+    "sleep",
+    "sort",
+    "tail",
+    "touch",
+    "uname",
+    "wc",
+    "xargs",
+];
 
 /// Inputs for an offline, network-denied `cargo test --offline --locked`
 /// verification against native cache data or an explicit directory export.
@@ -1745,8 +1775,8 @@ pub struct OfflineCargoVerification<'a> {
     pub cargo_path: &'a Path,
     /// Explicit native data view or deliberate portable directory export.
     pub sources: CargoSources<'a>,
-    /// Read-only provisioned runtime bin directory (toolchain shims + system
-    /// linker) mounted at `CARGO_RUNTIME_BIN_DEST` and pointed at by `PATH`.
+    /// Read-only toolchain, linker and portable test utilities, mounted at
+    /// `CARGO_RUNTIME_BIN_DEST` and pointed at by `PATH`.
     pub runtime_bin: &'a Path,
     pub scratch_host_dir: &'a Path,
     pub component_dir: &'a Path,
@@ -2353,11 +2383,10 @@ pub fn resolve_cargo_toolchain(runner: &str) -> Result<ResolvedCargoToolchain> {
 /// A locked build invokes `rustc` and `rustdoc` by name (resolved via `PATH`),
 /// and `rustc` in turn invokes the system linker `cc` (plus `ar`/`as` for
 /// archives and assembly). Because the closed topology pins `PATH` to a single
-/// directory, this creates a small Kvist-owned directory of symlinks exposing
-/// exactly those executables: the toolchain binaries at their fixed sandbox
-/// toolchain destination, and the system binutils at their host path (which the
-/// runner binds read-only into the sandbox). The returned owner keeps these
-/// sandbox-only links outside the project and removes them after execution.
+/// directory, this stages links to the fixed toolchain destination plus selected
+/// binutils and portable test utilities from the runner's read-only system view.
+/// The returned owner keeps these links outside the project and removes them
+/// after execution.
 pub(crate) fn provision_toolchain_bin(
     project_root: &Path,
     runner: &str,
@@ -2384,11 +2413,18 @@ pub(crate) fn provision_toolchain_bin(
         link_runtime_entry(bin_dir.path(), name, &target, runner)?;
     }
 
-    // System binutils resolve at their host path, which the runner binds
-    // read-only into the sandbox (`/usr`, `/bin`, ...).
-    for name in ["cc", "ar", "as"] {
+    // These paths are already visible through the runner's read-only system view.
+    for name in ["cc", "ar", "as"]
+        .into_iter()
+        .chain(REQUIRED_TEST_UTILITIES.iter().copied())
+    {
         let host_path = locate_system_binary(name, runner)?;
         link_runtime_entry(bin_dir.path(), name, &host_path.to_string_lossy(), runner)?;
+    }
+    for name in FIXTURE_UTILITIES {
+        if let Some(host_path) = system_binary(name) {
+            link_runtime_entry(bin_dir.path(), name, &host_path.to_string_lossy(), runner)?;
+        }
     }
 
     Ok(bin_dir)
@@ -2405,26 +2441,27 @@ fn link_runtime_entry(bin_dir: &Path, name: &str, target: &str, runner: &str) ->
     Ok(())
 }
 
-/// Locate a system binary (`cc`, `ar`, `as`) in the standard host locations the
-/// runner binds read-only into the sandbox. Fails closed with a non-secret,
-/// actionable message when none is present.
+fn system_binary(name: &str) -> Option<PathBuf> {
+    ["/usr/bin", "/bin", "/usr/local/bin"]
+        .into_iter()
+        .map(|directory| Path::new(directory).join(name))
+        .find(|path| {
+            fs::metadata(path).is_ok_and(|metadata| {
+                use std::os::unix::fs::PermissionsExt;
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
+}
+
 fn locate_system_binary(name: &str, runner: &str) -> Result<PathBuf> {
-    for candidate in [
-        format!("/usr/bin/{name}"),
-        format!("/bin/{name}"),
-        format!("/usr/local/bin/{name}"),
-    ] {
-        let path = Path::new(&candidate);
-        if path.is_file() || path.is_symlink() {
-            return Ok(path.to_path_buf());
-        }
-    }
-    Err(KvistError::SandboxUnavailable {
-        runner: runner.to_owned(),
-        reason: format!(
-            "system binary `{name}` was not found in /usr/bin, /bin, or /usr/local/bin; \
-             a C compiler and binutils are required to link sandbox builds"
-        ),
+    system_binary(name).ok_or_else(|| {
+        crate::rust_readiness::blocked(KvistError::SandboxUnavailable {
+            runner: runner.to_owned(),
+            reason: format!(
+                "required Rust verification utility `{name}` is not executable in /usr/bin, /bin, \
+                 or /usr/local/bin; install it on the outer host and retry"
+            ),
+        })
     })
 }
 
@@ -2566,11 +2603,28 @@ pub(crate) fn check_rust_verification_baseline(
                 if result.cancelled {
                     return Err(KvistError::Sav(sav::Error::Cancelled));
                 }
-                if !result.timed_out
-                    && !result.output_limit_exceeded
-                    && !result.process_limit_exceeded()
-                    && result.output.status.code() == Some(failure_code)
-                {
+                let exit = result.output.status.code();
+                let unavailable = if result.timed_out {
+                    Some("stage timed out")
+                } else if result.output_limit_exceeded {
+                    Some("stage exceeded the output limit")
+                } else if result.process_limit_exceeded() {
+                    Some("stage exceeded the sandbox process/thread limit")
+                } else if exit != Some(0) && exit != Some(failure_code) {
+                    Some("no compiler or formatter verdict was obtained")
+                } else {
+                    None
+                };
+                if let Some(reason) = unavailable {
+                    return Err(KvistError::SandboxUnavailable {
+                        runner: config.runner.clone(),
+                        reason: format!(
+                            "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
+                             no inference ran. Repair the approved verification lane and retry."
+                        ),
+                    });
+                }
+                if exit == Some(failure_code) {
                     if let Some(inputs) = &inputs
                         && inputs.paths.iter().all(|(path, before)| {
                             fs::symlink_metadata(path)
@@ -3805,13 +3859,13 @@ mod tests {
                     PathBuf::from(format!("{CARGO_TOOLCHAIN_DEST}/bin/{name}"))
                 );
             }
-            for name in ["cc", "ar", "as"] {
+            for name in ["cc", "ar", "as", "git", "head", "tr"] {
                 assert_eq!(
                     fs::read_link(directory.join(name)).unwrap(),
                     locate_system_binary(name, "test runner").unwrap()
                 );
             }
-            assert_eq!(fs::read_dir(directory).unwrap().count(), 5);
+            assert!(!directory.join("galla").exists());
         }
         let first_path = first_path.to_owned();
         let second_path = second_path.to_owned();

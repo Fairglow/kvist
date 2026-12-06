@@ -228,36 +228,6 @@ fn host_acquisition_timeout_preserves_last_diagnostic_without_retry() {
     assert!(error.contains("retained"), "{error}");
 }
 
-/// Locate the native Galla runner built alongside this test binary.
-///
-/// Older cargo places test executables in `target/debug/deps/`, while newer
-/// cargo nests them under `target/debug/build/<package>/<hash>/out/`. Walk up
-/// from the executable and accept the first ancestor directory containing a
-/// `galla` binary, which covers both layouts.
-fn native_runner() -> PathBuf {
-    if let Some(path) = std::env::var_os("KVIST_GALLA").map(PathBuf::from)
-        && path.is_file()
-    {
-        return path;
-    }
-    let mut directory = std::env::current_exe()
-        .expect("test executable")
-        .parent()
-        .expect("test executable directory")
-        .to_path_buf();
-    for _ in 0..6 {
-        let candidate = directory.join("galla");
-        if candidate.is_file() {
-            return candidate;
-        }
-        let Some(parent) = directory.parent() else {
-            break;
-        };
-        directory = parent.to_path_buf();
-    }
-    panic!("build the native Galla runner first");
-}
-
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir_in(".").expect("project-local fixture");
@@ -404,12 +374,9 @@ fn protected_native_readiness_leaves_legacy_export_fences_untouched() {
 #[test]
 fn configured_acquisition_leaves_locked_workspace_and_cache_untouched() {
     let mut fixture = Fixture::new();
-    let runner = native_runner();
-    fixture.sandbox.runner = runner
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    // These assertions are portable: the sandbox runner is never launched here,
+    // so the approved fixture runner stays configured instead of requiring a
+    // Galla installation that is not part of the test suite's own lane.
     fixture.sandbox.backend = "/usr/bin/bwrap".into();
     fs::create_dir_all(fixture.project.join("app/src")).unwrap();
     fs::create_dir_all(fixture.project.join("src/dependency/src")).unwrap();
@@ -520,9 +487,18 @@ fn protected_metadata_uses_the_attempts_approved_request_identities() {
 }
 
 #[test]
+#[ignore = "requires the mandatory outer Linux host lane (tools/test-maerg-host.sh)"]
 fn native_configured_metadata_admits_cached_git_without_building_or_host_fallback() {
+    let runner = PathBuf::from(
+        std::env::var_os("KVIST_GALLA")
+            .expect("set KVIST_GALLA to the installed outer-host runner"),
+    );
+    assert!(
+        fs::symlink_metadata(&runner).is_ok_and(|metadata| metadata.is_file()),
+        "KVIST_GALLA must name an installed regular runner: {}",
+        runner.display()
+    );
     let mut fixture = Fixture::new();
-    let runner = native_runner();
     fixture.sandbox.runner = runner
         .canonicalize()
         .unwrap()

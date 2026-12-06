@@ -249,6 +249,7 @@ fn write_fake_cargo(root: &std::path::Path, body: &str) {
 // -- Real-runner mediated acquisition cases -----------------------------------
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn acquisition_request_separates_attempt_cache_from_project_promotion_destination() {
     let fixture = cargo_fixture();
     let request = acquisition_request(
@@ -281,6 +282,7 @@ fn acquisition_request_separates_attempt_cache_from_project_promotion_destinatio
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn acquisition_rejects_commands_that_can_execute_build_scripts() {
     let fixture = cargo_fixture();
     for subcommand in ["build", "check", "test", "run", "rustc"] {
@@ -302,6 +304,7 @@ fn acquisition_rejects_commands_that_can_execute_build_scripts() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn source_policy_accepts_canonical_crates_io_and_exact_additional_sources_only() {
     let fixture = cargo_fixture();
     let valid = acquisition_request(
@@ -372,6 +375,7 @@ fn source_policy_accepts_canonical_crates_io_and_exact_additional_sources_only()
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn verification_is_network_denied_locked_and_uses_a_read_only_cache() {
     let fixture = cargo_fixture();
     fs::write(fixture.path().join("project-cache/crate"), "approved")

@@ -331,9 +331,20 @@ diagnostic within captured output before redaction or clipping. Libtest can
 embed it in a panic on stdout, while a direct probe can report it on stderr.
 Treat it conservatively: only focused repair or a clear blocker is permitted.
 Record the hint with the verification stage and one attempt-local recovery
-phase, independent of source and process-limit repair counters. Preserve
-the beginning and end of bounded failed streams after redaction; this keeps
-Cargo's context and libtest's final assertions without raising capture bounds.
+phase, independent of source and process-limit repair counters. Read failing
+case names and representative panic locations and messages from the captured
+libtest stream before the redacted head/tail excerpt is formed. Keep that
+summary first, inside the existing byte bound, and expose it together with the
+excerpt through `VERIFICATION_DIAGNOSTICS.txt` and `read_file`'s literal search.
+
+The Cargo verification topology keeps `PATH` pinned to `/workspace/bin`.
+Provision links to the compiler and binutils and to fixed system test utilities
+already visible through the read-only system mounts. Require `git`, `head`, and
+`tr` for the protected verification runtime; validate executable candidates as
+part of the pre-authoring baseline, not by consulting the host `PATH`. Tests
+that exercise a real runner are excluded from the portable suite and run
+explicitly in CI on an outer host. No nested launch, host fallback, or sandbox
+authority change is introduced.
 
 For malformed read batches, give a concrete broker-relative example, then
 allow one fresh-context refocus on repeated rejection without replaying calls.
@@ -353,6 +364,9 @@ confirmed external dependency failures for packages with path dependencies.
 Reuse ordinary build-failure evidence within a component pass only for the
 same lockfile, policy, toolchain, working directory and projection fingerprints.
 Unknown or mixed diagnostics do not establish an external-only blocker.
+An unobserved preflight (timeout, overflow, signal, or runner/resource failure)
+does not establish a usable test lane and must stop admission rather than
+dispatch the model.
 
 Own one sequence state across authoring and verification-repair calls: original
 start/deadline, cumulative conservative model debit and known/unknown usage,
@@ -2558,14 +2572,14 @@ execution/checkpoint work. Publication uses the existing lock, recovery journal,
 exact approval, and numbered response registry. The preview emphasizes added
 work rather than replaying unrelated historical task text.
 
-An optional Rust work-item regression list is carried by both authoring phases.
-The host runs the unchanged approved Cargo quality pipeline. Only its final
-test stage can satisfy a red expectation: the command must run to an ordinary
-test failure, the exact approved libtest case names must fail once, unrelated
-cases must not fail, and test summaries must agree. Implementation must observe
-the same names passing. Output truncation, cancellation and infrastructure
-errors are never red evidence. Historical tasks without named cases retain
-their existing verification behavior.
+The planner schedules implementation and its white-box tests first, then
+independent public-contract tests. A Rust work item's `regression_tests` names
+the public cases; only the contract-test phase copies that list into the queue.
+Describe the needed white-box coverage in the implementation phase. The
+approved Cargo pipeline must pass, and the contract-test phase also requires
+each exact approved libtest name to run and pass. Output overflow, cancellation
+and infrastructure failures are not test evidence. Historical tasks without
+named cases retain their existing verification behavior.
 
 ### Guided help and actionable status guidance
 

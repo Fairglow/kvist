@@ -13,7 +13,7 @@ tasks:
   - id: "early-task-admission-implementation"
     item: "early-task-admission"
     title: "Surface and resolve task verification holds before dispatch"
-    description: "Classify authenticated shared handoffs before dispatch. Reverify current inputs without separate handoff consent when the retained changes and definition allow it. Preflight required reads, align task next with status, and refresh named public-contract evidence before comparison."
+    description: "Classify authenticated shared handoffs before dispatch. Reverify current inputs without separate handoff consent when the retained changes and definition allow it. Preflight required reads and the fixed Rust verification lane, align task next with status, and refresh named public-contract evidence before comparison."
     context: "Advisory review exception for this operator-directed correction to the existing workflow; no intent acceptance or review receipt is recorded."
     purpose: "Keep known blockers out of ready work without delaying independent tasks."
     expected_outcome: "A run under approved authority reverifies eligible handoffs without inference; missing inputs or evidence hold only the affected work."
@@ -224,7 +224,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-05T00:05:03Z"
+      updated_at: "2026-12-06T16:50:02Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -6218,7 +6218,7 @@ tasks:
       - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-05T00:05:03Z"
+      updated_at: "2026-12-06T16:53:23Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7316,7 +7316,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-06T16:53:24Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7561,7 +7561,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-06T16:53:24Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7660,7 +7660,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-06T16:53:25Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7759,7 +7759,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-06T16:53:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7859,7 +7859,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-12-04T16:41:15Z"
+      updated_at: "2026-12-06T16:53:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7961,7 +7961,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-12-04T11:03:29Z"
+      updated_at: "2026-12-06T16:53:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8165,7 +8165,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-12-04T11:03:29Z"
+      updated_at: "2026-12-06T16:53:30Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8269,7 +8269,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
-      updated_at: "2026-12-04T11:03:29Z"
+      updated_at: "2026-12-06T16:53:30Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8373,7 +8373,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-27T06:47:19Z"
-      updated_at: "2026-12-04T11:03:29Z"
+      updated_at: "2026-12-06T16:49:20Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -561,6 +561,25 @@ fn task_next_selects_the_first_ready_task_without_writing_the_queue() {
     let queue_path = project.path().join("src/TODOS.yaml");
     fs::write(&queue_path, queue()).expect("write queue");
     track_project(&project);
+    let commit = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initialize task selection fixture",
+        ])
+        .current_dir(project.path())
+        .output()
+        .expect("commit fixture for automatic checkpoint admission");
+    assert!(commit.status.success(), "{commit:?}");
     let before = fs::read(&queue_path).expect("read before");
 
     let output = run_kvist(&project, &["task", "next", "."]);
@@ -5671,6 +5690,10 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     fi
     ;;
   *'"fmt","--check"'*)
+    if [ -f preflight-unavailable ]; then
+      printf 'fixture runner unavailable\n' >&2
+      exit 3
+    fi
     if grep -q 'syntax_error' tests/src/contract.rs; then
       printf 'error: this file contains an unclosed delimiter\n --> /rust/project/tests/src/contract.rs:1:1\n' >&2
       exit 1
@@ -5729,6 +5752,21 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     assert!(!attempt.exists());
 
     fs::write(root.join("dependency/src/lib.rs"), "pub fn ready() {}\n").unwrap();
+    let unavailable = root.join("preflight-unavailable");
+    fs::write(&unavailable, "").unwrap();
+    let deferred = run();
+    assert!(!deferred.status.success(), "{deferred:?}");
+    let diagnostic = String::from_utf8_lossy(&deferred.stderr);
+    assert!(
+        diagnostic.contains("no compiler or formatter verdict"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("no inference ran"), "{diagnostic}");
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    assert_eq!(turns.load(Ordering::SeqCst), 0);
+    assert!(!attempt.exists());
+    fs::remove_file(unavailable).unwrap();
+
     let suite = root.join("tests/src/contract.rs");
     for text in ["#[test] fn declared_case() {}\n", "fn syntax_error() {\n"] {
         fs::write(&suite, text).unwrap();

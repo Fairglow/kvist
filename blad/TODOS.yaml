@@ -3619,7 +3619,7 @@ tasks:
     purpose: "Independently verify embedded document rendering and event routing through its public interface."
     expected_outcome: "Library embedding fixtures pass with correct sub-viewport clipping and event propagation."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "blad-library-v1-implement-code"
     requirements:
@@ -3629,9 +3629,9 @@ tasks:
       - "test_document_viewer_library_embedding"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-06T00:41:33Z"
+      updated_at: "2026-12-06T16:49:20Z"
       completed_at: null
-    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/blad/contract.rs:776:3\n    |\n470 | fn test_tool_call_inspection_and_cli_mapping() {\n    |                                                - unclosed delimiter\n...\n776 | }\n    |  ^\n\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/blad/contract.rs:776:3\n    |\n470 | fn test_tool_call_inspection_and_cli_mapping() {\n    |                                                - unclosed delimiter\n...\n776 | }\n    |  ^\n\n\n\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/blad/contract.rs:776:3\n    |\n470 | fn test_tool_call_inspection_and_cli_mapping() {\n    |                                                - unclosed delimiter\n...\n776 | }\n    |  ^\n\n"
+    blocked_reason: null
     recovery_state: null
   - id: "blad-library-v1-source-review"
     item: "document-viewer-library"

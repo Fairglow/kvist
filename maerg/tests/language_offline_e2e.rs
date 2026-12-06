@@ -241,6 +241,7 @@ fn write_file(path: PathBuf, contents: &str) {
 /// `kvist vendor` and `go test -mod=readonly ./...` builds and runs offline
 /// inside the bubblewrap sandbox with the network denied.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn go_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");
@@ -345,6 +346,7 @@ fn go_offline_verification_builds_and_tests_denied_network() {
 /// (`npm ci` via `kvist vendor`) and `node --test` runs its real test suite
 /// offline inside the bubblewrap sandbox with the network denied.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn javascript_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");
@@ -422,6 +424,7 @@ fn javascript_offline_verification_builds_and_tests_denied_network() {
 /// inside the bubblewrap sandbox with the network denied, importing the
 /// locked material from the mounted venv.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn python_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");
@@ -492,6 +495,7 @@ fn python_offline_verification_builds_and_tests_denied_network() {
 /// bubblewrap sandbox with the network denied, resolving zlib from the Conan
 /// home mounted at its host path.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn c_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");
@@ -576,6 +580,7 @@ fn c_offline_verification_builds_and_tests_denied_network() {
 /// importing a locked dependency and its transitive dependency from the
 /// mounted venv. This exercises the `uv.lock` provisioning path end to end.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn python_uv_lock_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");
@@ -694,6 +699,7 @@ class TestDateutil(unittest.TestCase):
 /// dependency (and, transitively, its dependency) from the provisioned
 /// node_modules. This exercises the pnpm offline provisioning path end to end.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn javascript_pnpm_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");
@@ -786,6 +792,7 @@ fn javascript_pnpm_offline_verification_builds_and_tests_denied_network() {
 /// the bubblewrap sandbox with the network denied, resolving zlib from the
 /// vendored vcpkg root mounted at its host path.
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn c_vcpkg_offline_verification_builds_and_tests_denied_network() {
     let Some((runner, bwrap)) = live_sandbox_ready() else {
         eprintln!("skip: live sandbox prerequisites not met");

@@ -42,6 +42,7 @@ fn assert_protected_bytes_unchanged(before: &[(std::path::PathBuf, Vec<u8>)]) {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn real_runner_probe_reports_version_one_bubblewrap_identity_and_capabilities() {
     let probe = probe_runner();
 
@@ -109,6 +110,7 @@ fn real_runner_probe_reports_version_one_bubblewrap_identity_and_capabilities() 
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn strict_authoring_request_uses_typed_phase_argv_working_directory_and_grants() {
     let fixture = sandbox_fixture();
     let request = base_request(fixture.path(), "authoring", &["/usr/bin/true"]);
@@ -122,6 +124,7 @@ fn strict_authoring_request_uses_typed_phase_argv_working_directory_and_grants()
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn runner_rejects_the_retired_component_mount_request_shape() {
     let fixture = sandbox_fixture();
     let legacy = json!({
@@ -152,6 +155,7 @@ fn runner_rejects_the_retired_component_mount_request_shape() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn runner_rejects_untyped_or_ambiguous_request_fields() {
     let fixture = sandbox_fixture();
     let valid = base_request(fixture.path(), "authoring", &["/usr/bin/true"]);
@@ -199,6 +203,7 @@ fn runner_rejects_untyped_or_ambiguous_request_fields() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn authoring_can_write_only_the_task_scope_and_cannot_observe_protected_state() {
     let fixture = sandbox_fixture();
     let script = r#"set -eu
@@ -248,6 +253,7 @@ test ! -e /workspace/home/.gitconfig
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn runner_rejects_aliases_links_overlaps_and_paths_outside_approved_roots() {
     use std::os::unix::fs::symlink;
 
@@ -296,6 +302,7 @@ fn runner_rejects_aliases_links_overlaps_and_paths_outside_approved_roots() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn authoring_denies_path_escape_and_follows_only_explicit_disjoint_grants() {
     use std::os::unix::fs::symlink;
 
@@ -383,6 +390,7 @@ printf started > tests/path-escape-started
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn backend_identity_mismatch_fails_without_host_fallback() {
     let fixture = sandbox_fixture();
     let marker = fixture.path().join("tests/host-fallback-marker");
@@ -411,6 +419,7 @@ fn backend_identity_mismatch_fails_without_host_fallback() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn network_denial_uses_an_isolated_namespace_not_a_host_allowance() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind host-only listener");
     listener
@@ -465,6 +474,7 @@ exit 73
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn wall_time_termination_cleans_up_the_complete_sandbox_process_tree() {
     let fixture = sandbox_fixture();
     let marker = fixture.path().join("tests/late-child-write");
@@ -528,6 +538,7 @@ fn assert_bounded_resource_failure(
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn output_byte_limit_terminates_the_process_tree_without_late_effects() {
     let fixture = sandbox_fixture();
     let marker = fixture.path().join("tests/output-limit-late-write");
@@ -563,6 +574,7 @@ sleep 30
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn process_count_limit_terminates_all_descendants_without_late_effects() {
     let fixture = sandbox_fixture();
     let marker = fixture.path().join("tests/process-limit-late-write");
@@ -600,6 +612,7 @@ wait
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn writable_file_size_cap_rejects_payload_write_without_late_effects() {
     let fixture = sandbox_fixture();
     let oversized = fixture.path().join("tests/oversized-output.bin");
@@ -642,6 +655,7 @@ sleep 30
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn scratch_tmpfs_limit_rejects_payload_write_without_touching_host_scratch() {
     let fixture = sandbox_fixture();
     let oversized = fixture.path().join("scratch/operator-data.bin");

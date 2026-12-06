@@ -668,11 +668,11 @@ fn classify_intent(
     ) && let Some(reason) = read_argument_error(intent, documents)
     {
         let guidance = if intent.name == "read_file" {
-            "Supply a component-relative file `path` or an exact context path from the task brief."
+            r#"Use a component-relative path returned by `list_files` or an exact context alias, e.g. {"path":"CONTRACT.md","search":"Verification"}. For a dependency, use its supplied public contract; ask for that contract if it is not in the brief."#
         } else if intent.name == "search_files" {
-            "Supply a narrow component-relative `path` and a single-line literal `query`."
+            r#"Use a narrow component-relative path and one literal, e.g. {"path":"src","query":"verification_pause"} (no newline or regex)."#
         } else {
-            "Supply a component-relative directory `path`, or omit it to list the component root."
+            r#"Use a component-relative directory, e.g. {"path":"src"}, or {} to list the component root."#
         };
         return BrokerOutcome::Read(ReadRecord {
             outcome: ReadOutcome::ArgumentRevision,
@@ -717,7 +717,11 @@ fn classify_intent(
             policy.flat_contract_suite,
         ) {
             Ok(read) => BrokerOutcome::Read(read),
-            Err(reason) => BrokerOutcome::Drop(reason),
+            Err(reason) => BrokerOutcome::Drop(format!(
+                "{reason}. Use a file listed by `list_files` or read an exact context alias, \
+                 e.g. {{\"path\":\"CONTRACT.md\"}}. For a peer API use its supplied public \
+                 contract, or request that contract if it is not in the brief."
+            )),
         },
         "list_files" => {
             match authorize_list_files(component_root, intent, obj, policy.flat_contract_suite) {

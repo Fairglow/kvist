@@ -132,6 +132,12 @@ all capitals.
   Compliance comparison requires current passing evidence and complete named
   public-contract cases from the registered test suite. If the evidence cannot
   be collected, the phase is held for verification, not queued for arbitration.
+  Protected Rust verification runs portable checks inside Galla with a fixed
+  test `PATH`. Missing required runtime utilities are reported before model
+  dispatch. Checks that launch real Galla run separately on an outer Linux
+  host; a refused nested launch is not passing evidence. Failed-suite evidence
+  leads with bounded case and assertion details that the repair agent can
+  search with `read_file`.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

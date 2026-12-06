@@ -224,6 +224,7 @@ fn run_sandboxed(
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn rust_authoring_has_host_inventory_private_defaults_and_offline_builds() {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
@@ -571,6 +572,7 @@ fn rust_authoring_has_host_inventory_private_defaults_and_offline_builds() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn rust_authoring_builds_workspace_members_with_readonly_provider_context() {
     use std::fs;
     let runner = locate_runner().expect("build galla outside the worktree");
@@ -706,6 +708,7 @@ fn rust_authoring_builds_workspace_members_with_readonly_provider_context() {
 }
 
 #[test]
+#[ignore = "requires the outer Linux Galla host lane"]
 fn generic_authoring_preserves_environment_without_rustup_state() {
     let runner = locate_runner().expect("install galla outside the worktree");
     let backend = locate_backend().expect("install Bubblewrap");

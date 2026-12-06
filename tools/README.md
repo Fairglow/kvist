@@ -138,7 +138,13 @@ Do not raise deadlines or serialize the whole suite to conceal a stall.
 
 Nextest does not execute doctests. After a full verification run, use
 `cargo test --offline --locked --workspace --all-features --doc` separately.
-CI does this explicitly. Logs can contain test output and paths; they are
+CI does this explicitly. Default Maerg tests are the portable lane. On an
+outer Linux host, set `KVIST_GALLA` to a built, installed runner outside the
+worktree and run `bash tools/test-maerg-host.sh` for the mandatory checks
+that launch it. Galla has a separate `bash tools/test-galla-host.sh` lane.
+Run neither host script inside Galla.
+
+Logs can contain test output and paths; they are
 private diagnostics, not canonical evidence or guaranteed secret-free artifacts.
 The profiler does not collect environment values or unrelated command lines.
 Raw command output is not redacted: review it before sharing or uploading.

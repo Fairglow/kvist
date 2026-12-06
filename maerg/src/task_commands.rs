@@ -9520,7 +9520,12 @@ fn finalize_verification(
     } else {
         repair::failure_excerpt
     };
-    let stdout = capture(
+    let capture_stdout = if !success && rust_tests.is_some() {
+        repair::failed_test_output
+    } else {
+        capture
+    };
+    let stdout = capture_stdout(
         String::from_utf8_lossy(&output.stdout).into_owned(),
         &redactions,
         limit,

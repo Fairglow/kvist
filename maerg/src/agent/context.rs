@@ -85,7 +85,9 @@ impl TaskContext {
         repair: &super::VerificationRepair<'_>,
     ) -> Result<()> {
         self.system.push_str(&format!(
-            "\nRead `{VERIFICATION_DIAGNOSTICS}` with `read_file` for the preceding verification output."
+            "\nRead `{VERIFICATION_DIAGNOSTICS}` with `read_file` for the failing cases, assertions \
+             and bounded verification output. Search it with `{{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\
+             \"search\":\"panicked at\"}}` or use the exact test name as the literal `search`."
         ));
         self.documents
             .insert(VERIFICATION_DIAGNOSTICS, repair.diagnostics.to_owned());
