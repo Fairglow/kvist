@@ -288,6 +288,220 @@ fn queue_acceptance_only(
 mod tests {
     use super::*;
 
+    /// A legacy acceptance commit whose queue index entry was never
+    /// re-published, together with one unrelated staged change.
+    struct Accepted {
+        directory: tempfile::TempDir,
+        context: TaskContext,
+        head: String,
+        branch: String,
+        stale: GitEntry,
+        current: GitEntry,
+    }
+
+    impl Accepted {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            crate::init::initialize(root).unwrap();
+            let context = TaskContext {
+                project_dir: root.to_owned(),
+                component_dir: root.join("src"),
+                component_path: PathBuf::from("."),
+            };
+            fs::create_dir_all(root.join("src/src")).unwrap();
+            fs::write(root.join("src/src/main.rs"), b"before\n").unwrap();
+            fs::write(root.join("unrelated"), b"original\n").unwrap();
+            let queue_path = root.join("src/TODOS.yaml");
+            let mut queue =
+                crate::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+            queue.component.requirements_revision = digest(b"obsolete requirements");
+            fs::write(&queue_path, crate::task_queue::serialize(&queue).unwrap()).unwrap();
+            let git = |args: &[&str]| {
+                let output = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(root)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{args:?}: {output:?}");
+                String::from_utf8(output.stdout).unwrap().trim().to_owned()
+            };
+            git(&["init", "-q"]);
+            git(&["config", "user.name", "Baseline Test"]);
+            git(&["config", "user.email", "baseline@example.invalid"]);
+            git(&["config", "commit.gpgsign", "false"]);
+            git(&["add", "."]);
+            git(&["commit", "-qm", "initial"]);
+            // An unrelated change is already staged before the acceptance, so a
+            // successful repair must still preserve it.
+            fs::write(root.join("unrelated"), b"staged\n").unwrap();
+            git(&["add", "unrelated"]);
+            crate::task_commands::accept(
+                root,
+                &context.component_path,
+                false,
+                None,
+                None,
+                Some("isolated baseline fixture"),
+                false,
+            )
+            .unwrap();
+            git(&[
+                "commit",
+                "-qm",
+                &format!(
+                    "accept component document changes for {}",
+                    context.component_path.display()
+                ),
+                "--",
+                "src/TODOS.yaml",
+            ]);
+            let head = git(&["rev-parse", "HEAD"]);
+            let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+            let parent = git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+                .strip_prefix(&format!("{head} "))
+                .unwrap()
+                .to_owned();
+            let scope = capture(&context).unwrap();
+            let tree = entries(&context, &scope, Some(&head), None).unwrap();
+            let current = tree.get(QUEUE).cloned().unwrap();
+            let stale = entries(&context, &scope, Some(&parent), None)
+                .unwrap()
+                .get(QUEUE)
+                .cloned()
+                .unwrap();
+            // Reproduce the mismatch: the acceptance committed a new queue but
+            // the scoped index entry still holds the parent version.
+            git(&[
+                "update-index",
+                "--cacheinfo",
+                &format!("{:o},{},src/TODOS.yaml", stale.mode, stale.oid),
+            ]);
+            Self {
+                directory,
+                context,
+                head,
+                branch,
+                stale,
+                current,
+            }
+        }
+
+        fn command(&self) -> String {
+            command(&self.context.component_path)
+        }
+
+        fn run(&self, approval: Option<&str>) -> Result<RecoveryReport> {
+            let command = self.command();
+            with_recovery_lock(
+                &self.context,
+                "baseline-recovery",
+                &command,
+                approval,
+                |apply| recover(&self.context, &command, apply),
+            )
+        }
+
+        fn staged_oid(&self, path: &str) -> String {
+            let output = std::process::Command::new("git")
+                .args(["ls-files", "-s", "--", path])
+                .current_dir(self.directory.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "read the index for {path}");
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .expect("index object ID")
+                .to_owned()
+        }
+
+        fn rev(&self, revision: &str) -> String {
+            let output = std::process::Command::new("git")
+                .args(["rev-parse", revision])
+                .current_dir(self.directory.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        }
+    }
+
+    /// A verified stale queue entry is repaired by its exact approval alone: no
+    /// commit, no ref movement, and unrelated staging stays exactly as it was.
+    #[test]
+    fn baseline_repair_replaces_only_the_verified_stale_index_entry() {
+        let fixture = Accepted::new();
+        let unrelated = fixture.staged_oid("unrelated");
+        let preview = fixture.run(None).unwrap();
+        assert!(preview.message.contains(&fixture.stale.oid));
+        assert!(preview.message.contains(&fixture.current.oid));
+        let approval = preview.approval.clone().unwrap();
+        assert_eq!(
+            fixture.staged_oid("src/TODOS.yaml"),
+            fixture.stale.oid,
+            "a preview changes nothing"
+        );
+
+        fixture.run(Some(&approval)).unwrap();
+        assert_eq!(fixture.staged_oid("src/TODOS.yaml"), fixture.current.oid);
+        assert_eq!(fixture.staged_oid("unrelated"), unrelated);
+        assert_eq!(fixture.rev("HEAD"), fixture.head, "no commit was created");
+        assert_eq!(fixture.rev(&fixture.branch), fixture.head);
+        assert_eq!(
+            fs::read_to_string(fixture.context.project_dir.join("unrelated")).unwrap(),
+            "staged\n",
+            "the unrelated staged change is preserved"
+        );
+        // A repaired baseline is clean and needs no approval.
+        let repeat = fixture.run(None).unwrap();
+        assert!(repeat.message.contains("clean"));
+        assert!(repeat.approval.is_none());
+    }
+
+    /// An approval that is not the exact previewed digest is refused without
+    /// touching the index.
+    #[test]
+    fn baseline_repair_refuses_a_stale_approval() {
+        let fixture = Accepted::new();
+        let stale = format!("sha256:{}", "0".repeat(64));
+        let Err(error) = fixture.run(Some(&stale)) else {
+            panic!("stale approval was applied");
+        };
+        let error = error.to_string();
+        assert!(error.contains("baseline approval is stale"), "{error}");
+        assert_eq!(fixture.staged_oid("src/TODOS.yaml"), fixture.stale.oid);
+        assert_eq!(fixture.rev("HEAD"), fixture.head);
+    }
+
+    /// Unknown worktree changes are left untouched even when the caller supplies
+    /// an approval token.
+    #[test]
+    fn baseline_repair_leaves_unknown_changes_untouched() {
+        let fixture = Accepted::new();
+        fs::write(
+            fixture.context.component_dir.join("src/main.rs"),
+            "edited\n",
+        )
+        .unwrap();
+        let Err(error) = fixture.run(Some(&format!("sha256:{}", "1".repeat(64)))) else {
+            panic!("unknown changes were repaired");
+        };
+        let error = error.to_string();
+        assert!(
+            error.contains("no verified stale acceptance entry to repair"),
+            "{error}"
+        );
+        assert!(error.contains("src/main.rs"), "{error}");
+        assert_eq!(fixture.staged_oid("src/TODOS.yaml"), fixture.stale.oid);
+        assert_eq!(fixture.rev("HEAD"), fixture.head);
+        assert_eq!(
+            fs::read_to_string(fixture.context.component_dir.join("src/main.rs")).unwrap(),
+            "edited\n"
+        );
+    }
+
     fn dirty(path: &str, staged: bool, worktree: bool) -> DirtyPath {
         DirtyPath {
             path: path.to_owned(),

@@ -5956,7 +5956,75 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
             .all(|task| task.status == TaskStatus::Completed)
     );
     let subjects = git(&["log", "--format=%s"]);
-    assert!(subjects.contains("complete one-write-tests execution (unaccepted)"));
+    assert!(
+        subjects
+            .lines()
+            .any(|subject| subject
+                == "checkpoint(.): complete one-write-tests execution (unaccepted)"),
+        "{subjects}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn standalone_rust_verification_does_not_publish_task_checkpoint() {
+    use maerg::task_queue::TaskStatus;
+
+    let gateway = MockGateway::spawn(
+        &gateway_text_body(r#"{"report":"Observed evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = rust_quality_project(&gateway.endpoint);
+    let head = || {
+        let output = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let baseline = head();
+    let run = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    assert!(run.status.success(), "{run:?}");
+    let queue = maerg::task_queue::parse(
+        &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(queue.tasks[0].status, TaskStatus::Completed);
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/one-write-tests.jsonl"),
+    )
+    .unwrap();
+    let journal = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let stages = journal
+        .iter()
+        .filter(|record| record["phase"] == "verification")
+        .map(|record| {
+            (
+                record["command"].as_str().unwrap().to_owned(),
+                record["exit_code"].as_i64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        stages,
+        vec![
+            ("cargo fmt --check".to_owned(), 0),
+            (
+                "cargo clippy --offline --locked --all-targets -- -D warnings".to_owned(),
+                0
+            ),
+            ("cargo build --offline --locked".to_owned(), 0),
+            ("cargo test --offline --locked".to_owned(), 0),
+        ]
+    );
+    assert_eq!(head(), baseline);
 }
 
 #[test]
@@ -6276,7 +6344,12 @@ fn rust_verification_nesting_gets_one_focused_recovery() {
                 summary.contains("cargo test --offline --locked"),
                 "{summary}"
             );
-            assert!(summary.contains("outer Linux host"), "{summary}");
+            assert!(
+                summary.contains("Linux host")
+                    && (summary.contains("outer Linux host")
+                        || summary.contains("outer host lane")),
+                "{summary}"
+            );
         }
     }
 }

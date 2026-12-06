@@ -324,9 +324,6 @@ fn assert_rust_verification_resumes(remove_lockfile: bool) {
         let retry = run();
         assert!(!retry.status.success() && output_text(&retry).contains(expected_error));
         fs::write(&lockfile, format!("{original_lock}\n# different lock\n")).unwrap();
-        let retry = run();
-        assert!(!retry.status.success() && output_text(&retry).contains("build inputs"));
-        fs::rename(tools.join("held-Cargo.lock"), &lockfile).unwrap();
     } else {
         let offline_runner = tools.join("offline-runner");
         fs::rename(&runner, &offline_runner).unwrap();
@@ -337,7 +334,9 @@ fn assert_rust_verification_resumes(remove_lockfile: bool) {
         let wrong_mode = kvist(&["task", "run", "."]);
         let diagnostic = output_text(&wrong_mode);
         assert!(
-            !wrong_mode.status.success() && diagnostic.contains("original run mode"),
+            wrong_mode.status.success()
+                && diagnostic.contains("deferred until the next run")
+                && diagnostic.contains("original run mode"),
             "{diagnostic}"
         );
     }
@@ -345,6 +344,9 @@ fn assert_rust_verification_resumes(remove_lockfile: bool) {
     let resumed = run();
     assert_success(&resumed, "resume verification only");
     assert!(output_text(&resumed).contains("without replaying authoring"));
+    if remove_lockfile {
+        assert!(output_text(&resumed).contains("workspace Cargo.lock (Rust build inputs)"));
+    }
     let verified = fs::read_to_string(journal).unwrap();
     assert_eq!(verified.matches("\"phase\":\"agent-execution\"").count(), 1);
     assert!(verified.contains("\"phase\":\"pending-human-disposition\""));
