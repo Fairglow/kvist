@@ -564,7 +564,7 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
                 }
             }
         }
-        CheckpointBlocker::DisabledByRecovery | CheckpointBlocker::Deferred => {}
+        CheckpointBlocker::Deferred => {}
     }
     let prefix = if blocker.blocks_run() {
         "**Next step:** "

@@ -188,7 +188,7 @@ pub(super) fn recover_keep_work_page(
         })?;
     let approval = digest(
         &serde_json::to_vec(&(
-            "run-keep-work-v1",
+            "run-keep-work-v2",
             identity.as_os_str().as_encoded_bytes(),
             digest(&original),
             &queue_digest,
@@ -262,7 +262,7 @@ pub(super) fn recover_keep_work_page(
         };
         return Ok(RecoveryReport::preview(
             format!(
-                "**Nothing has changed.** Review these current files and staged changes before keeping them:\n\n{listing}\n\nArchive the old ledger and install a fresh paused run with automatic checkpoints disabled. Keep all files, journal evidence, task statuses, and Git state as they are. This does not accept a task result or start work."
+                "**Nothing has changed.** Review these current files and staged changes before keeping them:\n\n{listing}\n\nArchive the old ledger and install a fresh paused run that keeps the approved commit frequency. If automatic checkpoints are enabled, the listed worktree changes will be eligible for the next checkpoint after completion. Mixed changes may wait for component completion, and overlapping staging must be resolved first. Applying this preview does not edit the listed files, stage changes, alter task status or acceptance, or start work."
             ),
             approval,
             &command,
@@ -275,6 +275,29 @@ pub(super) fn recover_keep_work_page(
         ));
     }
     lock.revalidate()?;
+    let automatic = policy.commit != CommitFrequency::Manual;
+    let baseline = if automatic && !dirty.is_empty() {
+        checkpoint::committed_snapshot(context, &anchor.0, &scope)?
+    } else {
+        scope.clone()
+    };
+    let mut active_item = None;
+    let mut defer_checkpoints = false;
+    if baseline != scope
+        && let Some(groups) = checkpoint_groups(&queue.tasks, policy.commit)?
+    {
+        if groups.len() == 1 {
+            active_item = groups.into_keys().next();
+        } else if !old.defer_checkpoints
+            && old.policy == policy
+            && old.definition_digest == definition
+            && old.expected_effects == effects
+            && old.baseline == baseline
+        {
+            active_item = old.active_item.filter(|item| groups.contains_key(item));
+        }
+        defer_checkpoints = active_item.is_none();
+    }
     let destination = retain_original(context, &approval, &original)?;
     decisions::ensure_no_pending(&context.component_dir)?;
     lock.revalidate()?;
@@ -291,13 +314,13 @@ pub(super) fn recover_keep_work_page(
         policy_identity: old.policy_identity,
         definition_digest: definition,
         phase: Phase::Paused,
-        active_item: None,
-        defer_checkpoints: false,
+        active_item,
+        defer_checkpoints,
         manual_recovery: true,
         completed_items: BTreeSet::new(),
-        baseline: scope,
-        expected_head: None,
-        expected_branch: None,
+        baseline,
+        expected_head: automatic.then_some(anchor.0),
+        expected_branch: automatic.then_some(anchor.1),
         checkpoint_recovery: None,
         expected_effects: effects,
         pending: None,
@@ -307,7 +330,7 @@ pub(super) fn recover_keep_work_page(
     let argument = decisions::component_argument(&context.component_path);
     Ok(RecoveryReport::baseline_result(
         format!(
-            "Archived the old ledger at `{}` and initialized a paused recovery run. No files were staged, no task was accepted, and no work started. Resume with `kvist task run {argument}`; automatic checkpoints are disabled for this recovery run.",
+            "Archived the old ledger at `{}` and initialized a paused recovery run. No files were staged, no task was accepted, and no work started. Resume with `kvist task run {argument}` at the approved commit frequency.",
             destination.display(),
         ),
         true,
@@ -838,7 +861,7 @@ fn require_clean_scope(context: &TaskContext, command: &str) -> Result<()> {
     Err(error(
         context,
         &format!(
-            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. To keep the current files without automatic checkpoints, preview `{}` (authenticated run with no prepared checkpoint). For a clean restart, preserve or commit the intended changes, then retry `{command}`. To retry one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Nothing was discarded.",
+            "cannot close the run with {} staged, modified, or untracked checkpoint path(s): {paths}. To keep the current files in a replacement run, preview `{}` (authenticated run with no prepared checkpoint). For a clean restart, preserve or commit the intended changes, then retry `{command}`. To retry one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Nothing was discarded.",
             dirty.len(),
             keep_work_command(&context.component_path),
             decisions::component_argument(&context.component_path),

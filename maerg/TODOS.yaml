@@ -8761,7 +8761,7 @@ tasks:
   - id: "retained-checkpoint-recovery-implement-code"
     item: "retained-checkpoint-recovery"
     title: "Reconcile exact checkpoint baselines and page recovery previews"
-    description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory. Distinguish whole-task and phase checkpoints and surface a retained run's checkpoint suppression or deferral separately from execution fences. White-box verification: Cover pagination, exact approval, scope conflicts and the two checkpoint notices."
+    description: "Validate retained baselines before inference, classify known local conflicts, and bind keep-work approval to the complete inventory. Resume automatic checkpoints at the approved frequency without replaying completed tasks; report deferral when mixed effects cannot be attributed to one group. White-box verification: Cover pagination, exact approval, scope conflicts, resumed commits and mixed-scope deferral."
     context: "A retained checkpoint can conflict with operator staging before the next model call. Bind the keep-work preview to the exact affected inventory."
     purpose: "Continue independent work and let operators recover without editing Git internals."
     expected_outcome: "Verified nonconflicting deltas resume automatically; other cases have a visible in-Kvist recovery path. All approved component tests pass."
@@ -8772,12 +8772,13 @@ tasks:
       - "DESIGN.md#continuous-run-recovery"
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
+      - "a_keep_work_run_commits_recovered_work_at_the_approved_frequency"
       - "checkpoint_reanchors_exact_published_paths_without_absorbing_overlap"
       - "checkpoint_reprepare_refuses_to_overwrite_a_conflicting_commit"
       - "closing_a_clean_keep_work_run_restores_item_checkpoints"
       - "keep_work_pages_hundreds_of_paths_but_approves_the_entire_snapshot"
       - "mismatched_retained_baseline_is_not_replaced_by_a_dirty_snapshot"
-      - "retry_and_keep_work_resume_without_checkpointing_preserved_drafts"
+      - "mixed_keep_work_checkpoints_at_component_completion"
       - "workspace_finalization_fences_staged_overlap_without_replaying_completed_tasks"
       - "workspace_task_run_does_not_checkpoint_past_a_blocked_task"
     timestamps:
@@ -8793,7 +8794,7 @@ tasks:
     description: "Add contract_retained_checkpoint_recovery in tests/contract.rs. Verify that recovering a retained checkpoint preserves unrelated staged and worktree changes."
     context: "Use a disposable repository with an interrupted checkpoint and unrelated staged and unstaged paths."
     purpose: "Independently verify checkpoint reconciliation with unrelated Git changes through its public interface."
-    expected_outcome: "The public fixture verifies readiness checks, exact keep-work approval, a visible non-blocking checkpoint override, and unchanged unrelated work. Clean run recovery restores the configured frequency without replaying completed tasks."
+    expected_outcome: "The public fixture verifies readiness checks, exact keep-work approval, automatic checkpoint continuity and unchanged unrelated work. Mixed effects defer publication without holding ready tasks."
     kind: contract-test
     status: pending
     depends_on:

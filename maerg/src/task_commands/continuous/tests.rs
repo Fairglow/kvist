@@ -150,10 +150,9 @@ fn retry_a_blocked_task_preserves_local_work_and_other_task_records() {
 
 #[test]
 fn keep_work_replaces_stale_ledger_without_staging_review_or_source_files() {
-    let (_project, context, _) = recovery_fixture();
+    let (_project, context, mut legacy) = recovery_fixture();
     let secret = || Ok(b"recovery fixture".to_vec());
     let ledger_path = context.component_dir.join(LEDGER_PATH);
-    let original = fs::read(&ledger_path).unwrap();
     let source = context.component_dir.join("src/lib.rs");
     let review = context.component_dir.join(REVIEW_PATH).join("retained.md");
     fs::create_dir(review.parent().unwrap()).unwrap();
@@ -162,9 +161,22 @@ fn keep_work_replaces_stale_ledger_without_staging_review_or_source_files() {
     let before = checkpoint::capture(&context).unwrap();
     let index = checkpoint::index_digest(&context, &before).unwrap();
     let head = checkpoint::head_branch(&context).unwrap();
+    legacy.phase = Phase::Paused;
+    legacy.manual_recovery = true;
+    legacy.expected_head = None;
+    legacy.active_item = None;
+    legacy.baseline = before.clone();
+    legacy.expected_effects = effect_digest(&context).unwrap();
+    save(&context, &mut legacy, &secret().unwrap()).unwrap();
+    let original = fs::read(&ledger_path).unwrap();
+
     let preview = recovery::recover_keep_work(&context, None, secret).unwrap();
     assert!(preview.message.contains("retained.md"));
-    assert!(preview.message.contains("automatic checkpoints"));
+    assert!(
+        preview
+            .message
+            .contains("keeps the approved commit frequency")
+    );
     let token = preview.approval.unwrap();
     assert_eq!(fs::read(&ledger_path).unwrap(), original);
 
@@ -184,11 +196,18 @@ fn keep_work_replaces_stale_ledger_without_staging_review_or_source_files() {
     assert!(recovery::recover_keep_work(&context, Some((&token, &lock)), secret).is_err());
     git(&["restore", "--staged", "src/src/lib.rs"]);
     recovery::recover_keep_work(&context, Some((&token, &lock)), secret).unwrap();
-    let replacement = load(&context, &secret().unwrap()).unwrap().unwrap();
+    let mut replacement = load(&context, &secret().unwrap()).unwrap().unwrap();
     assert!(replacement.manual_recovery);
     assert_eq!(replacement.phase, Phase::Paused);
     assert!(replacement.active_item.is_none());
     assert!(replacement.pending.is_none());
+    assert_ne!(replacement.baseline, before);
+    assert_eq!(replacement.expected_head.as_deref(), Some(head.0.as_str()));
+    assert_eq!(
+        replacement.expected_branch.as_deref(),
+        Some(head.1.as_str())
+    );
+    reconcile_checkpoint(&context, &mut replacement, &before).unwrap();
     assert_eq!(checkpoint::capture(&context).unwrap(), before);
     assert_eq!(checkpoint::index_digest(&context, &before).unwrap(), index);
     assert_eq!(checkpoint::head_branch(&context).unwrap(), head);

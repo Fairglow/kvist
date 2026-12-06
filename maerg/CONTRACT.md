@@ -64,9 +64,8 @@ all capitals.
   `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`) without overwriting existing files.
 - **`kvist status [COMPONENT_DIR] [--project DIR] [--details] [--format overview|text|json]`**:
   Evaluates and displays project and component health, queue progress, and next actions.
-  Reports when keep-work recovery disables automatic checkpoints or when
-  checkpoints are deferred to component completion. Neither condition alone
-  makes ready tasks unavailable.
+  Reports when mixed effects defer checkpoints to component completion.
+  Deferral alone does not make ready tasks unavailable.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR]`**: Read-only diagnostic of root artifacts, component
   integrity, and recovery guidance.
@@ -89,6 +88,12 @@ all capitals.
   delivery-task runs, `[task_run].commit` selects `item` (default; all phases
   of one delivery task), `task` (each phase), `component` (full queue), or
   `manual` (no automatic commit). Checkpoints are local and unaccepted.
+  This policy also applies after a task is recovered or retried. An approved
+  `recover COMPONENT run --keep-work` preserves the files and queue and brings
+  the reviewed worktree changes into the replacement run's next applicable
+  checkpoint without a second recovery approval. If those changes cannot be
+  assigned to one checkpoint group, they checkpoint at component completion.
+  Overlapping staging must still be resolved; unrelated staging is preserved.
   In a locked Rust project, a
   verification prerequisite failure stops the workspace run before model
   dispatch or queue transitions. Status, doctor, and workspace entry display

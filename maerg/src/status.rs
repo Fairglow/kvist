@@ -258,7 +258,7 @@ fn render_text(
                         }
                     }
                 }
-                CheckpointBlocker::DisabledByRecovery | CheckpointBlocker::Deferred => {}
+                CheckpointBlocker::Deferred => {}
             }
             if blocker.blocks_run() {
                 output.push_str("\n  Next Step: ");
@@ -482,7 +482,6 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
         CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
         CheckpointBlocker::Detached { .. } => "Detached task shelves",
         CheckpointBlocker::RetainedRecovery { .. } => "Retained run needs checkpoint recovery",
-        CheckpointBlocker::DisabledByRecovery => "Auto-commit disabled by keep-work recovery",
         CheckpointBlocker::Deferred => "Auto-commit deferred until component completion",
     }
 }
@@ -546,7 +545,7 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             }
         ),
         CheckpointBlocker::DefinitionMismatch { .. } => format!(
-            "Preview `{}` for normal recovery, or `{}` to retain the files and suppress automatic checkpoints for the replacement run. A Git commit alone does not clear this blocker. To reset one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Do not remove or edit the ledger.",
+            "Preview `{}` for normal recovery, or `{}` to retain the files in a replacement run. A Git commit alone does not clear this blocker. To reset one failed task without accepting its result, preview `kvist recover {} task TASK_ID`. Do not remove or edit the ledger.",
             task_commands::run_recovery_command(component),
             task_commands::keep_run_work_command(component),
             task_commands::decisions::component_argument(component),
@@ -564,14 +563,10 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             "Queue readiness is not publication eligibility. Inspect the listed shelf states before resuming.".to_owned()
         }
         CheckpointBlocker::RetainedRecovery { .. } => format!(
-            "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work without automatic checkpoints.",
+            "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work in a replacement run.",
             task_commands::run_recovery_command(component),
             task_commands::decisions::component_argument(component),
             task_commands::keep_run_work_command(component)
-        ),
-        CheckpointBlocker::DisabledByRecovery => format!(
-            "The configured frequency does not apply to this run. Review and preserve outstanding checkpoint files, including uncommitted review reports. Once the checkpoint scope is clean, preview `{}` and approve closing the retained run. The next run uses the configured frequency; completed tasks are not replayed.",
-            task_commands::run_recovery_command(component)
         ),
         CheckpointBlocker::Deferred => "The run cannot attribute mixed changes to individual groups. Ready work can continue, but the next automatic checkpoint waits for the full queue to complete.".to_owned(),
         CheckpointBlocker::Unavailable { .. } => {

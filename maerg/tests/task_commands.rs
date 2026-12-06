@@ -2344,6 +2344,16 @@ fn workspace_finalization_fences_staged_overlap_without_replaying_completed_task
         &["recover", "src", "run", "--keep-work", "--approve", token],
     );
     assert!(applied.status.success(), "{applied:?}");
+    let held = run_kvist(&project, &["task", "run", "src"]);
+    assert!(!held.status.success(), "{held:?}");
+    assert!(
+        String::from_utf8_lossy(&held.stderr).contains("staged changes overlap"),
+        "{held:?}"
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["ls-files", "--stage", "--", "src"]), staged);
+
+    git(&["restore", "--staged", "--", "src/TODOS.yaml"]);
     let resumed = run_kvist(&project, &["task", "run", "src"]);
     assert!(resumed.status.success(), "{resumed:?}");
     assert!(
@@ -2352,8 +2362,9 @@ fn workspace_finalization_fences_staged_overlap_without_replaying_completed_task
     );
     assert_eq!(fs::read_to_string(queue_path).unwrap(), queue);
     assert_eq!(fs::read(attempt).unwrap(), journal);
-    assert_eq!(git(&["rev-parse", "HEAD"]), head);
-    assert_eq!(git(&["ls-files", "--stage", "--", "src"]), staged);
+    assert_eq!(git(&["rev-parse", "HEAD^"]), head);
+    assert_eq!(git(&["show", "HEAD:src/TODOS.yaml"]), queue.as_bytes());
+    assert!(git(&["diff", "--cached", "--", "src"]).is_empty());
 }
 
 #[test]
@@ -7376,18 +7387,32 @@ fn bulk_retry_resets_unfinished_tasks_without_rolling_back_files() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn retry_and_keep_work_resume_without_checkpointing_preserved_drafts() {
-    assert_retry_and_keep_work(false);
+fn a_keep_work_run_commits_recovered_work_at_the_approved_frequency() {
+    assert_retry_and_keep_work(KeepWorkOutcome::Item);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn closing_a_clean_keep_work_run_restores_item_checkpoints() {
-    assert_retry_and_keep_work(true);
+    assert_retry_and_keep_work(KeepWorkOutcome::CloseThroughRecovery);
 }
 
 #[cfg(target_os = "linux")]
-fn assert_retry_and_keep_work(restore_checkpoints: bool) {
+#[test]
+fn mixed_keep_work_checkpoints_at_component_completion() {
+    assert_retry_and_keep_work(KeepWorkOutcome::Mixed);
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeepWorkOutcome {
+    Item,
+    Mixed,
+    CloseThroughRecovery,
+}
+
+#[cfg(target_os = "linux")]
+fn assert_retry_and_keep_work(outcome: KeepWorkOutcome) {
     use maerg::task_queue::TaskStatus;
     use std::sync::{
         Arc,
@@ -7396,10 +7421,14 @@ fn assert_retry_and_keep_work(restore_checkpoints: bool) {
 
     let blocked = Arc::new(AtomicBool::new(true));
     let block_initially = Arc::clone(&blocked);
+    let mixed = outcome == KeepWorkOutcome::Mixed;
+    let block_second = Arc::new(AtomicBool::new(mixed));
+    let hold_second = Arc::clone(&block_second);
     let gateway = MockGateway::serve(
         move |request| {
-            if block_initially.load(Ordering::Relaxed)
-                && String::from_utf8_lossy(request).contains("`one-write-tests`")
+            let request = String::from_utf8_lossy(request);
+            if (block_initially.load(Ordering::Relaxed) && request.contains("`one-write-tests`"))
+                || (hold_second.load(Ordering::Relaxed) && request.contains("`two-write-tests`"))
             {
                 gateway_text_body("KVIST_TASK_BLOCKED: The fixture is initially blocked.")
             } else {
@@ -7421,9 +7450,11 @@ fn assert_retry_and_keep_work(restore_checkpoints: bool) {
     let queue_path = project.path().join("src/TODOS.yaml");
     let read = || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
     let mut queue = read();
-    queue.tasks.truncate(4);
-    fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
-    git(&["commit", "--quiet", "-am", "Prepare retry fixture"]);
+    if !mixed {
+        queue.tasks.truncate(4);
+        fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+        git(&["commit", "--quiet", "-am", "Prepare retry fixture"]);
+    }
 
     let initial = run_kvist(&project, &["task", "run", "."]);
     assert!(initial.status.success(), "{initial:?}");
@@ -7457,8 +7488,12 @@ fn assert_retry_and_keep_work(restore_checkpoints: bool) {
     let original_ledger = fs::read(&ledger).unwrap();
     let source = project.path().join("src/src/lib.rs");
     fs::write(&source, "pub fn operator_draft() {}\n").unwrap();
+    let unrelated = project.path().join("operator-notes.txt");
+    fs::write(&unrelated, "staged notes\n").unwrap();
+    git(&["add", "--", "operator-notes.txt"]);
+    fs::write(&unrelated, "unstaged notes\n").unwrap();
     let head = git(&["rev-parse", "HEAD"]);
-    let staged = git(&["diff", "--cached", "--name-only"]);
+    let staged = git(&["show", ":operator-notes.txt"]);
 
     let retry = ["recover", ".", "task", "one-write-tests"];
     let keep = ["recover", ".", "run", "--keep-work"];
@@ -7490,51 +7525,76 @@ fn assert_retry_and_keep_work(restore_checkpoints: bool) {
     queue.tasks[3].title.push_str(" (revised)");
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     approve(&keep, "src/src/lib.rs");
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["show", ":operator-notes.txt"]), staged);
 
     let status = run_kvist(&project, &["status", "."]);
     assert!(status.status.success(), "{status:?}");
     let details = String::from_utf8_lossy(&status.stdout);
-    for expected in [
-        "Auto-commit disabled by keep-work recovery",
-        "kvist task run . one-write-tests",
-        "preview `kvist recover . run`",
-    ] {
-        assert!(details.contains(expected), "{details}");
+    assert!(
+        details.contains("kvist task run . one-write-tests"),
+        "{details}"
+    );
+    if mixed {
+        assert!(
+            details.contains("Auto-commit deferred until component completion"),
+            "{details}"
+        );
     }
     let status = run_kvist(&project, &["--json", "status", "."]);
     assert!(status.status.success(), "{status:?}");
     let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    assert_eq!(
-        report["components"][0]["checkpoint"]["blocker"]["kind"],
-        "disabled_by_recovery"
-    );
+    let blocker = &report["components"][0]["checkpoint"]["blocker"];
+    if mixed {
+        assert_eq!(blocker["kind"], "deferred", "{report}");
+    } else {
+        assert!(blocker.is_null(), "{report}");
+    }
     assert!(report["components"][0]["execution_blocker"].is_null());
 
-    let baseline = if restore_checkpoints {
-        let close = ["recover", ".", "run"];
-        assert!(!run_kvist(&project, &close).status.success());
-        git(&[
-            "commit",
-            "--quiet",
-            "-m",
-            "Preserve reviewed local work",
-            "--",
-            "src/TODOS.yaml",
-            "src/src/lib.rs",
-        ]);
-        let clean_head = git(&["rev-parse", "HEAD"]);
-        let queue_before = read();
-        approve(&close, "Archive the old run");
-        assert_eq!(read().tasks, queue_before.tasks);
-        assert_eq!(git(&["rev-parse", "HEAD"]), clean_head);
-        clean_head
-    } else {
-        head
+    let baseline = match outcome {
+        KeepWorkOutcome::CloseThroughRecovery => {
+            let close = ["recover", ".", "run"];
+            assert!(!run_kvist(&project, &close).status.success());
+            git(&[
+                "commit",
+                "--quiet",
+                "-m",
+                "Preserve reviewed local work",
+                "--",
+                "src/TODOS.yaml",
+                "src/src/lib.rs",
+            ]);
+            let clean_head = git(&["rev-parse", "HEAD"]);
+            let queue_before = read();
+            approve(&close, "Archive the old run");
+            assert_eq!(read().tasks, queue_before.tasks);
+            assert_eq!(git(&["rev-parse", "HEAD"]), clean_head);
+            clean_head
+        }
+        KeepWorkOutcome::Item | KeepWorkOutcome::Mixed => head,
     };
 
     blocked.store(false, Ordering::Relaxed);
     let resumed = run_kvist(&project, &["task", "run", "."]);
     assert!(resumed.status.success(), "{resumed:?}");
+    if mixed {
+        let queue = read();
+        assert!(
+            queue.tasks[..4]
+                .iter()
+                .all(|task| task.status == TaskStatus::Completed)
+        );
+        assert_eq!(queue.tasks[4].status, TaskStatus::Blocked);
+        assert_eq!(git(&["rev-parse", "HEAD"]), baseline);
+        approve(
+            &["recover", ".", "task", "two-write-tests"],
+            "two-write-tests",
+        );
+        block_second.store(false, Ordering::Relaxed);
+        let resumed = run_kvist(&project, &["task", "run", "."]);
+        assert!(resumed.status.success(), "{resumed:?}");
+    }
     assert!(
         read()
             .tasks
@@ -7542,15 +7602,20 @@ fn assert_retry_and_keep_work(restore_checkpoints: bool) {
             .all(|task| task.status == TaskStatus::Completed),
         "{resumed:?}"
     );
-    if restore_checkpoints {
-        assert_eq!(git(&["rev-parse", "HEAD^"]), baseline);
-        let message = git(&["log", "-1", "--format=%s"]);
-        assert!(String::from_utf8_lossy(&message).contains("complete one execution (unaccepted)"));
-        assert!(git(&["diff", "HEAD^", "HEAD", "--", "src/src/lib.rs"]).is_empty());
-    } else {
-        assert_eq!(git(&["rev-parse", "HEAD"]), baseline);
-    }
-    assert_eq!(git(&["diff", "--cached", "--name-only"]), staged);
+    assert_eq!(git(&["rev-parse", "HEAD^"]), baseline);
+    let group = if mixed { "component" } else { "one" };
+    let message = git(&["log", "-1", "--format=%s"]);
+    assert!(
+        String::from_utf8_lossy(&message)
+            .contains(&format!("complete {group} execution (unaccepted)")),
+        "{message:?}"
+    );
+    assert_eq!(
+        git(&["show", "HEAD:src/src/lib.rs"]),
+        b"pub fn operator_draft() {}\n"
+    );
+    assert_eq!(git(&["show", ":operator-notes.txt"]), staged);
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "unstaged notes\n");
     assert_eq!(
         fs::read_to_string(source).unwrap(),
         "pub fn operator_draft() {}\n"

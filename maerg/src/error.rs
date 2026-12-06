@@ -661,7 +661,7 @@ pub enum KvistError {
     },
     /// An authenticated retained run cannot adopt the current definitions.
     #[error(
-        "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to preview recovery of {ledger}, then approve the proposed action. If no checkpoint is prepared, use `{recovery} --keep-work` to preview preserving current files without automatic checkpoints"
+        "cannot resume `{component}`: task definitions changed during continuous work; run `{recovery}` to preview recovery of {ledger}, then approve the proposed action. If no checkpoint is prepared, use `{recovery} --keep-work` to preview preserving current files in a replacement run"
     )]
     ContinuousDefinitionMismatch {
         /// Component-root-relative component path.

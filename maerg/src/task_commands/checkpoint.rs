@@ -597,6 +597,39 @@ fn verify_tree(context: &TaskContext, snapshot: &Snapshot, tree: &Entries) -> Re
     Ok(())
 }
 
+pub(super) fn committed_snapshot(
+    context: &TaskContext,
+    head: &str,
+    scope: &Snapshot,
+) -> Result<Snapshot> {
+    let tree = entries(context, scope, Some(head), None)?;
+    let blobs = inspection::read_blob_batch(
+        context,
+        tree.values().map(|entry| entry.oid.as_str()).collect(),
+        MAX_SCOPE_FILE_BYTES,
+        MAX_SCOPE_TOTAL_BYTES,
+    )?;
+    let mut snapshot = Snapshot {
+        component: scope.component.clone(),
+        entries: BTreeMap::new(),
+    };
+    for (path, entry) in &tree {
+        let blob = blobs
+            .get(entry.oid.as_str())
+            .ok_or_else(|| fail("missing committed checkpoint blob"))?;
+        snapshot.entries.insert(
+            path.clone(),
+            FileState {
+                digest: hex::encode(Sha256::digest(blob)),
+                mode: entry.mode,
+                size: blob.len() as u64,
+            },
+        );
+    }
+    snapshot.validate(context)?;
+    Ok(snapshot)
+}
+
 fn dirty(reason: impl Into<String>) -> KvistError {
     KvistError::DirtyCheckpointScope {
         reason: reason.into(),

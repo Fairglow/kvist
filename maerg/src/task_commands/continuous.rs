@@ -39,6 +39,7 @@ struct Ledger {
     active_item: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     defer_checkpoints: bool,
+    // Keep-work ledgers written before Git anchoring have no expected HEAD.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     manual_recovery: bool,
     completed_items: BTreeSet<String>,
@@ -75,6 +76,12 @@ impl Ledger {
             || self.pending.is_some()
     }
 
+    fn needs_keep_work_refresh(&self) -> bool {
+        self.manual_recovery
+            && self.policy.commit != CommitFrequency::Manual
+            && self.expected_head.is_none()
+    }
+
     fn reconciles_baseline(&self, frequency: CommitFrequency) -> bool {
         self.pending.is_none()
             && frequency != CommitFrequency::Manual
@@ -82,12 +89,11 @@ impl Ledger {
     }
 }
 
-fn effective_frequency(policy: &TaskRunConfig, retained: Option<&Ledger>) -> CommitFrequency {
-    if retained.is_some_and(|ledger| ledger.manual_recovery) {
-        CommitFrequency::Manual
-    } else {
-        policy.commit
-    }
+fn keep_work_refresh_reason(context: &TaskContext) -> String {
+    format!(
+        "This keep-work ledger predates Git-anchored recovery. Preview `{}` again to bind the retained files to a Git baseline.",
+        recovery::keep_work_command(&context.component_path),
+    )
 }
 
 fn tasks_completed(queue: &TaskQueue) -> bool {
@@ -166,33 +172,28 @@ pub(super) fn inspect_checkpoint(
                     "retained continuous run has a different component or commit policy; inspect retained work under its original policy",
                 ));
             }
-            if ledger.manual_recovery && ledger.expected_effects != effect_digest(context)? {
-                return Ok(Some(CheckpointBlocker::Unavailable {
-                    reason: format!(
-                        "automatic checkpoints are disabled by keep-work recovery, and files changed since the approved keep-work baseline; review the changes and preview `{}` again to continue without checkpoints",
-                        recovery::keep_work_command(&context.component_path),
-                    ),
+            if ledger.needs_keep_work_refresh() {
+                return Ok(Some(CheckpointBlocker::RetainedRecovery {
+                    reason: keep_work_refresh_reason(context),
                 }));
             }
-            let frequency = effective_frequency(policy, Some(&ledger));
             let finalize = ledger.phase != Phase::AwaitingApproval && tasks_completed(queue);
+
             if (dispatch || finalize)
                 && (ledger.definition_digest == definition || ledger.can_adopt_definition())
                 && ledger.pending.is_none()
                 && ledger.checkpoint_recovery.is_none()
             {
-                if frequency == CommitFrequency::Item {
+                if policy.commit == CommitFrequency::Item {
                     item_groups(&queue.tasks)?;
                 }
-                if !ledger.manual_recovery
-                    && ledger.effects_must_match()
-                    && ledger.expected_effects != effect_digest(context)?
+                if ledger.effects_must_match() && ledger.expected_effects != effect_digest(context)?
                 {
                     return Ok(Some(CheckpointBlocker::RetainedRecovery {
                         reason: EFFECTS_CHANGED.into(),
                     }));
                 }
-                if ledger.reconciles_baseline(frequency) {
+                if ledger.reconciles_baseline(policy.commit) {
                     let after = checkpoint::capture(context)?;
                     match reconcile_checkpoint(context, &mut ledger, &after) {
                         Ok(()) => {}
@@ -226,17 +227,10 @@ pub(super) fn inspect_checkpoint(
                                 .map(|reason| CheckpointBlocker::RetainedRecovery { reason })
                         })
                         .or_else(|| {
-                            if ledger.phase == Phase::AwaitingApproval
-                                || policy.commit == CommitFrequency::Manual
-                            {
-                                None
-                            } else if ledger.manual_recovery {
-                                Some(CheckpointBlocker::DisabledByRecovery)
-                            } else if ledger.defer_checkpoints {
-                                Some(CheckpointBlocker::Deferred)
-                            } else {
-                                None
-                            }
+                            (ledger.phase != Phase::AwaitingApproval
+                                && policy.commit != CommitFrequency::Manual
+                                && ledger.defer_checkpoints)
+                                .then_some(CheckpointBlocker::Deferred)
                         })
                 },
             );
@@ -422,21 +416,8 @@ fn run_locked(
         });
     }
     checkpoint::shelves::guard_shared(context).map_err(component_fence)?;
-    let manual_recovery = retained
-        .as_ref()
-        .is_some_and(|ledger| ledger.manual_recovery);
-    let frequency = effective_frequency(&config.task_run, retained.as_ref());
-    let groups = match frequency {
-        CommitFrequency::Item => Some(item_groups(&queue.tasks).map_err(component_fence)?),
-        CommitFrequency::Task => Some(
-            queue
-                .tasks
-                .iter()
-                .map(|task| (task.id.clone(), vec![task.id.clone()]))
-                .collect(),
-        ),
-        CommitFrequency::Component | CommitFrequency::Manual => None,
-    };
+    let groups =
+        checkpoint_groups(&queue.tasks, config.task_run.commit).map_err(component_fence)?;
     let mut ledger = match retained {
         Some(mut ledger) => {
             if ledger.component != context.component_path || ledger.policy != config.task_run {
@@ -444,6 +425,12 @@ fn run_locked(
                     context,
                     "retained continuous run has a different component or commit policy; finish or explicitly review its retained checkpoint before changing policy",
                 ));
+            }
+            if ledger.needs_keep_work_refresh() {
+                return Err(component_fence(error(
+                    context,
+                    &keep_work_refresh_reason(context),
+                )));
             }
             if ledger.definition_digest != definition {
                 if !ledger.can_adopt_definition() {
@@ -494,7 +481,7 @@ fn run_locked(
                 }
                 return Err(retained_run_error(context, EFFECTS_CHANGED));
             }
-            if ledger.reconciles_baseline(frequency) {
+            if ledger.reconciles_baseline(config.task_run.commit) {
                 let after = checkpoint::capture(context)?;
                 let reconciled = reconcile_checkpoint(context, &mut ledger, &after);
                 persist_checkpoint_conflict(context, &mut ledger, secret, lock, reconciled)?;
@@ -557,13 +544,6 @@ fn run_locked(
             }
         }
     };
-    if manual_recovery {
-        eprintln!(
-            "Continuing `{}` with automatic checkpoints disabled by keep-work recovery. To restore them, clean the checkpoint scope and preview `{}`.",
-            context.component_path.display(),
-            recovery::command(&context.component_path),
-        );
-    }
     save(context, &mut ledger, secret)?;
     if sav::take_interrupted() {
         ledger.phase = Phase::Paused;
@@ -625,8 +605,7 @@ fn run_locked(
         {
             if ledger.phase != Phase::AwaitingApproval {
                 record_final_state(context, &queue, config)?;
-                if !manual_recovery
-                    && (frequency == CommitFrequency::Component || ledger.defer_checkpoints)
+                if config.task_run.commit == CommitFrequency::Component || ledger.defer_checkpoints
                 {
                     ledger.expected_effects = effect_digest(context)?;
                     save(context, &mut ledger, secret)?;
@@ -1152,6 +1131,22 @@ pub(super) fn decision_preflight(context: &TaskContext, secret: &[u8]) -> Result
     Ok(())
 }
 
+fn checkpoint_groups(
+    tasks: &[Task],
+    frequency: CommitFrequency,
+) -> Result<Option<BTreeMap<String, Vec<String>>>> {
+    match frequency {
+        CommitFrequency::Item => item_groups(tasks).map(Some),
+        CommitFrequency::Task => Ok(Some(
+            tasks
+                .iter()
+                .map(|task| (task.id.clone(), vec![task.id.clone()]))
+                .collect(),
+        )),
+        CommitFrequency::Component | CommitFrequency::Manual => Ok(None),
+    }
+}
+
 pub(in crate::task_commands) fn item_groups(
     tasks: &[Task],
 ) -> Result<BTreeMap<String, Vec<String>>> {
@@ -1419,7 +1414,7 @@ fn retained_run_error(context: &TaskContext, reason: &str) -> KvistError {
     error(
         context,
         &format!(
-            "{reason}\nInspect with `{command}`, or preview `{keep}` to retain current files without automatic checkpoints when no checkpoint is prepared."
+            "{reason}\nInspect with `{command}`, or preview `{keep}` to retain current files in a replacement run when no checkpoint is prepared."
         ),
     )
 }

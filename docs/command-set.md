@@ -192,7 +192,7 @@ script: no confirmation, no pager, no terminal.
 | `kvist`                                                                                                                                                                                | _(no args)_                                                                                                                                                                                                       | Open the workspace; redirected output is a finite overview. |
 | `kvist shell [PROJECT_DIR]`                                                                                                                                                            | explicit project selection for the same workspace                                                                                                                                                                 |
 | `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--format overview\|text\|json] [--only-documents] [--only-impls] [--unfinished]`                                    | One project table row per component; exact-component details or `--details` for the whole project. Distinguishes no ready work from known execution and checkpoint blockers. `--unfinished` retains blocked components even when all tasks are complete. Does not probe models or start work. Text/JSON remain available for scripts. `.` selects the root component. |
-| `kvist recover COMPONENT run [--archive\|--keep-work] [--approve SHA256]` | Preview or reconcile a retained run. `--keep-work` preserves staged and working files and disables automatic checkpoints for the replacement run. Its preview supports `--page N` and `--paths-per-page N`; see [recovery](recovery.md). |
+| `kvist recover COMPONENT run [--archive\|--keep-work] [--approve SHA256]` | Preview or reconcile a retained run. `--keep-work` preserves staged and working files without disabling automatic checkpoints. Its preview supports `--page N` and `--paths-per-page N`; see [recovery](recovery.md). |
 | `kvist recover COMPONENT task TASK_ID\|--all [--approve SHA256]` | Preview or return one or all unfinished tasks to pending without accepting results or rolling back files. |
 | `kvist recover COMPONENT attempts [--approve SHA256]` | Preview or preserve exact attempt journals of removed tasks, independently of retained-run recovery. |
 | `kvist recover COMPONENT shelf ITEM {finish\|abort\|restart} [--approve SHA256]` | Preview or apply an exact detached shelf recovery without starting work. |
@@ -431,15 +431,16 @@ and open **Auto-commit** to see or change the configured policy. The menu never
 approves the change. Review and confirm the new policy at the next interactive
 run, or use `kvist task approve-policy` before a headless run. A retained
 nonterminal run keeps its original checkpoint frequency.
-If independent work continues past an unfinished checkpoint group, automatic
-checkpoints in that component are deferred until all its work completes. A
-keep-work recovery run disables checkpoints without changing the configured
-policy. `kvist status COMPONENT` reports these conditions; see
-[retained run recovery](recovery.md#retained-continuous-runs) for restoring
-the configured policy.
+Recovering or retrying work does not change the configured frequency.
+If independent work continues past an unfinished checkpoint group or kept
+changes span multiple groups, checkpoints in that component are deferred
+until all its work completes. `kvist status COMPONENT` reports this deferral.
 Automatic commits require an attached Git branch, existing HEAD, configured
-identity/signing and clean overlapping paths. Unrelated staged/unstaged changes
-are preserved. Commits are local unaccepted checkpoints, never pushes.
+identity/signing and a clean index in the checkpoint scope. A fresh run also
+requires clean checkpoint files unless they were reviewed through
+[keep-work recovery](recovery.md#keep-the-current-files-or-retry-a-task).
+Unrelated staged/unstaged changes are preserved. Commits are local unaccepted
+checkpoints, never pushes.
 On a checkpoint failure, fix the reported Git/signing problem and rerun with
 the component explicitly named; retained completed tasks are not executed again. Decisions/failed or
 interrupted effects retain existing explicit resolution/recovery requirements.

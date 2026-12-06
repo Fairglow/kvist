@@ -2400,6 +2400,13 @@ checkpoint retry permits only its recorded before/after ref states. For
 closure, require the checkpoint worktree and index to match HEAD and retain
 the original bytes in no-clobber recovery storage before removing the active
 ledger. Repeating an interrupted operation must not act on a different run.
+For keep-work, bind that same evidence and the approved frequency to the
+preview. For automatic checkpoints record a baseline from the bound Git tree,
+not the dirty worktree. Keep the reviewed files in place as the initial
+delta, and use the normal publisher after completion. Retain a matching
+active group or use the sole checkpoint group when available; otherwise
+defer a mixed delta to component completion. Legacy keep-work ledgers with
+no recorded Git base need a fresh keep-work preview before publication.
 Treat unauthenticated bytes as evidence only, not a basis for task or Git
 effects. Explain next steps for locks, uncertain attempts and dirty scope.
 Keep this service independent of terminal rendering and the agent runner.
@@ -2597,14 +2604,10 @@ and definition-adoption predicates; do not treat retained work as a fresh dirty
 baseline. Otherwise compare the bounded raw file inventory with the index and
 HEAD in the same scope as checkpoint creation. Present staged and worktree
 differences separately and retain the runtime's independent revalidation.
-Use that same ledger inspection to report keep-work checkpoint suppression or
-group checkpoint deferral for an unfinished automatic run. Publication,
-definition and integrity problems take precedence; include the keep-work
-override in the diagnostic when its recorded effects have changed. Otherwise
-treat suppression and deferral as checkpoint notices, not execution fences,
-so status keeps showing ready work. Guide operators to the existing clean-scope
-run recovery preview to leave keep-work mode; do not infer consent from a
-configuration selection or change checkpoint or recovery authority.
+Use that same ledger inspection to report group checkpoint deferral for an
+unfinished automatic run. Publication, definition and integrity problems take
+precedence. Deferral is a checkpoint notice, not an execution fence, so
+status keeps showing ready work.
 Native and Markdown status share the diagnosis and unfinished predicate;
 renderers decide only how much detail to show.
 The shell's `tasks` table reuses the same `dependencies_completed` /

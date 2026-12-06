@@ -116,7 +116,7 @@ pub enum RecoveryCommand {
         /// Preserve the ledger without publishing its checkpoint.
         #[arg(long, conflicts_with = "keep_work")]
         archive: bool,
-        /// Preserve current files and continue without automatic checkpoints.
+        /// Preserve current files and continue at the approved commit frequency.
         #[arg(long)]
         keep_work: bool,
         /// Select a page of changed paths in the keep-work preview (default: 1).

@@ -397,7 +397,6 @@ pub(crate) enum CheckpointBlocker {
         #[serde(skip)]
         blocked_tasks: BTreeSet<String>,
     },
-    DisabledByRecovery,
     Deferred,
     Unavailable {
         reason: String,
@@ -408,7 +407,7 @@ impl CheckpointBlocker {
     pub(crate) fn blocks_run(&self) -> bool {
         match self {
             Self::Detached { blocks_run, .. } => *blocks_run,
-            Self::DisabledByRecovery | Self::Deferred => false,
+            Self::Deferred => false,
             _ => true,
         }
     }

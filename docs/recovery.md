@@ -82,18 +82,15 @@ recover` and `kvist task finalize` remain available for exact task attempts.
   There is no separate changed-path cap. Use `--page 2` to see the next 50
   paths or set `--paths-per-page 1000` for a larger one-off view. Each page's
   approval binds all files, not just those displayed.
-  Exact approval records the current files as the baseline of a fresh paused
-  run. Then `kvist task run COMPONENT` can continue without automatic
-  checkpoints for that run, even if the TUI still shows `item`, `task`, or
-  `component` as the configured policy. Nothing is staged or accepted. To
-  restore automatic checkpoints, review and preserve all outstanding
-  checkpoint paths, including uncommitted reports under
-  `.kvist/continuous-reviews/` that ordinary Git status might hide. Use the
-  keep-work preview to list the paths; do not approve it to restore commits.
-  Once the checkpoint scope is clean, preview and approve
-  `kvist recover COMPONENT run` (without `--keep-work`). The next run uses the
-  configured frequency and leaves completed tasks alone. Files changing after
-  keep-work approval may require another preview.
+  Exact approval starts a fresh paused run without staging, committing, or
+  accepting anything. When `kvist task run COMPONENT` resumes, reviewed
+  worktree changes are included in the next applicable checkpoint at the
+  configured frequency. Mixed changes that cannot be assigned to one
+  checkpoint group wait for component completion. Resolve any overlapping
+  staging first; unrelated staging is preserved. Completed tasks are not
+  replayed. If files changed after approval, or the retained ledger was
+  created by an older version that disabled checkpoints, preview keep-work
+  again to bind the current files to a Git baseline.
 - **Retry a task:** `kvist recover COMPONENT task TASK_ID` previews returning
   one unfinished task to pending without accepting its result. Kvist selects
   the current unresolved attempt when needed and keeps all previous evidence.
