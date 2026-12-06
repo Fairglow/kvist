@@ -166,6 +166,19 @@ it in the same pass.
 
 ### Public-contract test lane
 
+For a shared-checkout fixture correction, bind the recovery preview to the
+exact queue, journal, latest failed hold, proposed flat suite and rationale.
+Under the component operation lock, recheck these inputs and store an
+immutable host-authenticated receipt under `.kvist/contract-recovery/`. Key it
+to the canonical component, failed hold, accepted task definition, and new
+suite so later queue status changes do not invalidate it but changed
+definitions, assertions, or failures require new arbitration. Leave the
+journal and queue unchanged. At admission, the receipt only selects the
+existing no-authoring reverification path. Pin the suite identity to the
+verification scopes checked before and after execution. Keep siblings held
+until the failed phase completes, and retain a fresh hold on assertion
+failure.
+
 The scheduler projects phase records sharing an explicit `item` into one
 user-facing task in queue order. Execution, dependency validation, scoped
 prompts, attempt journals and review evidence retain the phase ID. Selected

@@ -138,6 +138,17 @@ all capitals.
   host; a refused nested launch is not passing evidence. Failed-suite evidence
   leads with bounded case and assertion details that the repair agent can
   search with `read_file`.
+- **`kvist recover COMPONENT contract TASK_ID --reason REASON [--approve SHA256]`**:
+  Previews a corrected public-contract suite for a reconciled failed phase in
+  a shared checkout. Review the original failure and fixture diff without
+  weakening the promised assertions. The reason must be a nonblank single
+  line of at most 512 bytes. Approval records the exact old and new suite
+  digests and rationale without changing the task, tests, or Git. If blocked,
+  recover the task to pending separately. Retry under current execution
+  approval: Kvist reruns verification, including the named cases, without
+  authoring. A new assertion failure holds the task again. An unchanged
+  suite still requires a linked implementation correction. This command
+  cannot reconcile a detached shelf.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

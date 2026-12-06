@@ -10,6 +10,100 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "contract-fixture-recovery-implementation"
+    item: "contract-fixture-recovery"
+    title: "Reconcile exact shared public-contract fixture corrections"
+    description: "Record operator approval for a reviewed replacement suite and reverify it without authoring. Keep original attempt evidence and leave detached shelf recovery unchanged."
+    context: "A fixture can fail in one execution lane while the contract behavior is correct. No approval may waive a named case. If the recovery already exists, verify it without redundant edits; this is not component acceptance."
+    purpose: "Unblock corrected fixtures without rewriting attempt history."
+    expected_outcome: "Only the approved suite reaches fresh verification; failed retries and stale or untrusted evidence remain held."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "reviewed_suite_is_exact_and_does_not_release_siblings"
+    timestamps:
+      created_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-06T22:44:44Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "contract-fixture-recovery-contract-tests"
+    item: "contract-fixture-recovery"
+    title: "Verify contract fixture recovery through the CLI"
+    description: "Independently exercise preview, stale approval, verification-only retry, and a new assertion failure in an isolated project with a registered suite."
+    context: "Use the recovery and task-run CLI and public lane semantics; do not inspect Maerg source."
+    purpose: "Prove the operator workflow without trusting internal gate tests."
+    expected_outcome: "Approval alone leaves the queue unchanged, and only a fresh passing run releases the held phase."
+    kind: contract-test
+    status: pending
+    depends_on: ["contract-fixture-recovery-implementation"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "contract_fixture_recovery_requires_fresh_verification"
+    timestamps:
+      created_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-06T22:44:44Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "contract-fixture-recovery-source-review"
+    item: "contract-fixture-recovery"
+    title: "Review fixture recovery and verification evidence"
+    description: "Independently examine preview and admission consistency, scope pinning, and retries after a failed assertion."
+    context: "Compare the implementation and independent public test results."
+    purpose: "Find correctness defects before security and compliance review."
+    expected_outcome: "Actionable findings identify any discrepancy in recovery or reverification."
+    kind: source-review
+    status: pending
+    depends_on: ["contract-fixture-recovery-contract-tests"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-06T22:44:44Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "contract-fixture-recovery-security-audit"
+    item: "contract-fixture-recovery"
+    title: "Audit fixture approval and execution boundaries"
+    description: "Check receipt authentication, path handling, stale input rejection, and separation from execution approval and detached projects."
+    context: "Recovery grants no new process or filesystem authority."
+    purpose: "Verify that untrusted evidence cannot authorize a different suite."
+    expected_outcome: "Audit evidence documents checked boundaries and any unresolved findings."
+    kind: security-audit
+    status: pending
+    depends_on: ["contract-fixture-recovery-source-review"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-06T22:44:44Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "contract-fixture-recovery-compliance-review"
+    item: "contract-fixture-recovery"
+    title: "Compare observed fixture recovery with approved intent"
+    description: "Derive the implementation record in a clean-slate context, then compare it with approved intent and independent test evidence in a source-blind context."
+    context: "Do not treat an approval receipt as implementation compliance evidence."
+    purpose: "Separate operational recovery approval from component acceptance."
+    expected_outcome: "Report matched obligations and discrepancies for human arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["contract-fixture-recovery-security-audit"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-06T22:44:44Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "early-task-admission-implementation"
     item: "early-task-admission"
     title: "Surface and resolve task verification holds before dispatch"

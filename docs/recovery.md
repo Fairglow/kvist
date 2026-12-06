@@ -53,10 +53,16 @@ task that shares the suite. For Galla, a nested request correctly returns
 status 3 before reading stdin, while malformed input on the outer host
 returns status 2. Check both lanes before treating such a failure as a runner
 defect. If a fixture assumed the wrong lane and the fixed suite no longer
-matches the retained digest, preserve both versions for human arbitration.
-A run recovery, task reset, or passing result for the new suite does not
-clear the original hold. Do not edit the journal or weaken the assertion to
-force a retry.
+matches the retained digest, inspect the failed attempt and review the fixture
+diff. In a shared checkout, preview the exact replacement suite with
+`kvist recover COMPONENT contract TASK_ID --reason "describe the fixture correction"`.
+Review both digests and apply the displayed approval. If the task is blocked,
+return it to pending with `kvist recover COMPONENT task TASK_ID` first or
+afterward. Run the task under the current approved execution policy. Kvist
+reruns verification without authoring and keeps the original failure and
+approved digests. A task reset or recovery approval alone does not clear a
+hold. If any assertion still fails, the new failure is held normally.
+Do not edit the journal or weaken an assertion to force a retry.
 
 When status reports a changed task plan or a retained checkpoint, start with
 `kvist recover COMPONENT run`. A **Recovery preview** means nothing has

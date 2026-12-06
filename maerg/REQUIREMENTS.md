@@ -289,6 +289,13 @@ strict structural templates:
    Recovery MUST NOT silently disable automatic checkpoints. Operators MUST
    be able to distinguish whole-task and phase checkpoints, and see when
    mixed effects defer publication without preventing schedulable work.
+7. **Contract fixture recovery**: When a shared-checkout contract suite fails
+   because of a fixture defect, an operator MUST be able to approve an exact
+   corrected suite for reverification. Preserve the original failed evidence,
+   both suite identities, and the reason for approval. Approval MUST NOT
+   complete the task, waive an assertion, grant execution authority, or
+   release dependent work before fresh approved verification passes. Verify
+   rejection of changed inputs, untrusted approvals, and a failing retry.
 
 ### REQ-DETACHED-TASK-SHELVES
 

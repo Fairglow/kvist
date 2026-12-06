@@ -49,6 +49,7 @@ pub(crate) use continuous::recovery::{
     task_retry_command,
 };
 mod contract_gate;
+pub(crate) use contract_gate::recovery::recover_contract_suite;
 pub mod decisions;
 #[path = "task_commands/quality_fix.rs"]
 mod quality_fix;
@@ -105,7 +106,8 @@ pub fn transition(
             validate_transition(task, &queue.tasks, target, reason)?;
             ensure_component_attempts_recovered(&context.component_dir)?;
             let source = context.source();
-            contract_gate::ready_for_reverification(&context, source, task, &queue)?;
+            let retained_suite =
+                contract_gate::ready_for_reverification(&context, source, task, &queue)?;
             let config = crate::config::load(&context.project_dir)?;
             let (approval, _) =
                 load_authenticated_execution_approval(&context.project_dir, &config)?;
@@ -125,6 +127,7 @@ pub fn transition(
                 &approval.backend(),
             )?;
             let scopes = verification_source_scopes(source)?;
+            contract_gate::require_suite(&scopes, retained_suite.as_deref())?;
             let verification = verify_task(
                 &context.component_path,
                 task,
@@ -137,7 +140,6 @@ pub fn transition(
             if task.kind == TaskKind::ContractTest {
                 observed_attempt = Some(contract_gate::record_verification(
                     &context,
-                    source,
                     task,
                     &queue,
                     &verification,
@@ -5767,8 +5769,9 @@ fn execute_task_under_lock(
             source,
             suite: suite.as_deref(),
         };
-        let reverification =
+        let retained_suite =
             contract_gate::ready_for_reverification(&context, source, task, &queue)?;
+        let reverification = retained_suite.is_some();
         let needs_finalization = !continuous && task.kind == TaskKind::Implementation;
         if let Some(verification_pause::Resume {
             pause,
@@ -6094,6 +6097,14 @@ fn execute_task_under_lock(
         if sav::take_interrupted() {
             return Err(cancelled_before_authoring());
         }
+        let reverification_scopes = retained_suite
+            .as_deref()
+            .map(|suite| {
+                let scopes = verification_source_scopes(source)?;
+                contract_gate::require_suite(&scopes, Some(suite))?;
+                Ok::<_, KvistError>(scopes)
+            })
+            .transpose()?;
         // 2. Transition task status to InProgress atomically (if not already InProgress)
         let pre_status = task.status;
         if task.status != TaskStatus::InProgress {
@@ -6122,22 +6133,23 @@ fn execute_task_under_lock(
                 &format!("task `{task_id}` is not ready for execution"),
             ));
         }
-        if reverification {
-            let scopes = verification_source_scopes(source)?;
-            let result = verify_task_controlled(
-                component_path,
-                task,
-                project_dir,
-                &config,
-                &sandbox_probe,
-                &policy_identity,
-                &mut crate::sandbox::CargoParallelism::Normal,
-                None,
-                mode,
-                true,
-                rust_verification,
-                || Ok(()),
-            );
+        if let Some(scopes) = reverification_scopes {
+            let result = require_current_verification_scopes(source, &scopes).and_then(|()| {
+                verify_task_controlled(
+                    component_path,
+                    task,
+                    project_dir,
+                    &config,
+                    &sandbox_probe,
+                    &policy_identity,
+                    &mut crate::sandbox::CargoParallelism::Normal,
+                    None,
+                    mode,
+                    true,
+                    rust_verification,
+                    || Ok(()),
+                )
+            });
             if verification_interrupted(&result) || sav::take_interrupted() {
                 let journal = attempt_path(&context.component_dir, &task.id)?;
                 let attempt = agent_outcome::AgentAttempt {
@@ -6160,7 +6172,7 @@ fn execute_task_under_lock(
             let verification = result.and_then(|result| {
                 require_current_verification_scopes(source, &scopes)?;
                 observed_attempt = Some(contract_gate::record_verification(
-                    &context, source, task, &queue, &result, &scopes,
+                    &context, task, &queue, &result, &scopes,
                 )?);
                 assertions_failed = result.tests_failed;
                 require_green(&config, &result)
@@ -6197,7 +6209,7 @@ fn execute_task_under_lock(
                 observed_attempt.as_deref(),
             )?;
             return Ok(format!(
-                "task `{task_id}` completed after the unchanged contract tests passed."
+                "task `{task_id}` completed after fresh public-contract verification passed."
             ));
         }
 

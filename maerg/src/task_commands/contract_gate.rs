@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod recovery;
+
 pub(super) const HELD: &str = "contract-assertion-failed";
 
 #[derive(Serialize, Deserialize)]
@@ -16,8 +18,24 @@ pub(super) fn retain(
     attempt_id: &str,
     queue: &TaskQueue,
 ) -> Result<()> {
+    retain_digest(
+        journal,
+        task,
+        attempt_id,
+        queue,
+        contract_suite_digest(source)?,
+    )
+}
+
+fn retain_digest(
+    journal: &Path,
+    task: &Task,
+    attempt_id: &str,
+    queue: &TaskQueue,
+    suite_digest: String,
+) -> Result<()> {
     let hold = Hold {
-        suite_digest: contract_suite_digest(source)?,
+        suite_digest,
         existing_tasks: queue.tasks.iter().map(|task| task.id.clone()).collect(),
     };
     append_json_attempt(
@@ -33,14 +51,56 @@ pub(super) fn retain(
     )
 }
 
+fn latest_hold<'a>(
+    path: &Path,
+    journal: &'a AttemptJournal,
+    task: &Task,
+) -> Result<Option<(Hold, &'a Value)>> {
+    let Some(event) = journal
+        .events
+        .iter()
+        .rev()
+        .find(|event| event["phase"] == HELD)
+    else {
+        return Ok(None);
+    };
+    let hold: Hold = serde_json::from_value(event["hold"].clone()).map_err(|source| {
+        journal_error(
+            path,
+            &format!("malformed contract verification hold: {source}"),
+        )
+    })?;
+    if event["schema_version"] != ATTEMPT_SCHEMA_VERSION
+        || event["task_id"] != task.id
+        || !event["attempt_id"].as_str().is_some_and(valid_attempt_id)
+        || !valid_digest(&hold.suite_digest)
+    {
+        return Err(journal_error(
+            path,
+            "invalid retained public-contract failure identity",
+        ));
+    }
+    Ok(Some((hold, event)))
+}
+
 pub(super) fn ready_for_reverification(
     context: &TaskContext,
     source: TaskSource<'_>,
     task: &Task,
     queue: &TaskQueue,
-) -> Result<bool> {
+) -> Result<Option<String>> {
+    ready_with_secret(context, source, task, queue, load_existing_recovery_secret)
+}
+
+fn ready_with_secret(
+    context: &TaskContext,
+    source: TaskSource<'_>,
+    task: &Task,
+    queue: &TaskQueue,
+    secret: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<Option<String>> {
     if task.kind != TaskKind::ContractTest {
-        return Ok(false);
+        return Ok(None);
     }
     let private_phases = (source.project_dir != context.project_dir)
         .then(|| {
@@ -80,21 +140,24 @@ pub(super) fn ready_for_reverification(
     }
     let path = existing_attempt_path(&context.component_dir, &task.id);
     let journal = read_attempt_journal(&path)?;
-    let Some(event) = journal
-        .events
-        .iter()
-        .rev()
-        .find(|event| event["phase"] == HELD)
-    else {
-        return Ok(false);
+    let Some((hold, event)) = latest_hold(&path, &journal, task)? else {
+        return Ok(None);
     };
-    let hold: Hold = serde_json::from_value(event["hold"].clone()).map_err(|source| {
-        journal_error(
-            &path,
-            &format!("malformed contract verification hold: {source}"),
-        )
-    })?;
-    if event["task_id"] != task.id || contract_suite_digest(source)? != hold.suite_digest {
+    let current = contract_suite_digest(source)?;
+    if current != hold.suite_digest {
+        if private_phases.is_none() {
+            let binding = recovery::Binding::new(context, queue, task, event, &hold, &current)?;
+            if binding.approved(context, secret)? {
+                return Ok(Some(current));
+            }
+            let command = recovery::command(context, task, "explain the fixture correction");
+            return Err(journal_error(
+                &path,
+                &format!(
+                    "restore the exact retained public-contract tests, or review the failed evidence and corrected fixture and preview `{command}` before retrying"
+                ),
+            ));
+        }
         return Err(journal_error(
             &path,
             "restore the exact retained public-contract tests before retrying",
@@ -127,7 +190,18 @@ pub(super) fn ready_for_reverification(
             journal_error(&path, &reason)
         });
     }
-    Ok(true)
+    Ok(Some(current))
+}
+
+pub(super) fn require_suite(scopes: &Value, suite: Option<&str>) -> Result<()> {
+    if let Some(suite) = suite
+        && scopes["contract_tests"] != suite
+    {
+        return Err(KvistError::AgentEvidenceFailed {
+            reason: "public-contract suite changed after reverification admission; inspect the hold before retrying".into(),
+        });
+    }
+    Ok(())
 }
 
 pub(super) fn shared_hold(context: &TaskContext, task: &Task, queue: &TaskQueue) -> Option<String> {
@@ -146,7 +220,6 @@ pub(super) fn has_hold(context: &TaskContext, task: &Task) -> Result<bool> {
 
 pub(super) fn record_verification(
     context: &TaskContext,
-    source: TaskSource<'_>,
     task: &Task,
     queue: &TaskQueue,
     result: &VerificationResult,
@@ -155,7 +228,13 @@ pub(super) fn record_verification(
     let path = attempt_path(&context.component_dir, &task.id)?;
     let attempt = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
     if result.tests_failed {
-        retain(source, &path, task, &attempt, queue)?;
+        let suite = scopes["contract_tests"]
+            .as_str()
+            .filter(|value| valid_digest(value))
+            .ok_or_else(|| {
+                journal_error(&path, "missing verified public-contract suite identity")
+            })?;
+        retain_digest(&path, task, &attempt, queue, suite.to_owned())?;
     }
     append_json_attempt(
         &path,
@@ -180,16 +259,16 @@ pub(super) fn record_verification(
 mod tests {
     use super::*;
 
-    fn task(id: &str, kind: TaskKind, status: TaskStatus) -> Task {
+    pub(super) fn task(id: &str, kind: TaskKind, status: TaskStatus) -> Task {
         let now = Timestamp::now().unwrap();
         Task {
             item: None,
             id: id.into(),
             title: id.into(),
-            description: String::new(),
-            context: String::new(),
-            purpose: String::new(),
-            expected_outcome: String::new(),
+            description: "Exercise fixture assertions.".into(),
+            context: "Test recovery without model access.".into(),
+            purpose: "Preserve the public contract.".into(),
+            expected_outcome: "The named assertion still runs.".into(),
             regression_tests: vec!["exposes_promised_behavior".into()],
             required_read_paths: Vec::new(),
             kind,
@@ -264,7 +343,11 @@ mod tests {
         assert!(report.contract_holds[&contract.id].contains("`new-development`"));
         development.status = TaskStatus::Completed;
         *queue.tasks.last_mut().unwrap() = development;
-        assert!(ready_for_reverification(&context, source, &contract, &queue).unwrap());
+        assert!(
+            ready_for_reverification(&context, source, &contract, &queue)
+                .unwrap()
+                .is_some()
+        );
         assert!(
             inspect_run(&context, &queue, true)
                 .contract_holds
@@ -273,7 +356,11 @@ mod tests {
 
         fs::create_dir(tests.join("child")).unwrap();
         fs::write(tests.join("child/contract.rs"), b"child assertions").unwrap();
-        assert!(ready_for_reverification(&context, source, &contract, &queue).unwrap());
+        assert!(
+            ready_for_reverification(&context, source, &contract, &queue)
+                .unwrap()
+                .is_some()
+        );
 
         fs::write(&entry, b"weakened assertions").unwrap();
         assert!(
@@ -316,7 +403,11 @@ mod tests {
             project_dir: project.path(),
             component_dir: &component,
         };
-        assert!(!ready_for_reverification(&context, detached, &corrective, &queue).unwrap());
+        assert!(
+            ready_for_reverification(&context, detached, &corrective, &queue)
+                .unwrap()
+                .is_none()
+        );
         assert!(ready_for_reverification(&context, detached, &held, &queue).is_err());
     }
 }

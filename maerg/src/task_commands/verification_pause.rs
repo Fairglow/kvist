@@ -30,7 +30,7 @@ enum Admission {
     Held(String),
 }
 
-fn task_binding(queue: &TaskQueue, task: &Task) -> Result<String> {
+pub(super) fn task_binding(queue: &TaskQueue, task: &Task) -> Result<String> {
     let component = &queue.component;
     let bytes = serde_json::to_vec(&(
         &component.requirements_revision,

@@ -141,6 +141,16 @@ pub enum RecoveryCommand {
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
     },
+    /// Preview or approve a corrected fixture for a held shared contract suite.
+    Contract {
+        task_id: String,
+        /// Explain the fixture correction and why it preserves the assertions.
+        #[arg(long)]
+        reason: String,
+        /// Apply the exact displayed recovery preview.
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
+    },
     /// Preview or recover an authenticated detached delivery shelf.
     Shelf {
         item: String,
@@ -181,6 +191,7 @@ impl RecoveryCommand {
             Self::Run { approve: None, .. }
                 | Self::Baseline { approve: None }
                 | Self::Attempts { approve: None }
+                | Self::Contract { approve: None, .. }
                 | Self::Shelf { approve: None, .. }
                 | Self::Task { approve: None, .. }
         )
@@ -221,6 +232,17 @@ pub(crate) fn recover_in_project(
         RecoveryCommand::Attempts { approve } => task_commands::recover_retired_attempts(
             &project.project_dir,
             &component,
+            approve.as_deref(),
+        ),
+        RecoveryCommand::Contract {
+            task_id,
+            reason,
+            approve,
+        } => task_commands::recover_contract_suite(
+            &project.project_dir,
+            &component,
+            task_id,
+            reason,
             approve.as_deref(),
         ),
         RecoveryCommand::Shelf {

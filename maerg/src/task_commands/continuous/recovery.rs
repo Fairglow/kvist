@@ -65,6 +65,19 @@ impl RecoveryReport {
         }
     }
 
+    pub(in crate::task_commands) fn recorded(message: String, already: bool) -> Self {
+        Self {
+            state: if already {
+                RecoveryState::AlreadyApplied
+            } else {
+                RecoveryState::Applied
+            },
+            message,
+            approval: None,
+            apply_command: None,
+        }
+    }
+
     pub(crate) fn markdown(&self) -> String {
         let title = match self.state {
             RecoveryState::Preview => "Recovery preview",
@@ -786,7 +799,7 @@ pub(in crate::task_commands) fn require_no_retained_run(context: &TaskContext) -
     }
 }
 
-fn validate_directory(path: &Path) -> Result<()> {
+pub(in crate::task_commands) fn validate_directory(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() && !is_link_like(&meta) => Ok(()),
         Ok(_) => Err(journal_error(
