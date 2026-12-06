@@ -33,7 +33,11 @@ pub use error::{Error, Result};
 pub use execution_backend::{
     BackendIdentity, Capabilities, ExecutionBackend, Namespaces, RunnerIdentity,
 };
-pub use external_agent::{ExternalAgentLaunch, ExternalAgentTier, LaunchEvidence};
+pub use external_agent::{
+    ExternalAgentAdapter, ExternalAgentLaunch, ExternalAgentProfile, ExternalAgentRecord,
+    ExternalAgentRefusal, ExternalAgentTier, LaunchEvidence, MAX_ARTIFACT_EVIDENCE_BYTES,
+    MAX_ARTIFACT_PATHS, capture_artifacts, capture_vcs_diff,
+};
 pub use outcome::ToolOutcome;
 pub use retry::{
     DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY, DEFAULT_RETRY_MAX_DELAY, RetryPolicy,

@@ -2,11 +2,100 @@
 //!
 //! Neither interface grants tool authority or produces canonical evidence.
 
+use std::path::{Path, PathBuf};
+
 mod control;
 mod journal;
 
 pub use control::{ControlAction, ControlReply, ControlRequest, ControlServer, send_control};
 pub use journal::{JournalFollower, JournalRecord, RunJournal};
+
+/// The execution scope that decides where diagnostic outputs are routed.
+///
+/// Project diagnostics stay inside the identified project root, while
+/// standalone diagnostics route to XDG base directories so a run outside any
+/// project never writes journals into its working directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiagnosticScope {
+    /// Execution within an identified project root.
+    Project(PathBuf),
+    /// Execution outside any identified project root.
+    Standalone,
+}
+
+impl DiagnosticScope {
+    /// Resolves this scope's diagnostic journal directory, creating it when
+    /// absent so a journal can be opened at the resolved pathname.
+    pub fn logs_directory(&self) -> Result<PathBuf, crate::Error> {
+        match self {
+            Self::Project(root) => ensure_directory(&root.join(".kvist/logs")),
+            Self::Standalone => ensure_directory(&state_directory().join("kvist/logs")),
+        }
+    }
+
+    /// Resolves this scope's execution-session directory, creating it when
+    /// absent.
+    pub fn sessions_directory(&self) -> Result<PathBuf, crate::Error> {
+        match self {
+            Self::Project(root) => ensure_directory(&root.join(".kvist/sessions")),
+            Self::Standalone => ensure_directory(&data_directory().join("kvist/sessions")),
+        }
+    }
+
+    /// Resolves this scope's transcript directory, creating it when absent.
+    pub fn transcripts_directory(&self) -> Result<PathBuf, crate::Error> {
+        match self {
+            Self::Project(root) => ensure_directory(&root.join(".kvist/transcripts")),
+            Self::Standalone => ensure_directory(&data_directory().join("kvist/transcripts")),
+        }
+    }
+
+    /// Resolves the journal pathname for one run inside this scope's log
+    /// directory. The run ID passes the journal identifier sanitization rule
+    /// before it reaches the filesystem, so no caller-controlled text can
+    /// redirect the destination.
+    pub fn journal_path(&self, run_id: &str) -> Result<PathBuf, crate::Error> {
+        if !identifier(run_id) || matches!(run_id, "." | "..") {
+            return Err(invalid(
+                "run ID must be a bounded filesystem-safe identifier",
+            ));
+        }
+        Ok(self.logs_directory()?.join(format!("{run_id}.jsonl")))
+    }
+}
+
+fn ensure_directory(path: &Path) -> Result<PathBuf, crate::Error> {
+    std::fs::create_dir_all(path).map_err(|source| crate::Error::Io {
+        operation: "create diagnostic directory",
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok(path.to_owned())
+}
+
+/// Standalone diagnostic state root: `$XDG_STATE_HOME`, falling back to the
+/// absolute `HOME` base and finally the documented relative `sav` store.
+fn state_directory() -> PathBuf {
+    absolute_environment_path("XDG_STATE_HOME")
+        .or_else(|| absolute_environment_path("HOME").map(|home| home.join(".local/state")))
+        .unwrap_or_else(|| PathBuf::from("sav"))
+}
+
+/// Standalone diagnostic data root: `$XDG_DATA_HOME`, falling back to the
+/// absolute `HOME` base and finally the documented relative `sav` store.
+fn data_directory() -> PathBuf {
+    absolute_environment_path("XDG_DATA_HOME")
+        .or_else(|| absolute_environment_path("HOME").map(|home| home.join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("sav"))
+}
+
+fn absolute_environment_path(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os(name)?);
+    if path.as_os_str().is_empty() || !path.is_absolute() {
+        return None;
+    }
+    Some(path)
+}
 
 /// Binds explicit private process controls to one runtime's bounded mailbox.
 ///

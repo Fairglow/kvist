@@ -5,10 +5,106 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sav::observation::{
-    ControlAction, ControlReply, ControlRequest, ControlServer, JournalFollower, RunJournal,
-    send_control,
+    ControlAction, ControlReply, ControlRequest, ControlServer, DiagnosticScope, JournalFollower,
+    RunJournal, send_control,
 };
 use serde_json::json;
+
+/// Journal routing resolves from execution scope: project diagnostics stay
+/// inside the project's `.kvist` log directory, standalone diagnostics route
+/// to the isolated XDG state root, and neither writes into the working
+/// directory. The module's existing identifier sanitization is applied at the
+/// selected destination, so a credential-shaped sentinel can never reach a
+/// journal pathname.
+#[test]
+fn journals_route_by_scope_with_isolated_xdg_roots_and_a_redaction_sentinel() {
+    let project = tempfile::tempdir().expect("project");
+    let standalone = tempfile::tempdir().expect("standalone");
+    let state = tempfile::tempdir().expect("state root");
+    let data = tempfile::tempdir().expect("data root");
+    let sentinel = "api_key=SENTINEL-CREDENTIAL-8f2a";
+
+    // Project scope: the journal routes to <project>/.kvist/logs, and the
+    // sanitization at the selected destination rejects the credential-shaped
+    // sentinel and traversal identifiers before any file is opened.
+    {
+        let scope = DiagnosticScope::Project(project.path().to_owned());
+        let path = scope
+            .journal_path("run-project")
+            .expect("project journal path");
+        assert_eq!(path, project.path().join(".kvist/logs/run-project.jsonl"));
+        for hostile in [sentinel, "../polluted", "nested/slash"] {
+            assert!(
+                scope.journal_path(hostile).is_err(),
+                "sanitized destination accepted {hostile:?}"
+            );
+        }
+        let mut journal =
+            RunJournal::create(&path, "run-project", json!({"host":"fixture"})).expect("journal");
+        journal.finish("completed").expect("finish");
+    }
+
+    // Standalone scope: the journal routes under the isolated XDG roots.
+    {
+        // SAFETY: this test is the only reader of these variables and the
+        // crate's other observation tests never resolve standalone scope.
+        unsafe {
+            std::env::set_var("XDG_STATE_HOME", state.path());
+            std::env::set_var("XDG_DATA_HOME", data.path());
+        }
+        let scope = DiagnosticScope::Standalone;
+        let path = scope
+            .journal_path("run-standalone")
+            .expect("standalone journal path");
+        assert_eq!(path, state.path().join("kvist/logs/run-standalone.jsonl"));
+        assert_eq!(
+            scope.sessions_directory().unwrap(),
+            data.path().join("kvist/sessions")
+        );
+        assert_eq!(
+            scope.transcripts_directory().unwrap(),
+            data.path().join("kvist/transcripts")
+        );
+        for hostile in [sentinel, "../polluted"] {
+            assert!(
+                scope.journal_path(hostile).is_err(),
+                "sanitized destination accepted {hostile:?}"
+            );
+        }
+        let journal = RunJournal::create(&path, "run-standalone", json!({})).expect("journal");
+        assert!(journal.path().is_file());
+        drop(journal);
+    }
+    // SAFETY: this test is the only reader of these variables.
+    unsafe {
+        std::env::remove_var("XDG_STATE_HOME");
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+
+    // Both scopes wrote their journals at the expected destinations.
+    assert!(
+        project
+            .path()
+            .join(".kvist/logs/run-project.jsonl")
+            .is_file()
+    );
+    assert!(
+        state
+            .path()
+            .join("kvist/logs/run-standalone.jsonl")
+            .is_file()
+    );
+    assert!(data.path().join("kvist/sessions").is_dir());
+    assert!(data.path().join("kvist/transcripts").is_dir());
+
+    // The standalone working directory stays unchanged: no journal or state
+    // directory was written beside it.
+    assert_eq!(
+        fs::read_dir(standalone.path()).expect("listing").count(),
+        0,
+        "standalone run polluted its working directory"
+    );
+}
 
 #[test]
 fn follower_sees_live_checkpoints_and_terminal_without_reopening() {

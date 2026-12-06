@@ -2336,7 +2336,7 @@ tasks:
     purpose: "Constrain mature provider-specific agents at process level while keeping their internal functionality available."
     expected_outcome: "Every external-agent run advertises its coarse-grained assurance tier, fails closed without the required sandbox, and records exact executable, version, arguments, policy, workspace, and artifacts. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sa-03-compliance-review"
       - "sa-07-compliance-review"
@@ -2346,8 +2346,8 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-04T11:03:46Z"
-      completed_at: null
+      updated_at: "2026-12-05T20:01:27Z"
+      completed_at: "2026-12-05T20:01:27Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3664,7 +3664,7 @@ tasks:
     purpose: "Ensure scope-aware journal storage and zero directory pollution."
     expected_outcome: "Both scopes write sanitized diagnostic journals at their expected destinations; the standalone working directory stays unchanged."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
@@ -3672,8 +3672,8 @@ tasks:
       - "src/observation/mod.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
-      completed_at: null
+      updated_at: "2026-12-05T22:02:48Z"
+      completed_at: "2026-12-05T22:02:48Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
