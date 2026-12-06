@@ -167,8 +167,7 @@ pub(super) fn recover_keep_work_page(
     guard_known_attempt_journals(&context.component_dir, &queue)?;
     ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)?;
 
-    let attempt_dir = context.component_dir.join(".kvist-attempts");
-    let attempts = digest_path_tree(&attempt_dir)?;
+    let attempts = attempt_inventory_digest(context)?;
     let inspection = checkpoint::inspect_scope(context)?;
     let scope = inspection.scope;
     let index = inspection.index_digest;
@@ -205,7 +204,7 @@ pub(super) fn recover_keep_work_page(
         Ok(
             read_original(&path)?.as_deref() == Some(original.as_slice())
                 && current_queue_digest(&context.component_dir)? == queue_digest
-                && digest_path_tree(&attempt_dir)? == attempts
+                && attempt_inventory_digest(context)? == attempts
                 && checkpoint::head_branch(context)? == anchor
                 && checkpoint::capture(context)? == scope
                 && checkpoint::index_digest(context, &scope)? == index
@@ -924,9 +923,9 @@ pub(super) fn recover(
     };
 
     let (queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
-    let attempts = digest_path_tree(&context.component_dir.join(".kvist-attempts"))?;
     guard_known_attempt_journals(&context.component_dir, &queue)?;
     ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)?;
+    let attempts = attempt_inventory_digest(context)?;
     let authenticated = load_secret()
         .and_then(|secret| decode_ledger(context, &original, &secret))
         .and_then(|ledger| {
@@ -993,7 +992,7 @@ pub(super) fn recover(
     if checkpoint::head_branch(context)? != (head.clone(), branch.clone())
         || checkpoint::capture(context)? != scope
         || current_queue_digest(&context.component_dir)? != queue_digest
-        || digest_path_tree(&context.component_dir.join(".kvist-attempts"))? != attempts
+        || attempt_inventory_digest(context)? != attempts
     {
         return Err(error(
             context,
@@ -1082,7 +1081,7 @@ pub(super) fn recover(
     validate_directory(&context.component_dir.join(".kvist"))?;
     if read_original(&path)?.as_deref() != Some(original.as_slice())
         || current_queue_digest(&context.component_dir)? != queue_digest
-        || digest_path_tree(&context.component_dir.join(".kvist-attempts"))? != attempts
+        || attempt_inventory_digest(context)? != attempts
     {
         return Err(error(
             context,
@@ -1104,4 +1103,48 @@ pub(super) fn recover(
         approval: None,
         apply_command: None,
     })
+}
+
+fn attempt_inventory_digest(context: &TaskContext) -> Result<String> {
+    digest_scope_with_budget(
+        &context.component_dir.join(".kvist-attempts"),
+        false,
+        ScopeHashBudget {
+            max_file_bytes: MAX_ATTEMPT_JOURNAL_BYTES,
+            max_material_bytes: MAX_ATTEMPT_INVENTORY_BYTES,
+            ..ScopeHashBudget::default()
+        },
+    )
+    .map_err(|failure| {
+        error(
+            context,
+            &format!("cannot bind retained attempt history: {failure}"),
+        )
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_inventory_binds_large_journals_without_widening_source_bounds() {
+    let root = tempfile::tempdir().unwrap();
+    let context = TaskContext {
+        component_dir: root.path().to_owned(),
+        project_dir: root.path().to_owned(),
+        component_path: ".".into(),
+    };
+    let path = attempt_path(&context.component_dir, "previous").unwrap();
+    let payload = "x".repeat(MAX_SCOPE_FILE_BYTES as usize);
+    let record = |phase| serde_json::json!({"phase": phase, "stdout": payload}).to_string();
+    fs::write(&path, record("before")).unwrap();
+    assert!(digest_path_tree(&path).is_err());
+    let before = attempt_inventory_digest(&context).unwrap();
+    fs::write(&path, record("edited")).unwrap();
+    assert_ne!(attempt_inventory_digest(&context).unwrap(), before);
+    OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(MAX_ATTEMPT_JOURNAL_BYTES + 1)
+        .unwrap();
+    assert!(attempt_inventory_digest(&context).is_err());
 }

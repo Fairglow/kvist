@@ -4680,6 +4680,7 @@ pub fn commit_accepted(project_dir: &Path, acceptance_id: &str, is_json: bool) -
 const ATTEMPT_SCHEMA_VERSION: u32 = 1;
 // Bounded headroom for retained history written with inline verifier output.
 const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 4 * 1_048_576;
+const MAX_ATTEMPT_INVENTORY_BYTES: u64 = 32 * 1_048_576;
 const MAX_ATTEMPT_EVENTS: usize = 1_024;
 const MAX_TASK_LOCK_BYTES: u64 = 1_024;
 const MAX_SCOPE_DEPTH: usize = 64;
@@ -5166,12 +5167,19 @@ fn digest_path_tree(path: &Path) -> Result<String> {
 }
 
 fn digest_scope(path: &Path, flat: bool) -> Result<String> {
+    digest_scope_with_budget(path, flat, ScopeHashBudget::default())
+}
+
+fn digest_scope_with_budget(
+    path: &Path,
+    flat: bool,
+    mut budget: ScopeHashBudget,
+) -> Result<String> {
     enum Visit {
         Enter(PathBuf, usize),
         Exit(PathBuf, Vec<(String, PathBuf)>),
     }
 
-    let mut budget = ScopeHashBudget::default();
     let mut hashes = BTreeMap::<PathBuf, String>::new();
     let mut pending = vec![Visit::Enter(path.to_path_buf(), 0)];
     while let Some(visit) = pending.pop() {
@@ -5289,10 +5297,22 @@ fn scope_entries(
     Ok(entries)
 }
 
-#[derive(Default)]
 struct ScopeHashBudget {
     entries: usize,
     material_bytes: u64,
+    max_file_bytes: u64,
+    max_material_bytes: u64,
+}
+
+impl Default for ScopeHashBudget {
+    fn default() -> Self {
+        Self {
+            entries: 0,
+            material_bytes: 0,
+            max_file_bytes: MAX_SCOPE_FILE_BYTES,
+            max_material_bytes: MAX_SCOPE_TOTAL_BYTES,
+        }
+    }
 }
 
 impl ScopeHashBudget {
@@ -5316,7 +5336,7 @@ impl ScopeHashBudget {
             .ok_or_else(|| {
                 scope_hash_error(path, "approved write scope byte accounting overflowed")
             })?;
-        if self.material_bytes > MAX_SCOPE_TOTAL_BYTES {
+        if self.material_bytes > self.max_material_bytes {
             return Err(scope_hash_error(
                 path,
                 "approved write scope exceeds the aggregate material limit",
@@ -5358,7 +5378,7 @@ fn read_bounded_scope_file(
     initial_metadata: &fs::Metadata,
     budget: &mut ScopeHashBudget,
 ) -> Result<Vec<u8>> {
-    let bytes = read_bounded_regular_file(path, initial_metadata, MAX_SCOPE_FILE_BYTES)?;
+    let bytes = read_bounded_regular_file(path, initial_metadata, budget.max_file_bytes)?;
     budget.charge(path, bytes.len())?;
     Ok(bytes)
 }

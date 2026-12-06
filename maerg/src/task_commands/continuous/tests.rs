@@ -220,6 +220,43 @@ fn keep_work_replaces_stale_ledger_without_staging_review_or_source_files() {
 }
 
 #[test]
+fn keep_work_binds_legacy_inline_verification_evidence() {
+    let (_project, context, _) = recovery_fixture();
+    let secret = || Ok(b"recovery fixture".to_vec());
+    let mut queue = read_queue(&context.component_dir).unwrap();
+    queue.tasks = parse(include_str!("../../../TODOS.yaml")).unwrap().tasks;
+    let journal = attempt_path(&context.component_dir, &queue.tasks[0].id).unwrap();
+    fs::write(
+        context.component_dir.join("TODOS.yaml"),
+        serialize(&queue).unwrap(),
+    )
+    .unwrap();
+    let output = "x".repeat(MAX_SCOPE_FILE_BYTES as usize);
+    let record = |result| {
+        format!(
+            "{}\n",
+            serde_json::json!({"phase": "verification", "result": result, "stdout": output})
+        )
+    };
+    let retained = record("before");
+    fs::write(&journal, &retained).unwrap();
+    let token = recovery::recover_keep_work(&context, None, secret)
+        .unwrap()
+        .approval
+        .unwrap();
+    let lock = TaskLock::for_context(&context, "fixture", &Timestamp::now().unwrap()).unwrap();
+    fs::write(&journal, record("edited")).unwrap();
+    assert!(matches!(
+        recovery::recover_keep_work(&context, Some((&token, &lock)), secret),
+        Err(error) if error.to_string().contains("keep-work approval is stale")
+    ));
+    fs::write(&journal, &retained).unwrap();
+    recovery::recover_keep_work(&context, Some((&token, &lock)), secret).unwrap();
+    assert_eq!(fs::read_to_string(journal).unwrap(), retained);
+    lock.release().unwrap();
+}
+
+#[test]
 fn project_status_shows_unmatched_attempts_as_an_execution_fence() {
     let (project, context, _) = recovery_fixture();
     let dir = context.component_dir.join(".kvist-attempts");

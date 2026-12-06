@@ -48,6 +48,16 @@ before retrying it. A shared-checkout run can continue independent work and
 recheck the hold after a correction completes. It never rewrites or waives
 the retained assertions.
 
+Check the exact failing case in the journal; it may belong to a different
+task that shares the suite. For Galla, a nested request correctly returns
+status 3 before reading stdin, while malformed input on the outer host
+returns status 2. Check both lanes before treating such a failure as a runner
+defect. If a fixture assumed the wrong lane and the fixed suite no longer
+matches the retained digest, preserve both versions for human arbitration.
+A run recovery, task reset, or passing result for the new suite does not
+clear the original hold. Do not edit the journal or weaken the assertion to
+force a retry.
+
 When status reports a changed task plan or a retained checkpoint, start with
 `kvist recover COMPONENT run`. A **Recovery preview** means nothing has
 changed yet. From a terminal, run the exact approval command shown. In the
@@ -90,6 +100,10 @@ recover` and `kvist task finalize` remain available for exact task attempts.
   There is no separate changed-path cap. Use `--page 2` to see the next 50
   paths or set `--paths-per-page 1000` for a larger one-off view. Each page's
   approval binds all files, not just those displayed.
+  Run recovery also binds retained attempt journals using the journal
+  budget, not the source-file snapshot limit. If an older binary reports a
+  write-scope file limit for a path under `.kvist-attempts/`, use a Kvist
+  build with this fix; do not truncate or move the attempt.
   Exact approval starts a fresh paused run without staging, committing, or
   accepting anything. When `kvist task run COMPONENT` resumes, reviewed
   worktree changes are included in the next applicable checkpoint at the
