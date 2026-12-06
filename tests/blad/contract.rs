@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{self, Command};
 
 use blad::{DocumentViewer, EventOutcome, ViewerOptions, Viewport};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -453,4 +453,324 @@ fn test_embedded_location_api() {
         );
         last_progression = progression;
     }
+}
+
+/// Contract coverage:
+/// - R-009: `blad::display::render_tool_record` formats tool arguments as
+///   syntax-highlighted pretty-printed JSON, patches with unified diff
+///   highlighting (added vs deleted lines), and separated stdout/stderr
+///   streams that do not run into each other.
+/// - R-010: Kvist MCP tool calls (`kvist.*`) render an `Equivalent CLI:`
+///   header with the deterministic command; an unrelated non-Kvist tool has
+///   no equivalent CLI heading.
+///
+/// The standalone CLI does not accept structured tool records, so this case
+/// exercises the library interface only, rendering into a `Vec<u8>`.
+#[test]
+fn test_tool_call_inspection_and_cli_mapping() {
+    use blad::RenderOptions;
+    use blad::display::{ToolCallRecord, render_tool_record};
+
+    let record = ToolCallRecord {
+        name: "kvist.task_list",
+        arguments: r#"{"status":"open","limit":10}"#,
+        patch: Some("--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-old line\n+new line\n"),
+        // Streams deliberately omit trailing newlines: the contract requires
+        // that they stay separated regardless.
+        stdout: Some("STDOUT-MARKER task-1 done"),
+        stderr: Some("STDERR-MARKER disk almost full"),
+    };
+    let mut bytes = Vec::new();
+    render_tool_record(&record, &RenderOptions::default(), &mut bytes)
+        .expect("render kvist tool record");
+    let rendered =
+        StyledOutput::parse(&String::from_utf8(bytes).expect("tool record output is UTF-8"));
+    let text = &rendered.text;
+
+    let position = |marker: &str| {
+        text.find(marker)
+            .unwrap_or_else(|| panic!("missing {marker:?} in rendered tool record: {text:?}"))
+    };
+    let section = |start: usize, end: usize| &text[start..end];
+
+    // R-010: the visible heading is followed by the deterministic CLI header.
+    let heading = position("Tool Call: kvist.task_list");
+    let cli = position("Equivalent CLI: kvist task list");
+    assert!(
+        heading < cli,
+        "the CLI header must follow the tool heading: {text:?}"
+    );
+
+    // R-009: sections appear in the documented order, each under its label.
+    let parameters = position("Parameters:");
+    let patch = position("Patch:");
+    let stdout_label = position("stdout:");
+    let stderr_label = position("stderr:");
+    assert!(
+        cli < parameters
+            && parameters < patch
+            && patch < stdout_label
+            && stdout_label < stderr_label,
+        "Parameters, Patch, stdout and stderr sections must render in order: {text:?}"
+    );
+
+    // Each section carries its own content, and the unterminated stdout stays
+    // inside the stdout section so the streams cannot run into each other.
+    let parameters_section = section(parameters + "Parameters:".len(), patch);
+    assert!(
+        parameters_section.contains("\"status\""),
+        "arguments missing \"status\": {parameters_section:?}"
+    );
+    assert!(
+        parameters_section.contains("\"open\""),
+        "arguments missing \"open\": {parameters_section:?}"
+    );
+    assert!(
+        parameters_section.contains("10"),
+        "arguments missing limit 10: {parameters_section:?}"
+    );
+    // R-009 requires pretty-printed JSON: each field on its own line.
+    assert!(
+        !parameters_section
+            .lines()
+            .any(|line| line.contains("\"status\"") && line.contains("\"limit\"")),
+        "arguments must be pretty-printed JSON, one field per line: {parameters_section:?}"
+    );
+
+    let patch_section = section(patch + "Patch:".len(), stdout_label);
+    for line in [
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1 +1 @@",
+        "-old line",
+        "+new line",
+    ] {
+        assert!(
+            patch_section.contains(line),
+            "patch section missing {line:?}: {patch_section:?}"
+        );
+    }
+
+    let stdout_section = section(stdout_label + "stdout:".len(), stderr_label);
+    assert!(
+        stdout_section.contains("STDOUT-MARKER task-1 done"),
+        "stdout section missing its marker: {stdout_section:?}"
+    );
+    assert!(
+        !stdout_section.contains("STDERR-MARKER"),
+        "stdout and stderr streams ran into each other: {stdout_section:?}"
+    );
+    assert!(
+        text.contains("STDERR-MARKER disk almost full"),
+        "stderr section missing its marker: {text:?}"
+    );
+
+    // R-009 styling: JSON values are syntax-highlighted, and diff highlighting
+    // distinguishes added from deleted patch lines.
+    let json_styles = rendered.styles_for("\"open\"");
+    assert!(
+        json_styles.iter().any(|style| style.foreground.is_some()),
+        "JSON values should carry syntax highlighting; got {json_styles:?}"
+    );
+    assert_ne!(
+        rendered.styles_for("+new line"),
+        rendered.styles_for("-old line"),
+        "added and deleted patch lines must be styled differently"
+    );
+
+    // R-010: an unrelated non-Kvist tool has no equivalent CLI heading, and
+    // the mapping is not derived by prefix from a hard-coded example.
+    let unrelated = ToolCallRecord {
+        name: "sibling.search",
+        arguments: r#"{"query":"notes"}"#,
+        patch: None,
+        stdout: Some("RESULT-MARKER matches"),
+        stderr: None,
+    };
+    let mut unrelated_bytes = Vec::new();
+    render_tool_record(&unrelated, &RenderOptions::default(), &mut unrelated_bytes)
+        .expect("render non-Kvist tool record");
+    let unrelated = StyledOutput::parse(
+        &String::from_utf8(unrelated_bytes).expect("non-Kvist tool output is UTF-8"),
+    );
+    assert!(
+        unrelated.text.contains("Tool Call: sibling.search"),
+        "non-Kvist tool record still renders its heading: {:?}",
+        unrelated.text
+    );
+    assert!(
+        !unrelated.text.contains("Equivalent CLI:"),
+        "an unrelated tool must not have a CLI equivalent: {:?}",
+        unrelated.text
+    );
+}
+
+/// Contract coverage (R-019 / R-020 / CONTRACT.md `blad.library/v1`):
+/// embedding `DocumentViewer` into a host application that owns the buffer.
+///
+/// - R-019 host viewport rendering: the viewer renders document content into
+///   an existing `ratatui::buffer::Buffer` strictly inside a nonzero-origin
+///   `Viewport`; every surrounding sentinel cell must survive untouched,
+///   proving sub-viewport clipping. The rendered body must carry the canonical
+///   location format (CONTRACT.md "Window location indicator") and terminate
+///   in natural whitespace with no scrollbar glyphs.
+/// - R-020 event delegation: a forwarded scroll event is consumed (`Handled`)
+///   and advances the view; a host function key (`F1`) MUST NOT be consumed and
+///   yields `Ignored`, leaving the viewer state (and location summary) intact.
+#[test]
+fn test_document_viewer_library_embedding() {
+    // A host-owned buffer with a one-cell margin of sentinel cells around the
+    // document viewport. Sentinel content distinguishes rows ("R") from
+    // columns ("C") so any out-of-bounds write is caught with a precise report.
+    const MARGIN: u16 = 1;
+    const VP: Viewport = Viewport {
+        top: 2,
+        left: 3,
+        width: 32,
+        height: 6,
+    };
+    let host_width = VP.left + VP.width + MARGIN;
+    let host_height = VP.top + VP.height + MARGIN;
+
+    let body_rows = u32::from(VP.height);
+    let document = numbered_document();
+    let mut viewer = DocumentViewer::from_text(
+        &document,
+        ViewerOptions {
+            syntax: Some(PLAIN_TEXT.to_owned()),
+            show_line_numbers: false,
+            theme: "default".to_string(),
+            wrap: false,
+        },
+    );
+
+    let sentinel = |x: u16, y: u16| -> String {
+        let horizontal = y < VP.top || y >= VP.top + VP.height;
+        let vertical = x < VP.left || x >= VP.left + VP.width;
+        if horizontal && vertical {
+            ".".to_string()
+        } else if horizontal {
+            "R".to_string()
+        } else {
+            "C".to_string()
+        }
+    };
+    let check_sentinels = |buffer: &Buffer, frame: &str| {
+        for y in 0..host_height {
+            for x in 0..host_width {
+                let inside =
+                    x >= VP.left && x < VP.left + VP.width && y >= VP.top && y < VP.top + VP.height;
+                if !inside {
+                    assert_eq!(
+                        buffer[(x, y)].symbol(),
+                        sentinel(x, y),
+                        "{frame}: rendering corrupted host sentinel cell ({x},{y})"
+                    );
+                }
+            }
+        }
+    };
+
+    // R-019: initial frame at the top of the document.
+    let mut buffer = Buffer::empty(Rect::new(0, 0, host_width, host_height));
+    for y in 0..host_height {
+        for x in 0..host_width {
+            let inside =
+                x >= VP.left && x < VP.left + VP.width && y >= VP.top && y < VP.top + VP.height;
+            if !inside {
+                buffer[(x, y)].set_symbol(&sentinel(x, y));
+            }
+        }
+    }
+    viewer.render(VP, &mut buffer);
+    check_sentinels(&buffer, "initial frame");
+    let rows: Vec<String> = (VP.top..VP.top + VP.height)
+        .map(|y| {
+            (VP.left..VP.left + VP.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    assert_body(&rows, 1..=body_rows, "initial");
+    let progression = assert_location(&viewer.location_summary(), 1, body_rows, "TOP");
+    assert_eq!(
+        progression, 0.0,
+        "an unscrolled view reports 0.0% progression"
+    );
+
+    // R-020: the host forwards a scroll wheel event; the embedded viewer must
+    // consume it and advance the view, and the second frame must still clip to
+    // its sub-viewport.
+    assert_eq!(
+        viewer.handle_event(&Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: VP.left,
+            row: VP.top,
+            modifiers: KeyModifiers::NONE,
+        })),
+        EventOutcome::Handled,
+        "the embedded viewer must consume a forwarded scroll event"
+    );
+    let mut scrolled = Buffer::empty(Rect::new(0, 0, host_width, host_height));
+    for y in 0..host_height {
+        for x in 0..host_width {
+            let inside =
+                x >= VP.left && x < VP.left + VP.width && y >= VP.top && y < VP.top + VP.height;
+            if !inside {
+                scrolled[(x, y)].set_symbol(&sentinel(x, y));
+            }
+        }
+    }
+    viewer.render(VP, &mut scrolled);
+    check_sentinels(&scrolled, "scrolled frame");
+    let scrolled_rows: Vec<String> = (VP.top..VP.top + VP.height)
+        .map(|y| {
+            (VP.left..VP.left + VP.width)
+                .map(|x| scrolled[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    // The contract fixes the exact scroll step only for the standalone pager,
+    // but a consumed scroll event must move the view forward and keep the
+    // canonical location indicator consistent with the visible rows.
+    let after: u32 = scrolled_rows
+        .first()
+        .and_then(|row| row.split_whitespace().nth(1).and_then(|n| n.parse().ok()))
+        .expect("first visible row parses to a document line number");
+    assert!(
+        after > 1,
+        "a consumed ScrollDown must advance past the first line; frame starts at {row:?}",
+        row = scrolled_rows.first().expect("scrolled frame body")
+    );
+    let mut expected_end = after + body_rows - 1;
+    let status = if expected_end == TOTAL_LINES {
+        "BOTTOM"
+    } else {
+        "SCROLL"
+    };
+    expected_end = expected_end.min(TOTAL_LINES);
+    assert_body(&scrolled_rows, after..=expected_end, "scrolled");
+    let next_progression = assert_location(&viewer.location_summary(), after, expected_end, status);
+    assert!(
+        next_progression > progression,
+        "scroll progression {next_progression} must advance past {progression}"
+    );
+
+    // R-020 / CONTRACT.md: global host shortcuts (F1–F12) MUST NOT be consumed.
+    // A rejected host key must leave the structured outcome at `Ignored` and
+    // the viewer state, including its location summary, unchanged.
+    let before_key = viewer.location_summary();
+    assert_eq!(
+        viewer.handle_event(&Event::Key(KeyEvent::new(
+            KeyCode::F(1),
+            KeyModifiers::NONE
+        ))),
+        EventOutcome::Ignored,
+        "host function keys must not be intercepted by handle_event"
+    );
+    assert_eq!(
+        viewer.location_summary(),
+        before_key,
+        "an ignored host key must not alter the viewer state"
+    );
 }

@@ -1072,14 +1072,27 @@ pub fn render_tool_record(
         document_syntax(Some("json"), None, &arguments),
         output,
     )?;
+    terminate_section(output, &arguments)?;
     if let Some(patch) = record.patch {
         writeln!(output, "Patch:")?;
         renderer.render_document(patch, DocumentSyntax::Structured(DIFF), output)?;
+        terminate_section(output, patch)?;
     }
     for (label, stream) in [("stdout", record.stdout), ("stderr", record.stderr)] {
         let Some(stream) = stream else { continue };
         writeln!(output, "{label}:")?;
         renderer.render_document(stream, DocumentSyntax::Plain, output)?;
+        terminate_section(output, stream)?;
+    }
+    Ok(())
+}
+
+/// Close a rendered inspection section with a newline when its payload did
+/// not end with one, so the next section's label can never join the payload's
+/// last line (R-009 keeps stdout, stderr, arguments, and patch separate).
+fn terminate_section(output: &mut impl Write, payload: &str) -> io::Result<()> {
+    if !payload.is_empty() && !payload.ends_with('\n') {
+        writeln!(output)?;
     }
     Ok(())
 }

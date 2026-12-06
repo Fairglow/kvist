@@ -3388,7 +3388,7 @@ tasks:
     purpose: "Establish how observed unified diff and structured log rendering corresponds to local intent."
     expected_outcome: "A source-blind comparison traces diff headers, hunks, additions, deletions, severity levels, and timestamp styling and records discrepancies for human arbitration."
     kind: compliance-review
-    status: awaiting-decision
+    status: completed
     depends_on:
       - "blad-diff-log-security-audit"
     requirements:
@@ -3396,10 +3396,11 @@ tasks:
       - "REQUIREMENTS.md#R-004"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T16:34:55Z"
-      completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/blad/.kvist/attention/blad-diff-log-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./blad/.kvist/continuous-reviews."
+      updated_at: "2026-12-06T00:19:04Z"
+      completed_at: "2026-12-06T00:19:04Z"
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"
     title: "implement_code: omit the vertical scrollbar"
@@ -3479,7 +3480,7 @@ tasks:
     purpose: "Provide transparent tool execution inspection with CLI command mapping."
     expected_outcome: "A known Kvist tool record renders the exact CLI header, indented JSON, a styled file patch, and distinct stdout and stderr sections."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-diff-log-implement-code"
     requirements:
@@ -3492,8 +3493,8 @@ tasks:
       - "src/syntax.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T00:02:39Z"
-      completed_at: null
+      updated_at: "2026-12-05T19:19:04Z"
+      completed_at: "2026-12-05T19:19:04Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3505,7 +3506,7 @@ tasks:
     purpose: "Independently verify structured tool inspection and CLI equivalency through its public interface."
     expected_outcome: "Tool inspection fixtures verify formatting and command headers."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "blad-tool-inspection-implement-code"
     requirements:
@@ -3517,10 +3518,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-06T00:22:08Z"
+      completed_at: "2026-12-06T00:22:08Z"
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-tool-inspection-source-review"
     item: "tool-call-inspection"
     title: "Independent source review: tool-call-inspection"
@@ -3529,7 +3531,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in structured tool inspection and CLI equivalency."
     expected_outcome: "A source review records findings on JSON and patch rendering, stream labels, and mapping determinism and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-tool-inspection-contract-tests"
     requirements:
@@ -3537,8 +3539,8 @@ tasks:
       - "REQUIREMENTS.md#R-010"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-06T00:24:18Z"
+      completed_at: "2026-12-06T00:24:18Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-tool-inspection-security-audit"
@@ -3549,7 +3551,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for structured tool inspection and CLI equivalency."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for structured tool inspection and CLI equivalency."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-tool-inspection-source-review"
     requirements:
@@ -3557,8 +3559,8 @@ tasks:
       - "REQUIREMENTS.md#R-010"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-06T00:30:26Z"
+      completed_at: "2026-12-06T00:30:26Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-tool-inspection-compliance-review"
@@ -3569,7 +3571,7 @@ tasks:
     purpose: "Establish how observed structured tool inspection and CLI equivalency corresponds to local intent."
     expected_outcome: "A source-blind comparison traces structured payloads, separated streams, and exact CLI-equivalency headers and records discrepancies for human arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-tool-inspection-security-audit"
     requirements:
@@ -3577,8 +3579,8 @@ tasks:
       - "REQUIREMENTS.md#R-010"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-06T00:38:10Z"
+      completed_at: "2026-12-06T00:38:10Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-library-v1-implement-code"
@@ -3589,7 +3591,7 @@ tasks:
     purpose: "Provide zero-overhead library embedding into terminal host viewports."
     expected_outcome: "Rendering updates only the supplied Ratatui rectangle; scrolling changes the location and a host F-key is ignored."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-polyglot-source-implement-code"
       - "blad-viewport-location-implement-code"
@@ -3604,8 +3606,8 @@ tasks:
       - "src/viewport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T00:02:39Z"
-      completed_at: null
+      updated_at: "2026-12-06T00:39:03Z"
+      completed_at: "2026-12-06T00:39:03Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3617,7 +3619,7 @@ tasks:
     purpose: "Independently verify embedded document rendering and event routing through its public interface."
     expected_outcome: "Library embedding fixtures pass with correct sub-viewport clipping and event propagation."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "blad-library-v1-implement-code"
     requirements:
@@ -3627,9 +3629,9 @@ tasks:
       - "test_document_viewer_library_embedding"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-06T00:41:33Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/blad/contract.rs:776:3\n    |\n470 | fn test_tool_call_inspection_and_cli_mapping() {\n    |                                                - unclosed delimiter\n...\n776 | }\n    |  ^\n\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/blad/contract.rs:776:3\n    |\n470 | fn test_tool_call_inspection_and_cli_mapping() {\n    |                                                - unclosed delimiter\n...\n776 | }\n    |  ^\n\n\n\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/blad/contract.rs:776:3\n    |\n470 | fn test_tool_call_inspection_and_cli_mapping() {\n    |                                                - unclosed delimiter\n...\n776 | }\n    |  ^\n\n"
     recovery_state: null
   - id: "blad-library-v1-source-review"
     item: "document-viewer-library"

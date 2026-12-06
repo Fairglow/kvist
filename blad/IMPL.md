@@ -3,48 +3,45 @@
 
 ## Observed public contract
 
-## Source-only observation
+# Source-only observation
 
-### Verified from supplied evidence
+## Scope
+Evidence supplied: one named contract verification and three excerpts from src/display.rs. The snapshot lists 66 source files but only a prioritized path map, so full source behavior is not visible.
 
-- coverage reports 65 source_files_in_snapshot and a note that only a prioritized path map is shown.
-- source_paths lists 16 paths with line counts, including src/syntax.rs 732 lines, src/terminal_text.rs 514 lines, and tests/blad/contract.rs 456 lines.
-- budget_omissions is false, but the coverage note still limits source conclusions to the supplied path map and requested excerpts.
-- prerequisite_verification contains two success records:
-  - blad-diff-log-contract-tests attempt-0006, command cargo test --offline --locked --test kvist-contract, regression_tests includes test_diff_and_log_highlighting, src sha256:41cc32e11a98665eecf3dd7b8b5931e2e26c4d7aaf371b6e68d6885b4c81bb11, contract_tests sha256:d0be97b0f6212a3557b9b1b24354821c75b727eff43ba3ffec5ff38eae4ae79e, matches_current_source_scopes false.
-  - blad-diff-log-implement-code attempt-0004, command cargo test --offline --locked, regression_tests includes syntax::tests::diff_hunk_and_changes_get_distinct_styles and syntax::tests::log_timestamp_and_severity_get_distinct_styles, src sha256:087a6378f64733df67e5c1433efea6b83ae58e59cc18af99ca2206c47fbcfeeb, contract_tests sha256:c518b7e9ba4ef56b8c12809509fae0f3c7dae4a16f0ca1e48cc1ac2498ba37e6, matches_current_source_scopes false.
-- requested_excerpts supplies only test-region excerpts from tests/blad/contract.rs lines 244 through 283 and src/syntax.rs lines 614 through 653 and 684 through 723; no implementation bodies are supplied.
+## Verified test behavior
+The supplied evidence reports that tests/blad/contract.rs test_tool_call_inspection_and_cli_mapping passed under cargo test --offline --locked --test kvist-contract.
 
-### Observed test behavior
+The test:
+- builds a kvist.task_list ToolCallRecord with JSON arguments, a unified diff patch, and non-empty stdout and stderr values that lack trailing newlines.
+- renders into bytes through blad display render_tool_record with default RenderOptions.
+- parses the styled output and checks ordering: Tool Call heading, Equivalent CLI header, Parameters, Patch, stdout, stderr.
+- checks the parameters section contains the status, open, and 10 values, and that status and limit are not on the same line.
+- checks the patch section contains the diff file headers, hunk header, and the changed-line markers.
+- checks the stdout section contains its marker but not the stderr marker, while the stderr marker appears later in the full text.
+- checks the styled output has a foreground style for a JSON value and different styles for the added and deleted patch lines.
+- builds a non-Kvist sibling.search record and checks it has a Tool Call heading but no Equivalent CLI text.
 
-- tests/blad/contract.rs includes test_diff_and_log_highlighting. It constructs fixtures for diff-log, renders change.patch and service.log, and calls patch.assert_distinct_roles for context against the patch header, index line, both --- and +++ headers, hunk, deletion, and addition. The excerpt stops after the log render call, so log-side contract assertions are not observed.
-- src/syntax.rs includes diff_hunk_and_changes_get_distinct_styles. It uses render_fence for diff, checks visible stripped text contains the header, hunk, deletion, and addition, then inspects rendered_line output for distinct SGR parameters across those four roles.
-- src/syntax.rs includes log_timestamp_and_severity_get_distinct_styles. It uses render_fence for log, checks the visible log line is unchanged, and asserts a dim SGR for the timestamp, a yellow SGR for the severity token, and that the dim appears before the severity SGR before the severity text.
+## Verified source excerpts
+src/display.rs:
+- ToolCallRecord has fields name, arguments, patch, and at least one standard-output field; the excerpt truncates before a stderr field.
+- render_tool_record writes a Tool Call heading using record.name.
+- It writes an Equivalent CLI line only when canonical_cli(record.name) yields Some.
+- It writes Parameters, calls pretty_json on record.arguments, and starts MarkdownRenderer::with_options with a clone of options to render the document.
 
-### Suspected findings, not verified against current source
+## Not established from evidence
+- canonical_cli mapping: not shown; cannot verify why kvist.task_list maps or how unrelated names are excluded beyond the passed test assertion.
+- pretty_json implementation: not shown; cannot verify JSON parsing behavior, whitespace behavior, or syntax routing.
+- Patch rendering and added/deleted styling: not shown in source excerpts; only observed through the passed test.
+- stdout/stderr section boundaries and stream separation implementation: not shown; only observed through the passed test.
+- standalone CLI behavior: not observed; the test exercises the library interface only.
+- tests/blad/public-inputs.md contract text: not provided.
 
-- The implementation likely distinguishes diff roles and log timestamp/severity because the supplied tests assert distinct SGR behavior.
-- The current source may have changed since the verified attempts because both records report matches_current_source_scopes false, and the two records have different src and contract_tests hashes. Current scope hashes are absent.
-- The supplied contract excerpt exercises multiple diff roles under both header baselines, but the log section is truncated and helper definitions are missing, so exact distinctness semantics are not observed.
+## Discrepancies
+No direct discrepancy was observed between the three source excerpts and the passed test. Remaining source lines are missing, so full implementation compliance is not established.
 
-### Discrepancies and limitations
-
-- Both prerequisite success records are not tied to the current source scopes.
-- The coverage path map is prioritized and does not list all 65 files.
-- Requested excerpts cover only tests, not implementation, fixture contents, helper methods, or full test output.
-- The log contract excerpt is truncated before its assertions, so contract-level log behavior cannot be observed.
-
-### Exact missing checks
-
-- Current source scope hashes for src, tests, contract_tests, manifest, lockfile, and build_script, and confirmation that matches_current_source_scopes is true.
-- Current implementation source in src/syntax.rs and related files, including tokenization and SGR assignment for diff and log roles.
-- Full body of test_diff_and_log_highlighting, including all log assertions and visible-text or corruption checks.
-- Definitions of Fixtures::new, Fixtures::render, patch.assert_distinct_roles, render_fence, strip_ansi, and rendered_line, including what distinct roles mean and which baselines are compared.
-- A current run of cargo test --offline --locked --test kvist-contract and cargo test --offline --locked with full pass/fail counts.
-- Complete diff and log fixture contents, or confirmation that they are generated from supplied literals, plus assertions for all diff roles and all observed log severity roles.
-- Exact current lines for src/syntax.rs, src/terminal_text.rs, tests/blad/contract.rs, and related rendering files, since only path counts and partial excerpts are supplied.
-
-Source-only evidence establishes test expectations and stale success metadata only. It cannot establish that the current implementation meets the diff/log contract or intended design.
+## Missing evidence for stronger conclusion
+- src/display.rs lines implementing canonical_cli, pretty_json, the Patch section, stdout/stderr sections, and style handling.
+- tests/blad/public-inputs.md if exact contract wording is needed.
 
 ## Observed requirements and constraints
 
@@ -52,6 +49,6 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 
 ## Observed internal design and failure paths
 
-Source evidence digest: sha256:fe1c283a82e1f59c5896a49c276bb886c26f92c98dc0374ca8dbdaf82697ff36
+Source evidence digest: sha256:59693603f6996846c3a32ad28a3c2e4cc50d6a80c781eb114103722344b0285d
 
 See the independent report for observations and evidence limitations.
