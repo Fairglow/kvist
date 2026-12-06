@@ -63,7 +63,7 @@ impl Scope {
                 fresh.command.clone()
             } else {
                 eprintln!(
-                    "Refreshing current public-contract evidence for `{}` before comparison...",
+                    "Refreshing current public-contract evidence for `{}` before review...",
                     prior.public_id()
                 );
                 let result = verify_task_controlled(

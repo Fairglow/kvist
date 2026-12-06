@@ -157,6 +157,11 @@ test or the smallest justified edit and cite the changed file in
 use `request_information` to say what is missing, what was checked, and why
 it blocks progress. Use current file contents as the basis for the edit.
 When submitting an edit for verification, cite a confirmed net change.
+If a queued change appears to have landed outside Kvist, do not ask the agent
+to make a token edit. Verify the exact named cases and review the diff first.
+Identify a remaining failing assertion in the retry guidance, or explicitly
+reconcile the superseded work through the reviewed task plan. A passing
+historical result or a report of "already implemented" is not a completion.
 
 ## Plan the phases and evidence
 

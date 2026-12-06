@@ -187,7 +187,9 @@ impl Pause {
         policy_identity: &str,
         secret: &[u8],
     ) -> Result<Option<Resume>> {
-        match Self::admission(context, source, queue, task, || {
+        let path = existing_attempt_path(&context.component_dir, &task.id);
+        let journal = read_attempt_journal(&path)?;
+        match Self::admission(context, source, queue, task, &journal, || {
             Ok((policy_identity, secret))
         })? {
             None => Ok(None),
@@ -205,7 +207,9 @@ impl Pause {
         task: &Task,
         policy: impl FnOnce() -> Result<(&'a str, &'a [u8])>,
     ) -> Result<Option<String>> {
-        match Self::admission(context, context.source(), queue, task, policy)? {
+        let path = existing_attempt_path(&context.component_dir, &task.id);
+        let journal = read_attempt_journal(&path).map_err(continuous::component_fence)?;
+        match Self::admission(context, context.source(), queue, task, &journal, policy)? {
             Some(Admission::Held(hold)) => Ok(Some(hold)),
             _ => Ok(None),
         }
@@ -216,16 +220,16 @@ impl Pause {
         source: TaskSource<'_>,
         queue: &TaskQueue,
         task: &Task,
+        journal: &AttemptJournal,
         policy: impl FnOnce() -> Result<(&'a str, &'a [u8])>,
     ) -> Result<Option<Admission>> {
         let path = existing_attempt_path(&context.component_dir, &task.id);
-        let journal = read_attempt_journal(&path)?;
-        let Some(event) = Self::outstanding_event(&path, &journal, task)? else {
+        let Some(event) = Self::outstanding_event(&path, journal, task)? else {
             return Ok(None);
         };
         let (policy_identity, secret) = policy()?;
         let pause = decode_evidence::<Self>(event, &path, PHASE)?;
-        validate_finalization_identity(&path, &journal, &task.id, &pause.attempt_id)?;
+        validate_finalization_identity(&path, journal, &task.id, &pause.attempt_id)?;
         if !bool::from(subtle::ConstantTimeEq::ct_eq(
             pause.authentication_tag.as_bytes(),
             pause.tag(context, secret)?.as_bytes(),

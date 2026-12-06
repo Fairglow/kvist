@@ -33,3 +33,34 @@ other. An unrelated non-Kvist tool has no equivalent CLI heading.
 This is one concrete equivalence fixture, not the full Kvist tool catalogue.
 Do not derive a command from a prefix or a hard-coded example for a different
 invocation. Report coverage gaps or failed assertions distinctly.
+
+## R-021 through R-023: standalone configuration and themes
+
+Use a private working directory with a Markdown file containing
+`# Fixture heading`. Set `XDG_CONFIG_HOME` to a private absolute directory
+and `KVIST_SYSTEM_CONFIG_DIR` to a separate empty directory in the fixture
+instead of reading the host's `/etc`. With neither configuration file
+present, render the document successfully and save its default styling.
+
+Write `$XDG_CONFIG_HOME/kvist/config.toml`:
+
+```toml
+[ui]
+custom_theme = "fixture"
+```
+
+Write `$XDG_CONFIG_HOME/kvist/themes/fixture.toml`:
+
+```toml
+[palette]
+heading = "#ff00aa"
+```
+
+Run `blad --color always document.md` with `TERM=xterm-256color`,
+`COLORTERM=truecolor`, and `NO_COLOR` unset. The heading text should have RGB
+foreground `(255, 0, 170)` (SGR `38;2;255;0;170`, possibly combined with
+other attributes). The `StyledOutput` helper can check the style on the text
+without depending on escape sequence ordering. Do not use `--dump`, which
+selects plain output. Rerun with `--theme dark` and check the explicit theme
+overrides the custom color. Check that startup creates no `.kvist` in the
+working directory or configuration roots and does not change the fixtures.

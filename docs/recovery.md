@@ -10,6 +10,14 @@ allows independent tasks to proceed. Krona labels the exit record for each
 command separately, so a subsequent successful `status` does not imply
 the task run succeeded.
 
+If verification produces a large transcript, follow `verification_log` in the
+phase's attempt journal to the bounded redacted capture under the component's
+`.kvist/logs/`. The journal itself records the command and verdict, not the
+transcript. An unresolved attempt still needs explicit recovery: a timeout
+does not prove that earlier repair edits were rolled back. On a later
+project-wide run, a component with unreadable attempt history is reported
+and skipped; its queue and evidence are left untouched.
+
 ## Stale component intent
 
 Start with `kvist status COMPONENT`. If the requirements, contract, design, or

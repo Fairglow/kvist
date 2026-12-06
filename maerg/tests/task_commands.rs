@@ -3679,6 +3679,20 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
 #[test]
 #[cfg(target_os = "linux")]
 fn workspace_task_run_keeps_an_unresolved_component_fenced_and_runs_its_peer() {
+    assert_workspace_run_skips_attempt_fence(
+        b"{\"phase\":\"prepared\",\"task_id\":\"one-write-tests\",\"from_status\":\"pending\",\"to_status\":\"in-progress\",\"timestamp\":\"2026-08-16T12:54:50Z\",\"reason\":null}\n",
+        "recovery",
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_skips_unreadable_handoff_history_and_runs_its_peer() {
+    assert_workspace_run_skips_attempt_fence(b"{truncated journal record\n", "malformed");
+}
+
+#[cfg(target_os = "linux")]
+fn assert_workspace_run_skips_attempt_fence(history: &[u8], diagnostic: &str) {
     let gateway = MockGateway::spawn(
         &gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#),
         std::time::Duration::ZERO,
@@ -3689,22 +3703,21 @@ fn workspace_task_run_keeps_an_unresolved_component_fenced_and_runs_its_peer() {
         .path()
         .join("src/.kvist-attempts/one-write-tests.jsonl");
     fs::create_dir_all(journal.parent().unwrap()).unwrap();
-    let prepared = b"{\"phase\":\"prepared\",\"task_id\":\"one-write-tests\",\"from_status\":\"pending\",\"to_status\":\"in-progress\",\"timestamp\":\"2026-08-16T12:54:50Z\",\"reason\":null}\n";
-    fs::write(&journal, prepared).unwrap();
+    fs::write(&journal, history).unwrap();
     let queue = project.path().join("src/TODOS.yaml");
     let before = fs::read(&queue).unwrap();
 
     let explicit = run_kvist(&project, &["task", "run", "src"]);
     assert!(!explicit.status.success(), "{explicit:?}");
     assert!(
-        String::from_utf8_lossy(&explicit.stderr).contains("recovery"),
+        String::from_utf8_lossy(&explicit.stderr).contains(diagnostic),
         "{explicit:?}"
     );
     let project_run = run_kvist(&project, &["task", "run"]);
     assert!(project_run.status.success(), "{project_run:?}");
     let stdout = String::from_utf8(project_run.stdout).unwrap();
     assert!(
-        stdout.contains("Skipped component `src`") && stdout.contains("recovery"),
+        stdout.contains("Skipped component `src`") && stdout.contains(diagnostic),
         "{stdout}"
     );
     assert!(
@@ -3712,7 +3725,7 @@ fn workspace_task_run_keeps_an_unresolved_component_fenced_and_runs_its_peer() {
         "{stdout}"
     );
     assert_eq!(fs::read(queue).unwrap(), before);
-    assert_eq!(fs::read(journal).unwrap(), prepared);
+    assert_eq!(fs::read(journal).unwrap(), history);
 }
 
 #[test]
@@ -7038,6 +7051,10 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
                 "independent-comparison",
             ] {
                 if body.contains(phase) {
+                    if phase == "source-only-security" {
+                        assert!(body.contains("named_contract_verification"), "{body}");
+                        assert!(body.contains("complete assertion"), "{body}");
+                    }
                     requests.lock().unwrap().push(phase);
                     return gateway_review_body("No material findings.", false);
                 }
@@ -7108,36 +7125,49 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
 #[cfg(target_os = "linux")]
 fn delivery_review_holds_missing_named_case_without_model_or_decision() {
     use maerg::task_queue::{TaskStatus, parse, serialize};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
-    let gateway = MockGateway::spawn(
-        &gateway_review_body("An uncovered comparison must not run.", true),
-        std::time::Duration::ZERO,
-    );
-    let project = delivery_review_project(&gateway.endpoint);
-    enable_delivery_review_verification(&project, "#[test]\nfn different_case() {}\n");
-    let path = project.path().join("src/TODOS.yaml");
-    let mut queue = parse(&fs::read_to_string(&path).unwrap()).unwrap();
-    for task in &mut queue.tasks[..4] {
-        task.status = TaskStatus::Completed;
-        task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+    for index in [3, 4] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&calls);
+        let gateway = MockGateway::serve(
+            move |_| {
+                count.fetch_add(1, Ordering::Relaxed);
+                gateway_review_body("A review missing required evidence must not run.", true)
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = delivery_review_project(&gateway.endpoint);
+        enable_delivery_review_verification(&project, "#[test]\nfn different_case() {}\n");
+        let path = project.path().join("src/TODOS.yaml");
+        let mut queue = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        for task in &mut queue.tasks[..index] {
+            task.status = TaskStatus::Completed;
+            task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
+        }
+        let review = queue.tasks[index].id.clone();
+        fs::write(&path, serialize(&queue).unwrap()).unwrap();
+        let run = run_kvist(&project, &["task", "run", ".", "one"]);
+        assert!(!run.status.success(), "{run:?}");
+        let error = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            error.contains("verification hold") && error.contains("fixture_public_contract"),
+            "{error}"
+        );
+        let queue = parse(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(queue.tasks[index].status, TaskStatus::Blocked);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(
+            !project
+                .path()
+                .join(format!("src/.kvist/continuous-reviews/{review}.json"))
+                .exists()
+        );
+        fs::remove_file(fake_galla_path(&project)).unwrap();
     }
-    fs::write(&path, serialize(&queue).unwrap()).unwrap();
-    let run = run_kvist(&project, &["task", "run", ".", "one"]);
-    assert!(!run.status.success(), "{run:?}");
-    let error = String::from_utf8_lossy(&run.stderr);
-    assert!(
-        error.contains("verification hold") && error.contains("fixture_public_contract"),
-        "{error}"
-    );
-    let queue = parse(&fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(queue.tasks[4].status, TaskStatus::Blocked);
-    assert!(
-        !project
-            .path()
-            .join("src/.kvist/continuous-reviews/one-compliance-review.json")
-            .exists()
-    );
-    fs::remove_file(fake_galla_path(&project)).unwrap();
 }
 
 #[test]

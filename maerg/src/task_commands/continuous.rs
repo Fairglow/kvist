@@ -1502,7 +1502,10 @@ pub(super) fn execute_review(
     let mut retained_observation = None;
     let outcome = (|| {
         let mut scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
-        let verification_scopes = (task.kind == TaskKind::ComplianceReview)
+        let refresh_verification = task.kind == TaskKind::ComplianceReview
+            || (task.kind == TaskKind::SecurityAudit
+                && is_rust_verification(source_tree.project_dir));
+        let verification_scopes = refresh_verification
             .then(|| verification_source_scopes(source_tree))
             .transpose()?;
         let SourceSnapshot {
@@ -1648,7 +1651,7 @@ pub(super) fn execute_review(
             require_current_verification_scopes(source_tree, scopes).map_err(|error| {
                 KvistError::ReviewVerificationHold {
                     reason: format!(
-                        "review inputs changed; retry verification and comparison: {error}"
+                        "review inputs changed; retry verification and review: {error}"
                     ),
                 }
             })?;

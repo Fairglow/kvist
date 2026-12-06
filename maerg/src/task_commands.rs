@@ -57,6 +57,7 @@ mod repair;
 pub mod review;
 mod run_reporting;
 pub(crate) mod task_brief;
+mod verification_log;
 mod verification_pause;
 
 /// Selects the first ready task in declared queue order, using the same
@@ -1755,6 +1756,22 @@ fn append_encoded_attempt(path: &Path, encoded: &str, operation: &'static str) -
         }
         Err(error) => return Err(error),
     };
+    let len = file
+        .metadata()
+        .map_err(|source| KvistError::Io {
+            operation: "check attempt journal capacity before append",
+            path: path.to_path_buf(),
+            source,
+        })?
+        .len();
+    if len.saturating_add(encoded.len() as u64).saturating_add(1) > MAX_ATTEMPT_JOURNAL_BYTES {
+        return Err(journal_error(
+            path,
+            &format!(
+                "append would exceed the {MAX_ATTEMPT_JOURNAL_BYTES}-byte attempt journal limit; retained history was not modified"
+            ),
+        ));
+    }
     file.write_all(encoded.as_bytes())
         .and_then(|()| file.write_all(b"\n"))
         .and_then(|()| file.sync_all())
@@ -1881,7 +1898,7 @@ fn read_attempt_journal(path: &Path) -> Result<AttemptJournal> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::libc::O_NOFOLLOW);
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
     }
     let mut file = options.open(path).map_err(|source| KvistError::Io {
         operation: "open attempt journal without following links",
@@ -1924,11 +1941,10 @@ fn read_attempt_journal(path: &Path) -> Result<AttemptJournal> {
             reason: "attempt journal grew or changed while it was read".to_owned(),
         });
     }
-    let contents =
-        String::from_utf8(bytes.clone()).map_err(|_| KvistError::TaskQueueUnavailable {
-            path: path.to_path_buf(),
-            reason: "attempt journal is not valid UTF-8".to_owned(),
-        })?;
+    let contents = std::str::from_utf8(&bytes).map_err(|_| KvistError::TaskQueueUnavailable {
+        path: path.to_path_buf(),
+        reason: "attempt journal is not valid UTF-8".to_owned(),
+    })?;
     let mut events = Vec::new();
     for (line_number, line) in contents.lines().enumerate() {
         if line.trim().is_empty() {
@@ -4662,7 +4678,8 @@ pub fn commit_accepted(project_dir: &Path, acceptance_id: &str, is_json: bool) -
 }
 
 const ATTEMPT_SCHEMA_VERSION: u32 = 1;
-const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 1_048_576;
+// Bounded headroom for retained history written with inline verifier output.
+const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 4 * 1_048_576;
 const MAX_ATTEMPT_EVENTS: usize = 1_024;
 const MAX_TASK_LOCK_BYTES: u64 = 1_024;
 const MAX_SCOPE_DEPTH: usize = 64;
@@ -7331,7 +7348,8 @@ pub(crate) fn run_selection(
 ) -> Result<(Option<PathBuf>, String)> {
     let config = crate::config::load(&project.project_dir)?;
     let policy = HandoffPolicy::new(&project.project_dir, &config);
-    let holds = inspect_run_handoffs(project, component, task_spec, &config, || policy.inputs())?;
+    let HandoffScan { holds, fenced } =
+        inspect_run_handoffs(project, component, task_spec, &config, || policy.inputs())?;
     let mut deferred = BTreeMap::<PathBuf, BTreeSet<String>>::new();
     let mut reports = Vec::new();
     for hold in holds {
@@ -7366,6 +7384,9 @@ pub(crate) fn run_selection(
 
     sav::install_handler();
     let mut skipped = BTreeSet::new();
+    for (context, error) in fenced {
+        report_workspace_skip(&context, &error, &mut skipped, &mut reports);
+    }
     let detached = config.task_run.detached_shelves;
     let mut settled = BTreeSet::new();
     let (awaiting, blocked, pending, in_progress, components) = loop {
@@ -7611,6 +7632,12 @@ struct RunHandoff {
     reason: String,
 }
 
+#[derive(Default)]
+struct HandoffScan {
+    holds: Vec<RunHandoff>,
+    fenced: Vec<(TaskContext, KvistError)>,
+}
+
 impl RunHandoff {
     fn diagnostic(&self) -> String {
         if self.phase.is_none() {
@@ -7636,7 +7663,7 @@ fn inspect_run_handoffs<'a>(
     task_spec: Option<&str>,
     config: &crate::config::ProjectConfig,
     policy: impl Fn() -> Result<(&'a str, &'a [u8])>,
-) -> Result<Vec<RunHandoff>> {
+) -> Result<HandoffScan> {
     let scoped = component.is_some() || task_spec.is_some();
     let contexts = if scoped {
         let component = project.resolve_component(component)?;
@@ -7647,7 +7674,7 @@ fn inspect_run_handoffs<'a>(
     } else {
         workspace_run_components(&project.project_dir)?
     };
-    let mut holds = Vec::new();
+    let mut scan = HandoffScan::default();
     for context in contexts {
         let queue = match read_queue(&context.component_dir) {
             Ok(queue) => queue,
@@ -7665,7 +7692,7 @@ fn inspect_run_handoffs<'a>(
         if let Some(CheckpointBlocker::Detached { shelves, .. }) =
             checkpoint::shelves::inspect(&context, &queue, config, false)?
         {
-            holds.extend(shelves.into_iter().filter_map(|shelf| {
+            scan.holds.extend(shelves.into_iter().filter_map(|shelf| {
                 if !matches!(shelf.state, "needs reconciliation" | "fenced")
                     || item
                         .as_ref()
@@ -7691,19 +7718,23 @@ fn inspect_run_handoffs<'a>(
             if config.task_run.detached_shelves && (task.item.is_some() || task_spec.is_none()) {
                 continue;
             }
-            if let Some(reason) =
-                verification_pause::Pause::inspect(&context, &queue, task, &policy)?
-            {
-                holds.push(RunHandoff {
+            match verification_pause::Pause::inspect(&context, &queue, task, &policy) {
+                Ok(Some(reason)) => scan.holds.push(RunHandoff {
                     component: context.component_path.clone(),
                     item: task.public_id().to_owned(),
                     phase: Some(task.id.clone()),
                     reason,
-                });
+                }),
+                Ok(None) => {}
+                Err(error) if !scoped && continuous::is_component_fence(&error) => {
+                    scan.fenced.push((context, error));
+                    break;
+                }
+                Err(error) => return Err(error),
             }
         }
     }
-    Ok(holds)
+    Ok(scan)
 }
 
 fn report_workspace_skip(
@@ -8829,17 +8860,8 @@ struct VerificationRecord<'a> {
     cancelled: bool,
     process_limit_exceeded: bool,
     nested_sandbox: bool,
-    stdout: &'a str,
-    stderr: &'a str,
-}
-
-fn append_verification(path: &Path, record: VerificationRecord<'_>) -> Result<()> {
-    let encoded =
-        serde_json::to_string(&record).map_err(|error| KvistError::TaskQueueUnavailable {
-            path: path.to_path_buf(),
-            reason: format!("cannot serialize verification record: {error}"),
-        })?;
-    append_encoded_attempt(path, &encoded, "append verification record")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_log: Option<PathBuf>,
 }
 
 /// Verifies the complete effective execution policy before external execution.
@@ -9534,9 +9556,11 @@ fn finalize_verification(
     if let Some(context) = journal_context {
         let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         let attempt_path = attempt_path(&context.component_dir, task_id)?;
-        append_verification(
+        let verification_log =
+            verification_log::retain(context, task_id, &command, &stdout, &stderr)?;
+        append_json_attempt(
             &attempt_path,
-            VerificationRecord {
+            &VerificationRecord {
                 phase: "verification",
                 task_id,
                 timestamp: &timestamp,
@@ -9548,9 +9572,9 @@ fn finalize_verification(
                 cancelled: *cancelled,
                 process_limit_exceeded,
                 nested_sandbox,
-                stdout: &stdout,
-                stderr: &stderr,
+                verification_log,
             },
+            "append verification record",
         )?;
     }
     Ok(VerificationResult {
@@ -10059,6 +10083,86 @@ mod tests {
             digest_path_tree(&directory.path().join("deep")).is_err(),
             "scope traversal must stop at its configured depth"
         );
+    }
+
+    #[test]
+    fn noisy_verification_does_not_crowd_out_attempt_disposition() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let project = TempDir::new().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let config = crate::config::load(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().into(),
+            component_dir: project.path().into(),
+            component_path: ".".into(),
+        };
+        let task = "noisy";
+        let journal = attempt_path(&context.component_dir, task).unwrap();
+        let noisy = "retained output from earlier verification\n".repeat(3_000);
+        for _ in 0..9 {
+            append_json_attempt(
+                &journal,
+                &serde_json::json!({"phase": "verification", "stdout": noisy}),
+                "write legacy fixture",
+            )
+            .unwrap();
+        }
+        let prior = read_attempt_journal(&journal).unwrap();
+        let original = fs::read(&journal).unwrap();
+        assert!(original.len() > 1_048_576);
+        let result = crate::sandbox::ExecutionResult {
+            output: Output {
+                status: ExitStatus::from_raw(1 << 8),
+                stdout: format!("useful failed assertion\n{noisy}").into_bytes(),
+                stderr: b"diagnostic stderr".to_vec(),
+            },
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let policy = crate::config::TestPolicy {
+            schema_version: 1,
+            working_directory: "component".into(),
+            environment_allowlist: vec![],
+            timeout_seconds: 1,
+            max_output_bytes: super::MAX_VERIFICATION_EVIDENCE_BYTES,
+            commands: vec![],
+        };
+        for _ in 0..24 {
+            let result = super::finalize_verification(
+                Some(&context),
+                task,
+                "fixture verifier",
+                &result,
+                &policy,
+                &config,
+                None,
+            )
+            .unwrap();
+            assert!(!result.success);
+            assert!(result.stdout.contains("useful failed assertion"));
+        }
+        append_encoded_attempt(&journal, r#"{"phase":"committed"}"#, "fixture disposition")
+            .unwrap();
+        let after = read_attempt_journal(&journal).unwrap();
+        assert!(fs::read(&journal).unwrap().starts_with(&original));
+        assert!(fs::metadata(&journal).unwrap().len() < original.len() as u64 + 16_384);
+        let verification = &after.events[prior.events.len()];
+        assert_eq!(verification["success"], false);
+        let log = project
+            .path()
+            .join(verification["verification_log"].as_str().unwrap());
+        let evidence = fs::read_to_string(log).unwrap();
+        assert!(evidence.contains("useful failed assertion"));
+        assert!(evidence.contains("diagnostic stderr"));
+        assert_eq!(after.events.last().unwrap()["phase"], "committed");
+
+        let before = fs::read(&journal).unwrap();
+        let too_large = "x".repeat(MAX_ATTEMPT_JOURNAL_BYTES as usize - before.len());
+        assert!(append_encoded_attempt(&journal, &too_large, "over-limit append").is_err());
+        assert_eq!(fs::read(&journal).unwrap(), before);
     }
 
     #[test]
