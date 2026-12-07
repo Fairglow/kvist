@@ -2270,6 +2270,21 @@ existing non-shelving approvals.
 Require the runtime directory to be ignored by Git so an ordinary add cannot
 stage a shelf. Previously created shelf refs are not changed; an orphaned ref
 still fences the missing slot.
+When `require_clean_checkout` is enabled, dispatch also checks the publishing
+worktree and index against the attached commit. Use bounded Git plumbing for
+staged paths, unignored new files, and the committed tree, then compare
+tracked files directly without checkout conversion, filters, or Git's
+assume-unchanged flags. Permit content-only changes to tracked component
+queues. Repeat the check at detached scheduling boundaries; report it as a
+project-wide hold, not a task failure. Do not start standalone shared-tree
+phases under this policy, and never clear dirt on the operator's behalf.
+Within a strict run, coalesce identical pre-dispatch deferrals within a
+component. A new published commit may change inputs shared across components:
+reconsider deferred tasks against that commit, not on every scheduler loop.
+For explicit shared-run archival under the strict policy, keep the existing
+attempt checks and exact revision-bound archive; use the same checkout gate
+to avoid treating ignored review evidence or unstaged queue edits as
+unpublished implementation.
 Stage the initial authenticated fence outside the active slot namespace and
 install the populated slot atomically without replacing an existing entry.
 Only then register a locked detached worktree without checkout. Populate its

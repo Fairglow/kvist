@@ -235,7 +235,8 @@ fn render_text(
                         output.push_str(&escape_text(item));
                     }
                 }
-                CheckpointBlocker::Unavailable { reason }
+                CheckpointBlocker::DirtyPublishingCheckout { reason }
+                | CheckpointBlocker::Unavailable { reason }
                 | CheckpointBlocker::RetainedRecovery { reason } => {
                     output.push_str("\n    ");
                     output.push_str(&escape_text(reason));
@@ -473,6 +474,9 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
     match blocker {
         CheckpointBlocker::UnassignedItem { .. } => "Checkpoint blocked: unassigned task",
         CheckpointBlocker::DirtyBaseline { .. } => "Checkpoint blocked: local edits",
+        CheckpointBlocker::DirtyPublishingCheckout { .. } => {
+            "Dispatch blocked: dirty publishing checkout"
+        }
         CheckpointBlocker::DefinitionMismatch { .. } => {
             "Checkpoint blocked: task definitions changed"
         }
@@ -567,6 +571,7 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             task_commands::keep_run_work_command(component)
         ),
         CheckpointBlocker::Deferred => "The run cannot attribute mixed changes to individual groups. Ready work can continue, but the next automatic checkpoint waits for the full queue to complete.".to_owned(),
+        CheckpointBlocker::DirtyPublishingCheckout { .. } => "Review the listed paths and commit intended changes or set drafts aside separately; Kvist will not move them.".to_owned(),
         CheckpointBlocker::Unavailable { .. } => {
             format!(
                 "Resolve the reported inspection error or run `{}` to diagnose retained run state. This is not a clean-baseline verdict.",
@@ -1546,5 +1551,44 @@ tasks:
             guidance.contains("kvist recover src run --keep-work"),
             "{guidance}"
         );
+    }
+
+    /// DESIGN.md#continuous-run-recovery: a dirty baseline that is only the
+    /// staged queue entry gets direct guidance toward the exact baseline
+    /// recovery flow; a dirty source path must not suggest it.
+    #[test]
+    fn dirty_baseline_guidance_names_baseline_recovery_only_for_a_staged_queue_entry() {
+        use crate::task_commands::DirtyPath;
+
+        let queue_only = CheckpointBlocker::DirtyBaseline {
+            paths: vec![DirtyPath {
+                path: "src/TODOS.yaml".to_owned(),
+                staged: true,
+                worktree: false,
+            }],
+        };
+        let guidance = checkpoint_guidance(&queue_only, Path::new("."));
+        assert!(
+            guidance.contains("`kvist recover . baseline`"),
+            "a staged queue entry must direct operators to baseline recovery: {guidance}"
+        );
+        assert!(
+            guidance.contains("git diff --cached"),
+            "ordinary dirty-baseline guidance is preserved: {guidance}"
+        );
+
+        let worktree_only = CheckpointBlocker::DirtyBaseline {
+            paths: vec![DirtyPath {
+                path: "src/main.rs".to_owned(),
+                staged: false,
+                worktree: true,
+            }],
+        };
+        let guidance = checkpoint_guidance(&worktree_only, Path::new("."));
+        assert!(
+            !guidance.contains("kvist recover"),
+            "a dirty worktree path is not a stale acceptance index entry: {guidance}"
+        );
+        assert!(guidance.contains("git diff --cached"), "{guidance}");
     }
 }

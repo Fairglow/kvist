@@ -19,6 +19,7 @@ pub(in crate::task_commands) fn run(
     pass: Pass<'_>,
 ) -> Result<String> {
     let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
+    let mut reported_deferrals = BTreeSet::new();
     let definition = continuous::definition_digest(&read_queue(&context.component_dir)?)?;
     eprintln!(
         "Execution mode for `{}`: detached task shelves (committed inputs, local item checkpoints).",
@@ -39,6 +40,9 @@ pub(in crate::task_commands) fn run(
                 || current_approval.approval_digest != approval.approval_digest,
             "execution approval changed while scheduling private tasks",
         )?;
+        if current.task_run.require_clean_checkout {
+            require_clean_checkout(context)?;
+        }
         let queue = read_queue(&context.component_dir)?;
         reject(
             continuous::definition_digest(&queue)? != definition,
@@ -145,6 +149,10 @@ pub(in crate::task_commands) fn run(
                 .retire_published()
                 .map_err(|error| stopped_operation(item, error))?;
             eprintln!("Local unaccepted detached checkpoint for `{item}`: {commit}");
+            if current.task_run.require_clean_checkout {
+                pass.deferred.clear();
+                reported_deferrals.clear();
+            }
             continue 'dispatch;
         }
         if unpublished.is_empty()
@@ -232,7 +240,15 @@ pub(in crate::task_commands) fn run(
                 }
                 PhaseDisposition::Deferred(error) => {
                     pass.deferred.insert(task.id.clone());
-                    eprintln!("{error}");
+                    if current.task_run.require_clean_checkout
+                        && let KvistError::TaskDeferred { reason, .. } = &error
+                    {
+                        if reported_deferrals.insert(reason.clone()) {
+                            eprintln!("Dispatch deferred before model inference: {reason}");
+                        }
+                    } else {
+                        eprintln!("{error}");
+                    }
                     run_reporting::phase(context, task, "pending (deferred)", next);
                 }
             }

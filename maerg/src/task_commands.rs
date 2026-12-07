@@ -37,6 +37,10 @@ mod agent_outcome;
 mod attention;
 mod checkpoint;
 pub(crate) use checkpoint::baseline::{command as baseline_recovery_command, recover_baseline};
+// Test-only re-export: the `checkpoint` module is private, so component
+// tests outside this module need a crate-visible path to name `DirtyPath`.
+#[cfg(test)]
+pub(crate) use checkpoint::DirtyPath;
 pub(crate) use checkpoint::publish_accepted_index;
 pub(crate) use checkpoint::shelves::recover_task_shelf;
 mod completion;
@@ -384,6 +388,9 @@ pub(crate) enum CheckpointBlocker {
     DirtyBaseline {
         paths: Vec<checkpoint::DirtyPath>,
     },
+    DirtyPublishingCheckout {
+        reason: String,
+    },
     DefinitionMismatch {
         ledger: String,
         active_item: Option<String>,
@@ -438,6 +445,14 @@ pub(crate) fn inspect_run(
     let checkpoint = crate::config::load(&context.project_dir).and_then(|config| {
         handoff_holds = shared_handoff_holds(context, queue, &config);
         if config.task_run.detached_shelves {
+            if dispatch
+                && config.task_run.require_clean_checkout
+                && let Err(error) = checkpoint::shelves::require_clean_checkout(context)
+            {
+                return Ok(Some(CheckpointBlocker::DirtyPublishingCheckout {
+                    reason: error.to_string(),
+                }));
+            }
             if let Some(retained) =
                 continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch)?
             {
@@ -1875,9 +1890,9 @@ fn append_json_attempt<T: Serialize>(
     append_encoded_attempt(path, &encoded, operation)
 }
 
-struct AttemptJournal {
-    events: Vec<Value>,
-    digest: String,
+pub(crate) struct AttemptJournal {
+    pub(crate) events: Vec<Value>,
+    pub(crate) digest: String,
 }
 
 fn read_attempt_journal(path: &Path) -> Result<AttemptJournal> {
@@ -2381,6 +2396,7 @@ fn assess_attempt_journal(
             "pending-human-disposition" | "human-finalized" => {
                 attempt.lifecycle_advanced = true;
             }
+            "verification-blocked" => {}
             "execution-finished"
             | "verification-finished"
             | verification_pause::PHASE
@@ -2837,9 +2853,7 @@ pub fn accept(
                     None
                 }
             });
-            let pre_queue_digest = head_queue_content
-                .as_ref()
-                .map(|b| format!("sha256:{}", hex::encode(sha2::Sha256::digest(b))));
+            let pre_queue_digest = head_queue_content.as_ref().map(|b| digest(b));
 
             let mut accepted_changes = vec![crate::vcs_commit::AcceptedChange {
                 path: queue_rel,
@@ -2875,9 +2889,7 @@ pub fn accept(
                             None
                         }
                     });
-                    let pre_digest = head_content
-                        .as_ref()
-                        .map(|b| format!("sha256:{}", hex::encode(sha2::Sha256::digest(b))));
+                    let pre_digest = head_content.as_ref().map(|b| digest(b));
                     let is_modified = match head_content {
                         Some(bytes) => bytes != content.as_bytes(),
                         None => true,
@@ -2994,7 +3006,9 @@ pub fn accept(
                             "command": "component-accept",
                             "acceptance_id": acceptance_id,
                             "state": "commit-pending",
-                            "message": format!("commit failed: {error}")
+                            "message": format!(
+                                "commit failed; acceptance {acceptance_id} remains pending for an exact retry: {error}"
+                            )
                         })
                         .to_string();
                         Err(KvistError::JsonCommandFailure {
@@ -4047,8 +4061,7 @@ pub fn finalize(
                         break;
                     }
                     if let Ok(bytes) = fs::read(&full_path) {
-                        let actual_digest =
-                            format!("sha256:{}", hex::encode(sha2::Sha256::digest(&bytes)));
+                        let actual_digest = digest(&bytes);
                         if let Some(ref expected) = change.post_digest
                             && expected != &actual_digest
                         {
@@ -4246,7 +4259,9 @@ pub fn finalize(
                             "command": "task-finalize",
                             "acceptance_id": attempt_id,
                             "state": "commit-pending",
-                            "message": format!("commit failed: {error}")
+                            "message": format!(
+                                "commit failed; acceptance {attempt_id} remains pending for an exact retry: {error}"
+                            )
                         })
                         .to_string();
                         Err(KvistError::JsonCommandFailure {
@@ -4696,7 +4711,7 @@ pub fn commit_accepted(project_dir: &Path, acceptance_id: &str, is_json: bool) -
 
 const ATTEMPT_SCHEMA_VERSION: u32 = 1;
 // Bounded headroom for retained history written with inline verifier output.
-const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 4 * 1_048_576;
+pub(crate) const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 8 * 1_048_576;
 const MAX_ATTEMPT_INVENTORY_BYTES: u64 = 32 * 1_048_576;
 const MAX_ATTEMPT_EVENTS: usize = 1_024;
 const MAX_TASK_LOCK_BYTES: u64 = 1_024;
@@ -5666,6 +5681,12 @@ fn execute_task_under_lock(
     };
     let context = validate(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
+    if !continuous && config.task_run.require_clean_checkout {
+        return Err(KvistError::TaskNotReady {
+            task_id: task_id.to_owned(),
+            reason: "clean-checkout policy refuses standalone shared-checkout execution; assign this phase to a delivery task in TODOS.yaml".to_owned(),
+        });
+    }
     if config.sandbox.is_none() {
         return Err(KvistError::UnapprovedExecutionPolicy {
             reason: "sandbox configuration is absent".to_owned(),
@@ -5952,6 +5973,13 @@ fn execute_task_under_lock(
                 task.public_id()
             ));
         }
+        // Recheck the shared Rust readiness prerequisites immediately before
+        // dispatch, after the authenticated handoff above has been admitted. A
+        // shared blocker stops the run here without inference and without a
+        // queue change, instead of surfacing only after authoring has run.
+        if rust_verification {
+            crate::rust_readiness::require_inputs(project_dir)?;
+        }
         let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
         mode.require_attempt(&attempt_id, false)?;
         if matches!(
@@ -5978,7 +6006,8 @@ fn execute_task_under_lock(
                 let lockfile = digest_path_tree(&source.project_dir.join("Cargo.lock"))?;
                 crate::rust_readiness::require_lockfile(source.project_dir)?;
                 if lockfile == scoped_digest(b"absent", b"") {
-                    return Err(crate::rust_readiness::blocked(KvistError::AgentEvidenceFailed {
+                    return Err(crate::rust_readiness::blocked(KvistError::VendoringUnavailable {
+                        path: source.project_dir.to_string_lossy().into_owned(),
                         reason: "Cargo.lock changed while capturing Rust verification inputs; retry with a stable workspace lockfile".into(),
                     }));
                 }
@@ -6681,11 +6710,16 @@ fn execute_task_under_lock(
                         )
                     } else if verify_res.nested_sandbox {
                         if environment_recovery_started {
+                            // Lead with the host prerequisite: the one focused
+                            // recovery already ran, and no task-owned edit changes
+                            // the approved in-sandbox verifier. Retained evidence
+                            // stays behind it.
                             let reason = attempt.cause(
                                 None,
                                 &format!(
-                                    "{verification_cause} The focused recovery round did not resolve it. {}\n\nEarlier evidence:\n{}",
-                                    repair::NESTING_RECOVERY_ACTION,
+                                    "{}\n{} The focused recovery round did not resolve it.\n\nEarlier evidence:\n{}",
+                                    repair::REPEATED_NESTING_PREREQUISITE,
+                                    verification_cause,
                                     history.cause(),
                                 ),
                             );
@@ -6993,7 +7027,14 @@ fn execute_task_under_lock(
                                 return Ok(format!(
                                     "task `{task_id}` execution and verification completed; human acceptance remains pending.\n\nAnswer:\n{answer}\n\nAttempt: {attempt_id}\nLogs written to: {}",
                                     run_result.log_path.display(),
-                                    answer = task_run_answer(&run_result.stdout)
+                                    answer = task_run_answer(
+                                        redact_bounded(
+                                            run_result.stdout.clone(),
+                                            &redactions,
+                                            MAX_VERIFICATION_EVIDENCE_BYTES,
+                                        )
+                                        .as_str()
+                                    )
                                 ));
                             }
 
@@ -7010,7 +7051,14 @@ fn execute_task_under_lock(
                                 run_result.log_path.display(),
                                 decisions::component_argument(component_path),
                                 item = task.public_id(),
-                                answer = task_run_answer(&run_result.stdout),
+                                answer = task_run_answer(
+                                    redact_bounded(
+                                        run_result.stdout.clone(),
+                                        &redactions,
+                                        MAX_VERIFICATION_EVIDENCE_BYTES,
+                                    )
+                                    .as_str()
+                                ),
                             ))
                         } else {
                             if task.kind == TaskKind::ContractTest && verify_res.tests_failed {
@@ -7066,15 +7114,38 @@ fn execute_task_under_lock(
                             &evidence_redactions(&config),
                             MAX_VERIFICATION_EVIDENCE_BYTES,
                         );
+                        let diagnostics = sequence.diagnostics(crate::agent::error_stop(&err));
                         let blocker_reason = attempt.cause(
                             Some(&history.cause()),
                             &format!(
                                 "{verification_label} blocked: {verification_error}\n{}",
-                                sequence
-                                    .diagnostics(crate::agent::error_stop(&err))
-                                    .message()
+                                diagnostics.message()
                             ),
                         );
+                        append_json_attempt(
+                            &agent_attempt_path,
+                            &serde_json::json!({
+                                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                                "attempt_id": attempt_id,
+                                "task_id": task_id,
+                                "item": task.public_id(),
+                                "phase": "verification-blocked",
+                                "result": "error",
+                                "command": verification_label,
+                                "error": verification_error,
+                                "model_sequence": diagnostics,
+                            }),
+                            "append blocked verification diagnostics",
+                        )
+                        .map_err(|recording| {
+                            unresolved_run_error(
+                                &context,
+                                task_id,
+                                &attempt_id,
+                                &blocker_reason,
+                                &recording,
+                            )
+                        })?;
                         let transition_at =
                             Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
                         let _ = transition_locked(
@@ -7167,7 +7238,14 @@ fn execute_task_under_lock(
                     run_result.log_path.display(),
                     decisions::component_argument(component_path),
                     item = task.public_id(),
-                    answer = task_run_answer(&run_result.stdout),
+                    answer = task_run_answer(
+                        redact_bounded(
+                            run_result.stdout.clone(),
+                            &redactions,
+                            MAX_VERIFICATION_EVIDENCE_BYTES,
+                        )
+                        .as_str()
+                    ),
                 ))
             }
         } else {
@@ -7448,14 +7526,17 @@ pub(crate) fn run_selection(
         report_workspace_skip(&context, &error, &mut skipped, &mut reports);
     }
     let detached = config.task_run.detached_shelves;
+    let strict_checkout = config.task_run.require_clean_checkout;
     let mut settled = BTreeSet::new();
-    let (awaiting, blocked, pending, in_progress, components) = loop {
+    let (awaiting, blocked, pending, in_progress, dependency_ready, deferred_ready, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
         let mut awaiting = 0;
         let mut blocked = 0;
         let mut pending = 0;
         let mut in_progress = 0;
+        let mut dependency_ready = 0;
+        let mut deferred_ready = 0;
         let mut components = Vec::new();
         for context in &contexts {
             if sav::take_interrupted() {
@@ -7487,6 +7568,9 @@ pub(crate) fn run_selection(
                 }
             };
             if has_work {
+                let anchor = strict_checkout
+                    .then(|| checkpoint::head_branch(context))
+                    .transpose()?;
                 match continuous::run_workspace_component(
                     context,
                     stream,
@@ -7497,6 +7581,14 @@ pub(crate) fn run_selection(
                         reports.push(report);
                         ran = true;
                         if detached {
+                            if let Some(anchor) = anchor
+                                && checkpoint::head_branch(context)? != anchor
+                            {
+                                // A detached checkpoint can repair a peer's build inputs.
+                                // Reconsider deferred work only after the committed base moves.
+                                settled.clear();
+                                deferred.values_mut().for_each(BTreeSet::clear);
+                            }
                             settled.insert(context.component_path.clone());
                         }
                         continue;
@@ -7514,6 +7606,12 @@ pub(crate) fn run_selection(
                 }
             }
             for task in crate::task_queue::current_phases(&queue.tasks) {
+                if strict_checkout && task_is_ready(task, &queue.tasks) {
+                    dependency_ready += 1;
+                    if deferred_tasks.contains(&task.id) {
+                        deferred_ready += 1;
+                    }
+                }
                 match task.status {
                     TaskStatus::Blocked => blocked += 1,
                     TaskStatus::Pending => pending += 1,
@@ -7529,7 +7627,15 @@ pub(crate) fn run_selection(
             }
         }
         if !ran {
-            break (awaiting, blocked, pending, in_progress, components);
+            break (
+                awaiting,
+                blocked,
+                pending,
+                in_progress,
+                dependency_ready,
+                deferred_ready,
+                components,
+            );
         }
     };
     let exhaustion = if deferred.values().any(|tasks| !tasks.is_empty()) {
@@ -7546,6 +7652,11 @@ pub(crate) fn run_selection(
         "Project tasks awaiting decisions: {awaiting}.\n\
          Remaining in inspected queues: {blocked} blocked, {pending} pending, {in_progress} in progress."
     );
+    if strict_checkout && pending > 0 {
+        summary.push_str(&format!(
+            "\nDependency-ready pending phases: {dependency_ready}; deferred this pass: {deferred_ready}. Dependency readiness does not imply dispatch eligibility."
+        ));
+    }
     if awaiting > 0 {
         summary.push_str("\n\nReview queued decisions:\n");
         summary.push_str(&components.join("\n"));
@@ -8284,6 +8395,7 @@ impl RunPolicyApproval {
              Bubblewrap backend: {:?} ({})\n\
              Local checkpoint mode: {}\n\
              Detached task shelves: {}\n\
+             Require clean publishing checkout: {}\n\
              Policy revision: {}\n\
              Approval persists for this project/worktree until the policy changes. \
              Only approve if you trust these executables and have reviewed the effective \
@@ -8301,6 +8413,7 @@ impl RunPolicyApproval {
             } else {
                 "disabled"
             },
+            material.task_run.require_clean_checkout,
             approval.approval_digest,
         );
         crate::presentation::sanitize(&prompt)
@@ -9884,6 +9997,90 @@ mod tests {
     }
 
     #[test]
+    fn verification_pause_requires_recovery_and_the_same_inputs() {
+        let project = TempDir::new().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: ".".into(),
+        };
+        let blocked = task("code", TaskStatus::Blocked, &[]);
+        let queue = read_queue(&context.component_dir).unwrap();
+        let source = context.source();
+        let journal = attempt_path(&context.component_dir, &blocked.id).unwrap();
+        let at = Timestamp::now().unwrap();
+        let lock = TaskLock::for_context(&context, &blocked.id, &at).unwrap();
+        let attempt = agent_outcome::AgentAttempt {
+            context: &context,
+            source,
+            lock: &lock,
+            task_id: &blocked.id,
+            item: &blocked.id,
+            attempt_id: "attempt-0001",
+            journal: &journal,
+            redactions: &[],
+        };
+        append_json_attempt(
+            &journal,
+            &serde_json::json!({
+                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                "phase": "prepared", "task_id": blocked.id, "attempt_id": "attempt-0001",
+            }),
+            "write fixture attempt",
+        )
+        .unwrap();
+        verification_pause::Pause::record(
+            &attempt,
+            &queue,
+            &blocked,
+            "policy",
+            b"fixture secret",
+            true,
+            None,
+            verification_source_scopes(source).unwrap(),
+            vec![],
+            false,
+        )
+        .unwrap();
+        let load = |task: &Task, secret: &[u8]| {
+            verification_pause::Pause::load(&context, source, &queue, task, "policy", secret)
+        };
+        // The authenticated handoff refuses replay until explicit recovery.
+        assert!(load(&blocked, b"fixture secret").is_err());
+        let mut pending = blocked.clone();
+        pending.status = TaskStatus::Pending;
+        // With the same authority and unchanged inputs, verification is
+        // admitted without model replay: the retained attempt and scopes are
+        // exact and nothing is reported changed.
+        let resume = load(&pending, b"fixture secret")
+            .expect("authenticated handoff")
+            .expect("retained verification pause");
+        assert_eq!(resume.pause.attempt_id, "attempt-0001");
+        assert!(resume.pause.needs_finalization);
+        assert!(resume.changed.is_empty());
+        assert_eq!(resume.scopes, verification_source_scopes(source).unwrap());
+        // A different execution secret cannot authenticate the retained input.
+        assert!(load(&pending, b"other secret").is_err());
+        // Drift in a retained component input must hold the handoff with
+        // task-local recovery guidance instead of silently resuming.
+        fs::create_dir_all(source.component_dir.join("src")).unwrap();
+        fs::write(
+            source.component_dir.join("src/lib.rs"),
+            "pub fn drifted() {}\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            load(&pending, b"fixture secret"),
+            Err(super::KvistError::TaskDeferred { reason, .. })
+                if reason.contains("Inputs changed since verification was paused")
+                    && reason.contains("component src/")
+                    && reason.contains("kvist task finalize . code attempt-0001 reset")
+        ));
+        lock.release().unwrap();
+    }
+
+    #[test]
     fn shared_verification_can_recheck_source_drift_with_retained_regressions() {
         let project = TempDir::new().unwrap();
         crate::init::initialize(project.path()).unwrap();
@@ -10123,11 +10320,9 @@ mod tests {
             "oversized files must not be fully materialized"
         );
         let oversized_journal = directory.path().join("oversized.jsonl");
-        fs::write(
-            &oversized_journal,
-            vec![b'x'; MAX_ATTEMPT_JOURNAL_BYTES as usize + 1],
-        )
-        .expect("write oversized journal");
+        fs::File::create(&oversized_journal)
+            .and_then(|file| file.set_len(MAX_ATTEMPT_JOURNAL_BYTES + 1))
+            .expect("create oversized journal");
         assert!(
             read_attempt_journal(&oversized_journal).is_err(),
             "journal reads must reject a file before it exceeds their bounded handle read"
@@ -10161,7 +10356,7 @@ mod tests {
         let task = "noisy";
         let journal = attempt_path(&context.component_dir, task).unwrap();
         let noisy = "retained output from earlier verification\n".repeat(3_000);
-        for _ in 0..9 {
+        for _ in 0..33 {
             append_json_attempt(
                 &journal,
                 &serde_json::json!({"phase": "verification", "stdout": noisy}),
@@ -10171,7 +10366,7 @@ mod tests {
         }
         let prior = read_attempt_journal(&journal).unwrap();
         let original = fs::read(&journal).unwrap();
-        assert!(original.len() > 1_048_576);
+        assert!(original.len() > 4 * 1_048_576);
         let result = crate::sandbox::ExecutionResult {
             output: Output {
                 status: ExitStatus::from_raw(1 << 8),

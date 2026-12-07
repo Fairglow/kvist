@@ -825,6 +825,81 @@ mod tests {
     }
 
     #[test]
+    fn rejected_batch_preserves_original_bytes_and_steers_on_the_confirmed_no_write() {
+        let root = component();
+        let path = root.path().join("tests").join("a.rs");
+        fs::write(&path, "alpha\n").unwrap();
+        // The second edit matches only text produced by the first, so the batch
+        // composes dependent replacements against one starting revision; the
+        // third edit matches nothing at all.
+        let calls = [
+            raw_edit("first", "tests/a.rs", "alpha", "beta"),
+            raw_edit("second", "tests/a.rs", "beta", "gamma"),
+            raw_edit("third", "tests/a.rs", "absent", "nope"),
+        ];
+        let plan = super::super::authorize_intents(root.path(), &calls, &BrokerPolicy::default());
+        assert!(
+            plan.effects.is_empty(),
+            "an invalid match must refuse the whole batch: {plan:?}"
+        );
+        assert_eq!(plan.dropped.len(), 3);
+        assert!(
+            plan.dropped
+                .iter()
+                .all(|drop| drop.reason.contains("found no match")),
+            "{:?}",
+            plan.dropped
+        );
+
+        // Steering: every participating call receives its own confirmed
+        // no-write result, and no edit in the rejected batch was written.
+        let turn = super::super::ModelTurn {
+            text: "apply a rejected batch".to_owned(),
+            reasoning: None,
+            tool_intents: calls
+                .iter()
+                .map(|call| ToolIntent {
+                    id: call.id.clone(),
+                    provider_id: call.provider_id.clone(),
+                    name: call.name.clone(),
+                    arguments: call.arguments.clone(),
+                })
+                .collect(),
+            finish_reason: sav::FinishReason::ToolCalls,
+            provider: sav::LocalModelProvider::LlamaServer,
+            model: "fixture".to_owned(),
+            response_id: None,
+            provider_request_id: None,
+            timings: None,
+            usage: None,
+        };
+        let steer = super::super::authorize_turn(root.path(), &turn, &BrokerPolicy::default());
+        assert!(steer.effects.is_empty());
+        assert!(steer.dropped.is_empty(), "drops become read records");
+        assert_eq!(steer.reads.len(), 3);
+        for read in &steer.reads {
+            assert_eq!(read.outcome, super::super::ReadOutcome::Failed);
+            assert!(
+                read.content.contains("found no match"),
+                "per-call reason: {}",
+                read.content
+            );
+            assert!(read.content.contains("(not applied)"), "{}", read.content);
+            assert!(
+                read.content
+                    .contains("no edit in the rejected batch was written"),
+                "rejection must steer: {}",
+                read.content
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(&path).expect("original bytes"),
+            "alpha\n",
+            "a rejected batch must preserve the original bytes"
+        );
+    }
+
+    #[test]
     fn oversized_batch_leaves_other_destinations_authorized() {
         let root = component();
         let path = root.path().join("tests/a.txt");

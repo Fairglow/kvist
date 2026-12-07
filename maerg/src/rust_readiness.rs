@@ -19,6 +19,20 @@ pub(crate) fn applies(project: &Path) -> bool {
     project.join("Cargo.lock").is_file()
 }
 
+/// Recheck the shared readiness prerequisites immediately before dispatching
+/// protected work: the selected Cargo identity, the executable Rust tools, and
+/// the root lockfile a locked build is enforced against.
+///
+/// [`inspect`] reports the same prerequisites for project inspection, so a
+/// shared blocker is diagnosed before inference instead of after authoring. A
+/// readiness loss that happens later is still classified as
+/// [`KvistError::RustVerificationNotReady`] so completed authoring can be
+/// retained and verified without inference.
+pub(crate) fn require_inputs(project: &Path) -> Result<()> {
+    inspect(project)?;
+    require_lockfile(project)
+}
+
 pub(crate) fn require_lockfile(project: &Path) -> Result<()> {
     if !applies(project) {
         return Err(blocked(KvistError::VendoringUnavailable {

@@ -11,7 +11,10 @@ use nix::{
 };
 
 use super::AgentExecutionRequest;
-use crate::{KvistError, Result, component_documents::MAX_COMPONENT_DOCUMENT_BYTES};
+use crate::{
+    KvistError, Result, component_documents::MAX_COMPONENT_DOCUMENT_BYTES,
+    task_commands::MAX_ATTEMPT_JOURNAL_BYTES,
+};
 
 const MAX_CONTEXT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INITIAL_MESSAGE_BYTES: usize = 8 * 1024;
@@ -188,7 +191,7 @@ pub(crate) fn guidance_path(component: &Path, language: &str) -> Result<Option<P
 }
 
 /// Opens every path segment descriptor-relatively without following links.
-fn read_file(path: &Path, remaining: usize) -> Result<String> {
+fn read_file(path: &Path, bound: usize) -> Result<String> {
     let path = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -241,11 +244,10 @@ fn read_file(path: &Path, remaining: usize) -> Result<String> {
     .map_err(|error| io_error(error.into()))?;
     let mut file = File::from(descriptor);
     let before = file.metadata().map_err(io_error)?;
-    let bound = remaining.min(MAX_COMPONENT_DOCUMENT_BYTES as usize);
     if !before.is_file() || crate::filesystem::is_link_like(&before) || before.len() > bound as u64
     {
         return Err(invalid(format!(
-            "`{}` must be a regular file within the 1 MiB per-file and 4 MiB aggregate bounds",
+            "`{}` must be a regular file within the {bound}-byte read budget",
             path.display()
         )));
     }
@@ -289,7 +291,8 @@ pub(super) fn system_context(
             return Err(invalid("selected context path exceeds 4096 bytes"));
         }
         let (alias, host_path) = source(request, selected)?;
-        let contents = read_file(&host_path, MAX_CONTEXT_BYTES - bytes)?;
+        let bound = (MAX_CONTEXT_BYTES - bytes).min(MAX_COMPONENT_DOCUMENT_BYTES as usize);
+        let contents = read_file(&host_path, bound)?;
         bytes += contents.len();
         if documents.insert(alias, contents).is_some() {
             return Err(invalid(format!("artifact `{alias}` was selected twice")));
@@ -435,7 +438,7 @@ fn selected_task(
             let journal = component_dir
                 .join(".kvist-attempts")
                 .join(format!("{}.jsonl", earlier.id));
-            match read_file(&journal, MAX_COMPONENT_DOCUMENT_BYTES as usize) {
+            match read_file(&journal, MAX_ATTEMPT_JOURNAL_BYTES as usize) {
                 Ok(text) => {
                     crate::task_commands::task_brief::retained_verification(&text, &earlier.id)
                         .map_err(|error| {

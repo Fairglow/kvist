@@ -10346,9 +10346,9 @@ tasks:
     item: "detached-task-shelves"
     title: "Integrate opt-in detached worktree scheduling and status"
     description: "Bind detached execution to approved item-checkpoint policy. Reuse one workspace across serial phases; dispatch independent ready tasks only after known effects park and release dependants only after guarded publication."
-    context: "Expose parked, needs reconciliation and fenced separately. Preserve other run modes and retained shared-worktree runs."
+    context: "Expose parked, needs reconciliation and fenced separately. The approval-bound require_clean_checkout policy allows only unstaged edits to tracked component queues; it never falls back to standalone shared-tree execution. Preserve retained shared-worktree runs for explicit recovery."
     purpose: "Let independent tasks verify without seeing unfinished task effects."
-    expected_outcome: "White-box tests verify opt-in scoping, park-and-continue scheduling, dependency release, cancellation fences, and recovery without overwrites."
+    expected_outcome: "White-box tests verify opt-in scoping, park-and-continue scheduling, dependency release, cancellation fences, clean checkout admission, and recovery without overwrites."
     kind: implementation
     status: pending
     depends_on:
@@ -10368,7 +10368,7 @@ tasks:
     description: "From public interfaces only, park one task after writing tracked and new source, checkpoint an independent task, then resume after disjoint and overlapping target changes."
     context: "Use a disposable repository with staged, unstaged, ignored and stash data unrelated to either task."
     purpose: "Verify task separation and preservation through the operator interfaces."
-    expected_outcome: "Independent tests cover unchanged, disjoint, conflicting and interrupted recovery without altering unrelated checkout or stash state."
+    expected_outcome: "Independent tests cover unchanged, disjoint, conflicting and interrupted recovery without altering unrelated checkout or stash state. In strict mode test tracked and untracked dirt, staged queue changes, allowed unstaged queue edits, and refusal of standalone shared-tree execution before inference."
     kind: contract-test
     status: pending
     depends_on:
@@ -10381,6 +10381,7 @@ tasks:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
       completed_at: null
+      - "contract_detached_clean_checkout"
     blocked_reason: null
     recovery_state: null
   - id: "maerg-detached-task-shelves-source-review"

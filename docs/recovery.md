@@ -13,10 +13,13 @@ the task run succeeded.
 If verification produces a large transcript, follow `verification_log` in the
 phase's attempt journal to the bounded redacted capture under the component's
 `.kvist/logs/`. The journal itself records the command and verdict, not the
-transcript. An unresolved attempt still needs explicit recovery: a timeout
-does not prove that earlier repair edits were rolled back. On a later
-project-wide run, a component with unreadable attempt history is reported
-and skipped; its queue and evidence are left untouched.
+transcript. Kvist allows up to 8 MiB per task-phase journal, including older
+journals with inline output. This bounds the cost of reading local evidence;
+it is not a verifier output or model-context budget. An unresolved attempt
+still needs explicit recovery: a timeout does not prove that earlier repair
+edits were rolled back. On a later project-wide run, a component with
+unreadable attempt history is reported and skipped; its queue and evidence
+are left untouched.
 
 ## Stale component intent
 
@@ -150,8 +153,9 @@ project-wide run may list ready tasks and dispatch no models if they all
 share the same broken build input; changing models won't help. A
 formatter diff or parse error is not a failed contract assertion. A pending
 task deferred at preflight needs no task reset. If the failure arose after
-authoring, follow the retained attempt's recovery instructions instead. These
-checks do not park work or isolate the shared checkout.
+authoring, follow the retained attempt's recovery instructions instead.
+Preflight alone does not isolate edits left in a shared checkout; enable
+detached shelves to keep unfinished task code out of that checkout.
 
 Before spending another repair round, compare the first failing assertion
 and command across attempts. If several tasks hit the same host prerequisite,
@@ -186,6 +190,18 @@ Set `kind = "git"` in `[vcs]`, and set `detached_shelves = true` and
 Finish any retained shared-checkout run under its original policy before
 switching, then review and reapprove the execution policy. The option is off
 by default; turning it off does not clear retained shelves.
+
+For projects that also require a clean publishing checkout, set
+`require_clean_checkout = true` in `[task_run]` before reapproving. Only
+unstaged content edits to existing component `TODOS.yaml` files may remain;
+task definitions and prerequisites still need to match the committed
+baseline. Commit reviewed changes, or preserve drafts in a separate
+worktree, before dispatch. Kvist will report unexpected files but will not
+automatically shelve operator changes it cannot attribute to a task.
+Use a delivery task rather than a standalone shared-checkout phase.
+After the publishing checkout is clean, preview
+`kvist recover COMPONENT run --archive` to close a reconciled legacy run
+without moving its ignored review evidence or changing its queue.
 
 `kvist status COMPONENT` shows parked, reconciliation, and fenced states.
 Commit the approved intent and required source and test inputs before

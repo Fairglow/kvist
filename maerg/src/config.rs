@@ -594,6 +594,9 @@ pub struct TaskRunConfig {
     /// Use a private committed source projection per delivery item.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub detached_shelves: bool,
+    /// Require a clean publishing checkout before detached task dispatch.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub require_clean_checkout: bool,
 }
 
 /// Component advisory review policy.
@@ -875,6 +878,12 @@ fn parse(config_path: &Path, project_root: &Path, contents: &str) -> Result<Proj
         return Err(invalid_configuration(
             config_path,
             "`task_run.detached_shelves` requires Git and `task_run.commit = \"item\"`",
+        ));
+    }
+    if task_run.require_clean_checkout && !task_run.detached_shelves {
+        return Err(invalid_configuration(
+            config_path,
+            "`task_run.require_clean_checkout` requires `task_run.detached_shelves = true`",
         ));
     }
     Ok(ProjectConfig {

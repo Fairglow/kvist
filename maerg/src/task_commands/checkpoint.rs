@@ -27,8 +27,9 @@ pub(super) mod baseline;
 mod inspection;
 mod process;
 pub(super) mod shelves;
+pub(crate) use inspection::DirtyPath;
+pub(super) use inspection::inspect_changes;
 pub(super) use inspection::inspect_scope;
-pub(super) use inspection::{DirtyPath, inspect_changes};
 use process::{advance, git};
 
 const COAUTHOR: &str = "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>";

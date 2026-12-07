@@ -396,6 +396,7 @@ fn snapshot(context: &TaskContext, decision: bool) -> Result<Snapshot> {
 #[derive(Default)]
 struct Budget {
     bytes: usize,
+    journal_bytes: u64,
     entries: usize,
 }
 
@@ -407,6 +408,20 @@ impl Budget {
             return Err(fail(
                 path,
                 "capture exceeds 8 MiB or 10000 entries; no input was silently omitted",
+            ));
+        }
+        Ok(())
+    }
+
+    fn add_journal(&mut self, bytes: usize, path: &Path) -> Result<()> {
+        self.add(0, path)?;
+        self.journal_bytes = self.journal_bytes.saturating_add(bytes as u64);
+        if self.journal_bytes > MAX_ATTEMPT_INVENTORY_BYTES {
+            return Err(fail(
+                path,
+                format!(
+                    "capture exceeds {MAX_ATTEMPT_INVENTORY_BYTES} bytes of attempt journals; no journal was silently omitted"
+                ),
             ));
         }
         Ok(())
@@ -434,8 +449,17 @@ fn tree(
     }
     let metadata = fs::symlink_metadata(&path).map_err(|error| fail(&path, error.to_string()))?;
     if metadata.is_file() {
-        let bytes = read_bytes(&path)?;
-        budget.add(bytes.len(), &path)?;
+        let bytes = if relative.parent() == Some(Path::new(".kvist-attempts"))
+            && relative.extension().is_some_and(|ext| ext == "jsonl")
+        {
+            let bytes = storage::read_journal_bytes(&path)?;
+            budget.add_journal(bytes.len(), &path)?;
+            bytes
+        } else {
+            let bytes = read_bytes(&path)?;
+            budget.add(bytes.len(), &path)?;
+            bytes
+        };
         bindings.insert(format!("local/{key}"), digest(&bytes));
     } else {
         budget.add(0, &path)?;

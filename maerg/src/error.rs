@@ -692,6 +692,14 @@ pub enum KvistError {
         /// Details of the local overlap.
         reason: String,
     },
+    /// Strict detached task dispatch needs a clean publishing checkout.
+    #[error(
+        "task dispatch requires a clean publishing checkout: {reason}. Review the paths and commit intended changes or set drafts aside in a separate worktree. This check does not modify files"
+    )]
+    TaskCheckoutDirty {
+        /// Bounded path list or inspection failure.
+        reason: String,
+    },
     /// A task requires verification but the test-command policy has changed or is not approved.
     #[error(
         "unapproved test-command policy has changed or has not been approved. Run `kvist task approve-policy` to approve it. Current hash: {current_hash}, expected: {expected_hash:?}"

@@ -178,6 +178,19 @@ mode applies to continuous and explicitly selected delivery-task runs only,
 not standalone phases or retained runs started in the shared checkout.
 Standalone execution cannot bypass an active shelf in the same component.
 
+Set `require_clean_checkout = true` in `[task_run]` to require a clean
+publishing checkout before dispatch. This separately approval-bound setting
+requires `detached_shelves = true`. Staged changes, unignored new files, and
+modifications or deletions of tracked files block dispatch anywhere in the
+project. The only exception is an unstaged content edit to an existing
+component `TODOS.yaml`; it does not waive committed-input checks. Status
+reports the checkout hold when there is ready work. Kvist asks the operator
+to review, commit, or set aside unexpected files and does not move or delete
+them. Explicit standalone phase runs cannot fall back to the shared checkout
+under this policy. `kvist recover COMPONENT run --archive` can close a
+reconciled retained shared run against this clean baseline, leaving ignored
+review evidence and unstaged queue edits untouched.
+
 The canonical queue and decision actions remain in the original project.
 Status distinguishes **parked**, **needs reconciliation**, and **fenced** work
 by delivery-task identity and reason, without displaying saved file content.

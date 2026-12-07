@@ -16,6 +16,7 @@ use crate::task_commands::{
 };
 use crate::task_queue::valid_task_id;
 
+mod cleanliness;
 mod dispatch;
 mod landing;
 mod queue;
@@ -26,6 +27,7 @@ pub(in crate::task_commands) mod schedule;
 mod status;
 mod tree;
 
+pub(in crate::task_commands) use cleanliness::require_clean_checkout;
 pub(crate) use recovery::recover_task_shelf;
 pub(crate) use status::ShelfStatus;
 pub(in crate::task_commands) use status::{inspect, needs_attention};

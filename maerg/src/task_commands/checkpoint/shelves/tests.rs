@@ -10,6 +10,44 @@ use crate::task_queue::{
 
 const SECRET: &[u8] = b"detached shelf fixture";
 
+#[test]
+fn clean_dispatch_allows_only_unstaged_component_queue_edits() {
+    let repo = Repo::new();
+    for name in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {
+        repo.write(&format!("component/{name}"), "intent\n");
+    }
+    repo.write("component/tests/TODOS.yaml", "ordinary tracked fixture\n");
+    repo.write(".gitignore", "/ignored-runtime/\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "admission fixture"]);
+    repo.write("component/TODOS.yaml", "updated queue\n");
+    fs::create_dir(repo.directory.path().join("ignored-runtime")).unwrap();
+    repo.write("ignored-runtime/receipt", "private runtime evidence\n");
+    require_clean_checkout(&repo.context).unwrap();
+
+    repo.git(&["add", "component/TODOS.yaml"]);
+    let staged = require_clean_checkout(&repo.context)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        staged.contains("\"component/TODOS.yaml\" (staged)"),
+        "{staged}"
+    );
+    repo.git(&["restore", "--staged", "--", "component/TODOS.yaml"]);
+
+    repo.git(&["update-index", "--assume-unchanged", "unrelated"]);
+    repo.write("unrelated", "hidden peer modifications\n");
+    repo.write("component/tests/TODOS.yaml", "not a component queue\n");
+    let dirty = require_clean_checkout(&repo.context)
+        .unwrap_err()
+        .to_string();
+    assert!(dirty.contains("\"unrelated\" (modified)"), "{dirty}");
+    assert!(
+        dirty.contains("\"component/tests/TODOS.yaml\" (modified)"),
+        "{dirty}"
+    );
+}
+
 fn lock(repo: &Repo) -> TaskLock {
     repo.write(".git/info/exclude", ".kvist/task-shelves/\n");
     TaskLock::for_context(&repo.context, "shelf-fixture", &Timestamp::now().unwrap()).unwrap()
@@ -215,6 +253,53 @@ fn shelf_reservation_interruption_does_not_expose_an_incomplete_slot() {
 
 #[test]
 fn approved_landing_recovery_finishes_an_exact_partial_installation() {
+    // The fixture reproduces exact POSIX ACL metadata through the
+    // `system.posix_acl_access` xattr. A filesystem or lane without POSIX ACL
+    // support cannot build the fixture; following the portable-lane
+    // convention, report the missing prerequisite instead of failing. The
+    // probe must cover every ACL the fixture writes: the default owner/mask/
+    // other set and the named-user entry, so a lane that supports a minimal
+    // ACL but rejects named users still reports rather than panics.
+    let probe = tempfile::tempdir().unwrap();
+    // A minimal valid POSIX ACL: version, owner@, mask, other@ entries.
+    let probe_acl = [
+        2, 0, 0, 0, // Linux ACL version
+        1, 0, 6, 0, 255, 255, 255, 255, // Owner
+        4, 0, 0, 0, 255, 255, 255, 255, // Owning group (mask)
+        32, 0, 0, 0, 255, 255, 255, 255, // Other
+    ];
+    // The fixture ACL shape: version, owner@, named user 12345, owning group,
+    // mask and other@ entries, exactly as applied by `set_acl` below.
+    let probe_fixture_acl = [
+        2, 0, 0, 0, // Linux ACL version
+        1, 0, 6, 0, 255, 255, 255, 255, // Owner
+        2, 0, 4, 0, 57, 48, 0, 0, // Named user 12345
+        4, 0, 0, 0, 255, 255, 255, 255, // Owning group
+        16, 0, 4, 0, 255, 255, 255, 255, // Mask
+        32, 0, 0, 0, 255, 255, 255, 255, // Other
+    ];
+    if rustix::fs::fsetxattr(
+        File::open(probe.path()).unwrap(),
+        "system.posix_acl_access",
+        &probe_acl,
+        rustix::fs::XattrFlags::empty(),
+    )
+    .is_err()
+    {
+        eprintln!("skip: this lane cannot set POSIX ACL xattrs");
+        return;
+    }
+    if rustix::fs::fsetxattr(
+        File::open(probe.path()).unwrap(),
+        "system.posix_acl_access",
+        &probe_fixture_acl,
+        rustix::fs::XattrFlags::empty(),
+    )
+    .is_err()
+    {
+        eprintln!("skip: this lane cannot set POSIX ACL named-user entries");
+        return;
+    }
     let repo = landing_fixture();
     let lock = lock(&repo);
     let store = landing_store(&repo, &lock, "a");

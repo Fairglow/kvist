@@ -374,11 +374,14 @@ line 2",
     #[cfg(unix)]
     fn editor_oversized_prompt_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
-        // The script emits MAX_PROMPT_BYTES + 1 bytes into the prompt file.
+        // The script emits more than MAX_PROMPT_BYTES into the prompt file using
+        // only POSIX shell builtins, so the fixture also works in minimal
+        // sandbox images without `head` or `tr` (which previously produced an
+        // empty prompt file and a misleading "must not be empty" failure).
         let editor = editor_script(
             dir.path(),
             &format!(
-                "head -c {} /dev/zero | tr '\\0' 'a' > \"$1\"",
+                "size=0\nwhile [ \"$size\" -lt {} ]; do\n    printf '%s' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' >> \"$1\"\n    size=$((size + 32))\ndone",
                 MAX_PROMPT_BYTES + 1
             ),
         );

@@ -305,6 +305,12 @@ strict structural templates:
    delivery task MUST share its workspace; independent tasks MUST NOT see its
    unfinished changes. Standalone phases, other checkpoint modes and retained
    shared-worktree runs MUST NOT be migrated.
+   A project that also requires a clean publishing checkout MUST refuse
+   dispatch on staged or non-queue worktree changes anywhere in the project,
+   report the affected paths without editing them, and refuse standalone
+   shared-checkout execution. Unstaged edits to existing component queues
+   MAY remain, subject to the normal checks for committed task definitions
+   and published prerequisites.
 2. **Authority separation**: Authoring, build verification and source
    observation MUST use the selected source projection. Intent, approved
    dependency access, the canonical queue and decisions, and attempt and

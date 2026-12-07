@@ -239,6 +239,8 @@ pub enum ReadOutcome {
     Advisory,
     /// A decision proposal needs correction before any same-turn effects.
     DecisionRevision,
+    /// A standalone advisory information request needs a format correction.
+    InformationRevision,
     /// A known read tool has malformed arguments; the batch needs correction.
     ArgumentRevision,
     /// A result report needs correction before verification.
@@ -252,6 +254,7 @@ impl ReadOutcome {
             Self::Failed
                 | Self::TimedOut
                 | Self::DecisionRevision
+                | Self::InformationRevision
                 | Self::ArgumentRevision
                 | Self::ResultRevision
         ))
@@ -536,7 +539,16 @@ fn authorize_with_context(
                     information_request: Some(request),
                     ..AuthoringPlan::default()
                 },
-                Err(reason) => information_drops(intents, &reason),
+                Err(reason) => AuthoringPlan {
+                    reads: vec![ReadRecord {
+                        outcome: ReadOutcome::InformationRevision,
+                        call_id: intent.id.clone(),
+                        tool: intent.name.clone(),
+                        path: "information-revision".into(),
+                        content: reason,
+                    }],
+                    ..AuthoringPlan::default()
+                },
             },
             _ => information_drops(
                 intents,
@@ -657,6 +669,12 @@ fn classify_intent(
         ));
     }
     if intent.name == "propose_decision" {
+        if intent.arguments.get("_malformed_arguments_error").is_some() {
+            return BrokerOutcome::Read(decision::revision(
+                intent,
+                "arguments were malformed or truncated; resend a complete JSON object",
+            ));
+        }
         return match decision::validate(intent) {
             Ok(proposal) => BrokerOutcome::Decision(proposal),
             Err(reason) => BrokerOutcome::Read(decision::revision(intent, &reason)),
@@ -2388,7 +2406,15 @@ mod tests {
         ] {
             let plan = authorize_intents(dir.path(), &[intent(information::NAME, args)], &policy());
             assert!(plan.information_request.is_none(), "{plan:?}");
-            assert_eq!(plan.dropped.len(), 1, "{plan:?}");
+            assert!(
+                plan.dropped.is_empty() && plan.effects.is_empty(),
+                "{plan:?}"
+            );
+            let [revision] = &plan.reads[..] else {
+                panic!("expected format correction: {plan:?}");
+            };
+            assert_eq!(revision.outcome, ReadOutcome::InformationRevision);
+            assert!(revision.content.contains("Example: "), "{revision:?}");
         }
         let mut calls = vec![
             intent("read_file", serde_json::json!({"path":"missing.md"})),
@@ -3028,6 +3054,47 @@ mod tests {
             assert_eq!(read.outcome, ReadOutcome::DecisionRevision);
             assert!(read.content.contains(diagnostic), "{}", read.content);
         }
+    }
+
+    #[test]
+    fn malformed_decision_arguments_get_revision_feedback_without_a_decision() {
+        let dir = tempdir().unwrap();
+        let truncated = intent(
+            "propose_decision",
+            serde_json::json!({
+                "_malformed_arguments_error": "EOF while parsing a string",
+                "_malformed_arguments_preview": "{\"summary\":\"Choose"
+            }),
+        );
+        let plan = authorize_intents(dir.path(), &[truncated], &policy());
+        assert!(plan.decisions.is_empty(), "{plan:?}");
+        assert!(
+            plan.effects.is_empty() && plan.dropped.is_empty(),
+            "{plan:?}"
+        );
+        let [read] = &plan.reads[..] else {
+            panic!("expected one corrective tool result: {plan:?}");
+        };
+        assert_eq!(read.outcome, ReadOutcome::DecisionRevision);
+        assert!(
+            read.content.contains("malformed or truncated"),
+            "{}",
+            read.content
+        );
+        assert!(read.content.contains("No writes"), "{}", read.content);
+        assert!(
+            read.content.contains("`intent_reference`"),
+            "{}",
+            read.content
+        );
+        // A corrected resubmission then surfaces normally.
+        let corrected = propose_intent(
+            "Choose the result size guarantee",
+            "Neither choice is authorized.",
+        );
+        let plan = authorize_intents(dir.path(), &[corrected], &policy());
+        assert_eq!(plan.decision_count(), 1);
+        assert!(plan.reads.is_empty());
     }
 
     #[test]

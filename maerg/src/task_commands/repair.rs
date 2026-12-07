@@ -262,6 +262,11 @@ pub(super) const PROCESS_RECOVERY_ACTION: &str = "Use the preserved edits and in
 
 pub(super) const NESTING_RECOVERY_ACTION: &str = "Run portable assertions directly in the existing sandbox. Preserve assertions that genuinely launch Galla in an established, mandatory outer Linux host lane, if the approved scope permits. Do not skip, ignore, or weaken assertions to hide failures, change named regression expectations, remove the nesting marker, or change sandbox policy. If the required host lane is outside task scope, report that prerequisite.";
 
+/// The refusal after the one focused test-environment recovery. The required
+/// outer host lane leads, because the approved in-sandbox verifier's authority
+/// and capture bounds are not task-owned. Retained evidence follows it.
+pub(super) const REPEATED_NESTING_PREREQUISITE: &str = "Required outer host lane: this refusal needs a Linux host lane established and mandated outside the approved Galla sandbox. The approved verifier, its authority, and its capture bounds are unchanged, and this refusal is not evidence that the native assertion ran. Retain the verification evidence already on record and report that prerequisite instead of nesting another runner.";
+
 /// Authoring steer for Rust components whose approved verification runs inside
 /// the Galla sandbox: teach the correct test lane before a nested refusal can
 /// occur. The runner's authority is unchanged; this is guidance, not a policy.

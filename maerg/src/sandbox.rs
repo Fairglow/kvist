@@ -1740,6 +1740,7 @@ const FIXTURE_UTILITIES: &[&str] = &[
     "env",
     "find",
     "grep",
+    "gzip",
     "id",
     "ln",
     "mkdir",
@@ -3807,7 +3808,11 @@ fn sandbox_path_error(
     path: &Path,
     source: impl std::error::Error,
 ) -> KvistError {
-    sandbox_error(config, &format!("{context} `{}`", path.display()), source)
+    sandbox_error(
+        config,
+        &format!("sandbox error in {context} `{}`", path.display()),
+        source,
+    )
 }
 
 /// Returns a sandbox error with the given context.

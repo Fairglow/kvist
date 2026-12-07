@@ -1765,6 +1765,34 @@ printf 'approved request runner\n' > sandbox-request.json
     assert!(queue_contents.contains("status: blocked"));
     assert!(queue_contents.contains("runner identity or content has changed"));
     assert!(!project.path().join("sandbox-request.json").exists());
+
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/implement-code.jsonl"),
+    )
+    .unwrap();
+    let event = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|event| event["phase"] == "verification-blocked")
+        .expect("verification diagnostic");
+    assert_eq!(event["attempt_id"], "attempt-0001");
+    assert_eq!(event["task_id"], "implement-code");
+    assert_eq!(event["item"], "implement-code");
+    assert_eq!(event["command"], "test-command verification");
+    assert!(
+        event["error"]
+            .as_str()
+            .unwrap()
+            .contains("runner identity or content has changed")
+    );
+    assert!(event["model_sequence"]["next_step"].is_string());
+    let retry = run_kvist(
+        &project,
+        &["task", "transition", ".", "implement-code", "pending"],
+    );
+    assert!(retry.status.success(), "{retry:?}");
 }
 
 #[test]
@@ -6226,6 +6254,7 @@ fn rust_quality_repair_applies_fixes_or_continues_after_agent_repair() {
         .unwrap();
         assert!(journal.contains(r#""command":"cargo fmt""#));
         assert!(journal.contains(r#""command":"cargo clippy --fix "#));
+        assert!(journal.contains(r#""phase":"quality-fix-observed""#));
         assert_eq!(
             journal.matches(r#""phase":"quality-fix-applied""#).count(),
             if unresolved { 1 } else { 2 }
@@ -7774,6 +7803,82 @@ fn run_recovery_archives_exact_opaque_ledger_without_running_work() {
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn strict_run_archive_preserves_ignored_review_and_unstaged_queue() {
+    let project = continuous_project("http://127.0.0.1:1", "item");
+    let config = project.path().join("kvist.toml");
+    let current = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        current.replace(
+            "[task_run]",
+            "[vcs]\nkind = \"git\"\n[task_run]\ndetached_shelves = true\nrequire_clean_checkout = true",
+        ),
+    )
+    .unwrap();
+    let ignore = project.path().join(".gitignore");
+    let mut ignores = fs::read_to_string(&ignore).unwrap_or_default();
+    ignores.push_str("\n/src/.kvist/\n/src/src/legacy-review.md\n");
+    fs::write(&ignore, ignores).unwrap();
+    let stage = Command::new("git")
+        .current_dir(project.path())
+        .args(["add", "--", ".gitignore"])
+        .output()
+        .unwrap();
+    assert!(stage.status.success(), "{stage:?}");
+    let commit = Command::new("git")
+        .current_dir(project.path())
+        .args(["commit", "-am", "Require an isolated clean checkout"])
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+
+    let ledger = project.path().join("src/.kvist/continuous.json");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    let original = b"legacy ledger\n";
+    fs::write(&ledger, original).unwrap();
+    let review = project.path().join("src/src/legacy-review.md");
+    fs::write(&review, "retained review\n").unwrap();
+    let queue = project.path().join("src/TODOS.yaml");
+    let before = fs::read_to_string(&queue).unwrap() + "\n# Local comment\n";
+    fs::write(&queue, &before).unwrap();
+
+    let args = ["--json", "recover", "src", "run", "--archive"];
+    let preview = run_kvist(&project, &args);
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let approval = report["result"]["approval"].as_str().unwrap();
+    let apply = [&args[..], &["--approve", approval]].concat();
+    fs::write(&queue, format!("{before}\n# A later edit\n")).unwrap();
+    let stale = run_kvist(&project, &apply);
+    assert!(!stale.status.success(), "{stale:?}");
+    assert_eq!(fs::read(&ledger).unwrap(), original);
+
+    fs::write(&queue, &before).unwrap();
+    let dirt = project.path().join("operator.rs");
+    fs::write(&dirt, "unfinished operator file\n").unwrap();
+    let refused = run_kvist(&project, &apply);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(fs::read(&ledger).unwrap(), original);
+    assert_eq!(
+        fs::read_to_string(&dirt).unwrap(),
+        "unfinished operator file\n"
+    );
+    fs::remove_file(&dirt).unwrap();
+
+    let applied = run_kvist(&project, &apply);
+    assert!(applied.status.success(), "{applied:?}");
+    assert!(!ledger.exists());
+    assert_eq!(fs::read_to_string(&queue).unwrap(), before);
+    assert_eq!(fs::read_to_string(&review).unwrap(), "retained review\n");
+    let archive = ledger.parent().unwrap().join(format!(
+        "run-recovery/{}.ledger",
+        approval.trim_start_matches("sha256:")
+    ));
+    assert_eq!(fs::read(archive).unwrap(), original);
+}
+
+#[cfg(target_os = "linux")]
 fn wait_cancelled_task(child: &mut std::process::Child) -> std::process::ExitStatus {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
@@ -8897,15 +9002,77 @@ command = "/usr/bin/bash -c : verify"
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!streamed.contains("cross-stream-secret"));
-    let logs = fs::read_dir(project.path().join("src/.kvist/logs"))
-        .expect("read logs")
-        .next()
-        .expect("log")
-        .expect("log entry")
-        .path();
-    let log = fs::read_to_string(logs).expect("read log");
+    let attempts = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/implement-code.jsonl"),
+    )
+    .expect("read attempts");
+    let execution = attempts
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("attempt event"))
+        .find(|event| event["phase"] == "agent-execution")
+        .expect("agent execution event");
+    let log = fs::read_to_string(execution["log_path"].as_str().expect("authoring log path"))
+        .expect("read authoring log");
     assert!(!log.contains("cross-stream-secret"), "log: {log}");
     assert!(log.contains("[REDACTED]"), "log: {log}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn task_run_answer_redacts_redaction_values_from_the_success_cli_output() {
+    let project = TempDir::new().expect("project");
+    initialize(project.path()).expect("initialize");
+    fs::write(project.path().join("src/TODOS.yaml"), queue()).expect("write queue");
+    // The brokered turn runs on the host against a loopback gateway; the mock
+    // answers with a final report that quotes a configured redaction value, so
+    // the success report must redact it exactly like every other evidence path.
+    let gateway = MockGateway::spawn(
+        &gateway_text_body("done with run-redaction-secret in the answer"),
+        std::time::Duration::ZERO,
+    );
+    let config_toml = format!(
+        r#"schema_version = 1
+component_root = "src"
+[agent.profiles.developer]
+command_template = '{}'
+[agent.profiles.developer.redaction]
+values = ["run-redaction-secret"]
+
+[test_policy]
+schema_version = 1
+working_directory = "component"
+environment_allowlist = []
+timeout_seconds = 5
+max_output_bytes = 1000
+[[test_policy.commands]]
+component = "."
+command = "/usr/bin/bash -c : verify"
+"#,
+        gateway_command(&gateway.endpoint)
+    );
+    fs::write(project.path().join("kvist.toml"), config_toml).expect("write config");
+    track_project(&project);
+    assert!(
+        run_kvist(&project, &["task", "approve-policy"])
+            .status
+            .success()
+    );
+
+    let output = run_kvist(&project, &["task", "run", ".", "implement-code"]);
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli_output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!cli_output.contains("run-redaction-secret"), "{cli_output}");
+    assert!(cli_output.contains("[REDACTED]"), "{cli_output}");
 }
 
 #[test]
@@ -9699,12 +9866,24 @@ command = "/usr/bin/bash -c : emit-and-fail"
         .join("src/.kvist-attempts/implement-code.jsonl");
     assert!(attempt_file.exists());
     let attempt_contents = fs::read_to_string(&attempt_file).expect("read attempts");
-    assert!(attempt_contents.contains(r#""phase":"verification""#));
-    if !(attempt_contents.contains(r#""stdout":"1234567890""#)
-        || attempt_contents.contains(r#""stdout":"1234567890\n""#))
-    {
-        panic!("Assertion failed! attempt_contents: \n{}", attempt_contents);
-    }
+    let verification = attempt_contents
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("attempt event"))
+        .find(|event| event["phase"] == "verification")
+        .expect("verification event");
+    assert_eq!(verification["output_limit_exceeded"], true);
+    let log = project.path().join("src").join(
+        verification["verification_log"]
+            .as_str()
+            .expect("verification log path"),
+    );
+    let output = fs::read_to_string(log).expect("retained verification log");
+    let stdout = output
+        .split_once("\nStdout:\n")
+        .and_then(|(_, rest)| rest.split_once("\n\nStderr:\n"))
+        .map(|(stdout, _)| stdout)
+        .expect("stdout in retained verification log");
+    assert_eq!(stdout, "1234567890");
 }
 
 #[test]

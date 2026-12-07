@@ -167,6 +167,9 @@ fn manual_idea_draft_previews_exact_work_and_apply_preserves_prior_state() {
     let approval = staged.approval.as_deref().unwrap();
     // The preview emphasizes the added delivery and carries the exact approval.
     assert!(staged.message.contains("### `empty-queue-output`"));
+    // It emphasizes added work only; historical task text is never replayed.
+    assert!(!staged.message.contains("scope-write-tests"));
+    assert!(!staged.message.contains("Choose the revised scope"));
     assert!(
         staged
             .message

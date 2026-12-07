@@ -980,6 +980,17 @@ pub(super) fn recover(
             "Retained ledger cannot be trusted: {failure}. Its bytes will be kept as evidence only."
         ),
     };
+    let strict_archive = archive
+        && crate::config::load(&context.project_dir)?
+            .task_run
+            .require_clean_checkout;
+    let require_clean = || {
+        if strict_archive {
+            checkpoint::shelves::require_clean_checkout(context)
+        } else {
+            require_clean_scope(context, &command)
+        }
+    };
 
     let (head, branch) = checkpoint::head_branch(context)?;
     let scope = checkpoint::capture(context)?;
@@ -998,7 +1009,7 @@ pub(super) fn recover(
         }
         Action::Finish(Box::new(prepared))
     } else {
-        require_clean_scope(context, &command)?;
+        require_clean()?;
         Action::Close
     };
 
@@ -1037,7 +1048,11 @@ pub(super) fn recover(
             source,
         })?;
     let plan = serde_json::to_vec(&(
-        "run-recovery-v1",
+        if strict_archive {
+            "strict-run-archive-v1"
+        } else {
+            "run-recovery-v1"
+        },
         canonical.as_os_str().as_encoded_bytes(),
         archive,
         operation,
@@ -1081,7 +1096,13 @@ pub(super) fn recover(
             checkpoint::finish(context, &prepared)?;
         }
         Action::Close => {
-            require_clean_scope(context, &command)?;
+            require_clean()?;
+            if strict_archive && checkpoint::capture(context)? != scope {
+                return Err(error(
+                    context,
+                    "checkpoint evidence changed during recovery; refresh the preview",
+                ));
+            }
             if checkpoint::head_branch(context)? != (head, branch) {
                 return Err(error(
                     context,

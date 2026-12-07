@@ -70,6 +70,123 @@ fn contract_detached_task_shelves_status_reports_uncommitted_task_definitions() 
 }
 
 #[test]
+fn contract_detached_clean_checkout() {
+    const OUTSIDE: &str = "operator.txt";
+    const UNTRACKED: &str = "src/src/operator-note.txt";
+    const STANDALONE: &str = "operator-follow-up-implement-code";
+
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    project.git(&[
+        "restore",
+        "--source=HEAD",
+        "--staged",
+        "--worktree",
+        "--",
+        OUTSIDE,
+        IMPL,
+    ]);
+    fs::remove_file(project.root.join(UNTRACKED)).unwrap();
+
+    let queue = project.read(QUEUE);
+    let standalone = queue
+        .split("\n  - id: ")
+        .nth(1)
+        .unwrap()
+        .replacen("first-shelf-implement-code", STANDALONE, 1)
+        .replacen("    item: first-shelf\n", "", 1);
+    let queue = format!("{queue}\n  - id: {standalone}");
+    project.write(QUEUE, &queue);
+    let ignore = project.read(".gitignore");
+    project.write(
+        ".gitignore",
+        &format!("{ignore}\n/src/.kvist/\n/src/.kvist-attempts/\n"),
+    );
+    project.commit("Prepare strict checkout fixture", &[QUEUE, ".gitignore"]);
+    enable_shelves(&project);
+    let config = project.read("kvist.toml").replace(
+        "[task_run]\n",
+        "[task_run]\nrequire_clean_checkout = true\n",
+    );
+    project.write("kvist.toml", &config);
+    project.commit("Require a clean publishing checkout", &["kvist.toml"]);
+
+    let checkout = || {
+        (
+            project.head(),
+            project.git(&["ls-files", "--stage"]),
+            project.git(&["diff", "--binary", "HEAD", "--"]),
+            project.git(&["status", "--porcelain=v1", "--untracked-files=all"]),
+            project.read(QUEUE),
+            fs::read(project.root.join(UNTRACKED)).ok(),
+        )
+    };
+    let assert_held = |args: &[&str], expected: &[&str]| {
+        let before = checkout();
+        let diagnostic = output_text(&project.run(args));
+        let lower = diagnostic.to_lowercase();
+        assert!(
+            expected.iter().all(|term| lower.contains(*term)),
+            "kvist {args:?} did not report {expected:?}:\n{diagnostic}"
+        );
+        assert_eq!(checkout(), before, "kvist {args:?} changed the checkout");
+        assert_eq!(gateway.turns(), 0, "kvist {args:?} called the model");
+    };
+    let selected = ["task", "run", "src", FIRST];
+    assert_held(&selected, &["approv"]);
+    project.checked(&["task", "approve-policy"]);
+    assert_eq!(
+        project.git(&["status", "--porcelain=v1", "--untracked-files=all"]),
+        ""
+    );
+    assert_held(
+        &["task", "run", "src", STANDALONE],
+        &["standalone", "checkout"],
+    );
+
+    project.write(OUTSIDE, "unpublished operator edit outside the component\n");
+    project.git(&["add", "--", OUTSIDE]);
+    let before = checkout();
+    let status = project.checked(&["status"]);
+    let lower = status.to_lowercase();
+    assert!(
+        lower.contains("checkout") && (lower.contains("dirty") || lower.contains("clean")),
+        "status did not show the publishing checkout hold:\n{status}"
+    );
+    assert_eq!(checkout(), before);
+    assert_held(&["task", "run"], &["checkout", OUTSIDE]);
+    project.git(&["restore", "--staged", "--", OUTSIDE]);
+    assert_held(&selected, &["checkout", OUTSIDE]);
+    project.git(&["restore", "--", OUTSIDE]);
+
+    project.write(UNTRACKED, "unpublished untracked note\n");
+    assert_held(&["task", "run"], &["checkout", UNTRACKED]);
+    fs::remove_file(project.root.join(UNTRACKED)).unwrap();
+
+    let queue_only = format!("{queue}\n# An unstaged queue comment.\n");
+    project.write(QUEUE, &queue_only);
+    project.git(&["add", "--", QUEUE]);
+    assert_held(&selected, &["checkout", "src/todos.yaml"]);
+    project.git(&["restore", "--staged", "--", QUEUE]);
+
+    let changed = queue_only.replacen(
+        "Exercise the detached task checkpoint contract.",
+        "Change a task definition without committing it.",
+        1,
+    );
+    project.write(QUEUE, &changed);
+    assert_held(&["task", "run"], &["task definitions"]);
+    project.write(QUEUE, &queue_only);
+
+    let dispatched = project.checked(&selected);
+    assert!(
+        gateway.turns() > 0,
+        "queue-only edit held dispatch:\n{dispatched}"
+    );
+    project.assert_phase(FIRST, "implement-code", "completed", &dispatched);
+}
+
+#[test]
 fn contract_detached_task_shelves() {
     for overlap in [false, true] {
         let gateway = Gateway::start();

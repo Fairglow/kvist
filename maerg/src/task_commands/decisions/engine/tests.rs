@@ -657,7 +657,9 @@ fn retired_journal_recognition_requires_an_authenticated_exact_receipt() {
     let directory = fixture.component().join(".kvist-attempts");
     fs::create_dir(&directory).unwrap();
     let journal = directory.join(format!("{}.jsonl", input.paused().unwrap().id));
-    fs::write(&journal, "{\"phase\":\"committed\"}\n").unwrap();
+    let output = "legacy verifier output\n".repeat(190_000);
+    let record = |phase| serde_json::json!({"phase": phase, "stdout": output}).to_string();
+    fs::write(&journal, record("committed")).unwrap();
     let input = fixture.input();
     let mut draft = fixture.draft();
     draft.disposition = Disposition::Withdraw;
@@ -694,7 +696,7 @@ fn retired_journal_recognition_requires_an_authenticated_exact_receipt() {
         .join(format!("{}.jsonl", input.paused().unwrap().id));
     fs::copy(&journal, &copied).unwrap();
     assert!(recognizes_retired_journal(&other.component(), &copied).is_err());
-    fs::write(&journal, "{\"phase\":\"externally-edited\"}\n").unwrap();
+    fs::write(&journal, record("externally-edited")).unwrap();
     assert!(recognizes_retired_journal(&fixture.component(), &journal).is_err());
 }
 

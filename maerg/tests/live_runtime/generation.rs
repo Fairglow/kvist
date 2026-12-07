@@ -480,6 +480,82 @@ fn generation_discarded_unary_tools_never_reach_the_broker() {
 }
 
 #[test]
+fn generation_invalid_status_proposal_is_steered_before_dispatch_then_a_real_choice_pauses() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    let (result, calls) = run(
+        dir.path(),
+        false,
+        None,
+        &sav::CancellationToken::new(),
+        |call, request, stream| match call {
+            1 => {
+                // A free-form status proposal with a write in the same batch.
+                respond_with_tools(
+                    stream,
+                    10,
+                    4,
+                    serde_json::json!([
+                        {"function":{"name":"write_file","arguments":{
+                            "destination":"src/premature.rs","content":"pub fn premature() {}\n"
+                        }}},
+                        {"function":{"name":"propose_decision","arguments":{
+                            "summary":"Test-lane work appears complete; no unmet requirement identified",
+                            "why":"All obligations appear satisfied. If there is a specific gap, please clarify which assertion or behavior is missing."
+                        }}}
+                    ]),
+                );
+            }
+            2 => {
+                // The corrected turn resurfaces one qualifying choice.
+                let text = request.to_string();
+                assert!(
+                    text.contains("not executed"),
+                    "the rejected batch must be steered before dispatch: {text}"
+                );
+                assert!(
+                    text.contains("Resubmit only actions that remain authorized"),
+                    "the correction guidance is missing: {text}"
+                );
+                respond_with_tools(
+                    stream,
+                    10,
+                    4,
+                    serde_json::json!([
+                        {"function":{"name":"propose_decision","arguments":super::api_decision("Choose the scope of returned results")}}
+                    ]),
+                );
+            }
+            _ => panic!("unexpected inference {call}"),
+        },
+    );
+    let result = result.unwrap();
+    assert!(
+        result.surfaced_decision,
+        "a qualifying choice must pause the run: {}",
+        result.stderr
+    );
+    assert!(!result.success);
+    assert_eq!(calls, 2);
+    assert!(!dir.path().join("src/premature.rs").exists());
+    let events = events(dir.path());
+    assert!(
+        events.iter().any(|event| event["type"] == "tool_recovery"
+            && event["data"]["kind"] == "decision_revision"
+            && event["data"]["proposals_executed"] == false),
+        "the steered proposal must record recovery evidence: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| event["type"] == "tool_dispatch"
+            && matches!(
+                event["data"]["name"].as_str().unwrap_or_default(),
+                "write_file" | "edit_file"
+            )),
+        "no effect in a rejected or pausing batch may be dispatched: {events:?}"
+    );
+}
+
+#[test]
 fn generation_parent_cancellation_on_correction_wins_over_repetition() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let token = sav::CancellationToken::new();

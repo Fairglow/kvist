@@ -266,7 +266,11 @@ pub(super) fn run(
         if matches!(error, KvistError::TaskRunCancelled { .. }) {
             return error;
         }
-        attention::failure(project_dir, component_path, None, error, None, None)
+        if matches!(error, KvistError::TaskCheckoutDirty { .. }) {
+            error
+        } else {
+            attention::failure(project_dir, component_path, None, error, None, None)
+        }
     })
 }
 
@@ -281,6 +285,9 @@ fn run_inner(
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
+    if config.task_run.require_clean_checkout {
+        checkpoint::shelves::require_clean_checkout(&context)?;
+    }
     crate::rust_readiness::inspect(project_dir)?;
     task_verification_policy(&config)?;
     check_policy_approved(project_dir, &config)?;
@@ -316,7 +323,12 @@ pub(super) fn run_workspace_component(
         deferred,
     )
     .map_err(|error| {
-        if is_component_fence(&error) || matches!(error, KvistError::TaskRunCancelled { .. }) {
+        if is_component_fence(&error)
+            || matches!(
+                error,
+                KvistError::TaskRunCancelled { .. } | KvistError::TaskCheckoutDirty { .. }
+            )
+        {
             return error;
         }
         attention::failure(
@@ -407,7 +419,9 @@ fn run_locked(
         .map_err(|error| {
             if matches!(
                 error,
-                KvistError::TaskRunCancelled { .. } | KvistError::TaskRunFailed { .. }
+                KvistError::TaskRunCancelled { .. }
+                    | KvistError::TaskRunFailed { .. }
+                    | KvistError::TaskCheckoutDirty { .. }
             ) {
                 error
             } else {

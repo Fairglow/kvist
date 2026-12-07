@@ -535,7 +535,7 @@ pub(super) fn recognizes_retired_journal(component: &Path, journal: &Path) -> Re
     }
     receipts.sort();
     let secret = existing_secret()?;
-    let observed = digest(&read_bytes(&journal)?);
+    let observed = digest(&storage::read_journal_bytes(&journal)?);
     let key = format!("local/.kvist-attempts/{id}.jsonl");
     let mut total = 0_usize;
     for path in receipts {

@@ -152,3 +152,16 @@ partial effects. The independent CLI fixtures in
 not a successful sandboxed write or actual Bubblewrap enforcement.
 A separate source-blind comparison found no behavioral discrepancy within
 that evidence; it does not establish full compliance.
+
+### Source-only observation: strict publishing checkout
+
+Continuous runs and detached dispatch reject staged changes, nonignored
+untracked files, and tracked-file changes when `require_clean_checkout` is
+enabled. Unstaged edits to committed component queues can remain if the file
+mode is unchanged. The detached scheduler separately checks whether the queue
+is compatible with committed inputs.
+
+Strict `recover run --archive` uses the same gate and binds approval to the
+inspected state. It retains the exact ledger bytes before rechecking and
+removing the active ledger. It does not rewrite the queue or ignored review
+files. A late refusal can retain both ledger copies.

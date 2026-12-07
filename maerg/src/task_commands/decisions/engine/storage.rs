@@ -160,6 +160,10 @@ pub(super) fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     read_with_limit(path, MAX_FILE)
 }
 
+pub(super) fn read_journal_bytes(path: &Path) -> Result<Vec<u8>> {
+    read_with_limit(path, MAX_ATTEMPT_JOURNAL_BYTES)
+}
+
 fn read_with_limit(path: &Path, limit: u64) -> Result<Vec<u8>> {
     safe_path(path, false)?;
     let before = fs::symlink_metadata(path).map_err(|error| fail(path, error.to_string()))?;

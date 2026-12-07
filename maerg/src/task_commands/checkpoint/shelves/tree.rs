@@ -16,7 +16,7 @@ use std::{
     path::Path,
 };
 
-const FILE_LIMIT: u64 = 12 * 1024 * 1024;
+pub(super) const FILE_LIMIT: u64 = 12 * 1024 * 1024;
 const TREE_LIMIT: u64 = 128 * 1024 * 1024;
 const ENTRY_LIMIT: usize = 32_768;
 const BATCH_IDS: usize = 512;

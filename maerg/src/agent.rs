@@ -1509,6 +1509,7 @@ const BLOCKED_REPORT_PREFIX: &str = "KVIST_TASK_BLOCKED:";
 const MAX_READ_ARGUMENT_CORRECTIONS: u8 = 2;
 const MAX_CONTEXT_CORRECTIONS: u8 = 2;
 const MAX_PROPOSAL_CORRECTIONS: u8 = 2;
+const MAX_INFORMATION_CORRECTIONS: u8 = 2;
 const MAX_RESULT_CORRECTIONS: u8 = 4;
 
 /// The bounded reason a model turn or its effects produced no usable result.
@@ -2005,6 +2006,7 @@ fn execute_agent_inner(
         let mut blocker_corrected = false;
         let mut no_edit_corrected = false;
         let mut result_corrections = 0;
+        let mut information_corrections = 0;
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let correct_generation = |report: sav::loop_detection::RepetitionReport,
                                   recovery: &mut sav::loop_detection::RecoveryBudget,
@@ -2559,6 +2561,42 @@ fn execute_agent_inner(
                 ))));
             }
 
+            if let Some(revision) = plan
+                .reads
+                .iter()
+                .find(|read| read.outcome == ReadOutcome::InformationRevision)
+            {
+                let exhausted = information_corrections >= MAX_INFORMATION_CORRECTIONS;
+                live.record(
+                    &serde_json::json!({"type":"tool_recovery","data":{
+                        "kind":"information_revision","exhausted":exhausted,"proposals_executed":false,
+                    }}),
+                    true,
+                )?;
+                if exhausted {
+                    return Ok(Some(TurnFailure {
+                        reason: format!(
+                            "Information request format correction allowance exhausted: {}",
+                            revision.content
+                        ),
+                        timed_out: false,
+                        output_limit_exceeded: false,
+                        cancelled: false,
+                        stop_reason: sav::runtime::StopReason::Stalled,
+                        halt_scheduling: false,
+                    }));
+                }
+                information_corrections += 1;
+                steering.skip_calls_with_reason(
+                    turn.tool_intents.iter(),
+                    &mut conversation,
+                    &revision.content,
+                )?;
+                current.reads.push(revision.clone());
+                last_action_label = "information request correction".into();
+                continue;
+            }
+
             let malformed_read = plan
                 .reads
                 .iter()
@@ -2572,7 +2610,7 @@ fn execute_agent_inner(
                     &steering,
                     &mut conversation,
                 )?;
-                let exhausted = *read_argument_corrections == MAX_READ_ARGUMENT_CORRECTIONS;
+                let exhausted = *read_argument_corrections >= MAX_READ_ARGUMENT_CORRECTIONS;
                 let refocus = !exhausted && *read_argument_corrections != 0;
                 let notice = if exhausted {
                     format!(
@@ -3052,6 +3090,12 @@ fn execute_agent_inner(
                 continue;
             }
             if decision_revision {
+                live.record(
+                    &serde_json::json!({"type":"tool_recovery","data":{
+                        "kind":"decision_revision","proposals_executed":false
+                    }}),
+                    true,
+                )?;
                 progress::skip_remaining_batch(
                     current,
                     &steering,
