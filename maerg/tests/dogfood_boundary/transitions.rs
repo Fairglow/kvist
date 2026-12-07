@@ -438,6 +438,7 @@ fn authenticated_no_launch_recovery_precedes_acceptance_when_intent_is_stale() {
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn explicitly_resumed_decision_attempt_retains_valid_evidence_for_later_disposition() {
     let project = create_target_project("pending");
     set_status(project.path(), TaskStatus::AwaitingDecision, true);
@@ -489,6 +490,13 @@ fn explicitly_resumed_decision_attempt_retains_valid_evidence_for_later_disposit
 #[test]
 fn blocked_guidance_names_a_permitted_nonexecuting_transition() {
     let project = create_target_project("pending");
+    let config = project.path().join("kvist.toml");
+    let contents = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        format!("{contents}\n[task_run]\ncommit = \"manual\"\n"),
+    )
+    .unwrap();
     set_status(project.path(), TaskStatus::Blocked, true);
     let status = run_kvist(project.path(), &["status", "--details"]);
     assert_success(&status, "inspect blocked guidance");
@@ -515,6 +523,7 @@ fn blocked_guidance_names_a_permitted_nonexecuting_transition() {
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn acceptance_refuses_an_older_attempt_and_mismatched_event_identity_without_mutation() {
     for defect in [
         "older-attempt",
@@ -588,6 +597,7 @@ fn acceptance_refuses_an_older_attempt_and_mismatched_event_identity_without_mut
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn acceptance_finishes_interrupted_recording_and_repeats_without_overwriting_evidence() {
     let project = create_target_project("pending");
     assert_success(
@@ -622,6 +632,7 @@ fn acceptance_finishes_interrupted_recording_and_repeats_without_overwriting_evi
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn accepting_one_task_cannot_destroy_another_tasks_authenticated_recovery_pre_state() {
     let project = create_target_project("pending");
     add_independent_ready_implementation_task(project.path());

@@ -153,6 +153,22 @@ task deferred at preflight needs no task reset. If the failure arose after
 authoring, follow the retained attempt's recovery instructions instead. These
 checks do not park work or isolate the shared checkout.
 
+Before spending another repair round, compare the first failing assertion
+and command across attempts. If several tasks hit the same host prerequisite,
+fix or run the supported lane once rather than asking every author to repair
+the shared suite. Maerg's protected Rust suite is portable; the full-checkout,
+native-provisioning and SSH-signing fixtures run in the mandatory
+`tools/test-maerg-host.sh` lane. A missing prerequisite is not a pass.
+For a repair agent, `VERIFICATION_DIAGNOSTICS.txt` is an exact virtual
+`read_file` path, not a path that filesystem listing or searching can find.
+
+For source review, request precise source lines or symbols and use the full
+named Rust public test assertions and fresh results. The source reviewer
+cannot read intent documents; the independent comparison phase can. A
+missing excerpt, stale test result, or need to verify retained work is not
+by itself a product decision. Do not make a cosmetic edit just to get a
+retry through the authoring gate.
+
 For a recovered shared-checkout verification handoff, rerun the task under
 the current approved execution policy. There is no second consent step for
 the handoff. Kvist always reruns verification; it does not replay authoring or

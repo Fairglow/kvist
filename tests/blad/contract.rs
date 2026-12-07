@@ -1,8 +1,9 @@
 //! External Blad contract suite. Named cases are delivered by the independent contract-test phases.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
 use blad::{DocumentViewer, EventOutcome, ViewerOptions, Viewport};
@@ -602,6 +603,190 @@ fn test_tool_call_inspection_and_cli_mapping() {
         !unrelated.text.contains("Equivalent CLI:"),
         "an unrelated tool must not have a CLI equivalent: {:?}",
         unrelated.text
+    );
+}
+
+/// Contract coverage:
+/// - R-021: standalone execution with no project, no configuration files, and
+///   no network: the CLI renders a document successfully from a private
+///   working directory with empty configuration roots.
+/// - R-022: XDG configuration loading: `$XDG_CONFIG_HOME/kvist/config.toml`
+///   `[ui] custom_theme` selects the theme resolved by the CLI.
+/// - R-023: custom theme resolution: `$XDG_CONFIG_HOME/kvist/themes/<name>.toml`
+///   `[palette] heading` is applied verbatim (RGB foreground) to rendered
+///   headings.
+/// - CONTRACT.md "Security and authority" + root-contract standalone rule:
+///   startup never writes to disk — no `.kvist` appears in the working
+///   directory or configuration roots, and the fixtures are left byte-identical.
+///
+/// The `KVIST_SYSTEM_CONFIG_DIR` environment override isolates the system
+/// configuration root so the test never reads the host's `/etc`.
+#[test]
+fn test_standalone_xdg_configuration_loading() {
+    let root = tempfile::tempdir().expect("create isolated XDG sandbox");
+    let work = root.path().join("work");
+    let config_home = root.path().join("xdg-config");
+    let system_root = root.path().join("system-config");
+    let state_home = root.path().join("xdg-state");
+    let data_home = root.path().join("xdg-data");
+    let cache_home = root.path().join("xdg-cache");
+    for dir in [
+        &work,
+        &config_home,
+        &system_root,
+        &state_home,
+        &data_home,
+        &cache_home,
+    ] {
+        fs::create_dir_all(dir).expect("create isolated config directory");
+    }
+    let document = work.join("document.md");
+    let document_text = "# Fixture heading\n";
+    fs::write(&document, document_text).expect("write markdown fixture");
+
+    // The public fixture documents a private environment: the XDG and system
+    // roots are redirected into the sandbox so no host configuration leaks in.
+    let env: Vec<(String, OsString)> = vec![
+        ("TERM".into(), "xterm-256color".into()),
+        ("COLORTERM".into(), "truecolor".into()),
+        (
+            "XDG_CONFIG_HOME".into(),
+            config_home.as_os_str().to_os_string(),
+        ),
+        (
+            "KVIST_SYSTEM_CONFIG_DIR".into(),
+            system_root.as_os_str().to_os_string(),
+        ),
+        (
+            "XDG_STATE_HOME".into(),
+            state_home.as_os_str().to_os_string(),
+        ),
+        ("XDG_DATA_HOME".into(), data_home.as_os_str().to_os_string()),
+        (
+            "XDG_CACHE_HOME".into(),
+            cache_home.as_os_str().to_os_string(),
+        ),
+    ];
+    fn run_blad(env: &[(String, OsString)], work: &Path, extra: &[&str]) -> StyledOutput {
+        let output = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .args(["--color", "always"])
+            .args(extra)
+            .arg(work.join("document.md"))
+            .current_dir(work)
+            .envs(env.iter().map(|(name, value)| (name, value)))
+            .env_remove("NO_COLOR")
+            .output()
+            .expect("run Blad with isolated configuration");
+        assert!(
+            output.status.success(),
+            "standalone Blad must succeed (R-021): {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        StyledOutput::parse(&String::from_utf8(output.stdout).expect("Blad stdout is UTF-8"))
+    }
+
+    fn walk(root: &Path) -> BTreeSet<String> {
+        let mut entries = BTreeSet::new();
+        for entry in walkdir(root) {
+            let name = entry.display().to_string();
+            entries.insert(name);
+        }
+        entries
+    }
+    fn walkdir(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).expect("read directory for pollution check") {
+            let path = entry.expect("read entry for pollution check").path();
+            found.push(path.clone());
+            if path.is_dir() {
+                found.extend(walkdir(&path));
+            }
+        }
+        found
+    }
+    fn assert_no_pollution(work: &Path, config_home: &Path, system_root: &Path, label: &str) {
+        for dir in [work, config_home, system_root] {
+            assert!(
+                walk(dir).iter().all(|name| !name.ends_with(".kvist")),
+                "standalone startup must create no .kvist artifacts under {} ({label})",
+                dir.display()
+            );
+        }
+    }
+
+    // R-021: with no configuration anywhere, rendering succeeds with defaults.
+    let default = run_blad(&env, &work, &[]);
+    assert_eq!(
+        default.text.trim_end(),
+        "# Fixture heading",
+        "default styling must render the fixture heading verbatim"
+    );
+    let default_heading = default.styles_for("# Fixture heading");
+    assert_no_pollution(&work, &config_home, &system_root, "default run");
+
+    // R-022 + R-023: user config selects a custom theme whose palette entry is
+    // applied to the heading.
+    let kvist_config = config_home.join("kvist");
+    fs::create_dir_all(kvist_config.join("themes")).expect("create kvist theme directories");
+    fs::write(
+        kvist_config.join("config.toml"),
+        "[ui]\ncustom_theme = \"fixture\"\n",
+    )
+    .expect("write XDG config.toml");
+    fs::write(
+        kvist_config.join("themes").join("fixture.toml"),
+        "[palette]\nheading = \"#ff00aa\"\n",
+    )
+    .expect("write custom theme");
+
+    let themed = run_blad(&env, &work, &[]);
+    assert_eq!(
+        themed.text.trim_end(),
+        "# Fixture heading",
+        "themed rendering must preserve the fixture heading text"
+    );
+    assert_ne!(
+        themed.styles_for("# Fixture heading"),
+        default_heading,
+        "the XDG-selected custom theme must change heading styling (R-022)"
+    );
+    let heading_styles = themed.styles_for("# Fixture heading");
+    assert!(
+        heading_styles
+            .iter()
+            .any(|style| style.foreground == Some(Color::Rgb(255, 0, 170))),
+        "custom theme palette heading #ff00aa must be applied verbatim (R-023); got {heading_styles:?}"
+    );
+    assert_no_pollution(&work, &config_home, &system_root, "themed run");
+
+    // Explicit `--theme dark` overrides the configured custom theme (R-022:
+    // theme selection via the documented CLI flag).
+    let overridden = run_blad(&env, &work, &["--theme", "dark"]);
+    assert_eq!(
+        overridden.text.trim_end(),
+        "# Fixture heading",
+        "explicit theme override must preserve the fixture heading text"
+    );
+    assert!(
+        !overridden
+            .styles_for("# Fixture heading")
+            .iter()
+            .any(|style| style.foreground == Some(Color::Rgb(255, 0, 170))),
+        "--theme dark must override the custom theme color; got {:?}",
+        overridden.styles_for("# Fixture heading")
+    );
+
+    // Zero pollution across the full sequence and fixtures left untouched.
+    assert_no_pollution(&work, &config_home, &system_root, "override run");
+    assert_eq!(
+        fs::read_to_string(&document).expect("read fixture after runs"),
+        document_text,
+        "standalone rendering must not mutate the viewed document"
+    );
+    assert_eq!(
+        fs::read_to_string(kvist_config.join("config.toml")).expect("read config after runs"),
+        "[ui]\ncustom_theme = \"fixture\"\n",
+        "standalone rendering must not mutate the configuration"
     );
 }
 

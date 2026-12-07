@@ -11,6 +11,7 @@ const COMPONENT_ARTIFACTS: [&str; 5] = [
 ];
 
 #[test]
+#[ignore = "requires the full checkout in the mandatory outer Linux host lane"]
 fn workspace_is_owned_by_the_repository_root() {
     let root = repository_root();
     // kvist.toml is machine-local (gitignored); the tracked template is the
@@ -54,6 +55,7 @@ fn workspace_is_owned_by_the_repository_root() {
 }
 
 #[test]
+#[ignore = "requires the full checkout in the mandatory outer Linux host lane"]
 fn top_level_components_are_complete() {
     let root = repository_root();
     for component in ["maerg", "sav", "galla", "skott"] {
@@ -73,6 +75,7 @@ fn top_level_components_are_complete() {
 }
 
 #[test]
+#[ignore = "requires the full checkout in the mandatory outer Linux host lane"]
 fn retired_nested_paths_have_no_aliases() {
     let root = repository_root();
     for retired_nested in [

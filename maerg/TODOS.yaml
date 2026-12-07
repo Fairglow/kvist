@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:b0d091464d75eba2821fb7969c11ed6030b2dccadf3c5ec60223827f308338cf"
-  contract_revision: "sha256:62690b51e0bd7ed5957ae2ec2d32ca864b94073121af901fc4244c068b19a36c"
-  design_revision: "sha256:04627fc1d3ee04cbe69c04f5f632a500aaebd272e4267e68968f292307c7dbb2"
+  requirements_revision: "sha256:2c59d747eb557177b0f44432310b4a1d8bf5e932ef63541d897bc0e77c3e8634"
+  contract_revision: "sha256:a61e8cb4fc9bfe7915115437a199081807326e9b610cecd1564bb60c72243181"
+  design_revision: "sha256:c84e8ac6683270fe527f39946afcfada8a1134d986c6d2696c328c164e370055"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-06T00:01:58Z"
+    checked_at: "2026-12-06T23:00:39Z"
     stale_since: null
     causes: []
 tasks:
@@ -14,7 +14,7 @@ tasks:
     item: "contract-fixture-recovery"
     title: "Reconcile exact shared public-contract fixture corrections"
     description: "Record operator approval for a reviewed replacement suite and reverify it without authoring. Keep original attempt evidence and leave detached shelf recovery unchanged."
-    context: "A fixture can fail in one execution lane while the contract behavior is correct. No approval may waive a named case. If the recovery already exists, verify it without redundant edits; this is not component acceptance."
+    context: "Start at src/task_commands/contract_gate/recovery.rs and the named regression; the exact shared recovery already exists. Check for a concrete uncovered recovery branch before editing. The earlier failure was in dogfood host fixtures (native Rust, checkout layout and SSH signing), not the named recovery assertion. During repair read VERIFICATION_DIAGNOSTICS.txt by exact read_file alias; it is not on disk. Never waive a named case or repeat a verified implementation merely to produce an edit."
     purpose: "Unblock corrected fixtures without rewriting attempt history."
     expected_outcome: "Only the approved suite reaches fresh verification; failed retries and stale or untrusted evidence remain held."
     kind: implementation
@@ -26,10 +26,11 @@ tasks:
       - "reviewed_suite_is_exact_and_does_not_release_siblings"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "contract-fixture-recovery-contract-tests"
     item: "contract-fixture-recovery"
     title: "Verify contract fixture recovery through the CLI"
@@ -2154,7 +2155,7 @@ tasks:
     item: "status-inspection-scaling"
     title: "Measure and reduce repeated status inspection work"
     description: "Add a repeatable release-mode status benchmark with project-wide and selected-component fixtures, including a 10,000-component structural case and separate active, checkpoint and retained-evidence cases. Attribute wall time and process/read counts before changing code. Optimize the dominant repeated work without weakening diagnostics or changing command output formats."
-    context: "A full JSON report on the development workspace took about 1.3 seconds before the local optimization; a scoped Blad report took about 0.25 seconds. A process trace showed repeated per-component Git shelf, HEAD, index and blob queries. Start with src/project_state.rs and src/status.rs, then trace run diagnostics through src/task_commands.rs and src/task_commands/checkpoint/inspection.rs. Compare repeated structural reads, checkpoint scope captures, shelf lookups and full attempt-journal replay; do not assume the same bottleneck on every fixture."
+    context: "Prior samples were about 1.3 s for project JSON and 0.25 s for Blad; a process trace found repeated Git shelf, HEAD, index and blob queries. Re-measure before retaining the inspection cache; keep reuse within one inspection and outside recovery authorization. Start at src/status.rs and src/task_commands/checkpoint/inspection.rs. Track the synthetic project's files in Git before asserting checkpoint diagnostics. Use list_files with {} or a relative path such as src."
     purpose: "Approach the existing status latency goal while preserving actionable, current diagnostics."
     expected_outcome: "Record baseline and revised timings plus work counts and fixture characteristics; show a reproducible improvement. Reuse observations only within the invocation unless stronger invalidation is independently justified. Scoped status still reports project-wide faults, and changing inputs remain visible as uncertain rather than clean. Do not acquire or clear locks, alter Git or workspace state, start tasks, skip evidence authentication or relax dispatch checks. Record any remaining gap to the 500 ms target."
     kind: implementation
@@ -2173,10 +2174,11 @@ tasks:
       - "src/task_commands/checkpoint/inspection.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "status-inspection-scaling-contract-tests"
     item: "status-inspection-scaling"
     title: "Verify status while another process owns live state"
@@ -6405,7 +6407,7 @@ tasks:
     item: "rust-verification-readiness"
     title: "Gate protected tasks on Rust verification readiness"
     description: "Share pinned toolchain and offline dependency readiness between project inspection, dispatch and verification. Retain authenticated verification-only recovery after a prerequisite changes during authoring."
-    context: "Verification previously rejected Cargo identity drift only after authoring had run."
+    context: "Start at src/rust_readiness.rs and the named portable recovery regression. Distinguish a missing or changed approved verifier from red test assertions. The supervised workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification test remains mandatory in tools/test-maerg-host.sh; it requires native Rust resources not present inside the portable projection."
     purpose: "Stop shared environment failures before inference and keep completed authoring available for verification."
     expected_outcome: "White-box and supervised fixture tests cover exact retained-input recovery and successful verification without model replay."
     kind: implementation
@@ -6415,10 +6417,9 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "task_commands::tests::verification_pause_requires_recovery_and_the_same_inputs"
-      - "workflow::mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-06T16:53:23Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7949,7 +7950,7 @@ tasks:
     item: "atomic-edit-batches"
     title: "implement_code: commit ordered edits once per file"
     description: "Bind one starting revision and approved result to a staged file batch; steer on confirmed no-write rejection. White-box verification: Exercise ordered and dependent replacements, invalid matches, stale revisions and per-call results."
-    context: "The protected authoring loop distinguishes a rejected staged batch from a dispatched write with uncertain effects. Check the starting file revision before publication."
+    context: "Start at src/authoring/apply.rs. The focused edit-batch cases passed in the retained attempt; identify any remaining gap in ordered replacements, starting revision or per-call evidence. Failures in the dogfood host lane are not edit-batch failures. Do not provision host tools or change unrelated assertions from this task."
     purpose: "Preserve atomic effects and model context without unsafe retries."
     expected_outcome: "A successful batch publishes one final revision. Rejection preserves the original bytes, and uncertain dispatch retains its recovery fence."
     kind: implementation
@@ -7959,7 +7960,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-12-06T16:53:28Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8151,7 +8152,7 @@ tasks:
     item: "actionable-decision-gate"
     title: "implement_code: validate actionable authoring decisions"
     description: "Validate bounded choice, local intent, alternatives and rationale; steer rejected proposals before dispatch. White-box verification: Script the Galla status proposal and a corrected real choice in the protected authoring loop."
-    context: "The existing proposal envelope carries the selected task evidence. Use the same envelope for valid choices and keep host policy escalations distinct."
+    context: "Start at src/agent.rs and src/agent/regression_tests.rs. Script the two proposals locally; do not inspect ../roetter or other peer implementation paths. For an external API, use its supplied public contract or request it explicitly. The prior verification failure was in vendor scratch publication, not the decision-gate assertions."
     purpose: "Require enough information to make a choice without treating free-form status as a decision."
     expected_outcome: "Only a qualifying choice pauses; incomplete calls get corrective feedback without writes, acquisitions or completion. All approved component tests pass."
     kind: implementation
@@ -8161,7 +8162,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-12-06T16:53:29Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8250,7 +8251,7 @@ tasks:
     item: "run-recovery"
     title: "Implement exact continuous-run recovery and guidance"
     description: "Expose a read-only diagnosis and exact operator-approved reconciliation using existing component admission and checkpoint machinery. White-box verification: Exercise stale ledgers and exact retry. Start at tests/task_commands.rs for bulk_retry_resets_unfinished_tasks_without_rolling_back_files; use the recovery unit fixture for interrupted batch resumption. Verify no partial batch begins when a task is fenced; no source rollback or task execution."
-    context: "A retained run ledger identifies the batch and checkpoints. Inspect per-task attempt fences before proposing a reconciliation of that batch."
+    context: "The recovery fixture starts with an empty queue: seed at least two real task records before injecting a fence, as in interrupted_bulk_retry_requires_exact_approval_and_never_duplicates_reset_evidence. Verify that a retryable sibling before the fence is untouched. An arbitrary digest exercises stale approval, not exact approval. If only the regression is missing, test the existing behavior rather than changing the production path."
     purpose: "Let the operator move forward without hand-editing or destroying evidence."
     expected_outcome: "A stale run can be reconciled without invoking the runner; an exactly approved bulk retry is resumable and resets only unfinished tasks. All approved component tests pass."
     kind: implementation
@@ -8261,7 +8262,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
-      updated_at: "2026-12-04T11:03:29Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8354,7 +8355,7 @@ tasks:
     item: "baseline-recovery"
     title: "Implement index-only baseline recovery"
     description: "Expose an exact approval flow and direct dirty-baseline guidance. White-box verification: Exercise the legacy acceptance index mismatch, stale approval and preservation of unrelated staging."
-    context: "The baseline belongs to the checkpoint and may differ from both the current index and a retained run. Use a disposable Git fixture with unrelated staged changes."
+    context: "Use a disposable Git fixture with unrelated staged changes. Start at src/task_commands/continuous/recovery.rs and find baseline_recovery_repairs_only_the_exact_legacy_queue_entry with a single literal query under tests/dogfood_boundary. Use separate calls for separate literals; search_files does not accept regex or newlines. An unrelated bulk-retry fixture failure is not a baseline regression."
     purpose: "Recover verified stale staging without touching genuine edits."
     expected_outcome: "A verified stale queue index entry can be repaired without committing or rewriting work. All approved component tests pass."
     kind: implementation
@@ -8365,7 +8366,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-12-06T16:53:30Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8458,7 +8459,7 @@ tasks:
     item: "read-argument-recovery"
     title: "Correct read arguments in place and display tool details"
     description: "Classify malformed reads, apply bounded same-attempt correction, and project selected tool fields to embedded Skott. White-box verification: Exercise corrected and repeated malformed reads, withheld siblings, independent work, and redacted Skott summaries."
-    context: "A malformed read is a broker argument error within the current sequence. Preserve progress and evidence for the next corrected call."
+    context: "Start with the retained cases in src/agent/regression_tests.rs. Preserve progress through a corrected call and confirm withheld sibling effects and redacted summaries. Attempt 0006 was cancelled during repair after authoring, not before launch. Recheck retained edits first; the dogfood host-prerequisite failures do not justify changing broker limits."
     purpose: "Continue safe work without a human reset and show what the model is trying to do."
     expected_outcome: "Safe corrections preserve authority and the task view shows bounded redacted summaries. All approved component tests pass."
     kind: implementation
@@ -8469,7 +8470,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     timestamps:
       created_at: "2026-11-26T18:11:48Z"
-      updated_at: "2026-12-06T16:53:30Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

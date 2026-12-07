@@ -15,6 +15,7 @@ fn attempt_journal(project: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn terminal_run_approves_only_the_displayed_execution_policy() {
     use std::io::Write;
     use std::os::fd::AsFd;
@@ -195,11 +196,13 @@ fn unsupported_test_working_directory_is_reported_before_an_attempt() {
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn mid_attempt_toolchain_drift_preserves_authoring_and_resumes_verification() {
     assert_rust_verification_resumes(false);
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn mid_attempt_lockfile_loss_does_not_downgrade_rust_verification() {
     assert_rust_verification_resumes(true);
 }
@@ -422,6 +425,7 @@ fn continuous_cli_requires_approved_execution_and_exposes_recovery_and_finalizat
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn successful_process_and_verification_remain_pending_for_human_disposition() {
     let project = create_target_project("pending");
     let before_head = git(project.path(), &["rev-parse", "HEAD"]).stdout;
@@ -578,8 +582,16 @@ fn execute_reviewable_attempt(project: &std::path::Path) {
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn stale_prepared_attempt_can_be_abandoned_before_acceptance_and_then_returned_to_pending() {
     let project = create_target_project("pending");
+    let config = project.path().join("kvist.toml");
+    let contents = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        format!("{contents}\n[task_run]\ncommit = \"manual\"\n"),
+    )
+    .unwrap();
     execute_reviewable_attempt(project.path());
     let journal_before = retain_prepared_attempt(project.path());
     stale_requirements(project.path());
@@ -764,6 +776,7 @@ fn another_blocked_task_does_not_prevent_explicit_attempt_rejection() {
 }
 
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn rejection_can_finish_its_interrupted_recording_without_accepting_stale_intent() {
     let project = create_target_project("pending");
     execute_reviewable_attempt(project.path());
@@ -1540,6 +1553,7 @@ fn finalization_is_bound_to_the_exact_task_and_attempt_identity() {
 /// A surfaced `propose_decision` pauses the run in awaiting-decision and
 /// records the proposal as durable evidence, without applying any effects.
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn propose_decision_pauses_the_run_in_awaiting_decision_and_records_the_proposal() {
     let project = create_scripted_target_project(
         "pending",
@@ -1613,6 +1627,7 @@ fn propose_decision_pauses_the_run_in_awaiting_decision_and_records_the_proposal
 
 /// An unsupported pinned request blocks its task, not independent work.
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn in_policy_dependency_request_blocks_only_its_task() {
     let project = create_scripted_target_project(
         "pending",
@@ -1704,6 +1719,7 @@ fn in_policy_dependency_request_blocks_only_its_task() {
 /// surfaced by the broker as a decision, pausing the run in awaiting-decision
 /// and recording the proposal as durable evidence.
 #[test]
+#[ignore = "requires native Rust provisioning in the mandatory outer Linux host lane"]
 fn out_of_policy_dependency_request_pauses_the_run_in_awaiting_decision() {
     let project = create_scripted_target_project(
         "pending",

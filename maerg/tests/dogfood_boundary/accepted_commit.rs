@@ -842,6 +842,7 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
 }
 
 #[test]
+#[ignore = "requires ssh-keygen in the mandatory outer Linux host lane"]
 fn required_signing_failure_keeps_acceptance_pending_for_exact_retry() {
     let project = create_target_project("pending");
     append_commit_policy(project.path(), "required");

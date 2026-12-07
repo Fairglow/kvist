@@ -2371,7 +2371,7 @@ tasks:
     item: "galla-runtime-state-routing"
     title: "Independent source review: galla-runtime-state-routing"
     description: "Independently review scope-aware runner log routing and its tests. Cite concrete defects with file and test references."
-    context: "Use the implementation diff and named fixtures to check scope detection, log destination selection, and unchanged protocol streams."
+    context: "Request exact source excerpts from src/main.rs for scoped_log_directory and run_request, then follow their calls as needed. Use the complete test_galla_scope_aware_log_routing assertions and current verification. Check scope selection, log destinations and protocol stdout/stderr. The source review cannot read CONTRACT.md or certify compliance; reserve arbitration for concrete defects, not missing excerpts or stale older results."
     purpose: "Find correctness and maintainability issues in scope-aware runner log routing."
     expected_outcome: "A source review records findings on scope detection, log destination selection, and unchanged protocol streams and identifies any required follow-up."
     kind: source-review
@@ -2383,10 +2383,11 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-07T16:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "galla-runtime-routing-security-audit"
     item: "galla-runtime-state-routing"
     title: "security_audit: verify galla-runtime-state-routing security invariants"

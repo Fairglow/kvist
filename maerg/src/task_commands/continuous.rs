@@ -1503,7 +1503,7 @@ pub(super) fn execute_review(
     let outcome = (|| {
         let mut scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
         let refresh_verification = task.kind == TaskKind::ComplianceReview
-            || (task.kind == TaskKind::SecurityAudit
+            || (matches!(task.kind, TaskKind::SourceReview | TaskKind::SecurityAudit)
                 && is_rust_verification(source_tree.project_dir));
         let verification_scopes = refresh_verification
             .then(|| verification_source_scopes(source_tree))

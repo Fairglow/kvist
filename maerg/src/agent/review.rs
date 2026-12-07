@@ -525,9 +525,11 @@ impl<'a> ReviewSession<'a> {
                 "Review the selected change and its tests for correctness, idiomatic code, \
                  maintainability, readability, separation of concerns, justified efficiency, \
                  resource use, robustness, resilience, logging and actionable error handling. \
-                 Base findings on source and test evidence. Identify material defects or missing \
-                 evidence, and request a decision for each material blocker. Keep style \
-                 preferences advisory."
+                 Request exact source ranges or symbols from the snapshot before drawing \
+                 conclusions. Use the complete named public-contract cases and current results \
+                 when supplied. Intent documents are not available in this phase. Missing \
+                 excerpts or stale historical results are evidence limits, not decisions. \
+                 Request decisions for concrete material defects; keep style preferences advisory."
             }
             "independent-comparison" => {
                 "Compare supplied intent with observed evidence without implementation source access. \

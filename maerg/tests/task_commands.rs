@@ -7055,9 +7055,9 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
                 "independent-comparison",
             ] {
                 if body.contains(phase) {
-                    if phase == "source-only-security" {
+                    if matches!(phase, "source-only-quality" | "source-only-security") {
                         assert!(body.contains("named_contract_verification"), "{body}");
-                        assert!(body.contains("complete assertion"), "{body}");
+                        assert!(body.contains("assert_eq!(actual"), "{body}");
                     }
                     requests.lock().unwrap().push(phase);
                     return gateway_review_body("No material findings.", false);
@@ -7134,7 +7134,7 @@ fn delivery_review_holds_missing_named_case_without_model_or_decision() {
         atomic::{AtomicUsize, Ordering},
     };
 
-    for index in [3, 4] {
+    for index in [2, 3, 4] {
         let calls = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&calls);
         let gateway = MockGateway::serve(

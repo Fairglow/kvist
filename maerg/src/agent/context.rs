@@ -85,9 +85,11 @@ impl TaskContext {
         repair: &super::VerificationRepair<'_>,
     ) -> Result<()> {
         self.system.push_str(&format!(
-            "\nRead `{VERIFICATION_DIAGNOSTICS}` with `read_file` for the failing cases, assertions \
-             and bounded verification output. Search it with `{{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\
-             \"search\":\"panicked at\"}}` or use the exact test name as the literal `search`."
+            "\n`{VERIFICATION_DIAGNOSTICS}` is a virtual broker artifact, not a file on disk. \
+             Call `read_file` directly with {{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\
+             \"start_line\":1,\"end_line\":30}} for the failing cases and assertions, or use \
+             `read_file` with `search` for an exact test name. `list_files` and `search_files` \
+             do not include virtual artifacts."
         ));
         self.documents
             .insert(VERIFICATION_DIAGNOSTICS, repair.diagnostics.to_owned());
