@@ -543,13 +543,13 @@ impl<'a> ReviewSession<'a> {
                 "The report field MUST itself be a strict JSON object string with exact keys \"summary\" (nonempty string) and \"options\" (array of 1 to 32 objects). Each option object has exact string keys \"id\" (stable ASCII identifier using letters, digits, `-`, or `_`), \"title\", \"consequences\", and \"recommendation\". Put the explanation inside \"summary\" and the option fields. Offer substantive alternatives, such as a separate remediation delivery or changes to local intent. Explain which inputs would change the outcome of an independent rerun."
             }
             "decision-plan" => {
-                "Translate the authorized human selection into a strict JSON draft object string inside report using the supplied draft_schema. For code or test findings, add a separate delivery with the same new `item` on each phase, chained in order: implementation with focused component regressions, contract-test with exact `regression_tests`, source-review, security-audit, then compliance-review. For each phase give a starting point and concrete evidence of completion. The host links new work to the paused phase and keeps failed public tests pinned until reverified. For intent changes use small, exact `document_edits` or a full `documents` replacement for a given path. Use the schema's typed task edits and preserve obligations and completed work. A withdrawal must explicitly retire its whole affected dependency closure and explain why. An empty plan reruns the stateless review on the same evidence."
+                "Translate the authorized human selection into a strict JSON draft object string inside report using the supplied draft_schema. For code or test findings, add a separate delivery with the same new `item` on each phase, chained in order: implementation, contract-test, source-review, security-audit, then compliance-review. Use earlier phase IDs for real prerequisites. The host links new work to the paused phase and keeps failed public tests pinned until reverified. For intent changes use small, exact `document_edits` or a full `documents` replacement for a given path. Use the schema's typed task edits and preserve obligations and completed work. A withdrawal must explicitly retire its whole affected dependency closure and explain why. An empty plan reruns the stateless review on the same evidence."
             }
             "decision-queue-plan" => {
-                "Decompose the human idea into small work items using exactly the supplied draft_schema. Ground each item in approved intent or the human's requested intent change. Cite local requirement headings or stable clause IDs; add a needed clause with an exact local document edit and cite it. Give each phase its own starting point, relevant inputs, and a concrete check, regression fixture or review deliverable. Use earlier delivery IDs for real prerequisites. Return the schema's strict JSON object as the report string."
+                "Decompose the human idea into small work items using exactly the supplied draft_schema. Preserve the existing queue. Ground each item in approved intent or the human's requested intent change. Cite local requirement headings or stable clause IDs; add a needed clause with an exact local document edit and cite it. Use earlier public delivery IDs for real prerequisites. Keep shared context relevant to all phases and put role-specific details in the phase descriptions. Return the schema's strict JSON object as the report string."
             }
             "decision-intent-review" => {
-                "Provide a separate bounded advisory intent review of the human-directed draft against the supplied local intent/root/parent constraints. You have no source access. Review feasibility, missing tasks, dependencies, scope and consequences. Findings are nonbinding and not compliance certification; the human acknowledges them when approving the exact plan."
+                "Provide a separate bounded advisory intent review of the human-directed draft against the supplied local intent/root/parent constraints. You have no source access. Check that each phase has a bounded outcome, usable starting point, available or scheduled inputs, and evidence that distinguishes success from the old behavior. Flag private or unavailable inputs, missing fixture setup, unclear verification lanes, and unresolved choices for the operator; do not claim to have verified paths or run tests. Findings are nonbinding and not compliance certification; the human acknowledges them when approving the exact plan."
             }
             _ => {
                 return Err(KvistError::AgentEvidenceFailed {
@@ -570,6 +570,26 @@ impl<'a> ReviewSession<'a> {
             phase,
             "decision-options" | "decision-plan" | "decision-queue-plan"
         );
+        let task_handoff = if matches!(phase, "decision-plan" | "decision-queue-plan") {
+            "Make each phase a handoff that stands on its own, without chat or peer internals. \
+             State the relevant starting condition and first useful action. For behavior changes, \
+             specify fixture setup, input and invocation, current and expected observable results, \
+             and a negative or unchanged case when relevant. Name the verification lane if \
+             environment prerequisites matter. For implementation, identify the local entry point \
+             and focused component test location and assertion. For contract tests use only the \
+             published invocation or signature and public fixtures. The writer sees the flat suite \
+             at tests/ and approved intent, not source, manifests or private fixtures. Pin exact \
+             public Rust libtest names including any module path. On authoring phases only, put up \
+             to eight known, required existing files in required_read_paths, relative to that \
+             phase's view. Describe files to create in prose and schedule real producers before \
+             consumers. For source review and security audit name the source excerpt or specific \
+             boundary and test evidence to inspect, not intent documents. For compliance name the \
+             clause, independent observation and current results, not implementation source. Ask \
+             for findings and evidence limits, not a predetermined verdict. Identify unknown inputs \
+             or decisions for the operator; do not invent a path, fixture, interface or approval."
+        } else {
+            ""
+        };
         let presentation = if structured_decision_json {
             "Write report as the strict JSON string specified by this phase, without Markdown fences."
         } else {
@@ -578,7 +598,7 @@ impl<'a> ReviewSession<'a> {
         let system_prompt = if structured_decision_json {
             format!(
                 "{boundary} Phase `{phase}`. \
-                 {instructions} {scope} \
+                 {instructions} {task_handoff} {scope} \
                  {presentation} \
                  For the final response, return JSON with exactly `report` (a JSON object serialized \
                  as a string, never Markdown prose or headings) and `decision_required` (false). \

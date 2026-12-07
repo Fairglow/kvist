@@ -46,13 +46,27 @@ fn fresh_queue_plans_require_exact_approval_and_schedule_only() {
     before.tasks.clear();
     let before_text = serialize(&before).unwrap();
     fs::write(&path, &before_text).unwrap();
-    let staged = stage(&fixture, draft("REQUIREMENTS.md#Functional-requirements")).unwrap();
+    let mut body = draft("REQUIREMENTS.md#Functional-requirements");
+    body["items"][0]["implement_code"]["required_read_paths"] = json!(["src/status.rs"]);
+    body["items"][0]["contract_tests"]["required_read_paths"] = json!(["tests/contract.rs"]);
+    body["items"][0]["regression_tests"] = json!(["status::empty_queue_output"]);
+    let staged = stage(&fixture, body).unwrap();
     let id = staged.plan_id.as_deref().unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), before_text);
     assert_eq!(staged.actions.len(), 1);
     assert!(staged.message.contains("kvist decision . do "));
     assert!(staged.message.contains("### `empty-queue-output`"));
     assert!(!staged.message.contains("empty-queue-output-contract-tests"));
+    let (implementation, remaining) = staged
+        .message
+        .split_once("**public contract tests**")
+        .unwrap();
+    let (contract, reviews) = remaining.split_once("**source review**").unwrap();
+    assert!(implementation.contains("Required read paths:\n  - src/status.rs"));
+    assert!(!implementation.contains("status::empty_queue_output"));
+    assert!(contract.contains("Required read paths:\n  - tests/contract.rs"));
+    assert!(contract.contains("Named regression tests:\n  - status::empty_queue_output"));
+    assert!(!reviews.contains("Required read paths:"));
     assert!(apply(fixture.project.path(), Path::new("."), id, "wrong").is_err());
     let plan = load_plan(fixture.project.path(), Path::new("."), id).unwrap();
     assert_eq!(plan.input.files["TODOS.yaml"], before_text);

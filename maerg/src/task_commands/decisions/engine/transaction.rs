@@ -683,11 +683,33 @@ fn queue_preview(plan: &Plan) -> Result<String> {
                 .map(Task::public_id)
                 .filter(|parent| *parent != id)
                 .collect::<BTreeSet<_>>();
-            text.push_str(&format!("\n**{}**\n\n{}", task.phase_label(), code_block(&format!(
+            let mut brief = format!(
                 "{}\n\nWork: {}\nContext: {}\nPurpose: {}\nExpected evidence: {}\nReferences: {}\nAfter: {}",
-                task.title, task.description, task.context, task.purpose, task.expected_outcome,
-                task.requirements.join(", "), if dependencies.is_empty() { "none".into() } else { dependencies.into_iter().collect::<Vec<_>>().join(", ") },
-            ))));
+                task.title,
+                task.description,
+                task.context,
+                task.purpose,
+                task.expected_outcome,
+                task.requirements.join(", "),
+                if dependencies.is_empty() {
+                    "none".into()
+                } else {
+                    dependencies.into_iter().collect::<Vec<_>>().join(", ")
+                },
+            );
+            for (label, values) in [
+                ("Required read paths", &task.required_read_paths),
+                ("Named regression tests", &task.regression_tests),
+            ] {
+                if !values.is_empty() {
+                    brief.push_str(&format!("\n{label}:\n  - {}", values.join("\n  - ")));
+                }
+            }
+            text.push_str(&format!(
+                "\n**{}**\n\n{}",
+                task.phase_label(),
+                code_block(&brief)
+            ));
         }
     }
     for name in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {

@@ -992,6 +992,10 @@ fn required_signing_failure_keeps_acceptance_pending_for_exact_retry() {
         parse_json_stdout(&next, "next task")["ready_task_id"],
         TASK_ID
     );
+    assert_eq!(
+        fs::read_to_string(&journal).expect("read retained acceptance evidence"),
+        journal_contents
+    );
 }
 
 #[test]

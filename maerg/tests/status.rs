@@ -784,6 +784,112 @@ fn status_overview_names_invalid_queue_defect_and_repair_action() {
     assert!(stdout.contains("**Next Step:** Run 'kvist repair'"));
 }
 
+#[test]
+fn status_inspection_preserves_checkpoint_and_fence_diagnostics() {
+    let project = TempDir::new().expect("project");
+    initialize(project.path()).expect("initialize");
+    let path = project.path().join("src/TODOS.yaml");
+    let source = fs::read_to_string(&path).expect("read queue");
+    // A pending task whose id has no delivery-item stem is unassigned, which
+    // the dispatch-time checkpoint inspection must report as its blocker.
+    let mut queue = maerg::task_queue::parse(&source).expect("parse queue");
+    let timestamp: maerg::task_queue::Timestamp =
+        serde_json::from_str("\"2026-11-04T08:54:29Z\"").expect("timestamp");
+    let task = maerg::task_queue::Task {
+        item: None,
+        id: "unassigned-work".into(),
+        title: "Unassigned checkpoint item".into(),
+        description: "Exercise the unassigned-item checkpoint diagnostic.".into(),
+        context: "Read-only status fixture.".into(),
+        purpose: "Verify the checkpoint blocker survives observation reuse.".into(),
+        expected_outcome: "The blocker is reported with its exact task id.".into(),
+        regression_tests: Vec::new(),
+        required_read_paths: Vec::new(),
+        kind: maerg::task_queue::TaskKind::Implementation,
+        status: maerg::task_queue::TaskStatus::Pending,
+        depends_on: vec![],
+        requirements: vec!["REQUIREMENTS.md#Task-selection-and-state-updates".into()],
+        timestamps: maerg::task_queue::TaskTimestamps {
+            created_at: timestamp.clone(),
+            updated_at: timestamp,
+            completed_at: None,
+            recovered: false,
+        },
+        blocked_reason: None,
+        recovery_state: None,
+        acceptance_id: None,
+        disposition: None,
+    };
+    queue.tasks.push(task);
+    fs::write(
+        &path,
+        maerg::task_queue::serialize(&queue).expect("serialize queue"),
+    )
+    .expect("write queue");
+
+    for args in [
+        &["init", "--quiet", "--template="][..],
+        &["add", "--all"],
+        &[
+            "-c",
+            "user.name=Kvist Status",
+            "-c",
+            "user.email=tests@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            "track status fixture",
+        ],
+    ] {
+        let git = Command::new("git")
+            .current_dir(project.path())
+            .args(args)
+            .output()
+            .expect("run git for status fixture");
+        assert!(git.status.success(), "{args:?}: {:?}", git);
+    }
+
+    let status = |format| {
+        let output = run_kvist(&[
+            "status",
+            "--format",
+            format,
+            project.path().to_str().expect("UTF-8 project path"),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).expect("UTF-8 status output")
+    };
+    let before = fs::read(&path).expect("queue before status");
+    let text = status("text");
+    assert!(
+        text.contains("checkpoint: Checkpoint blocked: unassigned task"),
+        "{text}"
+    );
+    assert!(text.contains("    task: unassigned-work"), "{text}");
+    let json = status("json");
+    assert!(json.contains("\"kind\":\"unassigned_item\""), "{json}");
+    assert!(json.contains("\"task_id\":\"unassigned-work\""), "{json}");
+
+    let attempts = project.path().join("src/.kvist-attempts");
+    fs::create_dir(&attempts).expect("create attempts directory");
+    let journal = attempts.join("acceptance-retired.jsonl");
+    fs::write(&journal, "{}\n").expect("write unmatched task journal");
+    for format in ["text", "json"] {
+        let report = status(format);
+        assert!(report.contains("acceptance-retired.jsonl"), "{report}");
+        assert!(report.contains("unmatched retained attempt"), "{report}");
+    }
+    assert_eq!(fs::read(&path).expect("queue after status"), before);
+    assert_eq!(
+        fs::read_to_string(journal).expect("retained journal"),
+        "{}\n"
+    );
+}
+
 /// An uninitialized project tells the user to initialize, with the missing
 /// artifacts listed in every report format.
 #[test]

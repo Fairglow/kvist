@@ -95,7 +95,6 @@ pub(super) fn stage_with(
         });
         let brief = serde_json::json!({
             "human_request":guidance,
-            "drafting_guidance":"Preserve existing tasks. Use public delivery IDs in depends_on for real prerequisites. For each phase, give a self-contained handoff with the starting symbol, fixture or evidence and a concrete result. In implement_code, name the implementation target, component test location, and assertion. In contract_tests, name the published API signature or exact CLI invocation, the expected output, and any fixture format, and pin exact public Rust libtest cases. The writer sees the flat suite as tests/ and approved intent, not implementation, manifests, or private test fixtures. If a required interface, fixture, or input is missing, schedule its producer before the test and depend on it. For required existing inputs, use up to eight exact broker-readable paths in that phase's required_read_paths. Describe files to create in the phase description. Follow test authoring with source review, specialist security audit and compliance.",
             "draft_schema":{
                 "schema_version":1,
                 "rationale":"Why the bounded change is needed",
@@ -104,7 +103,7 @@ pub(super) fn stage_with(
                     "id":"a-new-kebab-case-stem", "title":"One bounded outcome",
                     "context":"Short task-specific starting facts, constraints and prerequisites; link to exact clauses instead of copying documents", "purpose":"Why the outcome matters",
                     "requirements":["REQUIREMENTS.md#REQ-ID"], "depends_on":[],
-                    "regression_tests":["public_case_runs_and_passes"],
+                    "regression_tests":["module::checks_public_observable_behavior"],
                     "implement_code":phase, "contract_tests":phase, "source_review":phase,
                     "security_audit":phase, "compliance_review":phase
                 }]

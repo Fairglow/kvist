@@ -1385,13 +1385,28 @@ fn unmatched_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<Vec
             path: path.clone(),
             source,
         })?;
-        if !entry
-            .file_name()
+        let name = entry.file_name();
+        let journal = entry.path();
+        if name.to_str().is_some_and(|name| known.contains(name)) {
+            continue;
+        }
+        // Publication records belong to `component commit`, not task-attempt recovery.
+        if name
             .to_str()
-            .is_some_and(|name| known.contains(name))
-            && !decisions::recognizes_retired_journal(component, &entry.path())?
+            .and_then(|name| name.strip_prefix("acceptance-")?.strip_suffix(".json"))
+            .is_some_and(|id| !id.is_empty())
         {
-            unmatched.push(entry.path());
+            let metadata = entry.metadata().map_err(|source| KvistError::Io {
+                operation: "inspect retained acceptance record",
+                path: journal.clone(),
+                source,
+            })?;
+            if metadata.is_file() && !is_link_like(&metadata) {
+                continue;
+            }
+        }
+        if !decisions::recognizes_retired_journal(component, &journal)? {
+            unmatched.push(journal);
         }
     }
     unmatched.sort();

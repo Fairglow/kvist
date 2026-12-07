@@ -6,11 +6,39 @@ one component at a time: agree on the relevant consumer contract first, then
 plan separately for each affected component. Do not copy peer internals into
 a task or create cross-queue execution dependencies.
 
+## Write the handoff before scheduling
+
+Use this outline for `--idea`, a manual draft, or a proposed revision. It is
+prose guidance, not new queue fields. Include only what the next author needs;
+say what is unknown rather than guessing.
+
+```text
+Why now: With <small fixture or input>, <entry point or command> currently
+         produces <observed result>. This matters because <operator impact>.
+Done when: The same input produces <exact observable result>; <nearby case>
+           still produces <result to preserve>.
+Start here: <local symbol, public entry point, or evidence path> and
+            <first useful check>. Keep <relevant non-goal> out of scope.
+Inputs and evidence: <approved clause>, <existing fixtures or their producers>,
+                     and <test case, verification lane, or review deliverable>.
+```
+
+“Fix status when nothing runs” leaves the author to decide what “nothing”
+means. A usable handoff is: “In a fixture project, run `kvist status storage
+--format text` with no tasks, then with a pending task waiting on an incomplete
+prerequisite in `blocked` with a recorded reason. The empty queue should say
+`No tasks queued`; the blocked queue should keep its existing diagnostic,
+including the reason. Start at the local status renderer; do not change
+scheduling or JSON output.” If that distinction isn't settled in intent,
+propose it for review instead of assigning the agent to decide it during
+implementation.
+
 ## From an idea to ready work
 
 ```bash
 # Draft and review work; does not change intent or run tasks.
-kvist task plan storage --idea 'Show a distinct message when the work queue is empty.'
+kvist task plan storage --idea \
+  'In status text, show "No tasks queued" for an empty queue. A queue waiting on a blocked prerequisite must still show its blocker and reason. Start at the local status renderer; leave scheduling and JSON unchanged.'
 
 # After reading the preview, use the exact numbered response it prints.
 kvist decision storage actions
@@ -22,11 +50,13 @@ kvist task run storage
 ```
 
 The planner uses the configured architect model. It can propose exact local
-intent edits when an idea needs a new requirement. Include a known
-reproduction or a concrete example of success when available. Edit and
-restage the idea if the preview doesn't match what you want; a draft is not
-scheduled work. The advisory review evaluates the candidate's intent and
-task definitions, not source or implementation. To apply without a shortcut,
+intent edits when an idea needs a new requirement, but it cannot inspect the
+source tree to confirm a path, signature, or fixture. Supply known starting
+points in the idea and check them against the authorized view. The preview
+shows each phase's brief, declared inputs and named regressions when present.
+Restage if the handoff or intent doesn't match; a draft is not scheduled work.
+The advisory review evaluates the candidate's intent and task definitions,
+not source or implementation. To apply without a shortcut,
 use the exact `kvist task apply COMPONENT PLAN_ID --approve SHA256` printed in
 the preview. Applying does not run tasks or commit. If the inputs have changed,
 stage and review a new plan; an approval never transfers to it automatically.
@@ -40,9 +70,9 @@ follow-up work. See the [command reference](command-set.md#45-the-interactive-tu
 A task is a handoff to someone who has not read the conversation. Specify one
 observable change or review deliverable, a good place to start, and enough
 evidence to decide when to stop. If two behaviors can be tested and delivered
-independently, give them separate phases or items. For example, removing a
-scrollbar and changing the footer format use different code paths and deserve
-separate implementation phases, even if they share one delivery item.
+independently, schedule separate delivery items. For example, removing a
+scrollbar and changing the footer format need separate evidence even if they
+ship together.
 
 Keep requirements in `REQUIREMENTS.md`, consumer guarantees in `CONTRACT.md`,
 and design decisions in `DESIGN.md`. The task selects the relevant clauses
@@ -54,9 +84,9 @@ and turns them into a bounded step; it does not replace them.
 | `kind` | Choose `implementation`, `contract-test`, `source-review`, `security-audit`, or `compliance-review` for new delivery work. Put the implementation and its focused component regressions in the `implementation` phase. The queue also supports standalone `test` tasks. |
 | `title` | One line naming the change or deliverable: “Omit the vertical scrollbar,” not “Fix rendering.” |
 | `description` | Say what to do, where to start (an existing symbol, file, fixture, or public entry point), and the first useful assertion or edit. Name files the agent should create here. State directly relevant behavior to preserve as an expected result. |
-| `context` | Give the facts that would otherwise cost an investigation: what happens now, where it happens, and any surprising constraint or choice already made. A few sentences is a good starting point, not a quota. Include a small reproduction if it saves a search; link to durable evidence instead of pasting logs, whole documents, or chat history. |
+| `context` | Give the facts that would otherwise cost an investigation: the fixture, invocation, current result, and any surprising constraint or choice already made. Link to durable evidence accessible to the phase instead of pasting logs, whole documents, or chat history. In a `task plan` draft this field is shared across phases; keep role-specific details in the phase descriptions. |
 | `purpose` | Explain why the change matters in one sentence, e.g. “Keep terminal mouse selection free of scrollbar glyphs.” Don't restate the implementation. |
-| `expected_outcome` | Describe what an observer should see and what must stay unchanged. Name a fixture, behavior before and after the change, or a concrete review deliverable with evidence and limitations. “Tests pass” is a shared quality gate, not the outcome. |
+| `expected_outcome` | Given the relevant input and setup, state what an observer should see and what must stay unchanged. Include a negative or unchanged case when it distinguishes success from an overbroad fix. For reviews, name the evidence and report needed, not the verdict you want. “Tests pass” is a shared quality gate, not the outcome. |
 | `requirements` | Cite the exact approved clauses, e.g. `"REQUIREMENTS.md#R-007"`. Prefer stable IDs to broad headings; check that each locator resolves uniquely. Supplement the local requirement with relevant design or allowed contract locators, not peer internals. If intent is unsettled, resolve it before implementation. |
 | `depends_on` | In YAML, list the IDs of earlier phases in the same queue that really must complete. Depend on the producer of a required artifact (or its verification phase if passing evidence is required). Don't add ordering just because two tasks touch the same area; it can strand otherwise runnable work. |
 | `required_read_paths` | List only existing files that must be readable before this authoring phase can begin. Omit optional pointers, directories, and files this phase is to create. |
@@ -73,10 +103,11 @@ blocker by editing its state fields.
 
 `required_read_paths` is a **preflight check**, not a list of files the agent
 may edit. Kvist checks up to eight exact, broker-readable, component-relative
-file paths before inference. No globs, absolute paths, or `..` segments. Listing
-a path in the task grants neither a mount nor write authority. In a flat public
-contract suite the paths are relative to the authoring view, such as
-`tests/contract.rs`, not paths into component source.
+file paths before inference on authoring phases only. No globs, absolute
+paths, or `..` segments. Listing a path grants neither a mount nor write
+authority. In a flat public contract suite the paths are relative to the
+authoring view, such as `tests/contract.rs`, not paths into component source.
+Name review evidence in prose, not in `required_read_paths`.
 
 For example, the following is one phase of a Blad delivery item, not an entire
 queue. The existing syntax lookup is an input; `src/syntax.rs` is an output.
@@ -97,18 +128,18 @@ queue. The existing syntax lookup is an input; `src/syntax.rs` is an output.
   purpose: Establish selection precedence before wiring it into rendering.
   expected_outcome: >-
     An explicit Python selection wins for sample.rs, which would otherwise
-    select Rust.
+    select Rust. An unknown fenced-code tag still falls back to plain text.
   requirements:
     - "REQUIREMENTS.md#R-006"
   depends_on: []
   required_read_paths:
     - src/markdown.rs
   regression_tests:
-    - explicit_syntax_overrides_file_extension
+    - "syntax::tests::explicit_syntax_overrides_file_extension"
 ```
 
-In the next phase, `src/syntax.rs` **is** an input. That phase can list it
-under `required_read_paths` because it depends on
+For later work that consumes `src/syntax.rs`, that file **is** an input. The
+consumer can list it under `required_read_paths` and depend on
 `blad-polyglot-source-syntax-precedence`. The same distinction applies to tests:
 an existing fixture can be a prerequisite; a fixture this phase adds is an
 output. An existing file being edited may be both an input and an output.
@@ -134,6 +165,14 @@ name the public entry point, input, and observable result. A sentence earns
 its place if it helps choose an input, take the next step, or judge the result.
 Leave unrelated paths, future phases, and hypothetical mistakes out of the
 handoff; mention adjacent behavior only when the change could affect it.
+
+Spell out setup the result depends on: for example, a checkpoint fixture needs
+a Git repository with a committed baseline, and a blocked-queue fixture needs
+the task, its prerequisite, and the states that prevent dispatch.
+Name the verification lane if it matters. A test that launches real Galla
+belongs in the approved outer-host lane, not in a nested sandbox; its evidence
+must be collected there. A fixture compile error or an unavailable host
+prerequisite is not a failed product assertion.
 
 For source-blind tests, point to approved signatures and exact CLI arguments,
 wire shapes, or fixture examples. Put supporting examples in the flat
@@ -171,14 +210,21 @@ historical result or a report of "already implemented" is not a completion.
 
 ## Plan the phases and evidence
 
-Use the five phases for distinct outcomes: **implementation** delivers the
-behavior with passing component tests; **public-contract tests** independently
-exercise the published interface; **source review** independently checks code
-and test quality; **security audit** records scoped specialist findings
-and gaps; **compliance review** compares observed behavior and verification
-evidence against intent without source access. A completed report is not
-a clean verdict or acceptance. Discrepancies requiring arbitration should
-pause dependent work rather than be rewritten as passes.
+Give each phase a starting point and a deliverable it can produce from its
+own view:
+
+| Phase | Name in the brief |
+| --- | --- |
+| `implementation` | Local code entry point, behavior to preserve, and the component fixture and assertions. |
+| `contract-test` | Published signature or full CLI invocation, how to construct public inputs, exact named cases, and observable results. Do not rely on private fixtures or implementation source. |
+| `source-review` | Changed source symbol or precise excerpt to inspect, and the named public cases and fresh results to compare. Do not send the reviewer looking for intent documents. |
+| `security-audit` | The specific trust or effect boundary, relevant source or test evidence, and the failure or denial case to inspect. Record gaps rather than assuming a pass. |
+| `compliance-review` | Exact intent clauses, the independent implementation observation, and current verification evidence. Report unsupported clauses and discrepancies without reading source. |
+
+A completed report is not a clean verdict or acceptance. A missing fact or
+stale evidence calls for the missing input or fresh verification, not an
+invented product decision. Discrepancies requiring arbitration should pause
+dependent work rather than be rewritten as passes.
 
 Each phase depends directly on its predecessor within the item. Use the
 public delivery ID (`item`, or `id` for an ungrouped task) for CLI selection,
@@ -238,12 +284,14 @@ workflow; if a retained run no longer matches approved definitions, use
 
 ## Before starting a batch
 
-Read the brief as if it were the only handoff. Can you identify the first
-useful action, tell which inputs should exist, predict which files might be
-created, and say exactly what will prove completion? Check the locators and
-the producer dependencies, review the plan, and use `kvist task next COMPONENT`
-to confirm what will run. For a revised or unfamiliar queue, run one delivery
-item first and inspect its evidence with `kvist task log COMPONENT TASK_ID`.
+Read the preview as if it were the only handoff. Could each phase take a first
+action and recognize when to stop without reading chat, inspecting a peer, or
+inventing a contract? Check that each locator resolves; each required file is
+already available or has a prerequisite producer; and each named test can
+run in the right lane and tell the intended result from the old one. Then use
+`kvist task next COMPONENT` to confirm what will run. For a revised or
+unfamiliar queue, run one delivery item first and inspect its evidence with
+`kvist task log COMPONENT TASK_ID`.
 
 If execution stops, distinguish **no inference** (missing input, stale
 approval, or a startup context rejection) from **inference without progress**
@@ -275,26 +323,27 @@ For a Rust component with an existing `src/status.rs` renderer and a
     "context": "The status command currently uses one message for both cases.",
     "purpose": "Let an operator tell whether action is required.",
     "requirements": ["REQUIREMENTS.md#REQ-EMPTY-QUEUE"],
-    "regression_tests": ["empty_queue_has_distinct_message"],
+    "regression_tests": ["status::empty_queue_has_distinct_message"],
     "implement_code": {
-      "description": "Start with the empty-state branch in src/status.rs. Add a test beside it comparing empty and blocked queues, then give the empty queue its own message.",
+      "description": "Start with the empty-state branch in src/status.rs. Add a renderer test for an empty queue and a pending task waiting on a blocked prerequisite with a recorded reason. Change text rendering only.",
       "expected_outcome": "An empty queue prints 'No tasks queued'; a nonempty queue with no ready work keeps the existing blocked message.",
       "required_read_paths": ["src/status.rs"]
     },
     "contract_tests": {
-      "description": "Exercise public status output from empty and blocked queues in the external suite.",
-      "expected_outcome": "The named public case checks that an empty queue prints 'No tasks queued' and a blocked queue does not."
+      "description": "In tests/contract.rs, add status::empty_queue_has_distinct_message. From a test project with a storage component, run kvist status storage --format text first with an empty queue, then with a pending task waiting on a blocked prerequisite with a recorded reason.",
+      "expected_outcome": "The empty queue prints 'No tasks queued'. The blocked queue reports its blocker and does not print the empty message.",
+      "required_read_paths": ["tests/contract.rs"]
     },
     "source_review": {
-      "description": "Review renderer structure, error behavior and the test coverage for both states.",
-      "expected_outcome": "Concrete material findings are held for a decision; preferences remain advisory."
+      "description": "Start with the changed renderer branch and status::empty_queue_has_distinct_message. Check that the two fixtures differ in readiness rather than in rendering configuration.",
+      "expected_outcome": "Record concrete findings with source excerpts and the current named public test result; note any missing evidence."
     },
     "security_audit": {
-      "description": "Review handling of queue-derived text in the two status branches.",
-      "expected_outcome": "Record findings and coverage gaps with source or test evidence."
+      "description": "Inspect how the changed renderer handles queue-derived text at the terminal boundary, including whether the blocked branch changes its treatment of control characters.",
+      "expected_outcome": "Record findings and coverage gaps with source or test evidence for that boundary."
     },
     "compliance_review": {
-      "description": "Compare the independent observation and test evidence to REQ-EMPTY-QUEUE.",
+      "description": "Compare REQUIREMENTS.md#REQ-EMPTY-QUEUE against the independent implementation observation and the current result of status::empty_queue_has_distinct_message.",
       "expected_outcome": "Record whether each display case is supported and identify any discrepancy."
     }
   }]
