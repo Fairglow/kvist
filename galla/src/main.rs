@@ -118,8 +118,8 @@ enum RuntimeScope {
 
 /// Resolves the runtime state scope from a working directory.
 ///
-/// The nearest ancestor carrying a `.kvist` marker (`kvist.toml`,
-/// `.kvist/`, or `config.toml`) identifies the project root. Working outside
+/// The nearest ancestor with `kvist.toml` or `.kvist/` identifies the
+/// project root. `config.toml` alone is not a project marker. Working outside
 /// every project root is standalone scope and resolves against the XDG state
 /// root, which defaults to `~/.local/state` when `XDG_STATE_HOME` is unset,
 /// per the XDG Base Directory convention the contract relies on.

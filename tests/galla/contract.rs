@@ -200,11 +200,13 @@ fn contract_deny_egress() {
 /// by scope: project-scope runs write transcripts and logs under
 /// `<project>/.kvist/`, while standalone runs route state to
 /// `$XDG_STATE_HOME/kvist/` and `$XDG_DATA_HOME/kvist/`, and "arbitrary working
-/// directories never receive uncoordinated `.kvist/` trees". CONTRACT.md:76-80
-/// and :216-219 pin the observable runner protocol for a request the runner
+/// directories never receive uncoordinated `.kvist/` trees". CONTRACT.md:82-86
+/// and :215-227 pin the observable runner protocol for a request the runner
 /// strictly parses and rejects: a bounded JSON request read from stdin is
 /// rejected with an actionable non-secret diagnostic on stderr, nothing on
-/// stdout, and a nonzero exit status (2 for parse/validation failures).
+/// stdout, and a nonzero exit status (2 for parse/validation failures); the
+/// nesting guard at CONTRACT.md:216-219 additionally returns status 3 inside a
+/// marked sandbox without reading stdin.
 ///
 /// This test drives the public `galla` binary with a bounded invalid request
 /// inside a project-marked working directory and inside a standalone working
@@ -223,7 +225,11 @@ fn test_galla_scope_aware_log_routing() {
     // `XDG_STATE_HOME`/`XDG_DATA_HOME`/`XDG_CONFIG_HOME` roots and feeds a
     // malformed JSON on the host. In the portable sandbox lane the runner
     // rejects nesting before reading stdin, but still routes its diagnostic.
-    let nested = std::path::Path::new(galla::context::SANDBOX_MARKER).exists();
+    // CONTRACT.md:216-219 reserves `/.galla-sandbox` as the read-only
+    // namespace-local marker: its presence means this invocation is already
+    // nested inside a Galla sandbox, so all protocol modes must return status
+    // 3 without reading stdin.
+    let nested = std::path::Path::new("/.galla-sandbox").exists();
     let check_request =
         |workdir: &std::path::Path, xdg_state: &std::path::Path, xdg_data: &std::path::Path| {
             use std::io::Write;
@@ -253,11 +259,10 @@ fn test_galla_scope_aware_log_routing() {
             let output = child.wait_with_output().expect("await galla exit");
             let stderr = String::from_utf8_lossy(&output.stderr);
             if nested {
+                // CONTRACT.md:216-220: inside a marked sandbox every protocol
+                // mode returns status 3 and explains the invalid nesting.
                 assert_eq!(output.status.code(), Some(3), "{stderr}");
-                assert!(
-                    stderr.contains("already inside a Galla sandbox"),
-                    "{stderr}"
-                );
+                assert!(stderr.to_ascii_lowercase().contains("nest"), "{stderr}");
             } else {
                 assert_eq!(output.status.code(), Some(2), "{stderr}");
                 assert!(!stderr.is_empty(), "missing request diagnostic");
@@ -268,6 +273,8 @@ fn test_galla_scope_aware_log_routing() {
     // --- Standalone scope: an arbitrary working directory outside any project.
     let standalone = root.join("standalone-workdir");
     std::fs::create_dir_all(&standalone).expect("create standalone workdir");
+    std::fs::write(standalone.join("config.toml"), b"# user configuration\n")
+        .expect("a user config alone must not mark the directory as a project");
     let state = standalone.join("xdg-state");
     let data = standalone.join("xdg-data");
     check_request(&standalone, &state, &data);
