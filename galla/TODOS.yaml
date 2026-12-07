@@ -2352,7 +2352,7 @@ tasks:
     purpose: "Independently verify scope-aware runner log routing through its public interface."
     expected_outcome: "The public fixture verifies project and standalone log destinations and preserved runner protocol output."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "galla-runtime-routing-implement-code"
     requirements:
@@ -2362,8 +2362,8 @@ tasks:
       - "test_galla_scope_aware_log_routing"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T00:04:24Z"
-      completed_at: null
+      updated_at: "2026-12-07T08:34:03Z"
+      completed_at: "2026-12-07T08:34:03Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2383,7 +2383,7 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-07T22:08:50Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

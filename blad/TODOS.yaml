@@ -3431,7 +3431,7 @@ tasks:
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-07T22:08:41Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3454,11 +3454,11 @@ tasks:
       - "REQUIREMENTS.md#R-006"
       - "REQUIREMENTS.md#R-018"
       - "REQUIREMENTS.md#R-019"
+    regression_tests:
+      - "test_polyglot_files_preserve_source_and_highlight"
     required_read_paths:
       - "tests/contract.rs"
       - "tests/pty.rs"
-    regression_tests:
-      - "test_polyglot_files_preserve_source_and_highlight"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
       updated_at: "2026-12-06T22:13:41Z"
@@ -3748,7 +3748,7 @@ tasks:
     purpose: "Independently verify embedded document rendering and event routing through its public interface."
     expected_outcome: "Library embedding fixtures pass with correct sub-viewport clipping and event propagation."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "blad-library-v1-implement-code"
     requirements:
@@ -3758,8 +3758,8 @@ tasks:
       - "test_document_viewer_library_embedding"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-06T16:49:20Z"
-      completed_at: null
+      updated_at: "2026-12-06T17:10:16Z"
+      completed_at: "2026-12-06T17:10:16Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-library-v1-source-review"
@@ -3770,7 +3770,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in embedded document rendering and event routing."
     expected_outcome: "A source review records findings on buffer coordinates, clipping, location updates, and event outcomes and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-library-v1-contract-tests"
     requirements:
@@ -3778,8 +3778,8 @@ tasks:
       - "REQUIREMENTS.md#R-020"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-06T17:12:42Z"
+      completed_at: "2026-12-06T17:12:42Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-library-v1-security-audit"
@@ -3790,7 +3790,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for embedded document rendering and event routing."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for embedded document rendering and event routing."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-library-v1-source-review"
     requirements:
@@ -3798,8 +3798,8 @@ tasks:
       - "REQUIREMENTS.md#R-020"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T07:10:58Z"
-      completed_at: null
+      updated_at: "2026-12-07T08:08:15Z"
+      completed_at: "2026-12-07T08:08:15Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3811,7 +3811,7 @@ tasks:
     purpose: "Establish how observed embedded document rendering and event routing corresponds to local intent."
     expected_outcome: "A source-blind comparison traces viewport-bounded rendering, position updates, and forwarded event ownership and records discrepancies for human arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-library-v1-security-audit"
     requirements:
@@ -3819,8 +3819,8 @@ tasks:
       - "REQUIREMENTS.md#R-020"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-07T08:18:41Z"
+      completed_at: "2026-12-07T08:18:41Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-implement-code"
@@ -3831,7 +3831,7 @@ tasks:
     purpose: "Support user XDG themes and zero-setup execution."
     expected_outcome: "A standalone invocation in a temporary directory honors a valid XDG theme. With no config it succeeds using existing defaults; neither invocation creates .kvist or writes config files."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#R-021"
@@ -3844,8 +3844,8 @@ tasks:
       - "src/theme_file.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-05T00:02:39Z"
-      completed_at: null
+      updated_at: "2026-12-06T17:26:28Z"
+      completed_at: "2026-12-06T17:26:28Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset

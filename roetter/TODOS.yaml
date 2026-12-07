@@ -334,7 +334,7 @@ tasks:
       - "src/fs.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T07:10:58Z"
+      updated_at: "2026-12-07T22:09:09Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -353,10 +353,10 @@ tasks:
     requirements:
       - "CONTRACT.md#scope-aware-runtime-state-routing"
       - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
-    required_read_paths:
-      - "tests/contract.rs"
     regression_tests:
       - "test_roetter_xdg_cache_root_resolution"
+    required_read_paths:
+      - "tests/contract.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
       updated_at: "2026-12-02T16:00:00Z"

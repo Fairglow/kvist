@@ -168,7 +168,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-12-07T07:10:58Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2262,7 +2262,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-07T07:10:58Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2372,10 +2372,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-07T07:10:59Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-11-source-review"
     item: "sa-11"
     title: "Independent source review: sa-11"
@@ -2551,7 +2552,7 @@ tasks:
     purpose: "Keep provider I/O supervision enforceable independently of caller-controlled event processing."
     expected_outcome: "A stalled consumer cannot block transport deadline or cancellation enforcement, exceed bounded memory, detach provider work, or reorder canonical stream events. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sa-12-implement-code"
     requirements:
@@ -2559,8 +2560,8 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
-      completed_at: null
+      updated_at: "2026-12-06T23:41:37Z"
+      completed_at: "2026-12-06T23:41:37Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2584,10 +2585,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-12-07T07:10:59Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-15-source-review"
     item: "sa-15"
     title: "Independent source review: sa-15"
@@ -2694,7 +2696,7 @@ tasks:
     purpose: "Verify the configuration-selection behavior visible to a standalone consumer."
     expected_outcome: "contract_sa_16_registry_selection and the approved component suite pass."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "sa-16-implement-code"
     requirements:
@@ -2706,8 +2708,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-07T07:11:00Z"
-      completed_at: null
+      updated_at: "2026-12-07T17:35:38Z"
+      completed_at: "2026-12-07T17:35:38Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2719,7 +2721,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in public Sav registry selection."
     expected_outcome: "A source review records findings on registry precedence, error propagation, and canonical command naming and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-16-contract-tests"
     requirements:
@@ -2729,8 +2731,8 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
-      completed_at: null
+      updated_at: "2026-12-07T17:40:07Z"
+      completed_at: "2026-12-07T17:40:07Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-16-security-audit"
@@ -2750,10 +2752,11 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T16:08:00Z"
-      updated_at: "2026-08-30T16:08:00Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-16-compliance-review"
     item: "sa-16"
     title: "Review agent runtime rename compliance"
@@ -2822,7 +2825,7 @@ tasks:
     purpose: "Verify that a discovery consumer can distinguish an ordered usable catalog from an invalid one."
     expected_outcome: "contract_sa_17_llama_catalog and the approved component suite pass."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "sa-17-implement-code"
     requirements:
@@ -2834,8 +2837,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-07T07:11:00Z"
-      completed_at: null
+      updated_at: "2026-12-07T17:50:12Z"
+      completed_at: "2026-12-07T17:50:12Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2856,10 +2859,11 @@ tasks:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-17-security-audit"
     item: "sa-17"
     title: "Audit llama-server setup discovery"
@@ -3073,7 +3077,7 @@ tasks:
     purpose: "Check that explicit consent distinguishes refusal from actual host execution."
     expected_outcome: "contract_sa_01_host_consent and the approved component suite pass."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "sa-01-implement-code"
     requirements:
@@ -3085,8 +3089,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-07T07:11:01Z"
-      completed_at: null
+      updated_at: "2026-12-07T17:57:30Z"
+      completed_at: "2026-12-07T17:57:30Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3098,7 +3102,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in Sav explicit host execution consent."
     expected_outcome: "A source review records findings on approval handling, subprocess dispatch, and observable refusal and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-01-reverification-contract-tests"
     requirements:
@@ -3106,8 +3110,8 @@ tasks:
       - "CONTRACT.md#Security-and-authority"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:01:40Z"
+      completed_at: "2026-12-07T18:01:40Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-01-reverification-security-audit"
@@ -3118,7 +3122,7 @@ tasks:
     purpose: "Replace the placeholder-era security receipts with genuine independent findings."
     expected_outcome: "A genuine independent audit records or remediates every high-confidence finding, and its disposition is retained for human arbitration against the placeholder-era receipts."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-01-reverification-contract-tests"
       - "sa-01-reverification-source-review"
@@ -3127,8 +3131,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-09-15T13:15:00Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:07:09Z"
+      completed_at: "2026-12-07T18:07:09Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-01-reverification-compliance-review"
@@ -3139,15 +3143,15 @@ tasks:
     purpose: "Preserve independent evidence that the extracted runtime matches its declared behavior."
     expected_outcome: "A clean-slate record and source-blind comparison classify every clause, retaining discrepancies for explicit human arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-01-reverification-security-audit"
     requirements:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-09-15T13:15:00Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:13:38Z"
+      completed_at: "2026-12-07T18:13:38Z"
     blocked_reason: null
     recovery_state: null
   - id: "msrv-195-docs-align"
@@ -3158,7 +3162,7 @@ tasks:
     purpose: "Keep binding intent documents consistent with the declared toolchain floor."
     expected_outcome: "Sav's local documentation and package metadata agree on Rust 1.95, with an attributed build in the exact minimum-version lane."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
@@ -3166,8 +3170,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-12-07T07:11:01Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:18:28Z"
+      completed_at: "2026-12-07T18:18:28Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3179,7 +3183,7 @@ tasks:
     purpose: "Catch public API or build compatibility drift at Sav's documented minimum compiler."
     expected_outcome: "The downstream example resolves the fixture profile's configured model, with separately attributed evidence that the named case builds and runs under Rust 1.95.0."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "msrv-195-docs-align"
     requirements:
@@ -3192,8 +3196,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-11-29T15:57:11Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:20:29Z"
+      completed_at: "2026-12-07T18:20:29Z"
     blocked_reason: null
     recovery_state: null
   - id: "msrv-195-docs-align-source-review"
@@ -3204,7 +3208,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in Sav's documented Rust 1.95 minimum."
     expected_outcome: "A source review records findings on manifest, CI and documentation agreement and the downstream fixture and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "msrv-195-docs-align-write-tests"
     requirements:
@@ -3212,8 +3216,8 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:25:44Z"
+      completed_at: "2026-12-07T18:25:44Z"
     blocked_reason: null
     recovery_state: null
   - id: "msrv-195-docs-align-security-audit"
@@ -3232,10 +3236,11 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "msrv-195-docs-align-compliance-review"
     item: "msrv-195-docs-align"
     title: "Independent compliance review: msrv-195-docs-align"
@@ -3264,14 +3269,14 @@ tasks:
     purpose: "Permit accurate phase-specific observations."
     expected_outcome: "Optional counts survive streaming merges without affecting usage or transport limits. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-12-07T07:11:02Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:35:12Z"
+      completed_at: "2026-12-07T18:35:12Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3294,10 +3299,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "provider-timings-source-review"
     item: "provider-timings"
     title: "Independent source review: provider-timings"
@@ -3364,7 +3370,7 @@ tasks:
     purpose: "Enable centralized provider configuration and multi-user machine sharing."
     expected_outcome: "Profile lookup selects the documented definition and reports malformed selected files without leaking provider credentials."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-CONFIG-HIERARCHY"
@@ -3372,8 +3378,8 @@ tasks:
       - "src/registry.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T07:11:02Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:42:22Z"
+      completed_at: "2026-12-07T18:42:22Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3396,10 +3402,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-xdg-providers-source-review"
     item: "sav-xdg-providers"
     title: "Independent source review: sav-xdg-providers"
@@ -3465,7 +3472,7 @@ tasks:
     purpose: "Prevent provider saturation and report queue status to tabs."
     expected_outcome: "In-flight requests respect the configured cap; the next eligible waiter starts in order and cancellation releases its queue entry."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-SUBSYSTEM-INTEGRATION"
@@ -3473,8 +3480,8 @@ tasks:
       - "src/direct_transport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T07:11:02Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:45:46Z"
+      completed_at: "2026-12-07T18:45:46Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3497,10 +3504,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-concurrency-source-review"
     item: "sav-concurrency-budget"
     title: "Independent source review: sav-concurrency-budget"
@@ -3566,7 +3574,7 @@ tasks:
     purpose: "Provide tuned model parameters for Krona front-end guidance."
     expected_outcome: "The navigator receives its assigned model and budgets, and developer resolution retains its separate settings."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
@@ -3574,8 +3582,8 @@ tasks:
       - "src/catalog.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T07:11:03Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:50:45Z"
+      completed_at: "2026-12-07T18:50:45Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3598,10 +3606,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-navigator-role-source-review"
     item: "sav-navigator-role"
     title: "Independent source review: sav-navigator-role"
@@ -3688,7 +3697,7 @@ tasks:
     purpose: "Give the independent test a real CLI event and journal destination to observe."
     expected_outcome: "A deterministic local model run creates one readable diagnostic journal in the selected scope, with start and terminal records and no standalone worktree writes."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "sav-runtime-routing-implement-code"
     requirements:
@@ -3698,8 +3707,8 @@ tasks:
       - "src/observation/mod.rs"
     timestamps:
       created_at: "2026-12-06T00:00:00Z"
-      updated_at: "2026-12-07T07:11:03Z"
-      completed_at: null
+      updated_at: "2026-12-07T18:56:33Z"
+      completed_at: "2026-12-07T18:56:33Z"
     blocked_reason: null
     recovery_state: null
   - id: "sav-runtime-routing-contract-tests"
@@ -3721,10 +3730,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-07T22:09:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sav-runtime-routing-source-review"
     item: "sav-runtime-routing"
     title: "Independent source review: sav-runtime-routing"
