@@ -6,6 +6,7 @@ use super::{AttemptWriteScope, TaskContext, TaskSource, VerificationResult, dige
 pub(super) struct FailureSites {
     paths: BTreeSet<PathBuf>,
     unknown: bool,
+    pub(super) first_located_error: Option<String>,
 }
 
 impl FailureSites {
@@ -19,6 +20,7 @@ impl FailureSites {
             paths: BTreeSet::new(),
             unknown: stdout.contains("[... middle omitted ...]")
                 || stderr.contains("[... middle omitted ...]"),
+            first_located_error: None,
         };
         let mut add = |path| match project_path(source, path) {
             Some(path) if sites.paths.len() < 32 || sites.paths.contains(&path) => {
@@ -57,6 +59,9 @@ impl FailureSites {
                         Some(path) => {
                             located_error = true;
                             add(path);
+                            sites
+                                .first_located_error
+                                .get_or_insert_with(|| line.to_owned());
                         }
                         None => add(""),
                     }

@@ -28,9 +28,23 @@ notification before `session/new` returns:
 {"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12}}}
 ```
 
-Inspect the recorded `Output`, `Reasoning`, `Context`, `Usage`, and `Stop`
-variants. Only `answer` belongs to prompt output. Check outbound `protocolVersion`,
-`cwd`, empty `mcpServers`, and the absence of granted client capabilities.
+Call `run_session(reader, writer, request, record, cleanup)` in that order.
+For this fixture, require the events below in order and a returned
+`AcpStopReason::EndTurn`:
+
+```text
+Output { text: "answer" }
+Reasoning { text: "reasoning" }
+Context { used: 10, size: 512 }
+Usage { input_tokens: 10, output_tokens: 2, total_tokens: 12, cached_input_tokens: None }
+Stop { reason: AcpStopReason::EndTurn }
+```
+
+The text fields are `String`; the counters are `u64` and the optional
+counter is `Option<u64>`. Other stop reasons are `MaxTokens`,
+`MaxTurnRequests`, `Refusal`, and `Cancelled`. Check outbound
+`protocolVersion`, `cwd`, empty `mcpServers`, and the absence of granted
+client capabilities.
 
 ## Native runtime (`contract_sa_10`)
 
@@ -58,6 +72,23 @@ Run with `NativeRuntime::default().run(&mut session, &transport, &executor,
 `ContextManager::for_model(8192)`. This test does not need a real sandbox
 backend or a filesystem effect.
 
+`ToolDefinition` has `name: String`, `description: String`, and
+`parameters: serde_json::Value` (an object schema). `ToolIntent` has
+`id: String`, `provider_id: Option<String>`, `name: String`, and `arguments:
+serde_json::Value` (an object). Use a unique, nonempty call ID. Construct
+`ModelTurn` with `text: String`, `reasoning: Option<String>`,
+`tool_intents: Vec<ToolIntent>`, `finish_reason: FinishReason`, `provider:
+LocalModelProvider`, `model: String`, `response_id: Option<String>`,
+`provider_request_id: Option<String>`, `usage: Option<ModelUsage>`, and
+`timings: Option<ModelTimings>`. Optional metadata can be `None`. Use
+`FinishReason::ToolCalls` on the first turn and `FinishReason::Stop` on the
+last. In the fake host, refuse an effect by returning `ToolOutcome::rejected()`
+and assert the intended effect never happens. Classify the typed events
+`TurnStart { model }`, `ToolCall { name, .. }`,
+`ToolResult { name, failed, .. }`, and `Finished { message }` in the sink.
+`redact_event(&Event)` returns `RedactedEvent`, which can be serialized
+with `serde_json` to verify what the sink may publish.
+
 ## External agent admission (`contract_sa_11`)
 
 `sav::runtime::{ExternalAgentLaunch, ExternalAgentTier}` exposes launch
@@ -71,6 +102,39 @@ three capabilities; when absent, check the refusal. Also check prior
 cancellation and a successful fixture with a small literal argv and matching
 evidence fields. Fixture capability flags describe host-supplied evidence,
 not a request to execute anything.
+
+`LaunchEvidence` echoes `executable: String`, `version: Option<String>`,
+`arguments: Vec<String>`, `tier: ExternalAgentTier`, `workspace: String`,
+`credentials_excluded: bool`, `network_excluded: bool`, `artifacts:
+Vec<String>`, and `vcs_diff: Option<String>`. It also exposes `policy: String`;
+for the default sandboxed tier this is `"kvist-external-sandboxed"`. There is
+no `sandbox_available` field; availability is a launch prerequisite, not an
+attribute of successful evidence.
+
+## Isolated turn stream (`contract_sa_15`)
+
+After the implementation prerequisite provides the pull API, construct
+`sav::StreamDecoder::new(sav::LocalModelProvider::LlamaServer, &request)` and
+call `sav::StreamHandle::start(decoder, deadline: Duration, source)`. The
+scripted source is a `Send + 'static` closure
+`FnOnce(&sav::StreamDecoderFeed) -> sav::Result<()>`. Use `feed.push(bytes)?`
+with in-memory, blank-line-delimited SSE frames like those in the
+journal-routing fixture below. Distinct reasoning and answer fragments let
+the test check `ModelStreamEvent::ReasoningDelta(String)`, `TextDelta(String)`,
+and `ToolIntent(ToolIntent)` in provider order without assuming one event per
+wire frame. Use a complete, valid tool call for a declared request tool.
+
+`handle.poll(timeout)` returns `sav::StreamPull::Event(event)`, `Empty`, or
+`Finished(Option<ModelTurn>)`. Drain to `Finished` and verify the terminal
+turn via `finish()`. To test backpressure, produce more than
+`sav::MAX_BUFFERED_STREAM_EVENTS` one-character answer deltas; while the
+consumer holds the queue full, the producer cannot return from `push`.
+Coordinate the producer and consumer with bounded channels and poll
+deadlines, not a real provider or unbounded sleeps. Call `abort()` while the
+producer is backpressured, check the terminal cancellation with `finish()`
+after `Finished`, and use a source-exit signal to verify that dropping the
+handle joins the worker. A cancelled stream must not claim a successful
+terminal turn.
 
 ## CLI registry, discovery and host consent
 

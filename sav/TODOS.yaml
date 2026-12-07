@@ -168,7 +168,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:10:58Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2245,7 +2245,7 @@ tasks:
     item: "sa-10"
     title: "Public contract: sa 10"
     description: "Add contract_sa_10 in tests/contract.rs. Verify that the native runtime exposes bounded events and does not apply an effect without host approval."
-    context: "Use the NativeRuntime and ToolExecutor handoff in tests/public-inputs.md. A scripted ModelTransport proposes an effect, the test host declines it, and the sink records the result."
+    context: "Use the exact ModelTurn, ToolIntent and Event shapes in tests/public-inputs.md. A scripted ModelTransport proposes an effect, the test host declines it, and the sink records the result. If another input is missing, put one short factual question in request_information.need; put evidence in checked."
     purpose: "Independently verify native runtime effect mediation through its public interface."
     expected_outcome: "The public fixture verifies native turn events and host-owned effect authorization."
     kind: contract-test
@@ -2261,7 +2261,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:10:58Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2371,7 +2371,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-07T07:10:59Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2567,7 +2567,7 @@ tasks:
     item: "sa-15"
     title: "Public contract: sa 15"
     description: "Add contract_sa_15 in tests/contract.rs. Verify that the public stream preserves turn event order and bounded cancellation with a deterministic fake transport."
-    context: "Use a fake model transport and a controlled consumer that reads slowly and cancels midway."
+    context: "Follow the isolated turn stream fixture in tests/public-inputs.md. Use a scripted source and a controlled consumer that fills the buffer, then cancels midway."
     purpose: "Independently verify bounded Sav stream consumption through its public interface."
     expected_outcome: "The public fixture verifies ordered events, bounded buffering, cancellation, and clean shutdown."
     kind: contract-test
@@ -2579,9 +2579,11 @@ tasks:
       - "ROOT_CONTRACT.md#Non-negotiable-architecture"
     regression_tests:
       - "contract_sa_15"
+    required_read_paths:
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-07T07:10:59Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2703,7 +2705,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2831,7 +2833,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:00Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3082,7 +3084,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:01Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3151,7 +3153,7 @@ tasks:
     item: "msrv-195-docs-align"
     title: "Align MSRV statements with the 1.95 manifest floor"
     description: "Compare Sav's supported compiler floor in REQUIREMENTS.md and CONTRACT.md with Cargo.toml. Reconcile any local documentation drift and verify the crate in the exact workspace Rust 1.95.0 lane. Keep historical evaluation notes distinguishable from the supported floor."
-    context: "The workspace manifests and Sav requirements specify Rust 1.95. Use the dedicated MSRV lane to verify the supported consumer build."
+    context: "Cargo.toml, REQUIREMENTS.md and README.md already agree on Rust 1.95; CONTRACT.md does not name a separate floor. Verify the downstream build in the exact Rust 1.95.0 lane and inspect the retained tests/msrv.rs regression. Do not edit protected intent or manufacture a change to restate the floor."
     purpose: "Keep binding intent documents consistent with the declared toolchain floor."
     expected_outcome: "Sav's local documentation and package metadata agree on Rust 1.95, with an attributed build in the exact minimum-version lane."
     kind: implementation
@@ -3163,7 +3165,7 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-09-15T13:15:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:01Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3257,7 +3259,7 @@ tasks:
     item: "provider-timings"
     title: "implement_code: expose optional provider phase counts"
     description: "Normalize measured llama-server prompt and generation counts in terminal results. White-box verification: Exercise phase timings independently of usage, including partial streaming and missing fields."
-    context: "ModelTimings is already optional on the normalized result. Use it to carry measured prompt and generation timing from the existing provider response."
+    context: "Review the retained timing changes in src/direct_transport.rs and src/runtime/session.rs before editing. Keep provider counts distinct from usage in the terminal result and progress telemetry. Check missing counters remain absent in partial-stream fixtures; do not infer counts from request usage."
     purpose: "Permit accurate phase-specific observations."
     expected_outcome: "Optional counts survive streaming merges without affecting usage or transport limits. All approved component tests pass."
     kind: implementation
@@ -3267,7 +3269,7 @@ tasks:
       - "REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:02Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3357,7 +3359,7 @@ tasks:
     item: "sav-xdg-providers"
     title: "implement_code: load decoupled providers from XDG and system providers.toml"
     description: "Start at src/registry.rs and src/registry_toml.rs. Resolve user and system providers.toml using the documented ordering and whole-profile replacement. Add isolated root tests for overlapping profiles and malformed configuration."
-    context: "The user and system registries are shared across projects. A higher-priority profile replaces the lower-priority definition as a whole."
+    context: "Review retained src/registry.rs and tests/registry.rs changes before editing. A higher-priority profile replaces the lower-priority definition as a whole. Verify isolated system and user inputs, including a malformed selected registry that must not fall back to another definition."
     purpose: "Enable centralized provider configuration and multi-user machine sharing."
     expected_outcome: "Profile lookup selects the documented definition and reports malformed selected files without leaking provider credentials."
     kind: implementation
@@ -3369,7 +3371,7 @@ tasks:
       - "src/registry.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:02Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3458,7 +3460,7 @@ tasks:
     item: "sav-concurrency-budget"
     title: "implement_code: implement provider concurrency tracking and FIFO request queueing"
     description: "Start at src/direct_transport.rs. Admit requests per provider against max_concurrent_requests and expose queued status while requests wait in FIFO order. Add a deterministic test with one slot covering release after completion and cancellation of a queued request."
-    context: "Concurrent tabs can select the same provider. Apply the cap to that provider identity across all submitting sessions."
+    context: "Concurrent tabs can select the same provider. Apply the cap to that provider identity across all submitting sessions. Inspect the retained diff before changing it; report each confirmed changed file once, combining all observations for that path in a single report_result evidence entry."
     purpose: "Prevent provider saturation and report queue status to tabs."
     expected_outcome: "In-flight requests respect the configured cap; the next eligible waiter starts in order and cancellation releases its queue entry."
     kind: implementation
@@ -3470,7 +3472,7 @@ tasks:
       - "src/direct_transport.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:02Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3571,7 +3573,7 @@ tasks:
       - "src/catalog.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T11:03:46Z"
+      updated_at: "2026-12-07T07:11:03Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3695,7 +3697,7 @@ tasks:
       - "src/observation/mod.rs"
     timestamps:
       created_at: "2026-12-06T00:00:00Z"
-      updated_at: "2026-12-06T00:00:00Z"
+      updated_at: "2026-12-07T07:11:03Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

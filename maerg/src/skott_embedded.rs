@@ -1153,6 +1153,7 @@ pub(crate) mod tests {
                 prompt_seconds: Some(0.5),
                 cached_input_tokens: Some(900),
                 rollovers: 1,
+                ..sav::runtime::ProgressTelemetry::default()
             },
             compactions: 2,
             generation_tokens_per_sec: 40.0,

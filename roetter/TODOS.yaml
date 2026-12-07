@@ -320,10 +320,10 @@ tasks:
   - id: "roetter-xdg-cache-implement-code"
     item: "roetter-xdg-cache-routing"
     title: "Route cache staging and operation locks by execution scope"
-    description: "Start at src/fs.rs. Add scope-aware resolution for Kvist-owned cache staging and operation locks as specified in Scope-Aware Runtime State Routing. Add a component-local test for project and standalone roots, and register the external kvist-contract target and its tests/roetter/contract.rs entry for the next phase."
-    context: "The standalone rule applies to Kvist-owned staging and locks. Native Cargo registry and Git inputs still come from the operator-selected Cargo home."
+    description: "Start at src/fs.rs. Add scope-aware resolution for Kvist-owned cache staging and operation locks as specified in Scope-Aware Runtime State Routing. Add a component-local test for project and standalone roots. Identify the downstream path-selection function and argument types in the evidence for the independent writer."
+    context: "The standalone rule applies to Kvist-owned staging and locks. Native Cargo registry and Git inputs still come from the operator-selected Cargo home. The outer workspace already registers and owns the external suite; do not create, inspect or modify it in this phase."
     purpose: "Provide clean XDG cache root resolution for standalone runs."
-    expected_outcome: "Project staging and locks stay under the project; standalone staging and locks resolve under the respective XDG roots, with native Cargo inputs unchanged. The external test target builds."
+    expected_outcome: "Project staging and locks stay under the project; standalone staging and locks resolve under the respective XDG roots, with native Cargo inputs unchanged. A component-local regression verifies both scopes."
     kind: implementation
     status: pending
     depends_on: []
@@ -334,7 +334,7 @@ tasks:
       - "src/fs.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-04T11:03:39Z"
+      updated_at: "2026-12-07T07:10:58Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -343,7 +343,7 @@ tasks:
     item: "roetter-xdg-cache-routing"
     title: "Public contract: Roetter XDG cache root resolution"
     description: "Add test_roetter_xdg_cache_root_resolution in tests/contract.rs. Assert that the public path selection returns the project paths in project scope and distinct XDG cache and lock paths in standalone scope, while preserving the explicit native Cargo input."
-    context: "Exercise the downstream Rust path-selection API with explicit project and isolated XDG roots."
+    context: "The outer workspace already registers kvist-contract; its tests/roetter/contract.rs entry is exposed here as tests/contract.rs. Use the path-selection API identified in the implementation prerequisite evidence, with an explicit project root, isolated XDG roots and an explicit native Cargo home. If the public signature is missing from the evidence, request that signature rather than reading src/."
     purpose: "Independently verify Roetter cache and lock paths by scope through its public interface."
     expected_outcome: "The public fixture verifies standalone cache and lock destinations, project paths, and native cache selection."
     kind: contract-test

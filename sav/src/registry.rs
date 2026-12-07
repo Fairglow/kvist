@@ -573,16 +573,24 @@ impl RegistryPaths {
     }
 }
 
-/// Default canonical user store; no retired location fallback.
+/// Default canonical user store: `$XDG_CONFIG_HOME/kvist/providers.toml`
+/// with the documented fallbacks. An absolute `HOME` is used when
+/// `XDG_CONFIG_HOME` is unset, empty, or relative.
 pub fn default_registry_path() -> Option<PathBuf> {
     let absolute = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|p| p.join(".config")))
-        .map(|base| base.join("sav/registry.toml"))
+    let base =
+        absolute("XDG_CONFIG_HOME").or_else(|| absolute("HOME").map(|p| p.join(".config")))?;
+    let canonical = base.join("kvist/providers.toml");
+    match std::fs::symlink_metadata(&canonical) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(base.join("sav/registry.toml"))
+        }
+        _ => Some(canonical),
+    }
 }
 
 /// Atomically create or replace a complete named profile.

@@ -3405,7 +3405,7 @@ tasks:
     item: "polyglot-file-rendering"
     title: "Complete whole-file source and structured-data highlighting"
     description: "Use shared document syntax selection and theme assets across standalone files, dump/redirected output, the interactive pager, and DocumentViewer::from_file. Cover the bundled syntect grammar set through normal name/extension lookup, not a hand-maintained allowlist. Supply a local, offline TOML grammar if the bundled set lacks one; keep unified diff/patch on its dedicated renderer. Preserve Markdown rendering only on Markdown routes."
-    context: "The earlier polyglot items completed selector, viewer and Rust/Python coverage. Installed Blad 0.3.4 reproduces the reported Rust-as-Markdown output; workspace Blad 0.3.5 preserves and highlights .rs, .json and .yaml, but .toml and --syntax toml produce plain text even with --color always. TOML frontmatter is a separate Markdown feature, not proof of standalone TOML highlighting. Start at src/syntax.rs, then trace the selected syntax into src/markdown.rs, src/display.rs and src/viewer.rs."
+    context: "Start at component-relative src/syntax.rs and src/toml.sublime-syntax, then trace selection into src/markdown.rs, src/display.rs and src/viewer.rs. The repaired draft uses Syntect 5.3's public SyntaxDefinition::load_from_str, SyntaxSet::into_builder and SyntaxSetBuilder::add APIs; do not try to read absolute Cargo registry paths through the broker. Check the retained implementation and named regression before making further edits. Standalone TOML highlighting is separate from Markdown frontmatter."
     purpose: "Make Blad a faithful, highlighted viewer for complete source and data files without changing their meaning or layout."
     expected_outcome: "With color enabled, JSON, TOML, YAML (.yaml and .yml), Rust, Go, C, C++, JavaScript and unified .diff/.patch samples are visibly styled. All other bundled syntect syntaxes remain selectable. A recognized file is treated as one document in its selected language, including multiline constructs; indentation, blank lines, comments, punctuation and Markdown-looking text stay literal. No parser-driven reserialization or indentation changes. Explicit syntax still wins, known extensions precede shebangs, unsupported input remains inert, and existing wrapping, line numbers, color-off behavior and Markdown stay intact."
     kind: implementation
@@ -3427,10 +3427,11 @@ tasks:
       - "src/display.rs"
       - "src/markdown.rs"
       - "src/syntax.rs"
+      - "src/toml.sublime-syntax"
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-07T07:10:58Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3793,10 +3794,11 @@ tasks:
       - "REQUIREMENTS.md#R-020"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-07T07:10:58Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-library-v1-compliance-review"
     item: "document-viewer-library"
     title: "compliance_review: verify document-viewer-library specification conformance"

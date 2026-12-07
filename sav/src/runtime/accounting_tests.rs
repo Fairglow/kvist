@@ -433,7 +433,10 @@ impl ModelTransport for OverflowTransport {
                     generation_seconds: Some(0.5),
                     prompt_seconds: Some(0.25),
                     cached_input_tokens: Some(16),
-                    ..crate::ModelTimings::default()
+                    // AR-REQ-MODEL-TIMINGS: measured phase counts must ride
+                    // along with the durations and never alter usage totals.
+                    prompt_eval_tokens: Some(48),
+                    generation_tokens: Some(20),
                 });
                 Ok(turn)
             }
@@ -503,7 +506,12 @@ fn context_rejection_rolls_over_without_replay_or_false_completion() {
                     telemetry: crate::runtime::ProgressTelemetry {
                         rollovers: 1,
                         generation_provider: true,
+                        prompt_seconds: Some(0.25),
                         cached_input_tokens: Some(16),
+                        // AR-REQ-MODEL-TIMINGS: measured phase counts survive
+                        // the terminal result into progress telemetry.
+                        prompt_eval_tokens: Some(48),
+                        generation_tokens: Some(20),
                         ..
                     },
                     ..

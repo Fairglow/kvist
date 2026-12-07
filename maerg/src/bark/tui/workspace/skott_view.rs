@@ -395,6 +395,8 @@ impl TaskView {
                 generation_provider: usage.is_some() && provider_seconds.is_some(),
                 prompt_seconds: timings.prompt_seconds,
                 cached_input_tokens: timings.cached_input_tokens,
+                prompt_eval_tokens: timings.prompt_eval_tokens,
+                generation_tokens: timings.generation_tokens,
             },
         });
     }

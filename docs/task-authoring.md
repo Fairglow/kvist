@@ -155,7 +155,13 @@ query under a narrow path if the symbol moved. After that, aim for a focused
 test or the smallest justified edit and cite the changed file in
 `report_result`. If focused inspection can't supply a required fact or file,
 use `request_information` to say what is missing, what was checked, and why
-it blocks progress. Use current file contents as the basis for the edit.
+it blocks progress. Put the missing fact in a single line of at most 512 bytes
+in `need`; put inspection details in `checked` and the next action in
+`unblocks`. A missing signature, fixture, or scoped artifact is an information
+request, not a choice of design. Supply it in the authorized view (such as the
+suite's `tests/public-inputs.md`) and retry. If no producer has supplied the
+artifact yet, make the producer a prerequisite instead of expanding the
+writer's scope. Use current file contents as the basis for the edit.
 When submitting an edit for verification, cite a confirmed net change.
 If a queued change appears to have landed outside Kvist, do not ask the agent
 to make a token edit. Verify the exact named cases and review the diff first.
@@ -198,7 +204,11 @@ the project root before opting in, so ordinary root-package tests cannot
 overlap external suites.
 
 Set up the target registration and suite entry as prerequisites to scheduling
-the first contract-test phase. Its author starts with the existing suite.
+the first contract-test phase. Do this from the outer checkout: the implementation
+sandbox cannot create that external entry, and the independent writer sees it
+as `tests/contract.rs`, not by its host path. Give the writer the downstream
+signatures, required fields, invocation, and exact fixture inputs needed to
+exercise the public behavior. Its author starts with the existing suite.
 For behavior that requires a real outer Linux host, keep those assertions in
 the component's approved host lane and retain that evidence separately. For
 example, Galla's `kvist-contract` suite checks network profile admission with

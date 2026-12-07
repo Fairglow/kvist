@@ -6066,20 +6066,33 @@ fn execute_task_under_lock(
                     suite.is_some(),
                     baseline_cache,
                     |command, baseline| {
+                        let stderr = String::from_utf8_lossy(&baseline.output.stderr);
                         let sites = repair::FailureSites::observe(
                             source,
                             command,
                             &String::from_utf8_lossy(&baseline.output.stdout),
-                            &String::from_utf8_lossy(&baseline.output.stderr),
+                            &stderr,
                         );
                         let write_scope = approved_write_scope(source, task.kind)?;
                         if sites.external_only(&write_scope, suite.is_some()) {
+                            let redactions = evidence_redactions(&config);
+                            let compiler = sites
+                                .first_located_error
+                                .as_deref()
+                                .filter(|line| !line.chars().any(char::is_control))
+                                .map(|line| {
+                                    format!(
+                                        "\nFirst compiler error: {}",
+                                        redact_bounded(line.to_owned(), &redactions, 512)
+                                    )
+                                })
+                                .unwrap_or_default();
                             let reason = redact_bounded(
                                 format!(
-                                    "The approved `{command}` already fails outside this task's write scope; no inference ran.\n{}",
+                                    "The approved `{command}` already fails outside this task's write scope; no inference ran.{compiler}\n{}",
                                     sites.describe(&write_scope, suite.is_some()),
                                 ),
-                                &evidence_redactions(&config),
+                                &redactions,
                                 MAX_VERIFICATION_EVIDENCE_BYTES,
                             );
                             return Err(KvistError::TaskDeferred {

@@ -5,10 +5,12 @@ use std::{
     io::{IsTerminal, Write},
     path::PathBuf,
     process::ExitCode,
-    time::Duration,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use sav::observation::{DiagnosticScope, RunJournal};
 use sav::{
     CancellationToken, CatalogProvider, CommandSpec, DirectModelTransport, Error,
     LocalModelProvider, ModelDiscoveryOptions, ModelMessage, ModelRequest, ModelStreamEvent,
@@ -16,6 +18,7 @@ use sav::{
     render_command_with_reasoning_effort, resolve_prompt, run_registry_setup, run_supervised,
     run_supervised_capture,
 };
+use serde_json::json;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -547,9 +550,9 @@ fn models(arguments: ModelsArguments) -> sav::Result<()> {
     Ok(())
 }
 
-fn model(arguments: ModelArguments) -> sav::Result<()> {
+fn model(mut arguments: ModelArguments) -> sav::Result<()> {
     let prompt = resolve_prompt(
-        arguments.prompt,
+        arguments.prompt.take(),
         arguments.file.as_deref(),
         arguments.editor,
     )?;
@@ -564,6 +567,7 @@ fn model(arguments: ModelArguments) -> sav::Result<()> {
         .transpose()?;
     let output_schema = arguments
         .output_schema
+        .take()
         .map(|schema| {
             serde_json::from_str(&schema).map_err(|_| Error::InvalidModelRequest {
                 reason: "--output-schema must contain one valid JSON value".to_owned(),
@@ -594,13 +598,13 @@ fn model(arguments: ModelArguments) -> sav::Result<()> {
         (
             Box::new(DirectModelTransport::with_watchdogs(
                 arguments.provider.ok_or_else(missing)?.into(),
-                &arguments.endpoint.ok_or_else(missing)?,
+                arguments.endpoint.as_deref().ok_or_else(missing)?,
                 timeout,
                 arguments.max_response_bytes,
                 Duration::from_secs(slot_timeout),
                 Duration::from_secs(ttft_timeout),
             )?),
-            arguments.model.ok_or_else(missing)?,
+            arguments.model.take().ok_or_else(missing)?,
         )
     };
     let request = ModelRequest {
@@ -616,14 +620,52 @@ fn model(arguments: ModelArguments) -> sav::Result<()> {
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
 
+    // One bounded, redacted lifecycle journal per model run, routed by
+    // execution scope so a run outside any project never writes into its
+    // working directory. Prompt text and provider reply text are never
+    // recorded; only bounded lifecycle accounting reaches the journal.
+    let run_id = new_run_id();
+    let mut journal = RunJournal::create(
+        &diagnostic_scope()?.journal_path(&run_id)?,
+        "sav-model",
+        json!({"command":"model","streaming":arguments.stream}),
+    )?;
+    let outcome = run_model_turn(
+        &*transport,
+        &request,
+        &cancellation,
+        &mut journal,
+        &arguments,
+        &prompt,
+        &mut writer,
+    );
+    let disposition = match &outcome {
+        Ok(disposition) => disposition.as_str(),
+        Err(_) => "error",
+    };
+    journal.finish(disposition)?;
+    outcome.map(|_| ())
+}
+
+/// Executes one model turn under the selected presentation, returning the
+/// bounded journal disposition for the terminal lifecycle record.
+fn run_model_turn(
+    transport: &dyn ModelTransport,
+    request: &ModelRequest,
+    cancellation: &CancellationToken,
+    journal: &mut RunJournal,
+    arguments: &ModelArguments,
+    prompt: &str,
+    writer: &mut impl Write,
+) -> sav::Result<String> {
     if arguments.stream {
         if arguments.json {
-            let turn = transport.stream(&request, &cancellation, &mut |_| Ok(()))?;
-            write_json(&mut writer, &turn)?;
+            let turn = transport.stream(request, cancellation, &mut |_| Ok(()))?;
+            write_json(&mut *writer, &turn)?;
         } else {
-            show_initial_prompt(&prompt);
+            show_initial_prompt(prompt);
             let show_reasoning = arguments.show_reasoning;
-            transport.stream(&request, &cancellation, &mut |event| match event {
+            transport.stream(request, cancellation, &mut |event| match event {
                 ModelStreamEvent::TextDelta(text) => writer
                     .write_all(text.as_bytes())
                     .and_then(|()| writer.flush())
@@ -638,28 +680,83 @@ fn model(arguments: ModelArguments) -> sav::Result<()> {
                 ModelStreamEvent::ReasoningDelta(_) | ModelStreamEvent::ToolIntent(_) => Ok(()),
             })?;
         }
-    } else {
-        let turn = transport.complete(&request, &cancellation)?;
-        if arguments.json {
-            write_json(&mut writer, &turn)?;
-        } else {
-            show_initial_prompt(&prompt);
-            if arguments.show_reasoning
-                && let Some(reasoning) = &turn.reasoning
-            {
-                write_stderr(reasoning.as_bytes())?;
-                write_stderr(b"\n")?;
-            }
-            writer
-                .write_all(turn.text.as_bytes())
-                .map_err(|source| Error::Io {
-                    operation: "write model output",
-                    path: PathBuf::from("<stdout>"),
-                    source,
-                })?;
-        }
+        journal.record(&json!({
+            "type": "model_stream",
+            "data": {"streaming": true}
+        }))?;
+        return Ok("streamed".to_owned());
     }
-    Ok(())
+    let turn = transport.complete(request, cancellation)?;
+    if arguments.json {
+        write_json(writer, &turn)?;
+    } else {
+        show_initial_prompt(prompt);
+        if arguments.show_reasoning
+            && let Some(reasoning) = &turn.reasoning
+        {
+            write_stderr(reasoning.as_bytes())?;
+            write_stderr(b"\n")?;
+        }
+        writer
+            .write_all(turn.text.as_bytes())
+            .map_err(|source| Error::Io {
+                operation: "write model output",
+                path: PathBuf::from("<stdout>"),
+                source,
+            })?;
+    }
+    // Only bounded lifecycle accounting reaches the journal: the normalized
+    // finish reason and numeric token counts, never prompt or reply text.
+    journal.record(&json!({
+        "type": "model_turn",
+        "data": {
+            "finish_reason": finish_reason_label(&turn.finish_reason),
+            "input_tokens": turn.usage.as_ref().map(|usage| usage.input_tokens),
+            "output_tokens": turn.usage.as_ref().map(|usage| usage.output_tokens),
+        }
+    }))?;
+    Ok("completed".to_owned())
+}
+
+/// Normalizes a finish reason into a bounded identifier-safe label.
+fn finish_reason_label(reason: &sav::FinishReason) -> String {
+    match reason {
+        sav::FinishReason::Stop => "stop".to_owned(),
+        sav::FinishReason::Length => "length".to_owned(),
+        sav::FinishReason::ToolCalls => "tool-calls".to_owned(),
+        sav::FinishReason::ContentFilter => "content-filter".to_owned(),
+        sav::FinishReason::Other(_) => "other".to_owned(),
+    }
+}
+
+/// Resolves the scope that decides where this process's diagnostics route.
+///
+/// Route to the nearest enclosing `kvist.toml`, or use standalone XDG
+/// state when no project contains the working directory.
+fn diagnostic_scope() -> sav::Result<DiagnosticScope> {
+    let directory = std::env::current_dir().map_err(|source| Error::Io {
+        operation: "resolve diagnostic scope",
+        path: PathBuf::from("."),
+        source,
+    })?;
+    if let Some(project) = directory
+        .ancestors()
+        .find(|path| path.join("kvist.toml").is_file())
+    {
+        return Ok(DiagnosticScope::Project(project.to_owned()));
+    }
+    Ok(DiagnosticScope::Standalone)
+}
+
+static RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn new_run_id() -> String {
+    let nanoseconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let sequence = RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("model-{}-{nanoseconds}-{sequence}", std::process::id())
 }
 
 fn run(arguments: RunArguments) -> sav::Result<()> {

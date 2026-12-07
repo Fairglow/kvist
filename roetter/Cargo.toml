@@ -10,6 +10,10 @@ repository = "https://github.com/Fairglow/kvist"
 [lib]
 name = "roetter"
 
+[[test]]
+name = "kvist-contract"
+path = "../tests/roetter/contract.rs"
+
 [dependencies]
 sav = { package = "kvist-sav", version = "0.3", path = "../sav" }
 serde = { version = "1.0", features = ["derive"] }

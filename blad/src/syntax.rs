@@ -5,11 +5,21 @@
 //! automatic selection draw from one place.
 
 use std::{path::Path, sync::OnceLock};
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet};
 
 pub(crate) fn syntax_set() -> &'static SyntaxSet {
     static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
-    SYNTAXES.get_or_init(SyntaxSet::load_defaults_newlines)
+    SYNTAXES.get_or_init(|| {
+        let defaults = SyntaxSet::load_defaults_newlines();
+        if defaults.find_syntax_by_name("TOML").is_some() {
+            return defaults;
+        }
+        let mut builder = defaults.into_builder();
+        let toml = SyntaxDefinition::load_from_str(include_str!("toml.sublime-syntax"), true, None)
+            .expect("invalid embedded TOML syntax");
+        builder.add(toml);
+        builder.build()
+    })
 }
 
 /// Resolve the syntax for a supplied explicit tag, a file path, and the
@@ -34,7 +44,7 @@ pub(crate) fn select_syntax<'a>(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum DocumentSyntax<'a> {
     Markdown,
     Code(&'a SyntaxReference),
@@ -57,6 +67,10 @@ impl<'a> DocumentSyntax<'a> {
             if let Some(language) = structured_language(tag) {
                 return Self::Structured(language);
             }
+            // Every tag, explicit or not, is resolved through the bundled
+            // syntect grammar set by name and extension (R-002). There is no
+            // hand-maintained allowlist: a grammar that ships with syntect is
+            // selectable through the same lookup as an explicit `--syntax`.
             let syntax = match tag.to_ascii_lowercase().as_str() {
                 "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Some(Self::Markdown),
                 "text" | "txt" | "plain" | "plaintext" | "plain text" => Some(Self::Plain),
@@ -72,6 +86,12 @@ impl<'a> DocumentSyntax<'a> {
                     _ => syntax,
                 };
             }
+            // Only the explicit override ends the search. An unmatched file
+            // extension is not a statement about the document's language, so
+            // an extensionless shebang script, a diff stream and a log stream
+            // still resolve through the content checks below (R-002, R-003,
+            // R-004). An unresolvable explicit tag stays plain instead of
+            // silently selecting a different language.
             if is_override {
                 return Self::Plain;
             }
@@ -186,8 +206,7 @@ pub(crate) fn find_by_tag<'a>(ss: &'a SyntaxSet, tag: &str) -> Option<&'a Syntax
         return Some(s);
     }
 
-    let upper = tag.to_uppercase();
-    ss.find_syntax_by_name(&upper)
+    ss.find_syntax_by_name(&tag.to_uppercase())
 }
 
 /// A unified-diff (or patch-stream) document.
@@ -450,6 +469,7 @@ impl From<LineStyleKind> for LineStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{MarkdownRenderer, RenderOptions, theme::ColorDepth};
 
     #[test]
     fn explicit_syntax_overrides_file_extension() {
@@ -526,6 +546,229 @@ mod tests {
         let unresolvable =
             select_syntax(ss, "", "mystery", "#!/usr/bin/totally-unknown\nx\n").unwrap();
         assert_eq!(unresolvable.name, "Plain Text");
+    }
+
+    /// A recognized whole-file source or data document is highlighted in its
+    /// selected language (R-002, R-003, R-006), while unsupported input stays
+    /// inert. Selection is exercised exactly as the standalone dump, the
+    /// interactive pager and `DocumentViewer` exercise it: one document, one
+    /// shared selection, one syntect theme.
+    #[test]
+    fn whole_file_syntax_covers_source_and_data_formats() {
+        let ss = syntax_set();
+
+        // The named formats resolve through the bundled grammar set by
+        // extension, using the same shared lookup that fenced-code tags and
+        // `--syntax` use — not a hand-maintained allowlist. `.go`, `.c` and
+        // `.cpp` are selected by the same call that selects `.toml`.
+        const EXTENSIONS: &[(&str, &str)] = &[
+            ("sample.json", "JSON"),
+            ("sample.toml", "TOML"),
+            ("sample.yaml", "YAML"),
+            ("sample.yml", "YAML"),
+            ("sample.rs", "Rust"),
+            ("sample.go", "Go"),
+            ("sample.c", "C"),
+            ("sample.cpp", "C++"),
+            ("sample.js", "JavaScript"),
+        ];
+        // Every whole-file source and data sample carries indentation, a blank
+        // line, a comment, punctuation and Markdown-looking text. Highlighting
+        // styles the tokens; it must never rewrite the document.
+        let source = "# Title\n\nfn main() {\n    // a comment\n    let x = [1, 2, 3];\n}\n";
+        let mut styles = Vec::new();
+        for (path, language) in EXTENSIONS {
+            let syntax = select_syntax(ss, "", path, source)
+                .unwrap_or_else(|| panic!("{path} must resolve a syntax"));
+            assert_eq!(syntax.name, *language, "{path} selected {}", syntax.name);
+            assert_ne!(
+                syntax.name, "Plain Text",
+                "{path} must not fall back to plain text"
+            );
+            let styled = render_file(path, source);
+            assert!(
+                styled.contains("\x1b["),
+                "{path} must be visibly styled: {styled:?}"
+            );
+            assert_eq!(
+                strip_ansi(&styled),
+                source,
+                "{path} highlighting must preserve the source exactly"
+            );
+            styles.push(styled);
+        }
+        // The styles differ: the selection reaches the theme, not merely the
+        // name lookup.
+        assert!(
+            styles.windows(2).any(|pair| pair[0] != pair[1]),
+            "each language must render with its own styling"
+        );
+
+        // The bundled grammars stay reachable by name, not only by extension.
+        for (tag, name) in [
+            ("toml", "TOML"),
+            ("go", "Go"),
+            ("c", "C"),
+            ("cpp", "C++"),
+            ("javascript", "JavaScript"),
+            ("yaml", "YAML"),
+            ("json", "JSON"),
+            ("rust", "Rust"),
+        ] {
+            let found = find_by_tag(ss, tag).unwrap_or_else(|| panic!("bundled grammar {tag}"));
+            assert_eq!(found.name, name);
+        }
+
+        // Unified diffs and patches keep their dedicated renderer instead of
+        // the generic syntect path (R-003), for a named file and for a stream.
+        let patch = "--- a/sample.rs\n+++ b/sample.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        for path in ["changes.diff", "changes.patch"] {
+            assert!(
+                matches!(
+                    DocumentSyntax::detect(ss, None, Some(Path::new(path)), patch),
+                    DocumentSyntax::Structured(lang) if lang == DIFF
+                ),
+                "{path} must route to the diff renderer"
+            );
+        }
+        let diff = render_file("changes.diff", patch);
+        // Deleted and added lines carry their own color at their own marker,
+        // rather than one uniform color for the whole document.
+        let styled_line = |needle: &str| {
+            let line = rendered_line(&diff, needle);
+            assert!(
+                line.contains("\x1b["),
+                "{needle:?} must be styled: {line:?}"
+            );
+            line
+        };
+        let deletion = styled_line("-old");
+        let addition = styled_line("+new");
+        assert_ne!(deletion, addition, "added and deleted lines differ");
+        assert_eq!(strip_ansi(&diff), patch);
+
+        // Multiline constructs stay one document: an unterminated block
+        // comment and a block string are styled, and the text is unchanged.
+        let multiline = "/* one\n   two */\nlet text = \"\"\"\nkept as-is\n\"\"\";\n";
+        let styled = render_file("sample.rs", multiline);
+        assert_eq!(strip_ansi(&styled), multiline);
+        assert!(styled.contains("\x1b["), "multiline comment must be styled");
+
+        // The explicit selection reaches the renderer, not only the selector:
+        // `--syntax python` on a `.rs` file overrides the extension (R-006).
+        let syntax = DocumentSyntax::detect(
+            syntax_set(),
+            Some("python"),
+            Some(Path::new("sample.rs")),
+            source,
+        );
+        let mut explicit = Vec::new();
+        MarkdownRenderer::with_options(RenderOptions::default())
+            .render_document(source, syntax, &mut explicit)
+            .unwrap();
+        let explicit = String::from_utf8(explicit).unwrap();
+        assert_eq!(strip_ansi(&explicit), source);
+        assert_ne!(
+            explicit,
+            render_file("sample.rs", source),
+            "an explicit syntax must change the rendering, not only the name"
+        );
+        let inert = render_file("sample.xyz", "opaque bytes\n");
+        assert!(!inert.contains("\x1b["), "unsupported input stays inert");
+
+        // Color-off behavior is unchanged: the same document renders as its
+        // literal source with no escape sequences.
+        let mut plain = Vec::new();
+        MarkdownRenderer::with_options(RenderOptions {
+            color_depth: ColorDepth::None,
+            ..RenderOptions::plain()
+        })
+        .render_document(
+            source,
+            DocumentSyntax::Code(ss.find_syntax_by_name("TOML").unwrap()),
+            &mut plain,
+        )
+        .unwrap();
+        let plain = String::from_utf8(plain).unwrap();
+        assert_eq!(plain, source);
+        assert!(!plain.contains("\x1b["));
+
+        // Markdown rendering stays on Markdown routes only.
+        assert!(matches!(
+            DocumentSyntax::detect(ss, None, Some(Path::new("notes.md")), source),
+            DocumentSyntax::Markdown
+        ));
+        assert!(matches!(
+            DocumentSyntax::detect(ss, None, Some(Path::new("sample.json")), source),
+            DocumentSyntax::Code(_)
+        ));
+    }
+
+    /// The local offline TOML grammar resolves through every selection route
+    /// (extension, explicit tag, and shared name lookup), styles visibly, and
+    /// never rewrites the document.
+    #[test]
+    fn local_toml_grammar_selects_and_styles_without_rewriting() {
+        let ss = syntax_set();
+
+        let by_extension = select_syntax(ss, "", "config.toml", "").unwrap();
+        assert_eq!(by_extension.name, "TOML");
+        let explicit = select_syntax(ss, "toml", "config.ini", "").unwrap();
+        assert_eq!(explicit.name, "TOML");
+
+        // A real TOML document is visibly styled and preserved exactly:
+        // indentation, blank lines, comments, punctuation and Markdown-looking
+        // text all stay literal while tokens carry color.
+        let toml = "\
+# a comment
+title = \"Blad\"
+
+[package]
+name = 'kvist-blad'
+version = \"0.3.5\"
+enabled = true
+port = 8080
+ratio = 1.5
+hex = 0xFF
+date = 2026-01-02T03:04:05Z
+tags = [\"a\", \"b\"]
+multi = \"\"\"
+kept as-is
+\"\"\"
+";
+        let styled = render_file("config.toml", toml);
+        assert!(
+            styled.contains("\x1b["),
+            "TOML must be visibly styled: {styled:?}"
+        );
+        assert_eq!(
+            strip_ansi(&styled),
+            toml,
+            "TOML highlighting must preserve the source exactly"
+        );
+
+        // Color-off behavior is unchanged: literal source, no escapes.
+        let mut plain = Vec::new();
+        MarkdownRenderer::with_options(RenderOptions {
+            color_depth: ColorDepth::None,
+            ..RenderOptions::plain()
+        })
+        .render_document(toml, DocumentSyntax::Code(by_extension), &mut plain)
+        .unwrap();
+        let plain = String::from_utf8(plain).unwrap();
+        assert_eq!(plain, toml);
+        assert!(!plain.contains("\x1b["));
+    }
+
+    /// Render one whole file exactly as the dump, pager and embedded viewer
+    /// render it: one document in its selected language.
+    fn render_file(path: &str, source: &str) -> String {
+        let syntax = DocumentSyntax::detect(syntax_set(), None, Some(Path::new(path)), source);
+        let mut output = Vec::new();
+        MarkdownRenderer::with_options(RenderOptions::default())
+            .render_document(source, syntax, &mut output)
+            .unwrap();
+        String::from_utf8(output).unwrap()
     }
 
     #[test]

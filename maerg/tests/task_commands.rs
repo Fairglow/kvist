@@ -5758,6 +5758,10 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     let diagnostic = String::from_utf8_lossy(&deferred.stderr);
     assert!(!deferred.status.success(), "{deferred:?}");
     assert!(diagnostic.contains("no inference ran"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("inherited build failure"),
+        "{diagnostic}"
+    );
     assert!(diagnostic.contains("dependency/src/lib.rs"), "{diagnostic}");
     assert_eq!(fs::read(&queue).unwrap(), before);
     assert_eq!(turns.load(Ordering::SeqCst), 0);

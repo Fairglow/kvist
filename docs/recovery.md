@@ -146,6 +146,8 @@ finalize COMPONENT TASK_ID ATTEMPT_ID accept` action instead.
 When a protected Rust task is deferred before inference because
 `cargo fmt --check` or the offline build fails outside its write scope, repair
 the listed paths in their owning component or public contract suite. A
+project-wide run may list ready tasks and dispatch no models if they all
+share the same broken build input; changing models won't help. A
 formatter diff or parse error is not a failed contract assertion. A pending
 task deferred at preflight needs no task reset. If the failure arose after
 authoring, follow the retained attempt's recovery instructions instead. These

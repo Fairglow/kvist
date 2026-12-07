@@ -85,6 +85,10 @@ pub struct ProgressTelemetry {
     pub prompt_seconds: Option<f64>,
     /// Latest reported cached prompt tokens.
     pub cached_input_tokens: Option<u64>,
+    /// Tokens evaluated in the prompt phase, excluding the reused cache prefix.
+    pub prompt_eval_tokens: Option<u64>,
+    /// Tokens evaluated in the generation phase.
+    pub generation_tokens: Option<u64>,
 }
 
 #[derive(Default)]
@@ -149,6 +153,8 @@ impl AttemptUsage {
             provider.is_some() && timings.generation_seconds.is_some();
         self.telemetry.prompt_seconds = timings.prompt_seconds;
         self.telemetry.cached_input_tokens = timings.cached_input_tokens;
+        self.telemetry.prompt_eval_tokens = timings.prompt_eval_tokens;
+        self.telemetry.generation_tokens = timings.generation_tokens;
     }
 
     pub(super) fn provenance(&self) -> TokenAccounting {
