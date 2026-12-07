@@ -142,6 +142,20 @@ Providers are decoupled from projects. Shared provider profiles in
 profiles reside in `$XDG_CONFIG_HOME/kvist/providers.toml`. Projects bind to
 abstract profile names without embedding API secrets or host-specific URLs.
 
+### Install the sandbox runner
+
+Build `galla` with `cargo build --locked --release -p kvist-galla --bin galla`.
+Install the binary outside the checkout at the absolute path configured in
+`kvist.toml`, for example:
+
+```toml
+[sandbox]
+runner = "/usr/local/bin/galla"
+```
+
+Maerg validates the installed runner's identity and uses descriptor-bound Linux
+execution to prevent a path substitution between validation and launch.
+
 ---
 
 ## Runtime State Routing

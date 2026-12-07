@@ -505,8 +505,13 @@ fn blocked_guidance_names_a_permitted_nonexecuting_transition() {
         "{}",
         output_text(&status)
     );
-    let next = run_kvist(project.path(), &["task", "next", "."]);
-    assert!(!next.status.success());
+    let next = run_kvist(project.path(), &["--json", "task", "next", "."]);
+    assert_success(&next, "inspect readiness before reopening");
+    let selection: serde_json::Value = serde_json::from_slice(&next.stdout).unwrap();
+    assert_eq!(
+        selection.get("ready_task_id"),
+        Some(&serde_json::Value::Null)
+    );
     assert!(!output_text(&next).contains("pending --reason"));
     assert!(!output_text(&next).contains("finalize"));
     assert_success(
@@ -516,10 +521,10 @@ fn blocked_guidance_names_a_permitted_nonexecuting_transition() {
         ),
         "follow the displayed reopening command",
     );
-    assert_success(
-        &run_kvist(project.path(), &["task", "next", "."]),
-        "select only after human reopening",
-    );
+    let next = run_kvist(project.path(), &["--json", "task", "next", "."]);
+    assert_success(&next, "select only after human reopening");
+    let selection: serde_json::Value = serde_json::from_slice(&next.stdout).unwrap();
+    assert_eq!(selection["ready_task_id"].as_str(), Some(TASK_ID));
 }
 
 #[test]

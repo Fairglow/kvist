@@ -106,7 +106,11 @@ pub(super) fn prepare(
                 targets.len()
             )));
         }
-        let registry = sav::registry::RegistryPaths::for_project(root).load()?;
+        let registry = sav::registry::RegistryPaths {
+            project_root: None,
+            ..sav::registry::RegistryPaths::for_project(root)
+        }
+        .load()?;
         let resolved = registry.profiles().find(|candidate| candidate.name == *profile)
             .ok_or_else(|| failure(format!("native repair profile `{profile}` not found in the shared project/user registry; configure .kvist/providers.toml or the user registry")))?;
         if !resolved.profile.enabled {

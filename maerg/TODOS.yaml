@@ -10376,12 +10376,12 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     regression_tests:
+      - "contract_detached_clean_checkout"
       - "contract_detached_task_shelves"
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
       completed_at: null
-      - "contract_detached_clean_checkout"
     blocked_reason: null
     recovery_state: null
   - id: "maerg-detached-task-shelves-source-review"

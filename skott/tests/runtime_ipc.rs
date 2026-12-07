@@ -287,7 +287,7 @@ fn natural_worker_exit_removes_its_control_socket_without_dropping_handle() {
 }
 
 #[test]
-fn headless_refuses_an_agent_writable_control_socket_location() {
+fn headless_refuses_an_agent_writable_control_log_location() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     std::fs::create_dir(&work).unwrap();
@@ -313,9 +313,8 @@ fn headless_refuses_an_agent_writable_control_socket_location() {
             "test",
             "--log-dir",
         ])
-        .arg(root.path().join("logs"))
+        .arg(work.join("logs"))
         .arg("must not run")
-        .env("TMPDIR", &work)
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -422,6 +421,7 @@ fn headless_binary_opt_in_steers_quiet_generation_without_disclosing_capability(
         ])
         .arg(&logs)
         .arg("original binary task")
+        .env("TMPDIR", &work)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -441,6 +441,13 @@ fn headless_binary_opt_in_steers_quiet_generation_without_disclosing_capability(
         captured
     });
     let path = path_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        !path
+            .canonicalize()
+            .unwrap()
+            .starts_with(work.canonicalize().unwrap()),
+        "the control socket must stay outside the workspace even when TMPDIR points there"
+    );
     let first = received.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(first.to_string().contains("original binary task"));
     let reply = send_control(

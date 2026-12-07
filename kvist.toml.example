@@ -31,7 +31,7 @@ provider = "none"
 
 [sandbox]
 schema_version = 1
-runner = "/opt/target/release/galla-runner"
+runner = "/usr/local/bin/galla"
 backend = "/usr/bin/bwrap"
 network = "deny"
 mount = "component"

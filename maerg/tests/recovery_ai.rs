@@ -178,9 +178,9 @@ fn stage(project: &Path, directory: &Path) -> (PathBuf, String) {
             proposal.to_str().expect("path"),
         ],
     );
-    let requests = model.join().expect("model");
     assert!(!ok, "staging must not report applied recovery: {report}");
     assert!(proposal.is_file(), "{report}");
+    let requests = model.join().expect("model");
     assert!(
         requests[0]
             .get("tools")
