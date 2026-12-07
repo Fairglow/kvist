@@ -42,6 +42,19 @@ fn declared_rust_versions(manifest: &str) -> Vec<String> {
         .collect()
 }
 
+/// Compiler versions named right after `Rust ` in a document, e.g. the `1.95`
+/// of "MSRV Rust **1.95**". Prose like "Rust library" yields nothing, and bare
+/// edition years ("Rust 2024") are excluded because they carry no dot.
+fn rust_versions_named(doc: &str) -> Vec<String> {
+    doc.lines()
+        .filter_map(|line| line.split_once("Rust "))
+        .flat_map(|(_, rest)| rest.split_whitespace())
+        .map(|token| token.trim_matches(['*', '`', '.', ',', ';', ':', '(', ')']))
+        .filter(|token| token.starts_with(|c: char| c.is_ascii_digit()) && token.contains('.'))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The `## Building` section of a README, without the following section.
 fn building_section(readme: &str) -> Option<&str> {
     let section = readme.split_once("## Building")?.1;
@@ -117,6 +130,46 @@ fn published_documents_state_the_supported_floor() {
             && building.contains(&format!("Rust {SUPPORTED_EDITION} package")),
         "README.md must document the Rust {SUPPORTED_RUST} / edition {SUPPORTED_EDITION} floor"
     );
+}
+
+#[test]
+fn contract_text_never_redeclares_a_conflicting_floor() {
+    // `CONTRACT.md` is a protected intent document: it is read here, not
+    // edited here. Any compiler-floor statement it carries must repeat the
+    // manifest floor, never restate a different supported version, so the
+    // manifest stays the single declared floor and documentation drift fails.
+    let contract = document("CONTRACT.md");
+
+    let declared = declared_rust_versions(&contract);
+    assert!(
+        declared.iter().all(|version| version == SUPPORTED_RUST),
+        "CONTRACT.md redeclares a rust-version floor other than {SUPPORTED_RUST}: {declared:?}"
+    );
+
+    let named = rust_versions_named(&contract);
+    assert!(
+        named.iter().all(|version| version == SUPPORTED_RUST),
+        "CONTRACT.md states a compiler version other than the supported floor {SUPPORTED_RUST}: {named:?}"
+    );
+}
+
+/// Every published local document must state the compiler floor without
+/// drift: any `Rust X.Y` version token anywhere in the binding requirements or
+/// the README must repeat the manifest floor, so a future bump of the floor
+/// cannot silently leave stale version mentions in local documentation.
+/// Retained historical evaluation notes under `tests/` are deliberately not
+/// scanned: they are attributed point-in-time records and must stay
+/// distinguishable from the supported floor instead of being rewritten.
+#[test]
+fn local_documents_name_only_the_supported_floor() {
+    for name in ["REQUIREMENTS.md", "README.md"] {
+        let document = document(name);
+        let named = rust_versions_named(&document);
+        assert!(
+            named.iter().all(|version| version == SUPPORTED_RUST),
+            "{name} states a compiler version other than the supported floor {SUPPORTED_RUST}: {named:?}"
+        );
+    }
 }
 
 #[test]

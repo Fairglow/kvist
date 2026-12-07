@@ -225,6 +225,10 @@ fn contract_sa_16_registry_selection() {
     );
     let combined = combined_of(&output);
     assert!(
+        !combined.trim().is_empty(),
+        "a missing explicit registry must emit a diagnostic rather than fail silently"
+    );
+    assert!(
         !combined.contains("from-project") && !combined.contains("from-user"),
         "missing explicit registry fell back to a lower-precedence source:\n{combined}"
     );
@@ -239,6 +243,7 @@ fn contract_sa_16_registry_selection() {
 struct ModelsFixture {
     port: u16,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -248,6 +253,8 @@ impl ModelsFixture {
         let port = listener.local_addr().unwrap().port();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let handler_stop = std::sync::Arc::clone(&stop);
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = std::sync::Arc::clone(&requests);
         let handle = std::thread::spawn(move || {
             while !handler_stop.load(std::sync::atomic::Ordering::SeqCst) {
                 let (mut stream, _) = match listener.accept() {
@@ -261,9 +268,14 @@ impl ModelsFixture {
                     .set_write_timeout(Some(Duration::from_secs(10)))
                     .expect("fixture write timeout");
                 let mut buf = [0u8; 8192];
-                // Drain at least the request head; the response does not
-                // depend on its contents for this contract case.
-                let _ = std::io::Read::read(&mut stream, &mut buf);
+                // Drain the request head and record it so the case can
+                // verify the documented catalog fetch path; the response
+                // does not depend on its contents.
+                let read = std::io::Read::read(&mut stream, &mut buf).unwrap_or(0);
+                if read > 0 {
+                    let head = String::from_utf8_lossy(&buf[..read]).into_owned();
+                    recorder.lock().unwrap().push(head);
+                }
                 if handler_stop.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
                 }
@@ -277,12 +289,20 @@ impl ModelsFixture {
         Self {
             port,
             stop,
+            requests,
             handle: Some(handle),
         }
     }
 
     fn endpoint(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// Request heads observed so far. The handler records each request head
+    /// before responding, and the CLI invocation has already returned by the
+    /// time the case inspects this, so the last recorded head is stable.
+    fn recorded_requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
     }
 }
 
@@ -357,16 +377,24 @@ fn contract_sa_17_llama_catalog() {
                 .unwrap_or_else(|| panic!("each catalog entry must carry an `id`, got: {entry}"))
         })
         .collect();
-    let mut first_occurrence: Vec<&str> = Vec::new();
-    for id in &ids {
-        if !first_occurrence.contains(id) {
-            first_occurrence.push(id);
-        }
-    }
     assert_eq!(
-        first_occurrence,
+        ids,
         vec!["z", "a"],
         "valid models must keep their first occurrence in provider order (ids: {ids:?})"
+    );
+
+    // The catalog must have been fetched from the documented llama-server
+    // path: tests/public-inputs.md pins the catalog fetch to `/v1/models`.
+    // The path is asserted without pinning a method beyond the documented
+    // "fetches" wording.
+    let heads = fixture.recorded_requests();
+    assert!(
+        !heads.is_empty(),
+        "the CLI must have contacted the fixture endpoint"
+    );
+    assert!(
+        heads.iter().any(|head| head.contains(" /v1/models ")),
+        "the catalog fetch must target the documented `/v1/models` path; observed request heads: {heads:?}"
     );
     drop(fixture);
 
@@ -384,6 +412,53 @@ fn contract_sa_17_llama_catalog() {
     assert!(
         combined.contains("catalog must contain at least one model"),
         "empty catalogue must emit the documented diagnostic\nstdout: {stdout}\nstderr: {stderr}"
+    );
+}
+
+/// MSRV consumer contract (`contract_msrv_195_consumer`).
+///
+/// REQUIREMENTS.md#Quality-requirements-and-constraints documents Rust 1.95
+/// as the MSRV. This case is the downstream-style consumer of the public
+/// `sav::registry` parser described in tests/public-inputs.md: the minimal
+/// registry document is supplied to `sav::registry::Registry::parse`, the
+/// named profile `fixture` is resolved, and the resolved native profile's
+/// configured model is asserted. It intentionally touches only APIs the
+/// published contract establishes, so a successful run of this named case
+/// in the exact Rust 1.95.0 CI lane (not merely newer stable) is the
+/// separately attributed evidence that the public example builds and runs
+/// at the advertised floor.
+#[test]
+fn contract_msrv_195_consumer() {
+    let root = tempfile::tempdir().unwrap();
+    let registry_path = root.path().join("providers.toml");
+
+    // Minimal registry document exactly as documented in
+    // tests/public-inputs.md; the fixture model is `from-explicit`.
+    let toml = "schema_version = 1\n\
+                [profiles.fixture.backend]\n\
+                kind = \"native\"\n\
+                provider = \"llama-server\"\n\
+                model = \"from-explicit\"\n\
+                base_url = \"http://127.0.0.1:12345\"\n";
+    fs::write(&registry_path, toml).unwrap();
+
+    // Documented parser entry point: the same TOML supplied to
+    // `Registry::parse(&Path, &str)`, then named-profile resolution.
+    let registry = sav::registry::Registry::parse(&registry_path, toml)
+        .expect("the documented minimal registry must parse");
+    let profile = registry
+        .resolve("fixture")
+        .expect("the fixture profile must resolve by name");
+
+    // Documented selection result: `native()?.model` reports the profile's
+    // configured model, and inspection must not contact the base URL, so
+    // this succeeds with no listener on the endpoint.
+    let native = profile
+        .native()
+        .expect("the fixture profile must expose a native backend");
+    assert_eq!(
+        native.model, "from-explicit",
+        "registry inspection must resolve the profile's configured model without connecting to the base URL"
     );
 }
 
@@ -488,4 +563,239 @@ fn contract_sa_01_host_consent() {
         sentinel.exists(),
         "the acknowledged invocation must create {sentinel:?}:\n{combined}"
     );
+    // Consent must distinguish actual execution from refusal: an acknowledged
+    // run is not a refusal, so it must not emit the refusal diagnostic.
+    assert!(
+        !combined.contains("explicit --allow-host-execution acknowledgement"),
+        "an acknowledged invocation must not be reported as a refusal:\n{combined}"
+    );
+}
+
+const CHAT_COMPLETION_BODY: &str = r#"{"model":"from-explicit","choices":[{"index":0,"message":{"role":"assistant","content":"fixture reply"},"finish_reason":"stop"}]}"#;
+
+/// Bounded numeric-loopback llama-server fixture responding to every request
+/// with the documented chat-completion JSON response. Follows `ModelsFixture`
+/// conventions: bounded socket timeouts, a stop flag, and teardown that
+/// unblocks the pending accept instead of sleeping.
+struct ChatCompletionFixture {
+    port: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ChatCompletionFixture {
+    fn serve(body: &'static str) -> Self {
+        use std::io::{BufRead, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handler_stop = std::sync::Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            while !handler_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(pair) => pair,
+                    Err(_) => break,
+                };
+                if handler_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .expect("fixture read timeout");
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(10)))
+                    .expect("fixture write timeout");
+                // Drain the whole request so closing the socket cannot reset the response.
+                let mut request = std::io::BufReader::new((&mut stream).take(64 * 1024));
+                let mut length = None;
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(request.read_line(&mut line).expect("fixture header"), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = Some(value.trim().parse::<u64>().expect("fixture body length"));
+                    }
+                }
+                let length = length.expect("fixture Content-Length");
+                assert_eq!(
+                    std::io::copy(&mut request.take(length), &mut std::io::sink())
+                        .expect("drain fixture request body"),
+                    length
+                );
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write fixture response");
+            }
+        });
+        Self {
+            port,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn endpoint(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+}
+
+impl Drop for ChatCompletionFixture {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Unblock the listener's pending accept so the handler thread can
+        // observe the stop flag and exit deterministically.
+        let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Recursively locate a file under `dir` whose contents contain every marker.
+/// Journal records are documented by their event names (`run_start`,
+/// `run_end`), not by file naming, so contents decide the match.
+fn find_file_with_markers(dir: &std::path::Path, markers: &[&str]) -> Option<std::path::PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file_with_markers(&path, markers) {
+                return Some(found);
+            }
+        } else if let Ok(content) = fs::read_to_string(&path)
+            && markers.iter().all(|marker| content.contains(marker))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// SAV-REQ-RUNTIME-ROUTING through the public CLI: the direct model route
+/// `sav model --profile fixture --registry PATH --json PROMPT` must route
+/// diagnostic journals by execution scope. Outside an identified project, a
+/// journal with `run_start` and `run_end` must land under
+/// `$XDG_STATE_HOME/kvist/logs/` and the working directory must stay free of
+/// `.kvist` pollution. Inside an identified project root, the journal must
+/// land under `<project>/.kvist/logs/`. Successful stdout alone does not
+/// establish routing, so the actual journal files are inspected.
+#[test]
+fn test_sav_standalone_journal_routing() {
+    const JOURNAL_MARKERS: &[&str] = &["run_start", "run_end"];
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+
+    // Temporary numeric-loopback llama-server answering
+    // `POST /v1/chat/completions` with a complete JSON reply.
+    let fixture = ChatCompletionFixture::serve(CHAT_COMPLETION_BODY);
+
+    // Minimal registry document per tests/public-inputs.md, with the base URL
+    // pointed at the fixture so the CLI talks to the loopback endpoint.
+    let registry = root.join("providers.toml");
+    fs::write(
+        &registry,
+        format!(
+            "schema_version = 1\n\
+             [profiles.fixture.backend]\n\
+             kind = \"native\"\n\
+             provider = \"llama-server\"\n\
+             model = \"from-explicit\"\n\
+             base_url = \"{}\"\n",
+            fixture.endpoint()
+        ),
+    )
+    .unwrap();
+
+    // Private, absolute XDG roots for the child, as documented.
+    let config_home = root.join("xdg-config");
+    let state_home = root.join("xdg-state");
+    let data_home = root.join("xdg-data");
+
+    let run_model = |cwd: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_sav"))
+            .arg("model")
+            .arg("--profile")
+            .arg("fixture")
+            .arg("--registry")
+            .arg(&registry)
+            .arg("--json")
+            .arg("fixture")
+            .current_dir(cwd)
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env("XDG_STATE_HOME", &state_home)
+            .env("XDG_DATA_HOME", &data_home)
+            .env("HOME", root)
+            .output()
+            .expect("failed to invoke the sav CLI")
+    };
+    let combined_of = |output: &std::process::Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+
+    // Standalone bounds: run from a working directory outside any project.
+    let standalone = root.join("standalone-cwd");
+    fs::create_dir_all(&standalone).unwrap();
+    let output = run_model(&standalone);
+    let combined = combined_of(&output);
+    assert!(
+        output.status.success(),
+        "the standalone model invocation must succeed against the fixture:\n{combined}"
+    );
+    assert!(
+        !standalone.join(".kvist").exists(),
+        "a standalone run must not pollute its working directory with `.kvist`"
+    );
+
+    // The journal must exist under the isolated XDG state home, recording the
+    // run start and end, not merely a successful stdout.
+    let standalone_logs = state_home.join("kvist").join("logs");
+    let journal = find_file_with_markers(&standalone_logs, JOURNAL_MARKERS).unwrap_or_else(|| {
+        panic!(
+            "expected a journal containing {JOURNAL_MARKERS:?} under {}; standalone run output:\n{combined}",
+            standalone_logs.display()
+        )
+    });
+    assert!(
+        journal.starts_with(&state_home),
+        "the standalone journal {journal:?} must live under $XDG_STATE_HOME"
+    );
+
+    // Project bounds: an identified project root routes journals into the
+    // project tree instead.
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("kvist.toml"), "").unwrap();
+    let output = run_model(&project);
+    let combined = combined_of(&output);
+    assert!(
+        output.status.success(),
+        "the project model invocation must succeed against the fixture:\n{combined}"
+    );
+    let project_logs = project.join(".kvist").join("logs");
+    let project_journal = find_file_with_markers(&project_logs, JOURNAL_MARKERS).unwrap_or_else(|| {
+        panic!(
+            "expected a journal containing {JOURNAL_MARKERS:?} under {} for an identified project; project run output:\n{combined}",
+            project_logs.display()
+        )
+    });
+    assert!(
+        project_journal.starts_with(&project),
+        "the project journal {project_journal:?} must live under the identified project root"
+    );
+
+    drop(fixture);
 }

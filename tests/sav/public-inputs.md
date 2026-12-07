@@ -191,7 +191,9 @@ flag, the same local command must create it.
 The direct model CLI is `sav model --profile fixture --registry PATH --json
 PROMPT`, not process-backed `sav run`. Use the registry example above
 and a temporary numeric-loopback llama-server responding to
-`POST /v1/chat/completions`. For a one-turn streaming fixture, use
+`POST /v1/chat/completions` with `Content-Type: application/json` and
+`{"model":"from-explicit","choices":[{"index":0,"message":{"role":"assistant","content":"fixture reply"},"finish_reason":"stop"}]}`.
+For the streaming transport cases below, use
 `Content-Type: text/event-stream` and these SSE data frames separated by
 blank lines:
 
@@ -207,7 +209,7 @@ Set private absolute `XDG_STATE_HOME`, `XDG_DATA_HOME`, and `HOME` for the
 child. Require a journal with `run_start` and `run_end` in
 `$XDG_STATE_HOME/kvist/logs/` outside a project, no `.kvist` under the
 standalone working directory, and a journal under `<project>/.kvist/logs/`
-for an identified project. The CLI journal wiring is a prerequisite;
+for a project marked by `kvist.toml`. The CLI journal wiring is a prerequisite;
 successful stdout alone does not establish routing.
 
 ## Provider timings and FIFO admission
