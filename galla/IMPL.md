@@ -5,44 +5,29 @@
 
 # Source-only observation
 
-## Evidence status
-- Snapshot says 36 source files, but only a path map and three supplied excerpts are usable for source conclusions.
-- Four prerequisite checks report `cargo test --offline --locked` with result success. All have `expected_test_result` null and empty regression tests, so specific test names, assertions, and pass/fail details are not verified.
-- Source scope hashes show only `session-lane-current-evidence-implement-code` matches current source scopes. The other three entries do not match; this is metadata, not an explanation of content differences.
-- `budget_omissions` is false, so the supplied evidence should be treated as complete for this phase, but its source detail is limited to the supplied excerpts.
+## Verified observations
+- The supplied named verification for `contract_deny_egress` in `tests/galla/contract.rs` is recorded as `passed` for the command `cargo test --offline --locked --test kvist-contract`.
+- The supplied test excerpt describes a baseline request expected to be admitted when the network mode is deny and `allowed_sources` is empty. It then varies only the network block to use mode allow and expects rejection. It also varies only the network block to keep deny mode but populate `allowed_sources` with one well-formed `cargo-registry` entry and expects rejection.
+- The test excerpt references `baseline_request()`, `admit()`, and `assert_only_network_varied()`. The supplied excerpt shows assertions, not the full implementations of those helpers.
+- In `src/protocol.rs` lines 180-215, `Network` is a serde deserializable struct with `deny_unknown_fields`, containing `mode: NetworkMode` and `allowed_sources: Vec<AllowedSource>`. Nearby `AllowedSource` includes a `CargoGit` variant with `repository`, `revision`, and `identity`. `Resources` also has `deny_unknown_fields` and several numeric limit fields.
+- In `src/validation.rs` lines 184-192, a validation function returns an error when `request.network.mode` is not `NetworkMode::Deny`; the error text forbids cross-boundary networking and refers to deny with no allowed sources. The visible excerpt then closes that function and begins `validate_argv`.
 
-## Observed source
-### src/session.rs 1-33
-- The module documentation describes a versioned session mode beside one-shot v1.
-- It states launch metadata is read on a dedicated descriptor rather than argv, payload stdio is reserved for ACP, an optional IPC capability may be granted for an inference relay, and the process group is owned and reaped on every outcome.
-- It says the embedding host, Skott, holds session and cancellation capability, and that relay access is run-private sandbox loopback without host loopback sharing, general HTTP proxy, host socket directory, or host filesystem grant.
-- The documentation also references a compliance review and claims 28 scoped audit tests in `tests/security_audit_session_mode.rs` and 25 tests in `tests/session_mode.rs`. Those counts and scopes are not independently verified here.
-- No implementation code is visible in the excerpt, so actual metadata bounds, stdio reservation, IPC granting, process-group handling, or legacy rejection are not verified.
+## Suspected but not verified
+- The visible `src/validation.rs` excerpt enforces that the mode is deny, but it does not show code rejecting a populated `allowed_sources` list. Because the supplied test expects populated deny to fail and is marked passed, an additional check may exist outside the shown lines, but that is not verified by the supplied evidence.
+- The supplied test comments cite `CONTRACT.md` and `REQUIREMENTS.md` line ranges, but those documents were not supplied, so the quoted contract text and requirement numbering cannot be verified.
+- The `src/protocol.rs` comment for `allowed_sources` says the transport may contact sources in package-source mode. That wording does not, by itself, establish whether deny-only requests must have an empty source list; no intent is inferred from it.
 
-### src/enforcement.rs 1-40
-- The module has `#![forbid(unsafe_code)]` and identifies Bubblewrap enforcement.
-- It declares or uses submodules for host code, native cache, source, system layout, terminal, and transport; transport start is aliased to `start_network_guard_proxy`.
-- `add_workspace_vendor_mask` is visible. In the shown fragment, it returns `Ok(None)` when phase is not Authoring. For Authoring, it searches grants for `/workspace`, `ReadWrite`, and `Authoring`; the remainder is not shown.
-- No evidence is visible for network isolation, filesystem layout, seccomp, proxy enforcement, or process cleanup beyond module names.
+## Missing evidence
+- Exact lines in `src/validation.rs` that check whether `allowed_sources` is empty, if such a check exists, and the full function containing lines 184-192.
+- Full `tests/galla/contract.rs` around line 140, including `baseline_request()`, `admit()`, and `assert_only_network_varied()`.
+- Content of `src/private_network.rs`; the requested excerpt returned `literal not found in this path`, although the path map lists it with 113 lines.
+- The cited `CONTRACT.md` and `REQUIREMENTS.md` passages.
+- Raw test stdout/stderr beyond the supplied `passed` result.
 
-### tests/session_mode.rs 1-40
-- The test module documentation says the file contains focused failing regressions for `--kvist-sandbox-session-v1`, exercising `galla::session` and the executable boundary.
-- It lists intended coverage for metadata bounds, reserved stdio, IPC grant and denial, process-group reap, cancellation, absence of host loopback or general egress, malformed or oversized metadata, and legacy rejection.
-- It imports `galla::session::{self, SessionError}` and defines a digest helper.
-- The documentation says the regressions fail closed because the session module and mode do not yet exist. This conflicts with the presence of a documented `src/session.rs` module in the supplied excerpt. Without test bodies or test output details, the current compile or runtime status is not verified.
-
-## Verified versus suspected
-- Verified: file paths, line ranges, documentation text, module attributes in the excerpts, and prerequisite metadata.
-- Suspected or unverified: actual session-mode behavior, security properties, enforcement correctness, test outcomes, audit correspondence, and one-shot v1 compatibility.
-
-## Missing evidence and discrepancies
-- Test bodies and test names in `tests/session_mode.rs` and `tests/security_audit_session_mode.rs`.
-- Current test output details, such as passed, failed, skipped, or ignored counts.
-- `src/session.rs` implementation beyond the documentation, especially metadata validation, stdio reservation, IPC capability, cancellation, and process-group reap.
-- `src/enforcement.rs` beyond line 40, including bwrap argument construction, network guard behavior, and host loopback isolation.
-- Executable argument parsing for `--kvist-sandbox-session-v1` and legacy one-shot metadata rejection.
-- A current test run with explicit expected results, because success alone does not identify which tests were present or what they asserted.
-- Explanation of scope-hash mismatches for the enforcement lanes and session write-tests lane.
+## Discrepancies and limitations
+- The test result and source path list are supplied as evidence, but the source snapshot is described as a prioritized path map only; broad source conclusions should not be drawn without exact lines.
+- The visible protocol and validation excerpts are consistent with a deny-only network mode requirement, but they do not establish full validation of `allowed_sources` contents or emptiness.
+- Source-only evidence cannot establish the intended design beyond the observed symbols, excerpts, and test result.
 
 ## Observed requirements and constraints
 
@@ -50,6 +35,6 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 
 ## Observed internal design and failure paths
 
-Source evidence digest: sha256:3cb289dba0afad8c6c06c7a68949024df6917b7d85ebf60f91d82a1c408739c8
+Source evidence digest: sha256:007ac4163762f2ec1dee5ae5d1e8fa60709cb8ad749339b3be22f8b8ee71f1d2
 
 See the independent report for observations and evidence limitations.

@@ -60,15 +60,15 @@ tasks:
     purpose: "Catch gaps in the confinement implementation that a contract test cannot express before the deny-egress work is considered trustworthy."
     expected_outcome: "An independent audit of the namespace and IPC boundary with any gaps or unqualified host combinations reported."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "deny-egress-contract-test"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PROTOCOL-BOUNDARY"
     timestamps:
       created_at: "2026-11-30T22:09:48Z"
-      updated_at: "2026-11-30T22:09:48Z"
-      completed_at: null
+      updated_at: "2026-12-07T08:27:13Z"
+      completed_at: "2026-12-07T08:27:13Z"
     blocked_reason: null
     recovery_state: null
   - id: "deny-egress-compliance-review"
@@ -78,15 +78,15 @@ tasks:
     purpose: "Close the delivery chain for the network-deny default with an independent compliance comparison."
     expected_outcome: "An independent compliance comparison of the execution evidence with the accepted Galla intent, with discrepancies preserved for human arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "deny-egress-security-audit"
     requirements:
       - "REQUIREMENTS.md#SR-REQ-PROTOCOL-BOUNDARY"
     timestamps:
       created_at: "2026-11-30T22:09:48Z"
-      updated_at: "2026-11-30T22:09:48Z"
-      completed_at: null
+      updated_at: "2026-12-07T08:31:45Z"
+      completed_at: "2026-12-07T08:31:45Z"
     blocked_reason: null
     recovery_state: null
   - id: "session-lane-current-evidence-write-tests"
