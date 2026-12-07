@@ -432,7 +432,7 @@ manager selection, paths and language limitations.
 **To add or change dependencies:**
 
 1. Edit `Cargo.toml` to add or change dependency specifications.
-2. Run `cargo update` or `cargo add` on the host to update `Cargo.lock`.
+2. [Update `Cargo.lock` on the host](offline-dependencies.md#updating-cargolock).
 3. Run `kvist vendor .` to prepare missing native cache material.
 4. Commit `Cargo.toml`, `Cargo.lock`, and any changed shared vendor policy.
    Generated caches and small receipts remain ignored.

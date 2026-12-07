@@ -264,36 +264,28 @@ operations, and read-only cache access must account for each tool's locking and
 write requirements. The Rust owner will update this section with the verified
 paths, configured-acquisition behavior and supported offline topology.
 
-## Cargo.lock discipline: minimal updates only
+## Updating Cargo.lock
 
 `Cargo.lock` records a target-independent resolution: even though the
-workspace builds only for Linux, the lockfile contains every crate
-required for all targets, including cross-platform transitive
-dependencies and their Windows-target companions (`windows-sys`,
-`winapi`, ...). No Windows package is ever downloaded or compiled in
-this repository, and none may be added.
+workspace builds for Linux, `Cargo.lock` can include transitive packages
+needed only on other targets, such as `windows-sys`. Their presence in the
+lockfile does not mean they are built on Linux. Keeping an update targeted
+can make unrelated dependency churn easier to spot in review, but changing
+the locked package set is not a build or CI failure.
 
-Because of that, the practical invariant is a stable **locked package
-set**: the (name, version, source) triples in `Cargo.lock` may not be
-bumped, added, or removed by an incidental update. A dependency
-declaration that is already locked elsewhere in the workspace must add
-only new dependency edges to the lockfile, not new packages.
+1. On the host, edit the relevant `Cargo.toml` if the dependency requirements
+   need to change. Run `cargo update -p <crate>` for a targeted update (add
+   `--precise <version>` if desired), or `cargo update` for a workspace-wide
+   refresh. If you only want Cargo to reconcile manifest edits, run
+   `cargo metadata --format-version 1` without `--locked`.
+2. Review `git diff HEAD -- Cargo.lock`. For an optional summary of added
+   and removed package versions, run `just lock-drift` (compares against
+   `HEAD` unless you pass another base). This report does not fail when
+   packages change.
+3. Run `kvist vendor .` if the offline cache needs the new sources, then
+   `just all`. Commit the updated lockfile and any manifest changes.
 
-Rules for keeping the invariant:
-
-- Edit the `Cargo.toml` manifest, then let cargo update the lockfile
-  minimally (a plain `cargo build` or `cargo metadata` without `--update`).
-  Never run `cargo update` (unqualified) while making a manifest
-  change.
-- Deliberate upgrades are their own change: `cargo update -p <crate>
-  --precise <version>`, in their own commit, so the exact added and
-  removed package lines are auditable in review.
-- Verify locally with `just lock-drift <base>` (default `HEAD`) or
-  `python3 -B tools/check_lockfile_drift.py --base <base>`. The checker
-  passes when the locked package set is unchanged and reports every
-  added or removed package otherwise.
-- CI enforces the same check: the audit jobs in
-  [rust.yml](../.github/workflows/rust.yml) and
-  [blad.yml](../.github/workflows/blad.yml) compare the lockfile
-  against the pull request base (or the pre-push commit) and fail when
-  the locked package set changed.
+Builds and CI still use `--locked` to verify the current resolution without
+rewriting it, and `cargo deny` still checks advisories, bans, licenses, and
+sources. No reason or override is required to add, remove, or update locked
+packages.

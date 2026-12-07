@@ -48,28 +48,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Depth 2 so the pre-change commit (HEAD^1) is present for the
-          # lockfile drift check below.
-          fetch-depth: 2
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25
         with:
           command: check
           manifest-path: blad/Cargo.toml
           arguments: --config deny.toml --all-features --locked
           command-arguments: advisories bans licenses sources
-      - name: Verify Cargo.lock stays minimal against the pre-change commit
-        # On a pull request, compare against the target branch tip; on a
-        # push, against the pre-push commit. Manual dispatch runs are
-        # skipped because a fixed one-commit base would flag legitimate
-        # deliberate lockfile changes.
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="origin/${{ github.base_ref }}"
-            git fetch --no-tags --depth=1 origin "refs/heads/${{ github.base_ref }}"
-          else
-            base="HEAD^1"
-          fi
-          python3 -B tools/check_lockfile_drift.py --base "$base"

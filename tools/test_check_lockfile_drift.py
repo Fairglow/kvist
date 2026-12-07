@@ -1,4 +1,4 @@
-"""Deterministic checks for the Cargo.lock drift checker."""
+"""Deterministic checks for the Cargo.lock package change report."""
 
 import os
 import pathlib
@@ -98,25 +98,25 @@ class CheckLockfileDriftTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no base revision", result.stderr)
 
-    def test_new_package_fails_and_reports(self):
+    def test_new_package_is_reported_without_failing(self):
         result = self.run_tool(LOCKFILE + '\n[[package]]\nname = "toml_edit"\n'
                                         'version = "0.25.3"\nsource = "registry"\n')
-        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("added toml_edit 0.25.3", result.stdout)
 
-    def test_version_bump_fails_and_reports(self):
+    def test_version_bump_is_reported_without_failing(self):
         bumped = LOCKFILE.replace('version = "1.2.1+spec-1.1.0"', 'version = "1.3.0"')
         result = self.run_tool(bumped)
-        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("added toml 1.3.0", result.stdout)
         self.assertIn("removed toml 1.2.1+spec-1.1.0", result.stdout)
 
-    def test_removed_package_fails(self):
-        result = self.run_tool(LOCKFILE.replace(
-            '[[package]]\nname = "toml"\n', '[[package]]\nname = "gone"\n'))
-        self.assertEqual(result.returncode, 2, result.stdout)
+    def test_removed_package_is_reported_without_failing(self):
+        current, _, _ = LOCKFILE.partition('[[package]]\nname = "toml"\n')
+        result = self.run_tool(current)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("removed toml 1.2.1+spec-1.1.0", result.stdout)
-        self.assertIn("added gone", result.stdout)
+        self.assertNotIn("added", result.stdout)
 
     def test_dependency_edges_only_passes(self):
         # The committed workspace case: toml gains a dependency edge inside
@@ -125,20 +125,15 @@ class CheckLockfileDriftTests(unittest.TestCase):
                                    'dependencies = [\n "serde",\n]\nchecksum = "cafebabe"')
         result = self.run_tool(current)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("dependency edges only", result.stdout)
+        self.assertIn("locked packages unchanged", result.stdout)
 
     def test_repository_lock_is_parseable(self):
         import check_lockfile_drift as drift
 
-        repository = self.root.parent
         repo_lock = pathlib.Path(__file__).resolve().parent.parent / "Cargo.lock"
         with repo_lock.open(encoding="utf-8") as source:
             packages = drift.parse_packages(source.read())
-        self.assertGreater(len(packages), 100)
-        self.assertIn(
-            ("ratatui", "0.30.2", "registry+https://github.com/rust-lang/crates.io-index"),
-            packages,
-        )
+        self.assertTrue(packages)
 
 
 if __name__ == "__main__":

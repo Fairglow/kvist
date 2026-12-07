@@ -3,7 +3,7 @@
 # `just` itself is optional; the equivalent Cargo commands are documented in
 # README.md. Testing uses cargo-nextest; profiling additionally uses Python 3.11+.
 
-all: audit format lint lock-drift build test
+all: audit format lint build test
 
 # `kvist vendor`: reconcile the vendored registry against Cargo.lock. When the
 # registry is stale and a sandbox is configured, a network-allow acquisition
@@ -27,11 +27,9 @@ format:
 lint:
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
-# Verify Cargo.lock gained only dependency edges against BASE (default HEAD):
-# no locked package may be bumped, added, or removed. CI runs this against
-# the pull request base; use `just lock-drift v1.2.3` locally.
+# Report locked package changes against BASE (default HEAD).
 lock-drift base="HEAD":
-    python3 -B tools/check_lockfile_drift.py --base {{base}}
+    python3 -B tools/check_lockfile_drift.py --base {{quote(base)}}
 
 msrv:
     cargo +1.95.0 test --locked --workspace --all-features
