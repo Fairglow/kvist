@@ -746,6 +746,14 @@ kept as-is
             toml,
             "TOML highlighting must preserve the source exactly"
         );
+        let interior = rendered_line(&styled, "kept as-is");
+        let standalone = render_file("config.toml", "kept as-is\n");
+        assert!(interior.contains("\x1b["), "{interior:?}");
+        assert_ne!(
+            interior,
+            rendered_line(&standalone, "kept as-is"),
+            "the same text must be styled differently inside a multiline string"
+        );
 
         // Color-off behavior is unchanged: literal source, no escapes.
         let mut plain = Vec::new();

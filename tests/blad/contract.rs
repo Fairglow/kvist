@@ -939,20 +939,22 @@ fn test_document_viewer_library_embedding() {
     );
 
     // R-020 / CONTRACT.md: global host shortcuts (F1–F12) MUST NOT be consumed.
-    // A rejected host key must leave the structured outcome at `Ignored` and
-    // the viewer state, including its location summary, unchanged.
-    let before_key = viewer.location_summary();
-    assert_eq!(
-        viewer.handle_event(&Event::Key(KeyEvent::new(
-            KeyCode::F(1),
-            KeyModifiers::NONE
-        ))),
-        EventOutcome::Ignored,
-        "host function keys must not be intercepted by handle_event"
-    );
-    assert_eq!(
-        viewer.location_summary(),
-        before_key,
-        "an ignored host key must not alter the viewer state"
-    );
+    // Every documented host function key must yield `Ignored` and leave the
+    // viewer state, including its location summary, unchanged.
+    let before_keys = viewer.location_summary();
+    for n in 1..=12 {
+        assert_eq!(
+            viewer.handle_event(&Event::Key(KeyEvent::new(
+                KeyCode::F(n),
+                KeyModifiers::NONE
+            ))),
+            EventOutcome::Ignored,
+            "host function key F({n}) must not be intercepted by handle_event"
+        );
+        assert_eq!(
+            viewer.location_summary(),
+            before_keys,
+            "ignored host key F({n}) must not alter the viewer state"
+        );
+    }
 }

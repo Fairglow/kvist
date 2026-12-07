@@ -465,6 +465,22 @@ mod tests {
         let error = render_options_in(&cli, &config_paths, &theme_paths).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 
+        // A configured [ui] theme selection (R-022) is applied even though it
+        // names a built-in appearance: the configured custom theme supplies
+        // only its palette roles, mirroring an explicit CLI appearance choice.
+        std::fs::write(
+            &user_config,
+            "[ui]\ntheme = \"light\"\ncustom_theme = \"midnight\"\n",
+        )
+        .unwrap();
+        let cli = cli_from(&["blad"]);
+        let (options, _) = render_options_in(&cli, &config_paths, &theme_paths).unwrap();
+        assert_eq!(options.theme, Theme::Light);
+        assert_eq!(
+            options.palette.expect("configured palette").heading,
+            Color::Rgb(0xff, 0x00, 0xaa)
+        );
+
         // Resolution never creates configuration files in either root.
         for path in [user.path(), system.path()].into_iter().flat_map(walk) {
             assert!(
