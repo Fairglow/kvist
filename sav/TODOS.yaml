@@ -177,7 +177,7 @@ tasks:
     item: "acp-session"
     title: "Public contract: acp session limits"
     description: "Add contract_acp_session_limits in tests/contract.rs. Use a scripted peer and the public sav::acp errors and callbacks to exercise malformed and oversized input, cancellation, and mandatory recorder failure."
-    context: "Give each input a fresh in-memory session and count cleanup invocations alongside the recorded events."
+    context: "Start with the in-memory peer and callback setup in tests/public-inputs.md. Give each failure its own session and count cleanup invocations alongside the recorded events; do not launch an installed agent."
     purpose: "Verify the public session failure and cleanup lifecycle."
     expected_outcome: "Each failure has its documented disposition and triggers cleanup exactly once. Cases that reach prompt dispatch send it once."
     kind: contract-test
@@ -190,6 +190,7 @@ tasks:
       - "contract_acp_session_limits"
     required_read_paths:
       - "REQUIREMENTS.md"
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
       updated_at: "2026-11-29T14:53:22Z"
@@ -2440,7 +2441,7 @@ tasks:
     item: "sa-13"
     title: "Implement brokered MCP host adapter"
     description: "Implement optional MCP server discovery and calls as versioned tool/resource transports behind canonical descriptors, broker sequencing, host authority, selected execution/network backends, and bounded redacted runtime events. White-box verification: Write passing tests for importing versioned MCP server identities and schemas behind the reviewed broker, host authorization before every tools/call, bounded resource reads, credential and network bindings, cancellation, protocol errors, and redacted runtime events."
-    context: "The reviewed native loop and broker establish the authority boundary that MCP must consume rather than replace."
+    context: "The reviewed native loop and broker establish the authority boundary that MCP must consume rather than replace. Start at the native broker's public descriptors and authorization seam. In the handoff, give the independent writer a valid public descriptor, the recording fake transport interface, and the observable allow and deny outcomes."
     purpose: "Reuse approved MCP tools while preserving standalone and host policy guarantees."
     expected_outcome: "MCP behavior is disabled by default, capability-negotiated, bound to exact server and schema identity, and incapable of executing without the same authorization as a first-party tool. All approved component tests pass."
     kind: implementation
@@ -2462,9 +2463,9 @@ tasks:
     item: "sa-13"
     title: "Public contract: sa 13"
     description: "Add contract_sa_13 in tests/contract.rs. Verify that a configured public MCP route rejects calls lacking an exact authorization without contacting a real server."
-    context: "Use a deterministic MCP endpoint description with a recording transport for admitted calls."
+    context: "Use the implementation handoff's public descriptor, authorization, and transport interfaces with a recording fake endpoint. Compare the same declared operation with and without exact authorization. Request missing public inputs rather than reading component source."
     purpose: "Independently verify brokered MCP tool and resource transport through its public interface."
-    expected_outcome: "The public fixture verifies MCP discovery, exact authorization, transport bounds, and evidence."
+    expected_outcome: "Discovery presents the declared operation. A denied call emits the public refusal and leaves the fake transport untouched; the authorized call reaches the fake exactly once and records its bounded outcome."
     kind: contract-test
     status: pending
     depends_on:
@@ -3176,7 +3177,7 @@ tasks:
     description: "Add contract_msrv_195_consumer to the external suite. Write a small downstream-style example that uses Sav's public Registry parser and named-profile resolution to load and select a valid in-memory profile, then asserts an observable selection result. Use the existing exact Rust 1.95.0 CI or just msrv lane to confirm the public example builds and passes at the advertised floor; a run on newer stable alone is not MSRV evidence."
     context: "Use the in-memory Registry parser fixture in tests/public-inputs.md. Build it in the exact Rust 1.95.0 lane."
     purpose: "Catch public API or build compatibility drift at Sav's documented minimum compiler."
-    expected_outcome: "contract_msrv_195_consumer and the approved component suite pass, with a separate Rust 1.95.0 run recorded."
+    expected_outcome: "The downstream example resolves the fixture profile's configured model, with separately attributed evidence that the named case builds and runs under Rust 1.95.0."
     kind: contract-test
     status: pending
     depends_on:
@@ -3280,7 +3281,7 @@ tasks:
     description: "Add contract_provider_timings in tests/contract.rs. Verify that a public transport result distinguishes optional phase timings from token usage."
     context: "Use the public transport and SSE fixture in tests/public-inputs.md; report deliberately distinct usage and measured timing values."
     purpose: "Independently verify measured provider phase timings through its public interface."
-    expected_outcome: "The public fixture verifies provider-measured prompt and generation timing, distinct from token usage."
+    expected_outcome: "ModelTurn reports the fixture's measured prompt and generation counts and converts phase milliseconds to seconds without overwriting usage. The same stream without timings leaves phase timings absent rather than estimating them."
     kind: contract-test
     status: pending
     depends_on:
@@ -3382,7 +3383,7 @@ tasks:
     description: "Add test_sav_decoupled_xdg_providers_loading in tests/contract.rs. Assert that Sav loads provider endpoints from user and system XDG locations."
     context: "Use the RegistryPaths and registry TOML fixtures in tests/public-inputs.md. Use isolated system, user, and project roots; never write to /etc."
     purpose: "Independently verify Sav provider registry resolution through its public interface."
-    expected_outcome: "Registry loading tests verify provider resolution and fallback precedence."
+    expected_outcome: "An isolated user profile wins over the system definition of the same name without inheriting its fields; removing it exposes the system definition, while a malformed higher-priority file produces an error instead of fallback."
     kind: contract-test
     status: pending
     depends_on:
@@ -3483,7 +3484,7 @@ tasks:
     description: "Add test_sav_provider_concurrency_queueing in tests/contract.rs. Assert that requests exceeding max_concurrent_requests queue in FIFO order."
     context: "Use the one-slot DirectModelTransport and bounded HTTP fixture in tests/public-inputs.md. Confirm enqueue order before releasing the first request."
     purpose: "Independently verify Sav per-provider FIFO request admission through its public interface."
-    expected_outcome: "Concurrency stress tests verify request queueing without dropping connections."
+    expected_outcome: "With one occupied slot, neither waiter reaches the fake provider. After release the two independently identified requests arrive in enqueue order and each completes. No live provider or timing-only ordering assertion is needed."
     kind: contract-test
     status: pending
     depends_on:
@@ -3584,7 +3585,7 @@ tasks:
     description: "Add test_sav_navigator_role_configuration in tests/contract.rs. Assert that navigator role requests apply correct model profile and thinking parameters."
     context: "Use the registry role bindings and role execution surface in tests/public-inputs.md. Compare navigator and developer model, reasoning effort, and reserve."
     purpose: "Independently verify Sav navigator profile resolution through its public interface."
-    expected_outcome: "Role profile tests verify parameter binding and response streaming."
+    expected_outcome: "The navigator and developer resolve to their distinct configured models. Navigator receives the documented default effort and reserve when omitted; the developer result retains its supplied values."
     kind: contract-test
     status: pending
     depends_on:

@@ -34,10 +34,10 @@ tasks:
   - id: "contract-fixture-recovery-contract-tests"
     item: "contract-fixture-recovery"
     title: "Verify contract fixture recovery through the CLI"
-    description: "Independently exercise preview, stale approval, verification-only retry, and a new assertion failure in an isolated project with a registered suite."
-    context: "Use the recovery and task-run CLI and public lane semantics; do not inspect Maerg source."
+    description: "Add contract_fixture_recovery_requires_fresh_verification in tests/contract.rs. Use an isolated Git project with a committed baseline, a held contract-test phase with a pinned case, and a dependent phase. Start with the registered-suite setup in tests/protected_authoring.rs."
+    context: "Capture the preview from kvist recover COMPONENT contract ITEM --reason REASON, change the fixture after preview to exercise stale approval, then obtain a fresh preview for the reviewed replacement. Run the documented approval and task-run commands. Count runner/model calls and preserve the original failure record; the replacement must not weaken the pinned assertion."
     purpose: "Prove the operator workflow without trusting internal gate tests."
-    expected_outcome: "Approval alone leaves the queue unchanged, and only a fresh passing run releases the held phase."
+    expected_outcome: "Stale approval has no effect; current approval leaves the queue unchanged. A retry of the reviewed suite invokes verification, not authoring. A failing assertion retains the hold; only a fresh pass completes the phase and releases its dependent."
     kind: contract-test
     status: pending
     depends_on: ["contract-fixture-recovery-implementation"]
@@ -45,6 +45,9 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
       - "contract_fixture_recovery_requires_fresh_verification"
+    required_read_paths:
+      - "tests/contract.rs"
+      - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
       updated_at: "2026-12-06T22:44:44Z"
@@ -55,7 +58,7 @@ tasks:
     item: "contract-fixture-recovery"
     title: "Review fixture recovery and verification evidence"
     description: "Independently examine preview and admission consistency, scope pinning, and retries after a failed assertion."
-    context: "Compare the implementation and independent public test results."
+    context: "Start with the src/task_commands/contract_gate/recovery.rs diff and follow the verification admission call. Compare the complete contract_fixture_recovery_requires_fresh_verification case and current result against stale approval, unchanged queue on approval, and a fresh assertion failure."
     purpose: "Find correctness defects before security and compliance review."
     expected_outcome: "Actionable findings identify any discrepancy in recovery or reverification."
     kind: source-review
@@ -229,10 +232,10 @@ tasks:
   - id: "automatic-quality-repair-contract-tests"
     item: "automatic-quality-repair"
     title: "Independently verify automatic repair and continuation"
-    description: "Exercise successful format and lint fixes, an unresolved quality failure, and dispatch of independent but not dependent work through task run."
-    context: "The implementation phase introduces deterministic fixes before model repair and permits continuation after safely observed task-local failures."
+    description: "Add contract_automatic_quality_repair in tests/protected_authoring.rs. Reuse the disposable project and scripted runner pattern there; have authoring produce a candidate that triggers an approved fix, then a separate candidate that the fixer cannot repair. Queue one dependent and one independent item."
+    context: "Drive kvist task run with an approved fixture policy and record fixer, verifier, and model dispatches. Use the public command result and queue state, not private repair helpers, to distinguish mechanical repair from model repair and final verification."
     purpose: "Verify the operator-visible repair and scheduling behavior independently."
-    expected_outcome: "The public contract test shows that fixes pass normal verification and that an unresolved failure pauses dependent work while independent work proceeds."
+    expected_outcome: "A fixable candidate runs the approved fixer and then a fresh check before completion. An unresolved candidate never completes; its dependent waits and the independent item is still dispatched after safe reconciliation."
     kind: contract-test
     status: pending
     depends_on:
@@ -241,6 +244,8 @@ tasks:
       - "REQUIREMENTS.md#REQ-AUTOMATIC-QUALITY-REPAIR"
     regression_tests:
       - "protected_authoring::contract_automatic_quality_repair"
+    required_read_paths:
+      - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
       updated_at: "2026-12-05T15:00:39Z"
@@ -351,7 +356,7 @@ tasks:
     item: "task-planning"
     title: "Independent source review: task-planning"
     description: "Independently review exact approval of a new task plan and its tests. Cite concrete defects with file and test references."
-    context: "Use the implementation diff and named fixtures to check revision matching, plan rendering, and preservation of existing queue state."
+    context: "Start with src/task_commands/decisions/planning.rs and the changed transaction path. Use the complete contract_task_planning case and fresh result to trace the approved and stale plan paths, and check what a preview can write before approval."
     purpose: "Find correctness and maintainability issues in exact approval of a new task plan."
     expected_outcome: "A source review records findings on revision matching, plan rendering, and preservation of existing queue state and identifies any required follow-up."
     kind: source-review
@@ -2183,7 +2188,7 @@ tasks:
     item: "status-inspection-scaling"
     title: "Verify status while another process owns live state"
     description: "Independently add test_status_observes_running_tasks_without_mutating_state to the external Maerg CLI contract suite. Observe project and selected-component status while a live task owns the lock; cover overview, text and JSON, then observe again after an atomic queue update."
-    context: "Use a synchronized, isolated fixture, not an arbitrary sleep or the development worktree. Compare queue, lock, retained recovery evidence and Git state before and after status while the writer is paused; let the writer advance only to exercise freshness. Include a retained or dirty-checkpoint case to ensure speed does not come from hiding diagnostics."
+    context: "Use a synchronized fixture with a committed Git baseline, not an arbitrary sleep or the development worktree. Start with the disposable project and controlled runner in tests/protected_authoring.rs. Compare queue, lock, retained recovery evidence and Git state while the writer is paused. Release it only to exercise freshness. Include a retained or dirty-checkpoint case."
     purpose: "Prove status remains an observational command while Kvist runs."
     expected_outcome: "Status returns without waiting for ownership, reports live execution and relevant fences, and makes no writes. A subsequent invocation reflects new state with stable formats and scoping. Keep timing measurements separate from correctness assertions to avoid CI load flakiness."
     kind: contract-test
@@ -2194,6 +2199,8 @@ tasks:
       - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
     regression_tests:
       - "test_status_observes_running_tasks_without_mutating_state"
+    required_read_paths:
+      - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
       updated_at: "2026-12-06T22:13:41Z"
@@ -8684,9 +8691,9 @@ tasks:
     item: "focused-task-context"
     title: "Public contract: focused task context"
     description: "Add contract_focused_task_context in tests/contract.rs. Verify that a protected run starts from the selected task and resolves approved artifact locators on demand."
-    context: "Use a selected task with a linked clause beyond the initial preview and inspect startup and a later artifact read."
+    context: "Use a disposable project with two distinguishable tasks and a linked clause beyond the initial artifact preview. Capture the first request at the scripted provider and its later scoped artifact read. Use sentinel text in the distant clause to distinguish targeted retrieval from an initial full-document dump."
     purpose: "Independently verify focused task startup and on-demand clauses through its public interface."
-    expected_outcome: "The public fixture verifies selected-task startup, on-demand clauses, and separately attributed timings."
+    expected_outcome: "Startup gives the selected task and locator without dumping the distant clause. A scoped follow-up can read that clause, and the diagnostic distinguishes provider timing from local compaction timing."
     kind: contract-test
     status: pending
     depends_on:
@@ -8785,7 +8792,7 @@ tasks:
     description: "Add contract_scoped_review_choice in tests/contract.rs. Verify that the continuous runner pauses only for a valid scoped final review choice."
     context: "Script an intermediate proposal, an unrelated final proposal, and a final proposal attributable to the selected task."
     purpose: "Independently verify selected-task decisions from independent review through its public interface."
-    expected_outcome: "The public fixture verifies selected review context and disposition of attributable final choices."
+    expected_outcome: "The intermediate proposal and unrelated final proposal do not create a pause. Only the valid final choice bound to the selected task appears in decision status; its dependent stays held."
     kind: contract-test
     status: pending
     depends_on:
@@ -8884,9 +8891,9 @@ tasks:
     item: "lean-review-context"
     title: "Public contract: lean review context"
     description: "Add contract_lean_review_context in tests/contract.rs. Verify that a cancelled independent review leaves the task pending and stops scheduling."
-    context: "Use large recorded evidence and cancel a scripted read-only review after one follow-up page."
+    context: "Use large recorded evidence with distinct markers in its initial and later pages. Wait until the scripted read-only reviewer has received one follow-up, then cancel through the public run control. Queue an independent item so the test can tell whether scheduling stopped."
     purpose: "Independently verify bounded review evidence and clean cancellation through its public interface."
-    expected_outcome: "The public fixture verifies bounded evidence access and pending state after review cancellation."
+    expected_outcome: "The initial request contains only bounded evidence and the requested page provides its own marker. After cancellation the review remains pending, no new work starts, and no successful review result is recorded."
     kind: contract-test
     status: pending
     depends_on:
@@ -8993,7 +9000,7 @@ tasks:
     item: "retained-checkpoint-recovery"
     title: "Public contract: retained checkpoint recovery"
     description: "Add contract_retained_checkpoint_recovery in tests/contract.rs. Verify that recovering a retained checkpoint preserves unrelated staged and worktree changes."
-    context: "Use a disposable repository with an interrupted checkpoint and unrelated staged and unstaged paths."
+    context: "Start with a committed baseline in a disposable Git repository. Use the public runner to leave an interrupted run with no prepared checkpoint, then add unrelated staged and unstaged changes. Capture their contents and diffs before previewing and applying kvist recover COMPONENT run --keep-work with the displayed exact approval."
     purpose: "Independently verify checkpoint reconciliation with unrelated Git changes through its public interface."
     expected_outcome: "The public fixture verifies readiness checks, exact keep-work approval, automatic checkpoint continuity and unchanged unrelated work. Mixed effects defer publication without holding ready tasks."
     kind: contract-test
@@ -9204,9 +9211,9 @@ tasks:
     item: "authoring-information"
     title: "Independently verify information blockers"
     description: "Add contract_authoring_information in tests/contract.rs. Use a scripted model and public task execution to verify missing inputs prevent inference and an exclusive information request pauses only its task without granting work or verification."
-    context: "Use one task with a missing declared input and another with a scripted request for a specific prerequisite."
+    context: "Use the disposable project and scripted provider pattern in tests/protected_authoring.rs. In one run declare an absent required file and count provider calls. In another, provide the declared inputs and script a request_information naming a different missing prerequisite. Keep a separate ready item to distinguish a local pause from a scheduler stop."
     purpose: "Verify externally visible failure and retry semantics."
-    expected_outcome: "The named public regression passes with the approved suite."
+    expected_outcome: "The absent declared file is named before any model call or attempt. The scripted information request records the specific prerequisite without authorizing an edit or verification; unrelated ready work remains eligible."
     kind: contract-test
     status: pending
     depends_on:
@@ -9215,6 +9222,8 @@ tasks:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
     regression_tests:
       - "contract_authoring_information"
+    required_read_paths:
+      - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-11-29T22:49:15Z"
       updated_at: "2026-11-29T22:49:15Z"
@@ -9282,7 +9291,7 @@ tasks:
     item: "maerg-mcp-stdio-adapter"
     title: "implement_code: implement non-blocking stdio MCP server adapter"
     description: "Start at the public commands in src/cli.rs and queue read model in src/task_queue.rs. Add a bounded JSON-RPC stdio adapter for kvist.*, sovra.*, and forma.* using typed request and result dispatch. Test request correlation, snapshot reads, and malformed envelopes with an in-memory stdio fixture."
-    context: "Krona consumes typed Maerg tools over a private stdio connection. Reuse the engine's read model and staging operations for dispatch."
+    context: "Krona consumes typed Maerg tools over a private stdio connection. Reuse the engine's read model and staging operations for dispatch. In the handoff, give the independent writer the public launch command, framing, and one valid and one invalid request with their expected responses."
     purpose: "Provide typed workspace and decision projections over MCP without holding exclusive locks."
     expected_outcome: "A stdio client lists tool schemas, reads a component snapshot, and gets a correlated standard error for malformed requests while approved effects remain host-owned."
     kind: implementation
@@ -9302,10 +9311,10 @@ tasks:
   - id: "maerg-mcp-stdio-contract-tests"
     item: "maerg-mcp-stdio-adapter"
     title: "Public contract: Maerg stdio MCP server protocol"
-    description: "Add test_maerg_stdio_mcp_server_protocol in tests/contract.rs. Assert that Maerg MCP server protocol responds to schema-validated tool calls over stdio."
-    context: "Use a scripted stdio client to list tools, read a component snapshot, and send an invalid request."
+    description: "Add test_maerg_stdio_mcp_server_protocol in tests/contract.rs. Launch the published stdio entry point in an isolated project with one known component. List tools, read that component's snapshot, then send a request with invalid arguments."
+    context: "Use the launch command, framing, and request examples from the implementation handoff. Give requests distinct IDs, include two outstanding reads, and bound reads and shutdown. If the public wire details are absent, request the exact inputs; do not infer them from private source."
     purpose: "Independently verify Maerg JSON-RPC stdio tool dispatch through its public interface."
-    expected_outcome: "MCP protocol integration fixtures pass with non-blocking read concurrency."
+    expected_outcome: "Discovery exposes typed tool schemas and each read returns its own ID and snapshot without relying on response order. The invalid request yields a correlated standard error without mutating the queue or preventing a subsequent valid read."
     kind: contract-test
     status: pending
     depends_on:
@@ -9381,7 +9390,7 @@ tasks:
     item: "sovra-decision-subsystem"
     title: "implement_code: implement Sovra decision engine and ActionDescriptor staging"
     description: "Start at src/task_commands/decisions.rs. Reuse decision inspection and revision-locked approval to expose sovra.list, sovra.get, sovra.compare, sovra.prepare_resolution, and sovra.preview_dismissal. Test a paused task with two choices, including stale resolution and Forma linkage."
-    context: "Sovra projects paused tasks and candidate actions. Use the existing numbered approval boundary for effects."
+    context: "Sovra projects paused tasks and candidate actions. Use the existing numbered approval boundary for effects. Hand off the public steps to produce a two-choice pause and example requests for resolution and dismissal without applying either."
     purpose: "Provide decision discovery, trade-off comparisons, and exact plan staging for Krona."
     expected_outcome: "A paused task exposes comparable choices and exact staged descriptors. Applying the operator-approved current descriptor advances only its affected chain."
     kind: implementation
@@ -9401,10 +9410,10 @@ tasks:
   - id: "sovra-decision-contract-tests"
     item: "sovra-decision-subsystem"
     title: "Public contract: Sovra decision engine and ActionDescriptor staging"
-    description: "Add test_sovra_inbox_and_resolution_staging in tests/contract.rs. Assert that sovra.* tools project open decisions, compare options, and stage resolution plans."
-    context: "Use a paused task with two choices; compare them and preview a resolution and dismissal."
+    description: "Add test_sovra_inbox_and_resolution_staging in tests/contract.rs. With a disposable component and one awaiting-decision item with two distinct choices, call sovra.list, sovra.get, sovra.compare, sovra.prepare_resolution, and sovra.preview_dismissal via the documented public transport."
+    context: "Use the self-contained fixture and request/response examples from the implementation handoff. Snapshot queue state before the previews and check their ActionDescriptors against the published deterministic approval commands. Request missing fixture or wire inputs before authoring."
     purpose: "Independently verify Sovra decision inspection and revision-locked staging through its public interface."
-    expected_outcome: "Decision staging fixtures verify ActionDescriptor payloads and CLI execution mapping."
+    expected_outcome: "Discovery and comparison refer to the same paused item and its two choices. Resolution and dismissal produce distinct, revision-bound descriptors with executable CLI equivalents while leaving the task paused until approval."
     kind: contract-test
     status: pending
     depends_on:
@@ -9500,10 +9509,10 @@ tasks:
   - id: "forma-proposal-contract-tests"
     item: "forma-proposal-subsystem"
     title: "Public contract: Forma proposal store and delivery slicing"
-    description: "Add test_forma_proposal_store_and_delivery_slicing in tests/contract.rs. Assert that Forma stores proposals under .kvist/proposals/ and materializes valid NewWorkPlans."
-    context: "Use a proposal with one delivery slice; inspect its persisted lifecycle and preview the scheduled work."
+    description: "Add test_forma_proposal_store_and_delivery_slicing in tests/contract.rs. In a disposable project, use a proposal with one identifiable delivery slice. Inspect it using the public proposal interface, then compare delivery preview before and after documented operator acceptance."
+    context: "Use the approved proposal format and the producer's public preview invocation and example slice. Record the revision of the stored proposal and snapshot the queue; a preview is not an apply. Request missing public details before writing the assertion."
     purpose: "Independently verify Forma proposal persistence and delivery previews through its public interface."
-    expected_outcome: "Proposal lifecycle fixtures pass with verified revision hashing and delivery slicing."
+    expected_outcome: "The proposal persists beneath .kvist/proposals. An unaccepted revision cannot stage the slice; the accepted revision previews only that slice and does not append tasks to the queue."
     kind: contract-test
     status: pending
     depends_on:
@@ -9599,10 +9608,10 @@ tasks:
   - id: "bark-shell-contract-tests"
     item: "bark-deterministic-shell"
     title: "Public contract: Bark deterministic CLI shell and completions"
-    description: "Add test_bark_deterministic_cli_and_completions in tests/contract.rs. Assert that Bark executes commands and completions deterministically without model dependencies."
-    context: "Start with an isolated project and no model profile; use shell help, an inspection command, and completion for a component locator."
+    description: "Add test_bark_deterministic_cli_and_completions in tests/contract.rs. Launch kvist shell PROJECT in a PTY for an isolated project with two distinct component names. Type a unique component prefix followed by Tab, then dispatch status for the completed component with --format json."
+    context: "Give the child an isolated configuration with no model profile. Observe the completion and command result through the terminal; compare the selected component and structured result with direct kvist status COMPONENT --format json."
     purpose: "Independently verify Bark command dispatch and completions through its public interface."
-    expected_outcome: "CLI command integration tests pass with structured output formatting."
+    expected_outcome: "Tab selects the matching component; the dispatched command returns the same structured inspection as direct CLI dispatch without needing provider configuration."
     kind: contract-test
     status: pending
     depends_on:
@@ -9698,10 +9707,10 @@ tasks:
   - id: "maerg-xdg-config-contract-tests"
     item: "unified-xdg-config-hierarchy"
     title: "Public contract: Maerg XDG configuration cascade"
-    description: "Add test_maerg_xdg_configuration_cascade in tests/contract.rs. Assert that configuration cascades cleanly across CLI, project, user, and system layers."
-    context: "Give the same setting distinct values in isolated system, user, project, private, environment, and CLI layers."
+    description: "Add test_maerg_xdg_configuration_cascade in tests/contract.rs. Give one observable setting distinct values in project-private, project-root, user, and system files. Remove each higher layer in turn and check the resolved value through the public surface supplied by the implementation handoff."
+    context: "Use temporary roots and the TOML examples in CONTRACT.md. Do not write to /etc or rely on the operator's HOME. Request the exact public observation command and isolated system-root fixture if the producer did not supply them."
     purpose: "Independently verify Maerg configuration precedence through its public interface."
-    expected_outcome: "Cascading resolution fixtures verify precedence and provider decoupling."
+    expected_outcome: "The selected setting follows the documented precedence. A role in the project refers to a separately defined provider profile; the fixture does not embed the endpoint or credentials in project intent."
     kind: contract-test
     status: pending
     depends_on:
@@ -9797,10 +9806,10 @@ tasks:
   - id: "maerg-runtime-state-contract-tests"
     item: "scope-aware-runtime-routing"
     title: "Public contract: Maerg scope-aware log and session routing"
-    description: "Add test_maerg_scope_aware_log_and_session_routing in tests/contract.rs. Assert that project runs keep state in .kvist/ while standalone runs route to XDG directories."
-    context: "Use a managed project and a standalone directory with independent state and data roots."
+    description: "Add test_maerg_scope_aware_log_and_session_routing in tests/contract.rs. Run the documented state-producing CLI path in a temporary project and in an unrelated ordinary directory, using the implementation handoff's invocation and a scripted local fixture if needed."
+    context: "Set separate absolute XDG_STATE_HOME and XDG_DATA_HOME roots for each child. Inspect only the expected directories and fixture outputs. If the relevant standalone entry point is not documented, request it rather than treating a project-only command failure as routing evidence."
     purpose: "Independently verify Maerg runtime paths by project scope through its public interface."
-    expected_outcome: "Zero pollution test passes for standalone runs and project logs rotate at 5 MiB."
+    expected_outcome: "Project logs and session records land under the project's .kvist directory. Standalone logs land under the XDG state root, session records under the XDG data root, and no .kvist is created in the ordinary directory. In a separate fixture, a project log crossing the documented 5 MiB bound rotates without changing the routing."
     kind: contract-test
     status: pending
     depends_on:
@@ -10199,8 +10208,8 @@ tasks:
   - id: "maerg-stale-verification-handoff-contract-tests"
     item: "stale-verification-handoff"
     title: "Verify independent dispatch past a stale handoff"
-    description: "Exercise a paused task with stale inputs and unrelated ready work through the public CLI."
-    context: "Use a retained pause from an earlier run and distinguish local peers from dependents."
+    description: "Add contract_stale_verification_handoff_does_not_stop_independent_work in tests/protected_authoring.rs. In a committed fixture project, obtain a verification pause from an earlier approved task run. Change one bound input, keeping the retained edits and journal, and queue a dependent plus an unrelated ready item."
+    context: "Start with the suite's scripted runner and project helpers. Check kvist status before running again and compare invocation counters, the original attempt, and final queue states; do not synthesize a pause by editing evidence."
     purpose: "Verify the scheduling and evidence boundaries independently of implementation."
     expected_outcome: "The stale task and its dependents wait; independent tasks run and the old attempt stays intact."
     kind: contract-test
@@ -10211,6 +10220,8 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     regression_tests:
       - "protected_authoring::contract_stale_verification_handoff_does_not_stop_independent_work"
+    required_read_paths:
+      - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-05T14:42:40Z"
       updated_at: "2026-12-05T14:42:40Z"

@@ -3439,7 +3439,7 @@ tasks:
   - id: "blad-polyglot-files-contract-tests"
     item: "polyglot-file-rendering"
     title: "Verify public whole-file highlighting across formats"
-    description: "Add test_polyglot_files_preserve_source_and_highlight to the external Blad contract suite. Use public CLI and library inputs only: cover named files via redirected color/plain output, a PTY view and a DocumentViewer::from_file buffer. Include explicit syntax on extensionless input and a mismatched extension."
+    description: "Add test_polyglot_files_preserve_source_and_highlight in tests/contract.rs. Start from test_polyglot_source_detection_and_highlighting and the PTY helper in tests/pty.rs. Run blad --dump --color always FILE and the color-off equivalent; also cover a real PTY view and DocumentViewer::from_file using the published Viewport and ViewerOptions. Include --syntax python on extensionless input and on a path with an otherwise recognized extension."
     context: "Use representative JSON, TOML, YAML, Rust, Go, C/C++, JavaScript and diff/patch fixtures. Include real token classes, leading whitespace, blank lines and content that Markdown would reinterpret (for example Rust doc comments with backticks and YAML block scalars). Base checks on visible text and relative styles, not theme-specific SGR codes. Test a multiline construct to detect highlighter state lost at a line boundary."
     purpose: "Catch regressions missed by selector-only and fenced-code fixtures."
     expected_outcome: "All named example formats have meaningful token styles, not just an ANSI reset or uniform color. Stripping SGR leaves original layout (apart from documented display policies such as wrapping), including on the Rust reproducer. Unknown/plain input and real Markdown retain their existing behavior."
@@ -3454,6 +3454,9 @@ tasks:
       - "REQUIREMENTS.md#R-006"
       - "REQUIREMENTS.md#R-018"
       - "REQUIREMENTS.md#R-019"
+    required_read_paths:
+      - "tests/contract.rs"
+      - "tests/pty.rs"
     regression_tests:
       - "test_polyglot_files_preserve_source_and_highlight"
     timestamps:
@@ -3466,7 +3469,7 @@ tasks:
     item: "polyglot-file-rendering"
     title: "Review whole-file syntax selection and projection"
     description: "Independently trace classification and source projection through CLI, interactive paging and the embedded viewer. Check TOML grammar packaging, stateful highlighting, Markdown separation and compatibility of theme and layout options."
-    context: "Selector success alone did not establish that installed and embedded viewers render a whole file correctly. Use the diff and named fixtures to distinguish grammar resolution, token styling and text preservation."
+    context: "Start with the src/syntax.rs diff and its CLI and DocumentViewer::from_file callers. Use the complete test_polyglot_files_preserve_source_and_highlight assertions and fresh results to distinguish grammar resolution, token styling and text preservation on each route."
     purpose: "Find regressions or duplicated routing before acceptance."
     expected_outcome: "Source review reports concrete findings or evidence limits for each rendering route and any follow-up needed."
     kind: source-review
@@ -3507,7 +3510,7 @@ tasks:
   - id: "blad-polyglot-files-compliance-review"
     item: "polyglot-file-rendering"
     title: "Compare whole-file viewing with the approved Blad intent"
-    description: "Derive actual document routing and rendering from source and tests in a clean-slate context, then have a separate source-blind reviewer compare the record and public verification with the approved intent."
+    description: "Compare the independent implementation observation and the current test_polyglot_files_preserve_source_and_highlight results with the linked clauses. Do not read implementation source during comparison."
     context: "Separate support by grammar and surface; do not infer whole-file TOML from frontmatter or correctness on one output path from results on another."
     purpose: "Keep the final compatibility and layout claims independently inspectable."
     expected_outcome: "The comparison records where format detection, whole-file literal layout, and visible highlighting are verified and retains discrepancies for human arbitration."
@@ -3874,7 +3877,7 @@ tasks:
     item: "standalone-xdg-config"
     title: "Independent source review: standalone-xdg-config"
     description: "Independently review standalone Blad preferences and themes and its tests. Cite concrete defects with file and test references."
-    context: "Use the implementation diff and named fixtures to check configuration precedence, theme lookup, and initialization errors."
+    context: "Start with the changed CLI configuration and theme lookup paths. Check the complete test_standalone_xdg_configuration_loading case and current result for defaults, custom theme, explicit override and malformed theme input; distinguish read-only startup from successful style selection."
     purpose: "Find correctness and maintainability issues in standalone Blad preferences and themes."
     expected_outcome: "A source review records findings on configuration precedence, theme lookup, and initialization errors and identifies any required follow-up."
     kind: source-review

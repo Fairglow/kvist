@@ -3786,9 +3786,9 @@ tasks:
     item: "skott-exit-codes-and-list-models"
     title: "Public contract: skott exit codes and list models"
     description: "Add contract_skott_exit_codes_and_list_models to the external suite. Verify that the CLI exposes the documented distinct failure exit codes and kebab-case model provider names using only the public interface."
-    context: "Invoke the public binary for distinct error classes and list models from an isolated profile fixture."
+    context: "Start with list_models_includes_enabled_shared_external_profiles_unless_filtered in tests/contract.rs. Run skott --list-models with valid isolated profiles; exercise the distinct failure classes with the invocations and exact exit codes confirmed in the implementation handoff. Request missing documented expectations rather than inferring them from internal errors."
     purpose: "Check consumer-visible behavior without implementation context."
-    expected_outcome: "The public fixture verifies distinct CLI dispositions and canonical provider names."
+    expected_outcome: "Each documented failure has its own expected exit status, and --list-models emits the configured provider's canonical kebab-case name without contacting it."
     kind: contract-test
     status: pending
     depends_on:
@@ -3796,6 +3796,8 @@ tasks:
     requirements:
       - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
       - "CONTRACT.md#errors-and-failure-semantics"
+    required_read_paths:
+      - "tests/contract.rs"
     regression_tests:
       - "contract_skott_exit_codes_and_list_models"
     timestamps:
@@ -3895,9 +3897,9 @@ tasks:
     item: "skott-docs-drift-reconcile"
     title: "Public contract: skott docs drift reconcile"
     description: "Add contract_skott_docs_drift_reconcile to the external suite. Verify that a representative public CLI behavior affected by the reconciled contract matches its reviewed description using only the public interface."
-    context: "Use the reconciled public behavior and a fixture that distinguishes it from the previously described behavior."
+    context: "Use one explicitly reconciled consumer-visible clause and its before/after example from the implementation handoff. Require the exact CLI invocation or terminal interaction and fixture inputs; if no discriminating example is available, request one instead of selecting a new behavior."
     purpose: "Check consumer-visible behavior without implementation context."
-    expected_outcome: "The public fixture verifies explicit reconciliation decisions, the corresponding public guarantees, and test evidence."
+    expected_outcome: "The public result matches the revised clause for that input, and the assertion would fail for the previous behavior. Cite the clause and the observed result."
     kind: contract-test
     status: pending
     depends_on:
@@ -4732,7 +4734,7 @@ tasks:
     description: "Add test_krona_slot_allocation_and_lru_demotion in tests/contract.rs. Assert that tab slots F1-F11 are allocated deterministically and overflow moves to F12 picker."
     context: "Open more tabs than fit in F2 through F11, promote one through F12, and inspect F1 and tab identities."
     purpose: "Independently verify Krona tab slots and overflow through its public interface."
-    expected_outcome: "Slot allocation fixtures pass with verified LRU demotion behavior."
+    expected_outcome: "With all ten dynamic slots occupied, adding another tab puts the least recently used eligible tab in the F12 picker. Restoring it preserves its identity and content; F1 remains the original navigator conversation."
     kind: contract-test
     status: pending
     depends_on:
@@ -4828,9 +4830,9 @@ tasks:
     item: "krona-tab-strip-ux"
     title: "Public contract: Krona Tab Strip status rendering"
     description: "Add test_krona_tab_strip_status_rendering in tests/contract.rs. Assert that Tab Strip renders active tab highlight and live activity indicators correctly."
-    context: "Drive two tabs with scripted thinking and tool events, then switch focus and inspect the strip."
+    context: "Drive the public workspace in a fixed-width PTY with two named tabs and bounded scripted activity. Pause one tab in thinking or tool activity, switch focus to the other, and examine the reconstructed screen, not internal Ratatui buffers."
     purpose: "Independently verify Krona tab activity and focus indicators through its public interface."
-    expected_outcome: "TUI buffer rendering tests verify Tab Strip layout and status badges."
+    expected_outcome: "The strip identifies the newly focused tab while continuing to show background activity on the other tab. A narrower viewport retains distinguishable focus and does not overwrite the transcript."
     kind: contract-test
     status: pending
     depends_on:
@@ -4928,7 +4930,7 @@ tasks:
     description: "Add test_krona_clean_transcript_copy_paste in tests/contract.rs. Assert that transcript viewports omit vertical scrollbars and display window location."
     context: "Open a transcript taller than its viewport and inspect the right edge and status line before and after scrolling."
     purpose: "Independently verify Krona transcript edges and visible location through its public interface."
-    expected_outcome: "Rendered transcript buffers contain zero scrollbar glyphs on the right edge."
+    expected_outcome: "The status line reports the visible line range and updates after scrolling. The right body edge has no scrollbar column before or after scrolling, while the adjacent transcript text remains visible."
     kind: contract-test
     status: pending
     depends_on:
@@ -5024,9 +5026,9 @@ tasks:
     item: "krona-reasoning-toggles"
     title: "Public contract: Krona auto-compact thinking modes"
     description: "Add test_krona_auto_compact_thinking_modes in tests/contract.rs. Assert that thinking blocks stream live and collapse upon receiving response text."
-    context: "Use a scripted turn with both reasoning and answer events; inspect visibility during and after streaming under each mode."
+    context: "Use a scripted turn with distinguishable reasoning and answer fragments and hold the answer until the first screen is observed. Select the four modes through the documented public control and compare the reconstructed screen before and after releasing the answer."
     purpose: "Independently verify Krona reasoning visibility modes through its public interface."
-    expected_outcome: "Thinking state machine tests verify live streaming and automatic compaction."
+    expected_outcome: "Auto-compact shows reasoning live and compacts it when the answer starts. Collapsed, expanded, and hidden follow their explicit visibility settings rather than auto-switching, and the answer remains visible."
     kind: contract-test
     status: pending
     depends_on:
@@ -5123,9 +5125,9 @@ tasks:
     item: "krona-command-interleaving"
     title: "Public contract: Krona non-blocking composer interleaving"
     description: "Add test_krona_nonblocking_composer_interleaving in tests/contract.rs. Assert that composer handles ':' commands, Esc aborts, and buffered prompts while tools run."
-    context: "Hold a scripted tool call open, enter a colon command and steering messages, then exercise Escape cancellation."
+    context: "Use a bounded scripted tool that signals when it enters and waits for fixture release. While held, enter a non-mutating colon command and submit two distinct steering messages. Test Escape separately at the documented cancellation boundary."
     purpose: "Independently verify Krona input during active tool execution through its public interface."
-    expected_outcome: "Concurrency tests verify non-blocking composer operation during tool latency."
+    expected_outcome: "The composer handles the command while the call is still held. Both steering messages reach the same task in submission order at the next safe point without interrupting the active tool. Escape follows the documented cancellation behavior."
     kind: contract-test
     status: pending
     depends_on:
@@ -5226,9 +5228,9 @@ tasks:
     item: "krona-navigator-role"
     title: "Public contract: Krona navigator role isolation"
     description: "Add test_krona_navigator_role_isolation in tests/contract.rs. Assert that navigator role cannot execute mutations directly and stages ActionDescriptors."
-    context: "Open a managed project with a navigator binding and exercise a status read and a staged action through the public workspace."
+    context: "Open a disposable managed project with a distinct navigator binding and a scripted provider. Via F1, request status for a known component and then request a staged action. Compare the queue and sentinel files before and after preview."
     purpose: "Independently verify Krona F1 navigator role through its public interface."
-    expected_outcome: "Role qualification tests verify navigator tool constraints and authority boundaries."
+    expected_outcome: "F1 uses the navigator binding and can report status. The staged action appears for operator confirmation but does not change the queue or sentinel on its own."
     kind: contract-test
     status: pending
     depends_on:
@@ -5325,9 +5327,9 @@ tasks:
     item: "krona-mcp-bridge"
     title: "Public contract: Krona MCP ActionDescriptor confirmation"
     description: "Add test_krona_mcp_action_descriptor_confirmation in tests/contract.rs. Assert that ActionDescriptors render in host panel and execute only upon physical operator confirmation."
-    context: "Use a scripted stdio peer returning one descriptor, then compare dismiss, confirm, and stale-digest cases."
+    context: "Use the published stdio descriptor shape and a scripted peer returning a fixture action with a harmless observable effect. Drive the confirmation panel through terminal input: dismiss once, confirm the current descriptor, then confirm after changing the bound revision."
     purpose: "Independently verify Krona MCP descriptors and trusted confirmation through its public interface."
-    expected_outcome: "Host action panel tests verify keystroke binding and trusted CLI dispatch."
+    expected_outcome: "Dismissal and a stale descriptor have no effect. A current descriptor executes exactly once only after the operator confirmation key and presents the corresponding CLI action."
     kind: contract-test
     status: pending
     depends_on:
@@ -5429,7 +5431,7 @@ tasks:
     description: "Add test_krona_blad_subviewport_rendering in tests/contract.rs. Assert that Blad tabs render styled content and forward events within allocated viewports."
     context: "Open a document tab in a deterministic viewport, scroll the document, then switch with a host function key."
     purpose: "Independently verify Krona embedding of Blad viewers through its public interface."
-    expected_outcome: "Sub-viewport rendering tests verify layout clipping and event forwarding."
+    expected_outcome: "The styled document stays within the document tab while scrolling changes its location indicator and leaves host chrome intact. A host function key still switches tabs without changing the document's position."
     kind: contract-test
     status: pending
     depends_on:
@@ -5525,9 +5527,9 @@ tasks:
     item: "krona-xdg-config"
     title: "Public contract: Krona XDG configuration cascade"
     description: "Add test_krona_xdg_configuration_cascade in tests/contract.rs. Assert that Skott loads providers from XDG files and applies user UI preferences."
-    context: "Use distinct isolated user, project, and CLI settings and observe the resolved profile and theme."
+    context: "Use a temporary XDG_CONFIG_HOME with separate providers.toml and config.toml, plus conflicting managed-project and explicit values. Supply a scripted provider and visibly distinct theme values. Use public launch options from the implementation handoff, never the user's actual configuration."
     purpose: "Independently verify Krona provider and preference resolution through its public interface."
-    expected_outcome: "Configuration cascade tests verify provider discovery and theme loading."
+    expected_outcome: "The selected provider and visible theme follow the documented order for the conflicting inputs. Project bindings select a named external profile rather than requiring a provider definition in the project."
     kind: contract-test
     status: pending
     depends_on:
@@ -5623,9 +5625,9 @@ tasks:
     item: "krona-runtime-state"
     title: "Public contract: Krona scope-aware state routing"
     description: "Add test_krona_scope_aware_state_routing in tests/contract.rs. Assert that project sessions route to .kvist/ and standalone sessions route to XDG state directories."
-    context: "Compare a managed project and an isolated standalone invocation, then reopen a saved layout."
+    context: "Run the documented workspace launcher in a temporary managed project and an unrelated directory, with separate absolute XDG_STATE_HOME and XDG_DATA_HOME roots. Save a layout with two identifiable tabs and reopen it using the public controls."
     purpose: "Independently verify Krona workspace bookmarks and runtime paths through its public interface."
-    expected_outcome: "The public fixture verifies project and XDG routing and saved tab layout."
+    expected_outcome: "The project stores its layout and runtime state under .kvist. The standalone run uses its XDG roots without creating a local .kvist directory. Reopening in each scope restores the saved tab identities and focus."
     kind: contract-test
     status: pending
     depends_on:

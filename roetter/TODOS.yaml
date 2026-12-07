@@ -345,7 +345,7 @@ tasks:
     description: "Add test_roetter_xdg_cache_root_resolution in tests/contract.rs. Assert that the public path selection returns the project paths in project scope and distinct XDG cache and lock paths in standalone scope, while preserving the explicit native Cargo input."
     context: "The outer workspace already registers kvist-contract; its tests/roetter/contract.rs entry is exposed here as tests/contract.rs. Use the path-selection API identified in the implementation prerequisite evidence, with an explicit project root, isolated XDG roots and an explicit native Cargo home. If the public signature is missing from the evidence, request that signature rather than reading src/."
     purpose: "Independently verify Roetter cache and lock paths by scope through its public interface."
-    expected_outcome: "The public fixture verifies standalone cache and lock destinations, project paths, and native cache selection."
+    expected_outcome: "With distinct temporary cache and state roots, standalone staging resolves beneath XDG_CACHE_HOME/kvist and the operation lock beneath XDG_STATE_HOME/kvist. Project scope resolves both beneath the project .kvist directory. Neither choice overrides the explicitly selected native Cargo home."
     kind: contract-test
     status: pending
     depends_on:
@@ -353,6 +353,8 @@ tasks:
     requirements:
       - "CONTRACT.md#scope-aware-runtime-state-routing"
       - "REQUIREMENTS.md#DEP-REQ-NATIVE-CACHE"
+    required_read_paths:
+      - "tests/contract.rs"
     regression_tests:
       - "test_roetter_xdg_cache_root_resolution"
     timestamps:
@@ -365,7 +367,7 @@ tasks:
     item: "roetter-xdg-cache-routing"
     title: "Independent source review: roetter-xdg-cache-routing"
     description: "Independently review Roetter cache and lock paths by scope and its tests. Cite concrete defects with file and test references."
-    context: "Use the implementation diff and named fixtures to check cache versus lock path selection and preserved native Cargo home semantics."
+    context: "Start with the changed path selection in src/fs.rs and follow the cache and lock callers. Check the complete test_roetter_xdg_cache_root_resolution case and current result for separate XDG cache/state roots and unchanged explicit Cargo home selection."
     purpose: "Find correctness and maintainability issues in Roetter cache and lock paths by scope."
     expected_outcome: "A source review records findings on cache versus lock path selection and preserved native Cargo home semantics and identifies any required follow-up."
     kind: source-review
@@ -385,7 +387,7 @@ tasks:
     item: "roetter-xdg-cache-routing"
     title: "security_audit: verify roetter-xdg-cache-routing security invariants"
     description: "Independently inspect Roetter cache and lock paths by scope for authority and failure-handling defects. Attribute findings to source and test evidence."
-    context: "Focus the independent audit on trusted roots, link handling, and placement of newly created state."
+    context: "Trace selected state roots separately from native Cargo source selectors. Look for evidence that out-of-scope paths are rejected and that only the permitted Cargo registry/Git root links are resolved; distinguish missing denial evidence from an observed violation."
     purpose: "Assess the applicable security boundaries for Roetter cache and lock paths by scope."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Roetter cache and lock paths by scope."
     kind: security-audit
@@ -404,7 +406,7 @@ tasks:
   - id: "roetter-xdg-cache-compliance-review"
     item: "roetter-xdg-cache-routing"
     title: "compliance_review: verify roetter-xdg-cache-routing specification conformance"
-    description: "Derive observed behavior for Roetter cache and lock paths by scope in a clean-slate context, then compare the record with approved local intent in a separate source-blind context."
+    description: "Compare both linked clauses with the independent implementation observation and current test_roetter_xdg_cache_root_resolution evidence, without reading source. Trace staging, operation locks, and native cache selection separately."
     context: "Compare standalone cache and lock destinations, project paths, and native cache selection using a clean-slate implementation record and attributed verification."
     purpose: "Establish how observed Roetter cache and lock paths by scope corresponds to local intent."
     expected_outcome: "A source-blind comparison traces standalone cache and lock destinations, project paths, and native cache selection and records discrepancies for human arbitration."
