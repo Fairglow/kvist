@@ -10570,6 +10570,7 @@ tasks:
     status: pending
     depends_on: ["stalled-authoring-implementation"]
     requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    regression_tests: ["detached_task_shelves::contract_detached_architect_handoff_allows_independent_landing"]
     timestamps: {created_at: "2026-12-08T19:00:32Z", updated_at: "2026-12-08T19:00:32Z", completed_at: null}
     blocked_reason: null
     recovery_state: null

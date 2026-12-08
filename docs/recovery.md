@@ -245,6 +245,15 @@ component report without rerunning completed phases. If publication was already
 recorded when cleanup was interrupted, the next approved task run can also
 finish retiring the exact owned registration.
 
+For project-wide recovery, start with `kvist status` and `kvist repair --dry-run`
+to check artifact validity, then preview `kvist recover --all`. Shelves read
+both the live and committed queues. If recovery still reports an invalid queue
+after a working-tree repair, commit the reviewed definition correction without
+including any unpublished phase dispositions. Stale intent still needs separate
+review and acceptance. A publication conflict is not a stale approval: compare
+the commit that recorded the phase with the shelf and attempt evidence. Do not
+reset the phase or delete its shelf to force it through bulk recovery.
+
 ## Attempt journals for removed tasks
 
 When project status reports unmatched retained attempt journals, preview
@@ -324,6 +333,7 @@ end-of-options separator.
 | Identical or conflicting duplicate IDs | Leave all entries untouched; resolve the identities manually. |
 | Missing/self dependencies, cycles, missing lifecycle predecessors | Leave the queue untouched; resolve the graph manually without dropping affected tasks. |
 | Null optional regression-test or required-read lists | Normalize to empty without changing other references. |
+| Public-contract task has no named cases | Record the intended exact libtest case names from the registered external suite (including their module paths when applicable). Repair cannot infer the assertions; do not mark the phase complete. |
 | Missing/contradictory status reasons | Preserve status; propose clearing an inapplicable reason or adding a truthful recovery blocker explaining the missing rationale. |
 | Invalid component revision/revalidation metadata | Propose an explicitly stale, unaccepted draft. Salvaged queues require component acceptance before task selection. |
 | Malformed queue YAML | Correct the reported syntax manually; repair cannot establish every task boundary. |

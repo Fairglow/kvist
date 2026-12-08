@@ -28,10 +28,12 @@ fn both_operator_frontends_honor_the_same_vendor_policy() {
 }
 
 #[test]
-fn changed_component_queues_conform_to_the_native_schema() {
+fn component_queues_conform_to_the_native_schema() {
     for (component, queue) in [
-        ("dependencies", include_str!("../../roetter/TODOS.yaml")),
+        ("blad", include_str!("../../blad/TODOS.yaml")),
+        ("galla", include_str!("../../galla/TODOS.yaml")),
         ("maerg", include_str!("../TODOS.yaml")),
+        ("roetter", include_str!("../../roetter/TODOS.yaml")),
         ("sav", include_str!("../../sav/TODOS.yaml")),
         ("skott", include_str!("../../skott/TODOS.yaml")),
     ] {
