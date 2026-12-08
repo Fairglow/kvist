@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:c94e8277bba861c28909cd8ee25ae63151425f7d1b6d042b6006f9ebada85930"
-  contract_revision: "sha256:06de36c4242241af12e696b14f0c168886528d8bc2a6477492dae32793ab6773"
-  design_revision: "sha256:d5f5061146e2b5e0476dc6de49dd5ba3849220a1596aa84d484f8c52ca25830c"
+  requirements_revision: "sha256:cd5a6e261f76c78a5756571efd6a096bee3323703735fdaea8259d0c41f6250e"
+  contract_revision: "sha256:b09fa6e4553bf2281a6262a15544dec6a788ec38966d8c3f8c3fece7f65a03ab"
+  design_revision: "sha256:c41317fc8c4cad9a47737b20724e5a2826a7bb5e84ce4020df7bf1db78369b85"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-07T22:08:06Z"
+    checked_at: "2026-12-08T15:32:52Z"
     stale_since: null
     causes: []
 tasks:
@@ -26,7 +26,7 @@ tasks:
       - "reviewed_suite_is_exact_and_does_not_release_siblings"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-08T15:36:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -129,7 +129,7 @@ tasks:
       - "inherited_rust_failures_defer_or_resume_verification_without_inference"
     timestamps:
       created_at: "2026-12-05T18:39:48Z"
-      updated_at: "2026-12-07T09:13:12Z"
+      updated_at: "2026-12-08T15:06:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -230,10 +230,11 @@ tasks:
       - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
-      updated_at: "2026-12-07T09:21:47Z"
+      updated_at: "2026-12-08T15:36:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "automatic-quality-repair-contract-tests"
     item: "automatic-quality-repair"
     title: "Independently verify automatic repair and continuation"
@@ -329,7 +330,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-07T10:17:39Z"
+      updated_at: "2026-12-08T15:36:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2184,7 +2185,7 @@ tasks:
       - "src/task_commands/checkpoint/inspection.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-08T15:36:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -6431,7 +6432,7 @@ tasks:
       - "task_commands::tests::verification_pause_requires_recovery_and_the_same_inputs"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-08T02:12:56Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

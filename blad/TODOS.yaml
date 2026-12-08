@@ -1,12 +1,12 @@
 schema_version: 1
 component:
   requirements_revision: "sha256:03e368ab88e22a487b8012da26b3f8e4ebe6d5d4924061f38246d3e1d5aeb3ca"
-  contract_revision: "sha256:c44a307a5c79d1d6861cf53a93e2813d1b800649d0e9d3b4f0ba5ce3024c4570"
+  contract_revision: "sha256:02bde348944007d0223a91c29b2b4edee10d11c1cccdec9fd6d9327c10e60848"
   design_revision: "sha256:9e22b0967102b8141d54b1e452f370d488f6e1f22ac29a062cea59a07b0681f8"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-05T11:39:46Z"
+    checked_at: "2026-12-08T15:32:44Z"
     stale_since: null
     causes: []
 tasks:
@@ -3409,7 +3409,7 @@ tasks:
     purpose: "Make Blad a faithful, highlighted viewer for complete source and data files without changing their meaning or layout."
     expected_outcome: "With color enabled, JSON, TOML, YAML (.yaml and .yml), Rust, Go, C, C++, JavaScript and unified .diff/.patch samples are visibly styled. All other bundled syntect syntaxes remain selectable. A recognized file is treated as one document in its selected language, including multiline constructs; indentation, blank lines, comments, punctuation and Markdown-looking text stay literal. No parser-driven reserialization or indentation changes. Explicit syntax still wins, known extensions precede shebangs, unsupported input remains inert, and existing wrapping, line numbers, color-off behavior and Markdown stay intact."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-diff-log-contract-tests"
       - "blad-polyglot-source-contract-tests"
@@ -3431,8 +3431,8 @@ tasks:
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-07T22:08:41Z"
-      completed_at: null
+      updated_at: "2026-12-07T22:55:40Z"
+      completed_at: "2026-12-07T22:55:40Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3461,7 +3461,7 @@ tasks:
       - "tests/pty.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-08T15:06:14Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3868,7 +3868,7 @@ tasks:
       - "test_standalone_xdg_configuration_loading"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-08T15:06:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

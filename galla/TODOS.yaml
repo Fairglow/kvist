@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:85fd984351cec85b31d32489b7d31b896469f80c835e325d081c607b914d2a0a"
-  contract_revision: "sha256:8865280e0a24773300d951bd9e6c468acdf0ad4c10164095ccb5f2790d45b2ab"
-  design_revision: "sha256:8598718fb60477db97b88fdd751853891db580d2ea917cec6603e9e15cb1cdce"
+  requirements_revision: "sha256:35d445f12bc9a2eaa572af1a76692cb600820054138a4299e7f8601d0813b08d"
+  contract_revision: "sha256:436ef5e38e102c60161d8754008e5923038913b07a13b06940212377acba4b01"
+  design_revision: "sha256:eea3d36bc9a7285b49f3945a842a8c9860785956b076c7d60f6745086d0bf136"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-05T16:15:03Z"
+    checked_at: "2026-12-08T15:32:48Z"
     stale_since: null
     causes: []
 tasks:
@@ -2375,7 +2375,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in scope-aware runner log routing."
     expected_outcome: "A source review records findings on scope detection, log destination selection, and unchanged protocol streams and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "galla-runtime-routing-contract-tests"
     requirements:
@@ -2383,8 +2383,8 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T22:08:50Z"
-      completed_at: null
+      updated_at: "2026-12-07T23:15:18Z"
+      completed_at: "2026-12-07T23:15:18Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2404,7 +2404,7 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-08T15:06:14Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

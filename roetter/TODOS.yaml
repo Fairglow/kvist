@@ -1,12 +1,12 @@
 schema_version: 1
 component:
   requirements_revision: "sha256:953c4e01e2e01f5f6f900ca3c1771bc28abb14bf8f28c6a1340a22459e8a53b3"
-  contract_revision: "sha256:771beabfccaadc26fed5e845071a2f8e9ca9205d74ef4558469de5e8c8ca36cb"
+  contract_revision: "sha256:62834bd12c783bdf416524e2ea2360ab7bee08087bc4089bf626935df04fd34d"
   design_revision: "sha256:6aefb842afef4f1f4403524a2e208226b575b86f8e119fb8e82f2c92f72624f4"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-02T16:15:42Z"
+    checked_at: "2026-12-08T15:33:01Z"
     stale_since: null
     causes: []
 tasks:
@@ -334,7 +334,7 @@ tasks:
       - "src/fs.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T22:09:09Z"
+      updated_at: "2026-12-08T15:06:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
