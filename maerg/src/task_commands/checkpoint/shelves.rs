@@ -19,6 +19,7 @@ use crate::task_queue::valid_task_id;
 mod cleanliness;
 mod dispatch;
 mod landing;
+mod metadata;
 mod queue;
 mod recovery;
 mod replay;
@@ -28,7 +29,7 @@ mod status;
 mod tree;
 
 pub(in crate::task_commands) use cleanliness::require_clean_checkout;
-pub(crate) use recovery::recover_task_shelf;
+pub(crate) use recovery::{recover_all_shelves, recover_task_shelf};
 pub(crate) use status::ShelfStatus;
 pub(in crate::task_commands) use status::{inspect, needs_attention};
 
@@ -117,6 +118,8 @@ pub(in crate::task_commands) struct ReplayVerification {
     pub source_scopes: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_target: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +170,8 @@ struct Record {
     completed: BTreeMap<String, CompletedPhase>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     replay_verification: Vec<ReplayVerification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reconciliation: Option<Binding>,
     generation: u64,
 }
 
@@ -177,6 +182,7 @@ struct Receipt {
     authentication_tag: String,
 }
 
+#[derive(Clone)]
 pub(super) struct Store<'a> {
     context: &'a TaskContext,
     lock: Option<&'a TaskLock>,
@@ -516,6 +522,22 @@ impl<'a> Store<'a> {
         checkout_path(&self.slot, self.generation, base)
     }
 
+    fn next_fresh_generation(&self) -> Result<u64> {
+        for offset in 1..=MAX_SCOPE_ENTRIES as u64 {
+            let generation = self
+                .generation
+                .checked_add(offset)
+                .ok_or_else(|| fail("shelf generation limit reached"))?;
+            if path_metadata(&checkout_path(&self.slot, generation, &self.binding.base))?.is_none()
+            {
+                return Ok(generation);
+            }
+        }
+        Err(fail(
+            "no unused shelf generation; inspect the retained checkouts",
+        ))
+    }
+
     fn projected_context(&self) -> TaskContext {
         self.projected_at(&self.binding.base)
     }
@@ -641,6 +663,7 @@ impl<'a> Store<'a> {
             saved: None,
             completed: BTreeMap::new(),
             replay_verification: Vec::new(),
+            reconciliation: None,
             generation: self.generation,
         };
         let contents = self.authenticated_receipt(&record)?;

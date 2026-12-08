@@ -541,6 +541,12 @@ pub enum KvistError {
         /// Why the prior projection cannot be replayed automatically.
         reason: String,
     },
+    /// A private phase was committed independently of its guarded landing.
+    #[error("detached shelf publication conflict: {reason}")]
+    DetachedShelfPublicationConflict {
+        /// The conflicting committed phase.
+        reason: String,
+    },
     /// The acceptance ref advanced, but index publication did not finish normally.
     #[error(
         "acceptance commit {commit} is already published; Git index synchronization did not finish normally: {reason}. Inspect `git diff --cached` and `git diff HEAD`; reconcile only the accepted index entries before starting work. Do not create another acceptance commit"

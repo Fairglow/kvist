@@ -120,6 +120,20 @@ pub(in crate::task_commands) fn inspect(
             ),
             State::Parked { .. } | State::Fresh => {
                 let result = (|| {
+                    if let Ok(target) = &target
+                        && !record.completed.is_empty()
+                    {
+                        let store = Store::at_target(
+                            context,
+                            None,
+                            &secret,
+                            (item, &definition, &record.binding.policy),
+                            target,
+                            record.generation,
+                        )?;
+                        let base = tree::entries(context, &target.base)?;
+                        store.require_unpublished_phases(record, &store.committed_queue(&base)?)?;
+                    }
                     require_reconciliation(
                         !config.task_run.detached_shelves,
                         "the detached execution policy is disabled",
@@ -152,10 +166,11 @@ pub(in crate::task_commands) fn inspect(
                     if matches!(record.state, State::Fresh) {
                         store.require_fresh_binding(record)?;
                         return Ok(
-                            "Restart recorded; the next eligible phase starts from committed inputs.",
+                            "Empty generation bound; the next eligible phase starts from committed inputs.",
                         );
                     }
-                    if record.binding.base == store.binding.base {
+                    let rebind = store.approved_reconciliation(record)?;
+                    if record.binding.base == store.binding.base && !rebind {
                         store.require_binding(record)?;
                         let State::Parked { registration } = &record.state else {
                             return Err(fail("expected a parked shelf"));
@@ -179,12 +194,28 @@ pub(in crate::task_commands) fn inspect(
                     schedule::require_movable_handoff(&store, record, queue)?;
                     let (_, paths) = schedule::replay_inputs(&store, queue, phases)?;
                     store.plan_replay(&paths)?;
-                    Ok(
-                        "Disjoint target advance; fresh private verification is required before reuse.",
-                    )
+                    Ok(if rebind {
+                        "Recovery approved; fresh private verification is required before reuse."
+                    } else {
+                        "Disjoint target advance; fresh private verification is required before reuse."
+                    })
                 })();
                 match result {
                     Ok(reason) => report("parked", reason.into(), None),
+                    Err(KvistError::DetachedShelfPublicationConflict { reason }) => report(
+                        "publication conflict",
+                        format!(
+                            "{reason}. Inspect the commit that recorded the private phase; bulk recovery will not rewrite it."
+                        ),
+                        None,
+                    ),
+                    Err(KvistError::DetachedShelfNeedsReconciliation { reason })
+                        if matches!(record.state, State::Fresh) || record.saved.is_none() =>
+                    {
+                        let mut status = report("needs reconciliation", reason, None);
+                        status.recovery = Some("kvist recover --all".into());
+                        status
+                    }
                     Err(KvistError::DetachedShelfNeedsReconciliation { reason }) => report(
                         "needs reconciliation",
                         reason,
@@ -216,7 +247,14 @@ pub(in crate::task_commands) fn inspect(
             &target,
             0,
         )?;
-        match store.require_inputs(config, queue) {
+        match store.require_inputs(config, queue).or_else(|error| {
+            if store.metadata_checkpoint(config, queue)?.is_some() {
+                let tree = tree::entries(context, &target.base)?;
+                Ok(store.committed_queue(&tree)?)
+            } else {
+                Err(error)
+            }
+        }) {
             Ok(committed) => {
                 let unpublished = unpublished(&records);
                 for task in crate::task_queue::current_phases(&queue.tasks) {

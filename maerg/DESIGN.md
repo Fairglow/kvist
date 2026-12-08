@@ -2441,6 +2441,24 @@ live queue has the same definitions and component revision state. An
 automatic replay can accept only queue drift from completed independent items,
 never a change to the active item's committed states or prerequisites.
 
+For a metadata-only checkpoint, compare canonical task definitions after
+substituting the accepted live component metadata into the target queue.
+Validate the accepted revisions against the controlled files and the target
+tree. Publish a child commit with only that queue blob, using the guarded
+index/ref transaction. Recheck inputs and the queue at publication and
+never change the live queue or use it as the commit image.
+
+Build bulk recovery from authenticated records in component and item order.
+Bind the project approval to all action proofs and skips; preflight it again
+before writing. Apply each action under its component lock and recheck the
+item's exact proof, including affected phases and attempt boundaries, so
+independent plans in one queue can coexist. Report per-item failures.
+Archive the old receipt before rebinding. A proven-empty generation can
+become fresh without resetting phases. A compatible parked receipt gets an
+authenticated replay authorization; the next run still proves disjointness,
+materializes a separate candidate, and refreshes verification before
+selecting it. Never use a bulk authorization to finish or abandon a landing.
+
 ### Continuous-run recovery
 
 Use the ordinary component lock and exact checkpoint publisher. Preview

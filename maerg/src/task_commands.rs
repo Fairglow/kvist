@@ -42,7 +42,7 @@ pub(crate) use checkpoint::baseline::{command as baseline_recovery_command, reco
 #[cfg(test)]
 pub(crate) use checkpoint::DirtyPath;
 pub(crate) use checkpoint::publish_accepted_index;
-pub(crate) use checkpoint::shelves::recover_task_shelf;
+pub(crate) use checkpoint::shelves::{recover_all_shelves, recover_task_shelf};
 mod completion;
 mod continuous;
 use continuous::recovery::retry_all;
@@ -6369,6 +6369,7 @@ fn execute_task_under_lock(
                 continuous::ReviewOptions {
                     attempt_id: &attempt_id,
                     replay_target: None,
+                    replay_artifact: None,
                     reverified: mode.reverified(),
                     mode,
                     probe: &sandbox_probe,
@@ -7876,11 +7877,13 @@ fn inspect_run_handoffs<'a>(
             checkpoint::shelves::inspect(&context, &queue, config, false)?
         {
             scan.holds.extend(shelves.into_iter().filter_map(|shelf| {
-                if !matches!(shelf.state, "needs reconciliation" | "fenced")
-                    || item
-                        .as_ref()
-                        .zip(shelf.item.as_ref())
-                        .is_some_and(|(selected, parked)| selected != parked)
+                if !matches!(
+                    shelf.state,
+                    "needs reconciliation" | "publication conflict" | "fenced"
+                ) || item
+                    .as_ref()
+                    .zip(shelf.item.as_ref())
+                    .is_some_and(|(selected, parked)| selected != parked)
                 {
                     return None;
                 }

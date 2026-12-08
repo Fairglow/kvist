@@ -29,6 +29,7 @@ pub(crate) struct RecoveryReport {
 enum RecoveryState {
     Preview,
     Applied,
+    Partial,
     AlreadyApplied,
     AlreadyPending,
     NoRetainedRun,
@@ -37,6 +38,19 @@ enum RecoveryState {
 }
 
 impl RecoveryReport {
+    pub(in crate::task_commands) fn partial(message: String) -> Self {
+        Self {
+            state: RecoveryState::Partial,
+            message,
+            approval: None,
+            apply_command: None,
+        }
+    }
+
+    pub(crate) fn is_partial(&self) -> bool {
+        matches!(self.state, RecoveryState::Partial)
+    }
+
     pub(in crate::task_commands) fn preview(
         message: String,
         approval: String,
@@ -82,6 +96,7 @@ impl RecoveryReport {
         let title = match self.state {
             RecoveryState::Preview => "Recovery preview",
             RecoveryState::Applied => "Recovery applied",
+            RecoveryState::Partial => "Recovery incomplete",
             RecoveryState::AlreadyApplied => "Recovery already applied",
             RecoveryState::AlreadyPending => "Already pending",
             RecoveryState::NoRetainedRun => "No retained run",

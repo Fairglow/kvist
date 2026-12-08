@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:cd5a6e261f76c78a5756571efd6a096bee3323703735fdaea8259d0c41f6250e"
-  contract_revision: "sha256:b09fa6e4553bf2281a6262a15544dec6a788ec38966d8c3f8c3fece7f65a03ab"
-  design_revision: "sha256:c41317fc8c4cad9a47737b20724e5a2826a7bb5e84ce4020df7bf1db78369b85"
+  requirements_revision: "sha256:34f48879c87b72c8606ef7b9ab0e462dc514ac8dfb4b117c0df846492b1ef4cc"
+  contract_revision: "sha256:00b7f318fb07c1c1104527ccc3dfbdef01f188f41717f0007352462669adef2e"
+  design_revision: "sha256:1ee7ff4a6b0ed2a5adc632db41ae0aa89c0b0501275987ab1f7b439a62ac753a"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-08T15:32:52Z"
+    checked_at: "2026-12-08T15:58:07Z"
     stale_since: null
     causes: []
 tasks:
@@ -10445,6 +10445,103 @@ tasks:
     timestamps:
       created_at: "2026-12-04T18:11:32Z"
       updated_at: "2026-12-04T18:11:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-shelf-recovery-implementation"
+    item: "shelf-recovery"
+    title: "Checkpoint accepted queue metadata and reconcile shelves in bulk"
+    description: "Add guarded metadata checkpointing and exact project-wide recovery. Cover empty binding, retained work, stale approvals, and publication conflicts with white-box tests."
+    context: "Use the detached shelf, replay, and guarded Git checkpoint paths."
+    purpose: "Resume independent development without manually committing live queue state."
+    expected_outcome: "Metadata-only checkpoints and exact bulk approvals preserve unpublished work and evidence."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+    timestamps:
+      created_at: "2026-12-08T15:51:29Z"
+      updated_at: "2026-12-08T15:51:29Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-shelf-recovery-contract-tests"
+    item: "shelf-recovery"
+    title: "Independently verify the bulk recovery interface"
+    description: "Exercise preview and approval in disposable projects without reading implementation source; check that recovery starts no work and preserves unrelated Git and queue state."
+    context: "Use the public detached-shelf fixture and record runner calls and Git state."
+    purpose: "Verify the operator workflow independently of implementation internals."
+    expected_outcome: "Recovery reuses compatible work after fresh verification and checkpoints only accepted metadata."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "maerg-shelf-recovery-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+    regression_tests:
+      - "contract_detached_checkpoint_commits_accepted_metadata_without_live_phase_state"
+      - "contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval"
+    timestamps:
+      created_at: "2026-12-08T15:51:29Z"
+      updated_at: "2026-12-08T15:51:29Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-shelf-recovery-source-review"
+    item: "shelf-recovery"
+    title: "Review metadata checkpoint and shelf recovery implementation"
+    description: "Inspect the exact Git delta, stale plan handling, and batch effect boundaries."
+    context: "Review the implementation diff and named verification evidence."
+    purpose: "Detect incorrect effects or recovery state transitions before acceptance."
+    expected_outcome: "Record findings and disposition any required follow-up independently."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "maerg-shelf-recovery-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+    timestamps:
+      created_at: "2026-12-08T15:51:29Z"
+      updated_at: "2026-12-08T15:51:29Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-shelf-recovery-security-audit"
+    item: "shelf-recovery"
+    title: "Audit shelf recovery authorization"
+    description: "Check receipt authenticity, policy refresh, attempt fences, and preservation under concurrent Git and queue edits."
+    context: "Review the authority boundaries and evidence for failed or stale recoveries."
+    purpose: "Ensure recovery cannot grant approval or overwrite uncertain state."
+    expected_outcome: "Record concrete audit findings and supporting evidence."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "maerg-shelf-recovery-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+    timestamps:
+      created_at: "2026-12-08T15:51:29Z"
+      updated_at: "2026-12-08T15:51:29Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "maerg-shelf-recovery-compliance-review"
+    item: "shelf-recovery"
+    title: "Compare recovery evidence with approved intent"
+    description: "Compare a clean-slate implementation record and independent test evidence with the approved recovery contract."
+    context: "Use the independent implementation record and attributed test evidence, not source."
+    purpose: "Surface any discrepancy without self-certification."
+    expected_outcome: "Record correspondence and any gaps requiring human arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "maerg-shelf-recovery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+    timestamps:
+      created_at: "2026-12-08T15:51:29Z"
+      updated_at: "2026-12-08T15:51:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -584,6 +584,175 @@ fn contract_detached_task_shelves_stops_on_unclassified_verification_failure() {
     project.assert_unpublished_first(ORIGINAL);
 }
 
+#[test]
+fn contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval() {
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    enable_shelves(&project);
+
+    let paused = project.checked(&["task", "run", "src", FIRST]);
+    project.assert_phase(FIRST, "implement-code", "completed", &paused);
+    project.assert_phase(FIRST, "security-audit", "blocked", &paused);
+    project.assert_unpublished_first(ORIGINAL);
+    gateway.unblock.store(true, Ordering::SeqCst);
+    project.checked(&["task", "transition", "src", FIRST, "pending"]);
+
+    // Change the approval-bound runner digest without changing the Git target.
+    rotate_runner_digest(&project);
+    let held = project.snapshot();
+    let denied = project.run(&["task", "run", "src", FIRST]);
+    let diagnostic = output_text(&denied);
+    assert!(
+        !denied.status.success() && diagnostic.to_lowercase().contains("approv"),
+        "{diagnostic}"
+    );
+    assert_eq!(project.snapshot(), held);
+    project.checked(&["task", "approve-policy"]);
+
+    let before = project.snapshot();
+    let operator = project.operator_state();
+    let checks = project.checks();
+    let connections = gateway.connections.load(Ordering::SeqCst);
+    let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
+    let runner_requests =
+        || fs::read_to_string(project.scratch.path().join("runner-requests.log")).unwrap();
+    let requests = runner_requests();
+    let preview = project.checked(&["recover", "--all"]);
+    assert!(
+        preview.contains(FIRST) && preview.to_lowercase().contains("reverif"),
+        "the plan must identify saved work to reverify:\n{preview}"
+    );
+    let exact = recovery_approval(&preview);
+    assert_eq!(project.snapshot(), before, "preview changed project state");
+
+    let mut wrong = exact.clone();
+    let last = wrong.pop().unwrap();
+    wrong.push(if last == '0' { '1' } else { '0' });
+    let refused = project.run(&["recover", "--all", "--approve", &wrong]);
+    assert!(
+        !refused.status.success(),
+        "recovery accepted a different digest:\n{}",
+        output_text(&refused)
+    );
+    assert_eq!(project.snapshot(), before, "wrong approval changed state");
+
+    let applied = project.checked(&["recover", "--all", "--approve", &exact]);
+    let after = project.snapshot();
+    assert_eq!(
+        after.head, before.head,
+        "recovery is not publication:\n{applied}"
+    );
+    assert_eq!(after.index, before.index, "recovery changed the Git index");
+    assert_eq!(after.queue, before.queue, "recovery changed the live queue");
+    assert_eq!(project.operator_state(), operator);
+    project.assert_unpublished_first(ORIGINAL);
+    project.assert_retained_edits();
+    assert_eq!(runner_requests(), requests, "recovery launched the runner");
+    assert_eq!(
+        gateway.connections.load(Ordering::SeqCst),
+        connections,
+        "recovery contacted the model server"
+    );
+
+    let resumed = project.checked(&["task", "run", "src", FIRST]);
+    for (phase, _) in PHASES {
+        project.assert_phase(FIRST, phase, "completed", &resumed);
+    }
+    assert_eq!(
+        gateway.authoring_turns.load(Ordering::SeqCst),
+        authoring,
+        "recovery replayed authoring:\n{resumed}"
+    );
+    assert!(
+        project
+            .checks()
+            .strip_prefix(&checks)
+            .unwrap()
+            .lines()
+            .any(|line| line == "first isolated"),
+        "the next run must freshly verify the retained edits:\n{resumed}"
+    );
+    assert_eq!(project.git(&["rev-parse", "HEAD^"]), before.head);
+    for (path, expected) in [(TRACKED, TRACKED_EDIT), (ADDED, ADDED_EDIT)] {
+        assert_eq!(
+            project.git(&["show", &format!("HEAD:{path}")]),
+            expected.trim_end()
+        );
+    }
+}
+
+#[test]
+fn contract_detached_checkpoint_commits_accepted_metadata_without_live_phase_state() {
+    const REQUIREMENTS: &str = "src/REQUIREMENTS.md";
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    enable_shelves(&project);
+
+    let paused = project.checked(&["task", "run", "src", FIRST]);
+    project.assert_phase(FIRST, "implement-code", "completed", &paused);
+    project.assert_phase(FIRST, "security-audit", "blocked", &paused);
+    let parked = project.read(QUEUE);
+    let operator = project.operator_state();
+
+    let requirements = project.read(REQUIREMENTS);
+    project.write(
+        REQUIREMENTS,
+        &format!("{requirements}\n\nKeep unrelated work out of detached checkpoints.\n"),
+    );
+    project.commit("Commit revised requirements", &[REQUIREMENTS]);
+    let controlled_tip = project.head();
+
+    let accepted = project.checked(&["component", "accept", "src"]);
+    let accepted_queue = project.read(QUEUE);
+    let metadata = |queue: &str| queue.split_once("\ntasks:").unwrap().0.to_owned();
+    assert_ne!(metadata(&accepted_queue), metadata(&parked), "{accepted}");
+    assert_eq!(project.head(), controlled_tip);
+    project.assert_phase(FIRST, "implement-code", "completed", &accepted);
+    project.assert_phase(FIRST, "security-audit", "blocked", &accepted);
+
+    let published = project.checked(&["task", "run", "src", SECOND]);
+    project.assert_phase(SECOND, "compliance-review", "completed", &published);
+    let checkpoint = project.git(&["rev-parse", "HEAD^"]);
+    assert_eq!(
+        project.git(&["rev-parse", &format!("{checkpoint}^")]),
+        controlled_tip,
+        "acceptance metadata must checkpoint separately from task publication:\n{published}"
+    );
+    assert_eq!(
+        project.git(&[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            &checkpoint
+        ]),
+        QUEUE,
+        "the metadata checkpoint included staged or private work"
+    );
+    let checkpoint_queue = project.git(&["show", &format!("{checkpoint}:{QUEUE}")]);
+    assert_eq!(metadata(&checkpoint_queue), metadata(&accepted_queue));
+    for item in [FIRST, SECOND] {
+        for (phase, _) in PHASES {
+            assert_queue_phase(&checkpoint_queue, item, phase, "pending", &published);
+        }
+    }
+    project.assert_phase(FIRST, "implement-code", "completed", &published);
+    project.assert_phase(FIRST, "security-audit", "blocked", &published);
+    project.assert_unpublished_first(ORIGINAL);
+    assert_eq!(project.operator_state(), operator);
+
+    project.commit("Operator recorded an unpublished phase", &[QUEUE]);
+    let conflict = project.snapshot();
+    assert_shelf_status(&project.run(&["status", "src"]), "publication conflict");
+    let preview = project.checked(&["recover", "--all"]);
+    assert!(
+        preview.contains("publication conflict") && preview.contains(FIRST),
+        "{preview}"
+    );
+    assert!(!preview.contains("--approve"), "{preview}");
+    assert_eq!(project.snapshot(), conflict);
+}
+
 fn enable_shelves(project: &Project) {
     project.write(
         "kvist.toml",
@@ -593,6 +762,12 @@ fn enable_shelves(project: &Project) {
     );
     project.commit("Opt in to detached shelves", &["kvist.toml"]);
     project.checked(&["task", "approve-policy"]);
+}
+
+fn rotate_runner_digest(project: &Project) {
+    let runner = project.scratch.path().join("shelf-runner");
+    let script = fs::read_to_string(&runner).unwrap();
+    fs::write(&runner, format!("{script}\n# Rotate the runner digest.\n")).unwrap();
 }
 
 fn request_retry_of_failed_assertions(project: &Project) -> String {
@@ -698,6 +873,17 @@ fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {
     );
     assert_eq!(project.head(), before.head, "restart is not a checkpoint");
     project.assert_unpublished_first(OPERATOR);
+    rotate_runner_digest(project);
+    project.checked(&["task", "approve-policy"]);
+    let before_rebind = project.snapshot();
+    let preview = project.checked(&["recover", "--all"]);
+    assert!(preview.contains("verified-empty"), "{preview}");
+    let approval = recovery_approval(&preview);
+    assert_eq!(project.snapshot(), before_rebind);
+    let result = project.checked(&["recover", "--all", "--approve", &approval]);
+    assert!(result.contains("Rebound"), "{result}");
+    assert_eq!(project.snapshot(), before_rebind);
+    assert_shelf_status(&project.run(&["status", "src"]), "parked");
     assert_eq!(gateway.turns(), turns, "recovery must not run a model");
     assert_eq!(
         project.checks(),
@@ -1114,21 +1300,7 @@ context_limit = 131072
     }
 
     fn assert_phase(&self, item: &str, phase: &str, expected: &str, diagnostic: &str) {
-        let queue = self.read("src/TODOS.yaml");
-        let id = format!("{item}-{phase}");
-        let status = queue.split("\n  - id: ").skip(1).find_map(|task| {
-            let (task_id, fields) = task.split_once('\n')?;
-            (task_id.trim_matches('"') == id).then(|| {
-                fields
-                    .lines()
-                    .find_map(|line| line.trim().strip_prefix("status: "))
-            })?
-        });
-        assert_eq!(
-            status,
-            Some(expected),
-            "{id} in the canonical queue:\n{diagnostic}"
-        );
+        assert_queue_phase(&self.read(QUEUE), item, phase, expected, diagnostic);
     }
 
     fn assert_unpublished_first(&self, tracked: &str) {
@@ -1169,21 +1341,34 @@ context_limit = 131072
             preview.contains("first-shelf-implement-code"),
             "restart must preview which earlier phase will rerun:\n{preview}"
         );
-        let digests: std::collections::BTreeSet<_> = preview
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != ':')
-            .filter(|token| {
-                token.strip_prefix("sha256:").is_some_and(|hex| {
-                    hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit())
-                })
-            })
-            .collect();
-        assert_eq!(
-            digests.len(),
-            1,
-            "expected one exact restart approval:\n{preview}"
-        );
-        digests.into_iter().next().unwrap().to_owned()
+        recovery_approval(&preview)
     }
+}
+
+fn assert_queue_phase(queue: &str, item: &str, phase: &str, expected: &str, diagnostic: &str) {
+    let id = format!("{item}-{phase}");
+    let status = queue.split("\n  - id: ").skip(1).find_map(|task| {
+        let (task_id, fields) = task.split_once('\n')?;
+        (task_id.trim_matches('"') == id).then(|| {
+            fields
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("status: "))
+        })?
+    });
+    assert_eq!(status, Some(expected), "{id} in the queue:\n{diagnostic}");
+}
+
+fn recovery_approval(preview: &str) -> String {
+    let digests: std::collections::BTreeSet<_> = preview
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != ':')
+        .filter(|token| {
+            token
+                .strip_prefix("sha256:")
+                .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+        .collect();
+    assert_eq!(digests.len(), 1, "expected one exact approval:\n{preview}");
+    digests.into_iter().next().unwrap().to_owned()
 }
 
 fn output_text(output: &Output) -> String {
@@ -1198,6 +1383,7 @@ fn output_text(output: &Output) -> String {
 // applier still checks and performs each write from the broker's staged intent.
 const RUNNER: &str = r#"#!/bin/sh
 set -eu
+printf '%s\n' "$1" >> '@SCRATCH@/runner-requests.log'
 if [ "$1" = "--kvist-sandbox-probe-v1" ]; then
     runner_digest=$(sha256sum "$0" | cut -d' ' -f1)
     backend_digest=$(sha256sum '@BACKEND@' | cut -d' ' -f1)
@@ -1346,6 +1532,7 @@ struct Gateway {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
     unblock: Arc<AtomicBool>,
+    connections: Arc<AtomicUsize>,
     inferences: Arc<AtomicUsize>,
     authoring_turns: Arc<AtomicUsize>,
     worker: Option<JoinHandle<()>>,
@@ -1361,10 +1548,12 @@ impl Gateway {
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let unblock = Arc::new(AtomicBool::new(false));
+        let connections = Arc::new(AtomicUsize::new(0));
         let inferences = Arc::new(AtomicUsize::new(0));
         let authoring_turns = Arc::new(AtomicUsize::new(0));
         let shutdown = Arc::clone(&stop);
         let released = Arc::clone(&unblock);
+        let traffic = Arc::clone(&connections);
         let requests = Arc::clone(&inferences);
         let authoring = Arc::clone(&authoring_turns);
         let worker = thread::spawn(move || {
@@ -1372,6 +1561,7 @@ impl Gateway {
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
+                traffic.fetch_add(1, Ordering::SeqCst);
                 answer(
                     stream.unwrap(),
                     &released,
@@ -1385,6 +1575,7 @@ impl Gateway {
             address,
             stop,
             unblock,
+            connections,
             inferences,
             authoring_turns,
             worker: Some(worker),

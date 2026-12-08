@@ -125,3 +125,11 @@ Restoring an unfinished snapshot is best effort. It may be refused or
 discarded if the exact saved permissions or a complete restore cannot be
 established. A failed restore must not replace the active shelf or modify
 the publishing checkout.
+
+**Operator-approved follow-up (2026-12-08):** Checkpoint accepted queue
+metadata under the approved detached run policy without publishing private
+phase dispositions. Provide `kvist recover --all` to preview and approve
+safe shelf reconciliation as a project-wide operation. Preserve compatible
+work for fresh verification on the next run; list resets and leave
+publication conflicts for separate resolution. Batch recovery itself does
+not run or accept tasks.

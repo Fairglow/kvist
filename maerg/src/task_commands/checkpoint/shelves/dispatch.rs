@@ -288,6 +288,7 @@ impl Store<'_> {
         live: &TaskQueue,
         target: &TaskQueue,
     ) -> Result<()> {
+        self.require_unpublished_phases(record, target)?;
         for id in phases {
             let task =
                 task_by_id(&live.tasks, id).ok_or_else(|| fail("delivery phase disappeared"))?;
@@ -306,6 +307,25 @@ impl Store<'_> {
             completion
                 .journal
                 .suffix(&self.journal(&completion.phase)?)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_unpublished_phases(
+        &self,
+        record: &Record,
+        target: &TaskQueue,
+    ) -> Result<()> {
+        for id in record.completed.keys() {
+            if task_by_id(&target.tasks, id).is_some_and(|task| {
+                task.status == TaskStatus::Completed || task.acceptance_id.is_some()
+            }) {
+                return Err(KvistError::DetachedShelfPublicationConflict {
+                    reason: format!(
+                        "private phase {id:?} is already recorded in the committed queue without this shelf's landing"
+                    ),
+                });
+            }
         }
         Ok(())
     }

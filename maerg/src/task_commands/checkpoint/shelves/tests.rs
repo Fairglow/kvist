@@ -663,7 +663,7 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
     );
     let refresh = || Ok(config.clone());
     let preview = store
-        .restart(&record, &config, "recover shelf", None, refresh)
+        .restart(&record, &config, "recover shelf", None, false, refresh)
         .unwrap();
     assert!(preview.message.contains("a-implement-code"));
     assert!(preview.message.contains("completed"));
@@ -676,12 +676,26 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
     repo.write(queue_path, &format!("{done}\n"));
     assert!(
         store
-            .restart(&record, &config, "recover shelf", Some(&approval), refresh)
+            .restart(
+                &record,
+                &config,
+                "recover shelf",
+                Some(&approval),
+                false,
+                refresh
+            )
             .is_err()
     );
     repo.write(queue_path, &done);
     store
-        .restart(&record, &config, "recover shelf", Some(&approval), refresh)
+        .restart(
+            &record,
+            &config,
+            "recover shelf",
+            Some(&approval),
+            false,
+            refresh,
+        )
         .unwrap();
     let retained = read_record(&store.slot, SECRET).unwrap();
     assert!(matches!(retained.state, State::Fresh));
@@ -1367,6 +1381,67 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
 }
 
 #[test]
+fn approved_reconciliation_replays_in_a_new_generation_even_on_the_same_tip() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    let old = store(&repo, &lock, "delivery");
+    let phase = phase("implementation", "attempt-0001", TaskKind::Implementation);
+    let projection = old.begin(phase.clone()).unwrap();
+    let path = "component/src/main.rs";
+    fs::write(projection.project.join(path), "preserved effects\n").unwrap();
+    observe_attempt(&repo, &phase);
+    old.park(
+        &phase,
+        &BTreeMap::from([(
+            path.to_owned(),
+            Some(
+                tree::image(&projection.project, path, MAX_SCOPE_FILE_BYTES)
+                    .unwrap()
+                    .0,
+            ),
+        )]),
+    )
+    .unwrap();
+    let record = old.read().unwrap().unwrap();
+    let mut current = old.clone();
+    current.binding.policy = digest(b"new policy");
+    assert!(current.plan_replay(&BTreeSet::new()).is_err());
+    current.plan_reconciliation(&BTreeSet::new()).unwrap();
+    current
+        .write(
+            &Record {
+                reconciliation: Some(current.binding.clone()),
+                ..record.clone()
+            },
+            &record,
+        )
+        .unwrap();
+    current
+        .replay(&BTreeSet::new(), |candidate| {
+            assert_ne!(candidate.project_dir, projection.project);
+            assert_eq!(
+                fs::read_to_string(candidate.project_dir.join(path)).unwrap(),
+                "preserved effects\n"
+            );
+            assert_ne!(
+                fs::read_to_string(repo.context.project_dir.join(path)).unwrap(),
+                "preserved effects\n"
+            );
+            Ok(Vec::new())
+        })
+        .unwrap();
+    let updated = read_record(&old.slot, SECRET).unwrap();
+    assert_eq!(updated.binding.policy, current.binding.policy);
+    assert_eq!(updated.generation, record.generation + 1);
+    assert!(updated.reconciliation.is_none());
+    assert_eq!(
+        fs::read_to_string(projection.project.join(path)).unwrap(),
+        "preserved effects\n"
+    );
+    lock.release().unwrap();
+}
+
+#[test]
 fn disjoint_replay_requires_fresh_verification_and_retains_original() {
     for failure in [None, Some("interrupted"), Some("permissions")] {
         let repo = Repo::new();
@@ -1453,6 +1528,7 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                     command: "fixture check".into(),
                     source_scopes: serde_json::Value::Null,
                     review_digest: Some(digest(b"{}")),
+                    review_target: None,
                 }])
             }
         });

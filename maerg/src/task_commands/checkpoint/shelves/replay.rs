@@ -38,7 +38,10 @@ impl Store<'_> {
                 let actual = self.replay_review_digest(
                     &evidence.task_id,
                     &evidence.attempt_id,
-                    &record.binding.base,
+                    evidence
+                        .review_target
+                        .as_deref()
+                        .unwrap_or(&record.binding.base),
                 )?;
                 reject(
                     actual != *expected,
@@ -73,14 +76,16 @@ impl Store<'_> {
             return Err(fail("replay requires a parked projection"));
         };
         let mut saved = old.saved.clone();
-        let projected = self.projected_context();
+        let mut candidate = self.clone();
+        candidate.generation = self.replay_generation(&old)?;
+        let projected = candidate.projected_context();
         let (registration, expected) = self.materialize(&projected, &plan.inventory)?;
         require_reconciliation(
             original.owner != registration.owner,
             "candidate cannot reproduce the saved projection owner and group",
         )?;
         let base = tree::entries(self.context, &plan.new_base)?;
-        self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
+        candidate.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
         if let Some(pin) = &mut saved {
             let effects = changes(&base, &plan.inventory)
                 .into_iter()
@@ -101,7 +106,7 @@ impl Store<'_> {
         let old_base = tree::entries(self.context, &plan.old_base)?;
         let old_tree = tree::entries(self.context, &plan.parked_tree)?;
         self.check_projection(original, &plan.old_base, &old_base, &old_tree)?;
-        self.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
+        candidate.check_projection(&registration, &plan.new_base, &base, &plan.inventory)?;
         self.archive("replay", &old)?;
         self.write(
             &Record {
@@ -109,6 +114,8 @@ impl Store<'_> {
                 state: State::Parked { registration },
                 saved,
                 replay_verification,
+                generation: candidate.generation,
+                reconciliation: None,
                 ..old.clone()
             },
             &old,
@@ -116,6 +123,52 @@ impl Store<'_> {
     }
 
     pub(super) fn plan_replay(&self, required_paths: &BTreeSet<String>) -> Result<ReplayPlan> {
+        self.plan_replay_inner(required_paths, false)
+    }
+
+    pub(super) fn plan_reconciliation(
+        &self,
+        required_paths: &BTreeSet<String>,
+    ) -> Result<ReplayPlan> {
+        self.plan_replay_inner(required_paths, true)
+    }
+
+    pub(super) fn approved_reconciliation(&self, record: &Record) -> Result<bool> {
+        let Some(authorization) = &record.reconciliation else {
+            return Ok(false);
+        };
+        let mut current = self.binding.clone();
+        current.base.clone_from(&authorization.base);
+        if &current != authorization {
+            return Ok(false);
+        }
+        if authorization.base != self.binding.base {
+            verify_descent(self.context, &authorization.base, &self.binding.base).map_err(
+                |error| KvistError::DetachedShelfNeedsReconciliation {
+                    reason: format!(
+                        "cannot prove the approved publishing target advanced: {error}"
+                    ),
+                },
+            )?;
+        }
+        Ok(true)
+    }
+
+    fn replay_generation(&self, record: &Record) -> Result<u64> {
+        if record.binding.base == self.binding.base {
+            self.generation
+                .checked_add(1)
+                .ok_or_else(|| fail("shelf generation limit reached"))
+        } else {
+            Ok(self.generation)
+        }
+    }
+
+    fn plan_replay_inner(
+        &self,
+        required_paths: &BTreeSet<String>,
+        preview_reconciliation: bool,
+    ) -> Result<ReplayPlan> {
         self.require_anchor()?;
         reject(
             required_paths.len() > MAX_SCOPE_ENTRIES
@@ -135,20 +188,34 @@ impl Store<'_> {
         let new_base = std::mem::replace(&mut current.base, record.binding.base.clone());
         let definition_changed = current.definition != record.binding.definition;
         current.definition.clone_from(&record.binding.definition);
+        let rebind = preview_reconciliation || self.approved_reconciliation(&record)?;
+        if rebind {
+            current.policy.clone_from(&record.binding.policy);
+        }
         require_reconciliation(
             current != record.binding,
             "approved policy or target changed",
         )?;
-        reject(new_base == current.base, "replay requires a target advance")?;
+        reject(
+            new_base == current.base && !rebind,
+            "replay requires a target advance or approved reconciliation",
+        )?;
         require_reconciliation(
-            path_metadata(&self.checkout())?.is_some(),
+            path_metadata(&checkout_path(
+                &self.slot,
+                self.replay_generation(&record)?,
+                &new_base,
+            ))?
+            .is_some(),
             "an unused replay candidate already exists; preview an explicit shelf restart",
         )?;
-        verify_descent(self.context, &current.base, &new_base).map_err(|error| {
-            KvistError::DetachedShelfNeedsReconciliation {
-                reason: format!("cannot prove the same target advanced: {error}"),
-            }
-        })?;
+        if new_base != current.base {
+            verify_descent(self.context, &current.base, &new_base).map_err(|error| {
+                KvistError::DetachedShelfNeedsReconciliation {
+                    reason: format!("cannot prove the same target advanced: {error}"),
+                }
+            })?;
+        }
         let parked_tree = self.saved_tree(&record)?;
         let base = tree::entries(self.context, &current.base)?;
         let parked = tree::entries(self.context, &parked_tree)?;

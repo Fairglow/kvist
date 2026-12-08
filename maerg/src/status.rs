@@ -559,10 +559,10 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
         CheckpointBlocker::Detached { shelves, .. }
             if shelves.iter().any(|shelf| shelf.state == "committed inputs unavailable") =>
         {
-            "Review the reported differences from the committed inputs. Commit only the intended queue or controlled input changes, or restore the approved baseline, before retrying detached execution.".to_owned()
+            "Review the differences from the committed inputs. Commit only intended definitions or controlled inputs, not private phase dispositions. An approved detached run can checkpoint accepted queue metadata separately.".to_owned()
         }
         CheckpointBlocker::Detached { .. } => {
-            "Queue readiness is not publication eligibility. Inspect the listed shelf states before resuming.".to_owned()
+            "Queue readiness is not publication eligibility. Preview `kvist recover --all` for safe shelf recovery; inspect any reported publication conflicts separately.".to_owned()
         }
         CheckpointBlocker::RetainedRecovery { .. } => format!(
             "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work in a replacement run.",

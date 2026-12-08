@@ -1,4 +1,5 @@
 use crate::cli::ShelfRecoveryAction;
+use crate::config::ProjectConfig;
 use crate::task_commands::{
     RecoveryReport, checked_execution_approval,
     continuous::{definition_digest, recovery::with_recovery_lock},
@@ -6,6 +7,9 @@ use crate::task_commands::{
 };
 
 use super::*;
+
+mod bulk;
+pub(crate) use bulk::recover_all_shelves;
 
 pub(crate) fn recover_task_shelf(
     project_dir: &Path,
@@ -77,6 +81,7 @@ fn recover(
             &config,
             command,
             apply.map(|(approval, _)| approval),
+            false,
             || store.require_current_policy(),
         );
     }

@@ -198,7 +198,27 @@ impl RecoveryCommand {
     }
 }
 
-pub(crate) fn recover_in_project(
+pub(crate) fn recover_request(
+    project: &context::ProjectContext,
+    component_dir: Option<&Path>,
+    command: Option<&RecoveryCommand>,
+    all: bool,
+    approve: Option<&str>,
+) -> Result<task_commands::RecoveryReport> {
+    match (component_dir, command, all, approve) {
+        (None, None, true, approve) => {
+            task_commands::recover_all_shelves(&project.project_dir, approve)
+        }
+        (Some(component_dir), Some(command), false, None) => {
+            recover_in_project(project, component_dir, command)
+        }
+        _ => Err(KvistError::VcsCommitFailed {
+            reason: "use `kvist recover --all [--approve SHA256]` or `kvist recover COMPONENT OPERATION`".into(),
+        }),
+    }
+}
+
+fn recover_in_project(
     project: &context::ProjectContext,
     component_dir: &Path,
     command: &RecoveryCommand,
@@ -280,17 +300,6 @@ pub(crate) fn recover_in_project(
     }
 }
 
-fn recover(
-    component_dir: &Path,
-    command: RecoveryCommand,
-) -> Result<task_commands::RecoveryReport> {
-    recover_in_project(
-        &context::ProjectContext::resolve(None)?,
-        component_dir,
-        &command,
-    )
-}
-
 /// Commands that form Kvist's public CLI contract.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -368,10 +377,20 @@ pub enum Command {
     },
     /// Diagnose or recover retained component workflow state.
     Recover {
-        #[arg(value_name = "COMPONENT_DIR")]
-        component_dir: PathBuf,
+        #[arg(
+            value_name = "COMPONENT_DIR",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        component_dir: Option<PathBuf>,
+        /// Preview recovery for all detached shelves in the project.
+        #[arg(long)]
+        all: bool,
+        /// Apply the exact project-wide recovery preview.
+        #[arg(long, value_name = "SHA256", requires = "all")]
+        approve: Option<String>,
         #[command(subcommand)]
-        command: RecoveryCommand,
+        command: Option<RecoveryCommand>,
     },
     /// Recover artifacts with backups, without removing tasks.
     Repair {
@@ -1370,15 +1389,22 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     "status":"success","command":"decision","result":result,
                 }).to_string()))
             }
-            Command::Recover { component_dir, command } => {
-                let result = recover(&component_dir, command).map_err(|error| {
+            Command::Recover { component_dir, command, all, approve } => {
+                let project = context::ProjectContext::resolve(None)?;
+                let result = recover_request(&project, component_dir.as_deref(), command.as_ref(), all, approve.as_deref()).map_err(|error| {
                     KvistError::JsonCommandFailure {
                         output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
                     }
                 })?;
-                Ok(CommandOutput::message(serde_json::json!({
-                    "status":"success","command":"recover","result":result,
-                }).to_string()))
+                let output = serde_json::json!({
+                    "status": if result.is_partial() { "error" } else { "success" },
+                    "command":"recover","result":result,
+                }).to_string();
+                if result.is_partial() {
+                    Err(KvistError::JsonCommandFailure { output })
+                } else {
+                    Ok(CommandOutput::message(output))
+                }
             }
             Command::Tree { path } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
@@ -1809,8 +1835,25 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Recover {
                 component_dir,
                 command,
-            } => recover(&component_dir, command)
-                .map(|report| CommandOutput::message(report.markdown())),
+                all,
+                approve,
+            } => {
+                let project = context::ProjectContext::resolve(None)?;
+                let report = recover_request(
+                    &project,
+                    component_dir.as_deref(),
+                    command.as_ref(),
+                    all,
+                    approve.as_deref(),
+                )?;
+                if report.is_partial() {
+                    Err(KvistError::VcsCommitFailed {
+                        reason: report.markdown(),
+                    })
+                } else {
+                    Ok(CommandOutput::message(report.markdown()))
+                }
+            }
             Command::Decision {
                 component_dir,
                 command,
@@ -3545,6 +3588,45 @@ mod tests {
         };
         assert!(component_dir.is_none());
         assert!(task_id.is_none());
+    }
+
+    #[test]
+    fn project_shelf_recovery_is_distinct_from_component_recovery() {
+        let cli = Cli::try_parse_from(["kvist", "recover", "--all", "--approve", "token"])
+            .expect("valid project recovery");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Recover {
+                component_dir: None,
+                command: None,
+                all: true,
+                approve: Some(_),
+            })
+        ));
+        let cli = Cli::try_parse_from([
+            "kvist",
+            "recover",
+            "src",
+            "shelf",
+            "item",
+            "restart",
+            "--approve",
+            "token",
+        ])
+        .expect("valid component recovery");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Recover {
+                component_dir: Some(_),
+                command: Some(RecoveryCommand::Shelf {
+                    approve: Some(_),
+                    ..
+                }),
+                all: false,
+                approve: None,
+            })
+        ));
+        assert!(Cli::try_parse_from(["kvist", "recover", "--all", "src"]).is_err());
     }
 
     #[test]

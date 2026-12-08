@@ -40,6 +40,13 @@ impl Store<'_> {
         }
         let before = self.committed_queue(before)?;
         let mut after = self.committed_queue(after)?;
+        if after.component.revalidation.state == before.component.revalidation.state
+            && after.component.revalidation.causes == before.component.revalidation.causes
+            && after.component.revalidation.stale_since == before.component.revalidation.stale_since
+        {
+            after.component.revalidation.checked_at =
+                before.component.revalidation.checked_at.clone();
+        }
         if before.schema_version != after.schema_version
             || before.component != after.component
             || before.tasks.len() > after.tasks.len()

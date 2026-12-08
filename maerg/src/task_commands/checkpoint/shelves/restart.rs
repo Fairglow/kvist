@@ -55,6 +55,7 @@ impl Store<'_> {
         config: &ProjectConfig,
         command: &str,
         supplied: Option<&str>,
+        batch: bool,
         refresh_config: impl Fn() -> Result<ProjectConfig>,
     ) -> Result<RecoveryReport> {
         retry_all::ensure_no_pending(&self.context.component_dir)?;
@@ -93,6 +94,7 @@ impl Store<'_> {
             .ok_or_else(|| fail("the delivery item is no longer in the approved task queue"))?;
         let old_base = tree::entries(self.context, &record.binding.base)?;
         let old_queue = self.committed_queue(&old_base)?;
+        self.require_unpublished_phases(record, &committed)?;
         let published_phase = |task: &Task| {
             (phases.contains(&task.id) || task.public_id() == self.binding.item)
                 && (task.status == TaskStatus::Completed || task.acceptance_id.is_some())
@@ -148,13 +150,28 @@ impl Store<'_> {
                 ensure_task_attempt_recovered(&self.context.component_dir, task, None)?;
             }
         }
-        let approval = digest(&encode(&(
-            "kvist-shelf-restart-v1",
-            record,
-            &self.binding,
-            &queue_before,
-            &updates,
-        ))?);
+        let approval = if batch {
+            let affected = live
+                .tasks
+                .iter()
+                .filter(|task| resettable.contains(&task.id))
+                .collect::<Vec<_>>();
+            digest(&encode(&(
+                "kvist-bulk-shelf-restart-v1",
+                record,
+                &self.binding,
+                &affected,
+                &updates,
+            ))?)
+        } else {
+            digest(&encode(&(
+                "kvist-shelf-restart-v1",
+                record,
+                &self.binding,
+                &queue_before,
+                &updates,
+            ))?)
+        };
         let Some(supplied) = supplied else {
             return Ok(restart_preview(command, &approval, &updates, false));
         };
@@ -344,10 +361,7 @@ impl Store<'_> {
     ) -> Result<RecoveryReport> {
         self.lock()?;
         self.require_anchor()?;
-        let generation = record
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| fail("shelf generation limit reached"))?;
+        let generation = self.next_fresh_generation()?;
         let queue_path = self.binding.project.join(self.queue_path());
         let current = tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)?;
         let before = digest(current.as_bytes());
@@ -404,6 +418,7 @@ impl Store<'_> {
                 saved: None,
                 completed: BTreeMap::new(),
                 replay_verification: Vec::new(),
+                reconciliation: None,
                 generation,
                 ..record.clone()
             },

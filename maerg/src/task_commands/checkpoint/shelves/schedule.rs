@@ -109,21 +109,35 @@ pub(in crate::task_commands) fn run(
                 }
             }
         }
+        if let Some(item) = groups.keys().next() {
+            let store = store(item)?;
+            if let Some(metadata) = store.metadata_checkpoint(&current, &queue)? {
+                let commit = store
+                    .publish_metadata(metadata, &queue)
+                    .map_err(|error| stopped_operation(item, error))?;
+                eprintln!("Local checkpoint of accepted queue metadata: {commit}");
+                continue 'dispatch;
+            }
+        }
         let mut needs_reconciliation = BTreeSet::new();
         for item in land {
             let store = store(item)?;
             let committed = store.require_inputs(&current, &queue)?;
-            store.require_completions(&records[item], &groups[item], &queue, &committed)?;
-            if !admit_replay(
+            match admit_replay(
                 &store,
                 &records[item],
                 &current,
                 &queue,
                 &groups[item],
+                &committed,
                 &pass,
             )? {
-                needs_reconciliation.insert(item);
-                continue;
+                Admission::Ready => {}
+                Admission::Replayed => continue 'dispatch,
+                Admission::Held => {
+                    needs_reconciliation.insert(item);
+                    continue;
+                }
             }
             let queue_path = context.project_dir.join(store.queue_path());
             let before = tree::read_exact_marker(&queue_path, MAX_SCOPE_FILE_BYTES)?;
@@ -193,9 +207,10 @@ pub(in crate::task_commands) fn run(
                 continue;
             }
             if let Some(record) = records.get(item.as_str()) {
-                store.require_completions(record, phases, &queue, &committed)?;
-                if !admit_replay(&store, record, &current, &queue, phases, &pass)? {
-                    continue;
+                match admit_replay(&store, record, &current, &queue, phases, &committed, &pass)? {
+                    Admission::Ready => {}
+                    Admission::Replayed => continue 'dispatch,
+                    Admission::Held => continue,
                 }
             } else {
                 reject(
@@ -314,26 +329,41 @@ pub(super) fn completed(queue: &TaskQueue, phases: &[String]) -> bool {
     })
 }
 
+enum Admission {
+    Ready,
+    Replayed,
+    Held,
+}
+
 fn admit_replay(
     store: &Store<'_>,
     record: &Record,
     config: &ProjectConfig,
     queue: &TaskQueue,
     phases: &[String],
+    committed: &TaskQueue,
     pass: &Pass<'_>,
-) -> Result<bool> {
-    match ensure_base(
-        store,
-        record,
-        config,
-        queue,
-        phases,
-        (pass.stream, pass.allow_control),
-    ) {
-        Ok(()) => Ok(true),
-        Err(error @ KvistError::DetachedShelfNeedsReconciliation { .. }) if pass.item.is_none() => {
+) -> Result<Admission> {
+    match store
+        .require_completions(record, phases, queue, committed)
+        .and_then(|()| {
+            ensure_base(
+                store,
+                record,
+                config,
+                queue,
+                phases,
+                (pass.stream, pass.allow_control),
+            )
+        }) {
+        Ok(false) => Ok(Admission::Ready),
+        Ok(true) => Ok(Admission::Replayed),
+        Err(
+            error @ (KvistError::DetachedShelfNeedsReconciliation { .. }
+            | KvistError::DetachedShelfPublicationConflict { .. }),
+        ) if pass.item.is_none() => {
             eprintln!("{}: {error}", store.binding.item);
-            Ok(false)
+            Ok(Admission::Held)
         }
         Err(error) => Err(error),
     }
@@ -346,17 +376,23 @@ fn ensure_base(
     queue: &TaskQueue,
     phases: &[String],
     controls: (bool, bool),
-) -> Result<()> {
+) -> Result<bool> {
     if matches!(record.state, State::Fresh) {
-        return store.require_fresh_binding(record);
+        return store.require_fresh_binding(record).map(|()| false);
     }
-    if record.binding.base == store.binding.base {
-        return store.require_binding(record);
+    let rebind = store.approved_reconciliation(record)?;
+    if record.binding.base == store.binding.base && !rebind {
+        return store.require_binding(record).map(|()| false);
     }
     require_movable_handoff(store, record, queue)?;
     let (completed, required) = replay_inputs(store, queue, phases)?;
     let completed = replay_attempts(store, record, completed)?;
     let baseline = tree::entries(store.context, &store.binding.base)?;
+    let review_target = if rebind {
+        hash_key(&("shelf-reconciliation", record, &store.binding))?
+    } else {
+        store.binding.base.clone()
+    };
     let require_current_inputs = || {
         store.require_anchor()?;
         let config = store.require_current_policy()?;
@@ -386,6 +422,7 @@ fn ensure_base(
             &completed,
             source,
             controls,
+            &review_target,
             &require_current_inputs,
         )?;
         require_current_inputs()?;
@@ -396,7 +433,8 @@ fn ensure_base(
             )?;
         }
         Ok(evidence)
-    })
+    })?;
+    Ok(true)
 }
 
 pub(super) fn require_movable_handoff(
@@ -476,6 +514,7 @@ fn verify_replay(
     tasks: &[(&Task, &str)],
     source: TaskSource<'_>,
     controls: (bool, bool),
+    review_target: &str,
     require_current_inputs: &impl Fn() -> Result<ProjectConfig>,
 ) -> Result<Vec<ReplayVerification>> {
     if tasks.is_empty() {
@@ -522,6 +561,7 @@ fn verify_replay(
                     continuous::ReviewOptions {
                         attempt_id,
                         replay_target: Some(&store.binding.base),
+                        replay_artifact: Some(review_target),
                         stream: controls.0,
                         allow_control: controls.1,
                         reverified: &verified,
@@ -558,6 +598,7 @@ fn verify_replay(
             command: redact_bounded(result.command, &redactions, 4096),
             source_scopes: scopes,
             review_digest,
+            review_target: (review_target != store.binding.base).then(|| review_target.to_owned()),
         });
     }
     Ok(verified)
@@ -572,6 +613,7 @@ fn refresh_review(
 ) -> Result<String> {
     let role = task_role(task.kind);
     let attempt_id = options.attempt_id;
+    let replay_target = options.replay_artifact.or(options.replay_target);
     let result = continuous::execute_review(
         store.context,
         source,
@@ -591,7 +633,11 @@ fn refresh_review(
             task.id
         ),
     )?;
-    store.replay_review_digest(&task.id, attempt_id, &store.binding.base)
+    store.replay_review_digest(
+        &task.id,
+        attempt_id,
+        replay_target.unwrap_or(&store.binding.base),
+    )
 }
 
 fn cancelled_replay(store: &Store<'_>) -> KvistError {

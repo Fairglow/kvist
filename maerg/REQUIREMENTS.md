@@ -340,12 +340,22 @@ strict structural templates:
    permissions it cannot safely reproduce. Any uncertainty MUST fence retries
    without discarding either copy. The task workspace MUST NOT be removed
    before publication and queue reconciliation are durable.
+6. **Low-friction recovery**: An approved detached run MUST checkpoint
+accepted queue metadata when the inputs are otherwise committed, without
+checkpointing live task dispositions or definitions. One project-wide
+preview and approval MUST cover rebinding proven-empty shelves,
+preserving compatible work for fresh verification, and explicit phase
+restarts where needed. Conflicting publication MUST remain intact and
+be distinguished from a stale approval. Recovery MUST NOT start tasks
+or stop unrelated eligible work solely because an item needs reconciliation.
 
 Verification MUST cover same-component park/continue/resume, additions,
 deletions, executable modes, overlapping and disjoint drift, explicit restart
 with prior phases, stale approvals, tampering, cancellation, interrupted
 parking and publication, garbage-collected snapshots, restricted file access,
-and concurrent landing edits including permission-only drift.
+and concurrent landing edits including permission-only drift. Also verify
+that metadata checkpoints omit private dispositions and bulk recovery retains
+original effects and evidence.
 
 ### REQ-SANDBOX-EXECUTION-BOUNDARY
 

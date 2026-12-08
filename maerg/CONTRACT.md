@@ -173,7 +173,11 @@ before switching; disabling the option does not discard an active shelf.
 
 Automatic detached item checkpoints use committed inputs
 from the selected local target, not dirty files from the publishing checkout.
-If required inputs are not committed, the run reports that limitation. This
+Under approved detached execution, a run checkpoints accepted component queue
+metadata when the task definitions and controlled inputs are already committed.
+The local checkpoint uses the committed task records, not live phase state;
+it never absorbs staged queue changes. If other required inputs are not
+committed, the run reports that limitation. This
 mode applies to continuous and explicitly selected delivery-task runs only,
 not standalone phases or retained runs started in the shared checkout.
 Standalone execution cannot bypass an active shelf in the same component.
@@ -224,6 +228,15 @@ images remain fenced and are never overwritten by recovery.
 `kvist recover COMPONENT shelf ITEM restart` previews the earlier phases
 that will return to pending. It requires the exact approval from that
 preview, preserves the private copies and journal history, and starts no work.
+
+`kvist recover --all [--approve SHA256]` plans shelf recovery across the
+current project. It lists safe empty rebinds, compatible saved work to
+reverify on a subsequent run, and the phases that would restart. It reports
+skipped items, including publication conflicts or unresolved landings, without
+altering them. Apply the exact preview with one approval; if an individual
+operation changes or fails during application, the command reports it and
+retains earlier successful recoveries. No runner, model, or task starts during
+preview or application. Recovery does not accept or publish shelf changes.
 
 An item releases its dependants only after its validated delta has been
 published and the queue reconciled. Publication is local: it does not push,

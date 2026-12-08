@@ -1480,6 +1480,7 @@ pub(in crate::task_commands) fn record_final_state(
 pub(super) struct ReviewOptions<'a> {
     pub(super) attempt_id: &'a str,
     pub(super) replay_target: Option<&'a str>,
+    pub(super) replay_artifact: Option<&'a str>,
     pub(super) stream: bool,
     pub(super) allow_control: bool,
     pub(super) reverified: &'a [checkpoint::shelves::ReplayVerification],
@@ -1506,7 +1507,11 @@ pub(super) fn execute_review(
 ) -> Result<crate::agent::AgentRunResult> {
     let redactions = evidence_redactions(config);
     let attempt_id = options.attempt_id;
-    let artifact = review_artifact_key(&task.id, attempt_id, options.replay_target);
+    let artifact = review_artifact_key(
+        &task.id,
+        attempt_id,
+        options.replay_artifact.or(options.replay_target),
+    );
     let mut session = crate::agent::review::ReviewSession::new(
         profile,
         role,
