@@ -2375,7 +2375,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in scope-aware runner log routing."
     expected_outcome: "A source review records findings on scope detection, log destination selection, and unchanged protocol streams and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "galla-runtime-routing-contract-tests"
     requirements:
@@ -2383,8 +2383,8 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T19:36:21Z"
-      completed_at: null
+      updated_at: "2026-12-08T20:25:44Z"
+      completed_at: "2026-12-08T20:25:44Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2396,7 +2396,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for scope-aware runner log routing."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for scope-aware runner log routing."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "galla-runtime-routing-source-review"
     requirements:
@@ -2404,8 +2404,8 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T15:06:14Z"
-      completed_at: null
+      updated_at: "2026-12-08T20:28:55Z"
+      completed_at: "2026-12-08T20:28:55Z"
     blocked_reason: null
     recovery_state: null
   - id: "galla-runtime-routing-compliance-review"
@@ -2416,7 +2416,7 @@ tasks:
     purpose: "Establish how observed scope-aware runner log routing corresponds to local intent."
     expected_outcome: "A source-blind comparison traces project and standalone log destinations and preserved runner protocol output and records discrepancies for human arbitration."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "galla-runtime-routing-security-audit"
     requirements:
@@ -2424,7 +2424,7 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-08T20:37:43Z"
+      completed_at: "2026-12-08T20:37:43Z"
     blocked_reason: null
     recovery_state: null
