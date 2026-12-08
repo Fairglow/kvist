@@ -243,20 +243,25 @@ fn every_session_route_uses_the_same_escape_free_dump_policy() {
         vec!["session", id],
         vec!["session", session_path.to_str().unwrap()],
     ] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_blad"))
-            .arg("--log-dir")
-            .arg(temp.path())
-            .args(["--theme", "light", "--color", "always", "--dump"])
-            .args(route)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{:?}", output.stderr);
-        let text = String::from_utf8(output.stdout).unwrap();
+        let dump = |color| {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_blad"))
+                .arg("--log-dir")
+                .arg(temp.path())
+                .args(["--theme", "light", "--dump", "--color", color])
+                .args(&route)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let text = dump("auto");
         assert!(!text.contains('\x1b'), "{text:?}");
         assert!(text.contains("# Answer"));
         assert!(text.contains("bold") && !text.contains("**bold**"));
         assert!(text.contains("fn main()"));
         assert!(text.contains("H₂O x²") && text.contains('┌'), "{text:?}");
+        let styled = dump("always");
+        assert!(styled.contains('\x1b'), "{styled:?}");
     }
 }
 

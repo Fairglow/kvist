@@ -68,8 +68,7 @@ keyboard input. If unavailable, Blad fails before consuming stdin and recommends
 
 With redirected stdout or `--dump`, inputs still render as finite snapshots
 after EOF, without the viewer or automatic reload. Output is escape-free by
-default; `--color always` explicitly opts into styles for redirected output.
-`--dump` always suppresses all styling.
+default; `--color always` explicitly opts into styles for both routes.
 Closing the downstream pipe (for example, `head -n 30`) exits quietly with
 success. Other read/write failures remain errors. Stdin shares the inclusive
 16 MiB input ceiling and single overflow probe; invalid UTF-8 or oversized
@@ -227,7 +226,7 @@ FIFOs/devices and theme files retain the regular-file checks.
 |--------|-------------|
 | `--version`, `-V` | Print version without opening files or loading themes |
 | `--help`, `-h` | Print usage and available options |
-| `--dump` | Output plain text without interactive viewer |
+| `--dump` | Render without the viewer; plain unless `--color always` is set |
 | `--line-numbers` | Show rendered-line numbers in the interactive viewer |
 | `--theme auto\|dark\|light\|terminal` | Appearance; default auto uses file appearance, then `COLORFGBG`, otherwise dark |
 | `--theme-file PATH` | Explicit JSON appearance/palette overrides, up to 64 KiB |
@@ -249,8 +248,8 @@ explicit theme-file background overrides can still add fills.
 Automatic color uses `COLORTERM=truecolor`/`24bit`, then `TERM=*256color*`, then
 the standard sixteen colors. A nonempty `NO_COLOR` disables automatic colors;
 explicit `--color always` overrides it. Monochrome retains emphasis.
-`--dump` removes **all renderer styling**. Authored terminal controls remain
-visible and inert rather than becoming executable escape sequences.
+`--dump` removes **all renderer styling** unless `--color always` is set.
+Authored terminal controls remain visible and inert in either mode.
 
 Appearance and color policy resolve independently:
 
@@ -268,7 +267,6 @@ Appearance and color policy resolve independently:
    selects truecolor, otherwise a `TERM` containing `256color` selects ANSI256,
    otherwise ANSI16. The CLI has no explicit depth selector.
 5. Noninteractive output is escape-free unless `--color always` is explicit.
-   `--dump` overrides every color/style choice with escape-free rendered text.
 
 ### Theme files
 
@@ -350,8 +348,9 @@ and tabs are allowed on delimiter lines. Empty headers, blank metadata lines,
 LF/CRLF and a closing line without a final newline are supported. Both delimiters
 remain visible, while the BOM is omitted. Comments, key order, multiline values
 and indentation are preserved rather than reformatted. Existing code-panel
-themes/color policy apply; `--dump` is escape-free. Long metadata lines remain
-unwrapped and horizontally scrollable, and search includes their displayed text.
+themes/color policy apply; `--dump` is escape-free by default. Long metadata
+lines remain unwrapped and horizontally scrollable, and search includes their
+displayed text.
 
 Metadata is display-only, without YAML/schema validation, alias expansion,
 permission/configuration effects or executable tags. Malformed YAML remains
@@ -952,5 +951,5 @@ There is no external Mermaid executable to install.
 
 Automatic color is disabled for redirected stdout, nonempty `NO_COLOR` and
 `TERM=dumb`. Use `--color always` for intentional colored redirection, or
-`--color never` for monochrome emphasis. `--dump` always overrides color and
-removes styling. `--theme` changes appearance, not color capability.
+`--color never` for monochrome emphasis in the viewer. `--dump` is plain unless
+`--color always` is set. `--theme` changes appearance, not color capability.

@@ -130,14 +130,14 @@ fn theme_file_is_strict_bounded_and_independent_of_plain_policy() {
     let run = |extra: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_blad"))
             .env("COLORTERM", "truecolor")
-            .args(["--color", "always", "--theme-file"])
+            .arg("--theme-file")
             .arg(&theme)
             .args(extra)
             .arg(&doc)
             .output()
             .unwrap()
     };
-    let output = run(&[]);
+    let output = run(&["--color", "always"]);
     assert!(output.status.success(), "{:?}", output.stderr);
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
@@ -145,13 +145,14 @@ fn theme_file_is_strict_bounded_and_independent_of_plain_policy() {
         "{text:?}"
     );
     assert!(text.contains("\x1b[48;5;17m"), "{text:?}");
-    let dark = String::from_utf8(run(&["--theme", "dark"]).stdout).unwrap();
+    let dark = String::from_utf8(run(&["--color", "always", "--theme", "dark"]).stdout).unwrap();
     assert!(dark.contains("\x1b[48;5;236m"), "{dark:?}");
-    assert!(
-        !String::from_utf8(run(&["--dump"]).stdout)
-            .unwrap()
-            .contains('\x1b')
-    );
+    let plain_dump = run(&["--dump"]);
+    assert!(plain_dump.status.success(), "{:?}", plain_dump.stderr);
+    assert!(!plain_dump.stdout.contains(&0x1b));
+    let styled_dump = run(&["--dump", "--color", "always"]);
+    assert!(styled_dump.status.success(), "{:?}", styled_dump.stderr);
+    assert_eq!(String::from_utf8(styled_dump.stdout).unwrap(), text);
     for invalid in [
         r#"{"typo":1}"#.to_string(),
         r#"{"palette":{"heading":"red"}}"#.to_string(),

@@ -8591,10 +8591,43 @@ fn unavailable_capacity_preserves_inference_retry_limits_and_persisted_state() {
         "{diagnostic}"
     );
     assert!(
-        diagnostic.contains("deferred until the next run"),
+        diagnostic.contains("deferred after a reconciled attempt"),
         "{diagnostic}"
     );
-    assert!(!diagnostic.contains("could not persist"), "{diagnostic}");
+    assert!(!diagnostic.contains("Could not persist"), "{diagnostic}");
+
+    let queue = fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap();
+    let task = maerg::task_queue::parse(&queue)
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == "implement-code")
+        .unwrap();
+    assert_eq!(task.status, maerg::task_queue::TaskStatus::Pending);
+    assert!(task.blocked_reason.is_none());
+
+    let journal = fs::read_to_string(
+        project
+            .path()
+            .join("src/.kvist-attempts/implement-code.jsonl"),
+    )
+    .unwrap();
+    let mut events = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let execution = events
+        .by_ref()
+        .find(|event| event["phase"] == "agent-execution")
+        .unwrap();
+    assert_eq!(execution["deferred"], true, "{journal}");
+    assert!(
+        events.any(|event| {
+            event["phase"] == "committed"
+                && event["to_status"] == "pending"
+                && event["deferred_attempt"] == execution["attempt_id"]
+        }),
+        "{journal}"
+    );
 }
 
 #[test]

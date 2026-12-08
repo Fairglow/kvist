@@ -76,8 +76,8 @@ blad export 20261012T120000 --output transcript.md
 
 General options such as `--theme`, `--theme-file`, `--color`, `--math`,
 `--mermaid` and `--diagram-charset` apply to rendered snapshots. `--dump`
-guarantees escape-free rendered snapshot text, including when `--color always`
-is present. Source export is not a rendered dump: it retains Markdown math,
+produces escape-free rendered snapshot text unless `--color always` is set.
+Source export is not a rendered dump: it retains Markdown math,
 code, diagrams and authored controls regardless of rendering options. Treat
 exported content as untrusted source, not sanitized terminal output.
 

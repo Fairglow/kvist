@@ -309,22 +309,24 @@ fn frontmatter_cli_is_general_for_files_and_stdin_and_dump_is_escape_free() {
     let source = "---\ncustom-field: \"**literal**\"\n---\n\n# Body\n";
     std::fs::write(&path, source).unwrap();
     let expected = "---\ncustom-field: \"**literal**\"\n---\n\n# Body\n";
-    for dump in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_blad"));
-        command
-            .args(["--color", "always"])
-            .env("COLORTERM", "truecolor");
-        if dump {
-            command.arg("--dump");
-        }
-        let output = command.arg(&path).output().unwrap();
+    for (args, styled) in [
+        (&["--color", "always"][..], true),
+        (&["--dump"][..], false),
+        (&["--dump", "--color", "always"][..], true),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .args(args)
+            .env("COLORTERM", "truecolor")
+            .arg(&path)
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         let rendered = String::from_utf8(output.stdout).unwrap();
         assert_eq!(tokens(&rendered).text, expected);
-        assert_eq!(rendered.contains('\x1b'), !dump);
+        assert_eq!(rendered.contains('\x1b'), styled, "{rendered:?}");
     }
     let mut child = Command::new(env!("CARGO_BIN_EXE_blad"))
-        .args(["--dump", "--color", "always"])
+        .arg("--dump")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -522,22 +524,24 @@ fn toml_frontmatter_cli_is_general_for_files_and_stdin() {
     let source = "+++\ntitle = \"**literal**\"\nauthor = \"Jane\"\n+++\n\n# Body\n";
     std::fs::write(&path, source).unwrap();
     let expected = "+++\ntitle = \"**literal**\"\nauthor = \"Jane\"\n+++\n\n# Body\n";
-    for dump in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_blad"));
-        command
-            .args(["--color", "always"])
-            .env("COLORTERM", "truecolor");
-        if dump {
-            command.arg("--dump");
-        }
-        let output = command.arg(&path).output().unwrap();
+    for (args, styled) in [
+        (&["--color", "always"][..], true),
+        (&["--dump"][..], false),
+        (&["--dump", "--color", "always"][..], true),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .args(args)
+            .env("COLORTERM", "truecolor")
+            .arg(&path)
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         let rendered = String::from_utf8(output.stdout).unwrap();
         assert_eq!(tokens(&rendered).text, expected);
-        assert_eq!(rendered.contains('\x1b'), !dump);
+        assert_eq!(rendered.contains('\x1b'), styled, "{rendered:?}");
     }
     let mut child = Command::new(env!("CARGO_BIN_EXE_blad"))
-        .args(["--dump", "--color", "always"])
+        .arg("--dump")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

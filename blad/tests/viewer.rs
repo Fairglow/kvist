@@ -1642,6 +1642,7 @@ impl Viewer {
         while Instant::now() < deadline {
             if let Some(status) = self.child.try_wait().unwrap() {
                 assert_eq!(status.code(), Some(1), "{status}");
+                self.read_update(false);
                 let terminal = nix::sys::termios::tcgetattr(&self.slave).unwrap();
                 assert!(
                     terminal
@@ -1807,7 +1808,7 @@ fn editor_rereads_reject_special_oversized_and_substituted_symlink_inputs() {
         viewer.keys(b"e");
         viewer.wait_failure();
         let output = String::from_utf8_lossy(&viewer.raw);
-        assert!(output.contains("Failed to display markdown"), "{output:?}");
+        assert!(output.contains("Failed to display document:"), "{output:?}");
         if kind == "oversized" {
             assert!(output.contains("16777216"), "{output:?}");
         }
@@ -2395,7 +2396,8 @@ fn editor_failures_propagate_and_restore_terminal_state() {
         let mut viewer = Viewer::start_with(&path, 40, 12, false, &[], &[("EDITOR", editor)]);
         viewer.keys(b"e");
         viewer.wait_failure();
-        assert!(String::from_utf8_lossy(&viewer.raw).contains("Failed to display markdown"));
+        let output = String::from_utf8_lossy(&viewer.raw);
+        assert!(output.contains("Failed to display document:"), "{output:?}");
     }
 }
 

@@ -330,6 +330,9 @@ Lead with the latest failed command and its located owners, not an earlier
 repair or generic exhaustion message. Defer repair for a positively located
 missing prerequisite outside the write scope; ordinary assertion failures
 and incomplete or ambiguous diagnostic output are not prerequisite evidence.
+Seed ordinary repair prompts with the command, exit status, and located
+owners; keep captured output on the bounded diagnostics alias rather than
+embedding it in every fresh repair context.
 Translate file locations into flat-suite aliases only for a writer already
 admitted to that suite.
 

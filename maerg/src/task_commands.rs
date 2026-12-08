@@ -6579,6 +6579,7 @@ fn execute_task_under_lock(
                         .filter(|_| agent_outcome::reconciled_verification_failure(&verify_res));
                     let repairable =
                         agent_outcome::repairable(&verify_res) || quality_fix.is_some();
+                    let mut failure_ownership = String::new();
                     if rust_verification
                         && repairable
                         && agent_outcome::reconciled_verification_failure(&verify_res)
@@ -6590,10 +6591,10 @@ fn execute_task_under_lock(
                             &verify_res.stderr,
                         );
                         let flat = task.kind == TaskKind::ContractTest;
-                        let ownership = sites.describe(&write_scope, flat);
-                        if !ownership.is_empty() {
+                        failure_ownership = sites.describe(&write_scope, flat);
+                        if !failure_ownership.is_empty() {
                             verification_cause = format!(
-                                "Latest failed check: `{}` (exit {:?}).\n{ownership}\n{verification_cause}",
+                                "Latest failed check: `{}` (exit {:?}).\n{failure_ownership}\n{verification_cause}",
                                 verify_res.command, verify_res.exit_code
                             );
                         }
@@ -6788,12 +6789,14 @@ fn execute_task_under_lock(
                         };
                         format!(
                             "{prompt}\n\n## Verification Failure (Repair Round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS})\n\
-                         {verification_cause}\n\
+                         `{}` failed with exit code {:?}.\n\
+                         {failure_ownership}\n\
                          {runtime_context}\n\
                          Inspect the diagnostics. For a path inside the approved scope, use `read_file` with a literal `search` \
                          or a line range. Use a component-relative `src/<file>` or, for a flat suite, `tests/<file>`. \
                          Resolve uncertain paths with `list_files`. Edit only owned files using `edit_file` \
                          or `write_file`, then submit `report_result` alone with file evidence for reverification.",
+                            verify_res.command, verify_res.exit_code
                         )
                     };
                     let mut diagnostics = repair::failure_details(
@@ -6864,7 +6867,7 @@ fn execute_task_under_lock(
                         let reason = attempt.cause(
                             Some(&history.cause()),
                             &format!(
-                                "{verification_cause}\n{}\n{}",
+                                "{}\n{verification_cause}\n{}",
                                 repair_run.stderr,
                                 sequence.diagnostics(sequence.last_stop).message()
                             ),

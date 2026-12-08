@@ -93,22 +93,25 @@ fn invalid_explicit_syntax_theme_is_an_error() {
 }
 
 #[test]
-fn cli_dump_forces_plain_output_and_accepts_theme_options() {
+fn cli_dump_is_plain_unless_color_is_explicitly_enabled() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("document.md");
     std::fs::write(&path, "# Heading\n\n**bold**").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_blad"))
-        .args(["--theme", "light", "--color", "always", "--dump"])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
-    assert!(!output.stdout.contains(&0x1b));
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("# Heading")
-    );
+    for (color, styled) in [("auto", false), ("never", false), ("always", true)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .args(["--theme", "light", "--color", color, "--dump"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let rendered = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(rendered.contains('\x1b'), styled, "{rendered:?}");
+        if styled {
+            assert!(rendered.contains("Heading") && rendered.contains("bold"));
+        } else {
+            assert_eq!(rendered, "# Heading\n\nbold\n");
+        }
+    }
 }
 
 #[test]

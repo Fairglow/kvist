@@ -85,21 +85,13 @@ fn rendering_needs_no_runtime_tools_and_does_not_consume_stdin() {
 }
 
 #[test]
-fn cli_projection_opt_outs_keep_source_and_plain_dump_precedence() {
+fn cli_projection_opt_outs_keep_source_in_plain_dumps() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("source.md");
     let source = "$\\alpha  + x^n^$\n\n```mermaid\nflowchart LR\nA --> B\n```";
     std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_blad"))
-        .args([
-            "--dump",
-            "--color",
-            "always",
-            "--math",
-            "source",
-            "--mermaid",
-            "source",
-        ])
+        .args(["--dump", "--math", "source", "--mermaid", "source"])
         .arg(path)
         .output()
         .unwrap();

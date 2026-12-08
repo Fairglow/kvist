@@ -537,7 +537,15 @@ fn non_pipe_stdout_errors_remain_failures() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Failed to display markdown"));
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("Failed to display document:"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains(&std::io::Error::from_raw_os_error(libc::ENOSPC).to_string()),
+        "{diagnostic}"
+    );
 }
 
 #[cfg(feature = "sessions")]
@@ -604,15 +612,27 @@ fn piped_stdin_with_terminal_output_requires_a_controlling_terminal_unless_dumpi
     use std::io::Read;
     input.read_to_string(&mut unread).unwrap();
     assert_eq!(unread, "# Still unread");
-    let pty = nix::pty::openpty(None, None).unwrap();
-    let output = Command::new("/usr/bin/setsid")
-        .args(["--wait", env!("CARGO_BIN_EXE_blad"), "--dump"])
-        .stdin(std::fs::File::open(&path).unwrap())
-        .stdout(pty.slave)
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
+    for color in ["auto", "always"] {
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let output = Command::new("/usr/bin/setsid")
+            .args([
+                "--wait",
+                env!("CARGO_BIN_EXE_blad"),
+                "--dump",
+                "--color",
+                color,
+            ])
+            .stdin(std::fs::File::open(&path).unwrap())
+            .stdout(pty.slave)
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "color={color}: {:?}",
+            output.stderr
+        );
+    }
 }
 #[test]
 fn file_arguments_are_extension_independent_ordered_and_deduplicated() {
