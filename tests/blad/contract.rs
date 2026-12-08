@@ -927,6 +927,253 @@ fn test_standalone_xdg_configuration_loading() {
     );
 }
 
+/// Contract coverage (R-022 / R-023 and CONTRACT.md "Errors and failure
+/// semantics"): standalone configuration layer isolation.
+///
+/// - Standalone configuration merges valid system and user files; a malformed
+///   configuration file — including one containing an unknown `[ui]` key — is
+///   ignored in full, so even its valid-looking entries are not applied.
+/// - The other valid layer still applies and is observable through the themed
+///   heading color (R-022 selects the theme, R-023 resolves its palette).
+/// - Blad emits exactly one actionable stderr diagnostic naming the malformed
+///   file and the parse error, and diagnostics never alter rendered stdout.
+/// - Missing configuration files are silent.
+/// - An explicitly requested invalid theme still fails the run.
+///
+/// The `KVIST_SYSTEM_CONFIG_DIR` environment override isolates the system
+/// configuration root so the test never reads the host's `/etc`.
+#[test]
+fn test_standalone_xdg_malformed_layers_preserve_valid_settings() {
+    let root = tempfile::tempdir().expect("create isolated XDG sandbox");
+    let work = root.path().join("work");
+    let config_home = root.path().join("xdg-config");
+    let system_root = root.path().join("system-config");
+    let state_home = root.path().join("xdg-state");
+    let data_home = root.path().join("xdg-data");
+    let cache_home = root.path().join("xdg-cache");
+    for dir in [
+        &work,
+        &config_home,
+        &system_root,
+        &state_home,
+        &data_home,
+        &cache_home,
+    ] {
+        fs::create_dir_all(dir).expect("create isolated config directory");
+    }
+    let document = work.join("document.md");
+    let document_text = "# Fixture heading\n";
+    fs::write(&document, document_text).expect("write markdown fixture");
+
+    let env: Vec<(String, OsString)> = vec![
+        ("TERM".into(), "xterm-256color".into()),
+        ("COLORTERM".into(), "truecolor".into()),
+        (
+            "XDG_CONFIG_HOME".into(),
+            config_home.as_os_str().to_os_string(),
+        ),
+        (
+            "KVIST_SYSTEM_CONFIG_DIR".into(),
+            system_root.as_os_str().to_os_string(),
+        ),
+        (
+            "XDG_STATE_HOME".into(),
+            state_home.as_os_str().to_os_string(),
+        ),
+        ("XDG_DATA_HOME".into(), data_home.as_os_str().to_os_string()),
+        (
+            "XDG_CACHE_HOME".into(),
+            cache_home.as_os_str().to_os_string(),
+        ),
+    ];
+
+    struct Run {
+        success: bool,
+        stdout: StyledOutput,
+        stderr: String,
+    }
+
+    fn run(env: &[(String, OsString)], work: &Path, extra: &[&str]) -> Run {
+        let output = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .args(["--color", "always"])
+            .args(extra)
+            .arg(work.join("document.md"))
+            .current_dir(work)
+            .envs(env.iter().map(|(name, value)| (name, value)))
+            .env_remove("NO_COLOR")
+            .output()
+            .expect("run Blad with isolated configuration");
+        Run {
+            success: output.status.success(),
+            stdout: StyledOutput::parse(
+                &String::from_utf8(output.stdout).expect("Blad stdout is UTF-8"),
+            ),
+            stderr: String::from_utf8(output.stderr).expect("Blad stderr is UTF-8"),
+        }
+    }
+
+    fn write_config(root: &Path, contents: &str) {
+        let kvist = root.join("kvist");
+        fs::create_dir_all(kvist.join("themes")).expect("create kvist config directories");
+        fs::write(kvist.join("config.toml"), contents).expect("write config.toml");
+    }
+
+    fn write_theme(root: &Path, name: &str, heading: &str) {
+        fs::write(
+            root.join("kvist")
+                .join("themes")
+                .join(format!("{name}.toml")),
+            format!("[palette]\nheading = \"{heading}\"\n"),
+        )
+        .expect("write theme");
+    }
+
+    /// The malformed-layer diagnostic: exactly one non-empty stderr line,
+    /// naming the malformed file and describing the parse error.
+    fn assert_single_diagnostic(stderr: &str, file: &Path) {
+        let lines: Vec<&str> = stderr
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "exactly one diagnostic is expected on stderr, got: {stderr:?}"
+        );
+        let line = lines[0];
+        assert!(
+            line.contains(&file.display().to_string()),
+            "the diagnostic must name the malformed file {:?}: {line:?}",
+            file
+        );
+        let lowered = line.to_lowercase();
+        assert!(
+            lowered.contains("parse")
+                || lowered.contains("error")
+                || lowered.contains("invalid")
+                || lowered.contains("unknown"),
+            "the diagnostic must describe the parse error to be actionable: {line:?}"
+        );
+    }
+
+    // The system fixture palette (#ff00aa) and the user fixture palette
+    // (#00aaff) differ, so the rendered heading color identifies which layer
+    // survived; each malformed file also carries a valid-looking theme
+    // selection for the *other* fixture, which must not leak through.
+    let system_heading = Color::Rgb(255, 0, 170);
+    let user_heading = Color::Rgb(0, 170, 255);
+
+    // Missing configuration files are silent: with neither layer present the
+    // run succeeds and stderr stays empty (CONTRACT.md "Errors and failure
+    // semantics": "A missing configuration file is silent.").
+    let baseline = run(&env, &work, &[]);
+    assert!(
+        baseline.success,
+        "standalone Blad must succeed with no configuration: {}",
+        baseline.stderr
+    );
+    assert!(
+        baseline.stderr.trim().is_empty(),
+        "missing configuration files must be silent, stderr was: {:?}",
+        baseline.stderr
+    );
+    assert_eq!(
+        baseline.stdout.text.trim_end(),
+        "# Fixture heading",
+        "the unconfigured run renders the fixture heading verbatim"
+    );
+    let baseline_heading = baseline.stdout.styles_for("# Fixture heading");
+
+    // Case 1 — malformed user layer, valid system layer. The user file mixes
+    // an unknown `[ui]` key with a valid-looking theme selection; it must be
+    // ignored in full, leaving the system layer's theme in effect.
+    write_config(&system_root, "[ui]\ncustom_theme = \"system-fixture\"\n");
+    write_theme(&system_root, "system-fixture", "#ff00aa");
+    write_config(
+        &config_home,
+        "[ui]\ncustom_theme = \"user-fixture\"\nbogus_ui_key = 42\n",
+    );
+    write_theme(&config_home, "user-fixture", "#00aaff");
+
+    let system_valid = run(&env, &work, &[]);
+    assert!(
+        system_valid.success,
+        "a malformed user layer must not fail the run: {}",
+        system_valid.stderr
+    );
+    assert_single_diagnostic(
+        &system_valid.stderr,
+        &config_home.join("kvist").join("config.toml"),
+    );
+    assert_eq!(
+        system_valid.stdout.text, baseline.stdout.text,
+        "diagnostics must not alter the rendered stdout"
+    );
+    let heading = system_valid.stdout.styles_for("# Fixture heading");
+    assert!(
+        heading
+            .iter()
+            .any(|style| style.foreground == Some(system_heading)),
+        "the valid system layer must still apply after the malformed user layer is ignored (R-022/R-023); got {heading:?}"
+    );
+    assert!(
+        !heading
+            .iter()
+            .any(|style| style.foreground == Some(user_heading)),
+        "the malformed user layer must be ignored atomically, including its valid-looking entries; got {heading:?}"
+    );
+    assert_ne!(
+        heading, baseline_heading,
+        "the surviving system theme must change the heading styling"
+    );
+
+    // Case 2 — valid user layer, malformed system layer (the mirror). Only
+    // the user fixture palette may appear.
+    write_config(
+        &system_root,
+        "[ui]\ncustom_theme = \"system-fixture\"\nbroken_ui_key = true\n",
+    );
+    write_config(&config_home, "[ui]\ncustom_theme = \"user-fixture\"\n");
+
+    let user_valid = run(&env, &work, &[]);
+    assert!(
+        user_valid.success,
+        "a malformed system layer must not fail the run: {}",
+        user_valid.stderr
+    );
+    assert_single_diagnostic(
+        &user_valid.stderr,
+        &system_root.join("kvist").join("config.toml"),
+    );
+    assert_eq!(
+        user_valid.stdout.text, baseline.stdout.text,
+        "diagnostics must not alter the rendered stdout"
+    );
+    let heading = user_valid.stdout.styles_for("# Fixture heading");
+    assert!(
+        heading
+            .iter()
+            .any(|style| style.foreground == Some(user_heading)),
+        "the valid user layer must still apply after the malformed system layer is ignored (R-022/R-023); got {heading:?}"
+    );
+    assert!(
+        !heading
+            .iter()
+            .any(|style| style.foreground == Some(system_heading)),
+        "the malformed system layer must be ignored atomically, including its valid-looking entries; got {heading:?}"
+    );
+
+    // An explicitly requested invalid theme still fails, even with a valid
+    // user configuration layer present (CONTRACT.md: "An explicitly requested
+    // invalid theme still fails.").
+    let explicit_invalid = run(&env, &work, &["--theme", "no-such-theme-blad-test"]);
+    assert!(
+        !explicit_invalid.success,
+        "an explicitly requested invalid theme must not be treated as success"
+    );
+}
+
 /// Contract coverage (R-019 / R-020 / CONTRACT.md `blad.library/v1`):
 /// embedding `DocumentViewer` into a host application that owns the buffer.
 ///

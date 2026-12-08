@@ -136,29 +136,23 @@ fn render_options_in(
     let mut theme_name = explicit_theme.map(str::to_string);
     let mut custom = None;
     let mut line_numbers = cli.line_numbers;
-    match xdg_config::load_from(config_paths.iter().cloned()) {
-        Ok(config) => {
-            if theme_name.is_none() {
-                theme_name = config.ui.theme;
-            }
-            // A configured custom theme is advisory: an unreadable one falls
-            // back to defaults instead of breaking zero-setup execution.
-            if let Some(name) = config.ui.custom_theme.as_deref() {
-                custom = load_custom_theme(name, theme_paths).ok().flatten();
-            }
-            if config.ui.line_numbers == Some(true) {
-                line_numbers = true;
-            }
-        }
-        Err(error) if explicit_theme.is_none() => {
-            // Invalid configuration is reported but never blocks zero-setup
-            // execution; explicit theme selections still fail loudly.
-            eprintln!(
-                "Failed to load configuration: {}",
-                error.to_string().escape_debug()
-            );
-        }
-        Err(error) => return Err(error),
+    // Each layer parses independently: a malformed layer is reported once on
+    // stderr and skipped, while every valid layer still applies (R-022).
+    let loaded = xdg_config::load_from(config_paths.iter().cloned())?;
+    for issue in &loaded.issues {
+        eprintln!("{issue}");
+    }
+    let config = loaded.config;
+    if theme_name.is_none() {
+        theme_name = config.ui.theme;
+    }
+    // A configured custom theme is advisory: an unreadable one falls back to
+    // defaults instead of breaking zero-setup execution.
+    if let Some(name) = config.ui.custom_theme.as_deref() {
+        custom = load_custom_theme(name, theme_paths).ok().flatten();
+    }
+    if config.ui.line_numbers == Some(true) {
+        line_numbers = true;
     }
     let mut theme_choice = ThemeChoice::Auto;
     let mut explicit_builtin = false;
@@ -522,7 +516,7 @@ mod tests {
         .unwrap();
 
         // Absent user configuration preserves the system layer.
-        let config = xdg_config::load_from(paths()).unwrap();
+        let config = xdg_config::load_from(paths()).unwrap().config;
         assert_eq!(config.ui.line_numbers, Some(true));
         assert_eq!(config.ui.custom_theme.as_deref(), Some("systemic"));
         assert_eq!(config.ui.theme, None);
@@ -534,7 +528,7 @@ mod tests {
             "[ui]\ntheme = \"light\"\nline_numbers = false\n",
         )
         .unwrap();
-        let config = xdg_config::load_from(paths()).unwrap();
+        let config = xdg_config::load_from(paths()).unwrap().config;
         assert_eq!(config.ui.theme.as_deref(), Some("light"));
         assert_eq!(config.ui.line_numbers, Some(false));
         assert_eq!(config.ui.custom_theme.as_deref(), Some("systemic"));

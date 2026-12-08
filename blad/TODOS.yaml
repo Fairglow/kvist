@@ -3881,14 +3881,14 @@ tasks:
     purpose: "Preserve zero-setup standalone use without hiding malformed configuration."
     expected_outcome: "A valid layer remains effective when the other layer is malformed; one diagnostic per skipped layer includes its path and parse reason and does not change stdout."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#R-022"
     timestamps:
       created_at: "2026-12-08T22:10:24Z"
-      updated_at: "2026-12-08T22:10:24Z"
-      completed_at: null
+      updated_at: "2026-12-08T22:24:04Z"
+      completed_at: "2026-12-08T22:24:04Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-malformed-layer-contract-tests"
@@ -3899,7 +3899,7 @@ tasks:
     purpose: "Verify that the chosen failure policy is externally observable without inspecting implementation."
     expected_outcome: "The CLI preserves valid settings and rendered stdout, diagnoses only the malformed layer, and does not treat an explicit invalid theme as success."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-isolate-malformed-layers"
     requirements:
@@ -3909,8 +3909,8 @@ tasks:
       - "test_standalone_xdg_malformed_layers_preserve_valid_settings"
     timestamps:
       created_at: "2026-12-08T22:10:24Z"
-      updated_at: "2026-12-08T22:10:24Z"
-      completed_at: null
+      updated_at: "2026-12-08T22:32:15Z"
+      completed_at: "2026-12-08T22:32:15Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-malformed-layer-source-review"
@@ -3921,7 +3921,7 @@ tasks:
     purpose: "Verify maintainability and identify any remaining user-visible defect."
     expected_outcome: "A source review records actionable defects or their absence without claiming acceptance."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-malformed-layer-contract-tests"
     requirements:
@@ -3929,8 +3929,8 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-08T22:10:24Z"
-      updated_at: "2026-12-08T22:10:24Z"
-      completed_at: null
+      updated_at: "2026-12-08T22:38:08Z"
+      completed_at: "2026-12-08T22:38:08Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-malformed-layer-security-audit"
@@ -3941,15 +3941,15 @@ tasks:
     purpose: "Make sure graceful failure does not widen file authority or leak unsafe output."
     expected_outcome: "An independent audit records findings about bounded reads and diagnostic safety."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-malformed-layer-source-review"
     requirements:
       - "REQUIREMENTS.md#R-022"
     timestamps:
       created_at: "2026-12-08T22:10:24Z"
-      updated_at: "2026-12-08T22:10:24Z"
-      completed_at: null
+      updated_at: "2026-12-08T22:45:26Z"
+      completed_at: "2026-12-08T22:45:26Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-malformed-layer-compliance-review"
@@ -3960,7 +3960,7 @@ tasks:
     purpose: "Preserve independent compliance evaluation before the original review resumes."
     expected_outcome: "The review identifies any mismatch and limits of evidence without altering intent or tests."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-malformed-layer-security-audit"
     requirements:
@@ -3968,8 +3968,8 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-08T22:10:24Z"
-      updated_at: "2026-12-08T22:10:24Z"
-      completed_at: null
+      updated_at: "2026-12-08T22:55:04Z"
+      completed_at: "2026-12-08T22:55:04Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-source-review"
