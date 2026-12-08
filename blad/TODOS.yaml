@@ -3431,7 +3431,7 @@ tasks:
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-07T22:08:41Z"
+      updated_at: "2026-12-08T19:36:17Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3868,7 +3868,7 @@ tasks:
       - "test_standalone_xdg_configuration_loading"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T15:06:15Z"
+      updated_at: "2026-12-08T19:36:19Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3890,10 +3890,11 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-08T19:36:19Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "blad-xdg-config-security-audit"
     item: "standalone-xdg-config"
     title: "security_audit: verify standalone-xdg-config security invariants"
