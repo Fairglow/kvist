@@ -3409,7 +3409,7 @@ tasks:
     purpose: "Make Blad a faithful, highlighted viewer for complete source and data files without changing their meaning or layout."
     expected_outcome: "With color enabled, JSON, TOML, YAML (.yaml and .yml), Rust, Go, C, C++, JavaScript and unified .diff/.patch samples are visibly styled. All other bundled syntect syntaxes remain selectable. A recognized file is treated as one document in its selected language, including multiline constructs; indentation, blank lines, comments, punctuation and Markdown-looking text stay literal. No parser-driven reserialization or indentation changes. Explicit syntax still wins, known extensions precede shebangs, unsupported input remains inert, and existing wrapping, line numbers, color-off behavior and Markdown stay intact."
     kind: implementation
-    status: completed
+    status: pending
     depends_on:
       - "blad-diff-log-contract-tests"
       - "blad-polyglot-source-contract-tests"
@@ -3431,8 +3431,8 @@ tasks:
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-07T22:55:40Z"
-      completed_at: "2026-12-07T22:55:40Z"
+      updated_at: "2026-12-07T22:08:41Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3857,7 +3857,7 @@ tasks:
     purpose: "Independently verify standalone Blad preferences and themes through its public interface."
     expected_outcome: "Zero pollution test passes and XDG theme values are honored."
     kind: contract-test
-    status: completed
+    status: pending
     depends_on:
       - "blad-xdg-config-implement-code"
     requirements:
@@ -3868,8 +3868,8 @@ tasks:
       - "test_standalone_xdg_configuration_loading"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T16:37:23Z"
-      completed_at: "2026-12-08T16:37:23Z"
+      updated_at: "2026-12-08T15:06:15Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3881,7 +3881,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in standalone Blad preferences and themes."
     expected_outcome: "A source review records findings on configuration precedence, theme lookup, and initialization errors and identifies any required follow-up."
     kind: source-review
-    status: blocked
+    status: pending
     depends_on:
       - "blad-xdg-config-contract-tests"
     requirements:
@@ -3890,9 +3890,9 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T16:38:49Z"
+      updated_at: "2026-12-02T16:00:00Z"
       completed_at: null
-    blocked_reason: "verification hold: complete named public-contract cases exceed the review evidence budget; narrow the named test scope and retry"
+    blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-security-audit"
     item: "standalone-xdg-config"
