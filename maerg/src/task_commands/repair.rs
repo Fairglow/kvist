@@ -1,7 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use super::{AttemptWriteScope, TaskContext, TaskSource, VerificationResult, digest};
+use super::{AttemptWriteScope, TaskSource, VerificationResult, digest};
 
 pub(super) struct FailureSites {
     paths: BTreeSet<PathBuf>,
@@ -69,6 +69,30 @@ impl FailureSites {
             }
             if format && !stderr.trim().is_empty() && !located_error {
                 sites.unknown = true;
+            }
+        } else if command.starts_with("cargo test ") {
+            let cases = failed_cases(stdout);
+            if cases.is_empty()
+                || !stdout
+                    .lines()
+                    .any(|line| line.starts_with("test result: FAILED."))
+            {
+                add("");
+            }
+            for evidence in cases.values() {
+                let location = evidence
+                    .and_then(|(location, message)| {
+                        let message = message?;
+                        // An ordinary assertion in a public suite can expose a
+                        // defect in the implementation; it is not a prerequisite.
+                        message
+                            .contains("requires the outer Linux host Rust lane")
+                            .then_some(location)
+                    })
+                    .and_then(|location| location.strip_suffix(':'))
+                    .and_then(path_before_coordinate)
+                    .and_then(path_before_coordinate);
+                add(location.unwrap_or_default());
             }
         } else {
             sites.unknown = true;
@@ -156,44 +180,57 @@ fn rust_source_path(path: &Path) -> Option<PathBuf> {
 
 pub(super) fn broker_diagnostics(
     outcome: &VerificationResult,
-    context: &TaskContext,
+    source: TaskSource<'_>,
+    suite: Option<&Path>,
 ) -> VerificationResult {
-    let workspace_component = context
+    let workspace_component = source
         .component_dir
-        .strip_prefix(&context.project_dir)
+        .strip_prefix(source.project_dir)
         .ok()
         .and_then(Path::to_str)
         .unwrap_or_default()
         .trim_matches(['.', '/']);
-    let prefix = if workspace_component.is_empty() {
-        "/rust/project/".to_owned()
-    } else {
-        format!("/rust/project/{workspace_component}/")
-    };
+    let suite = suite.and_then(|path| path.strip_prefix(source.project_dir).ok());
     let mut outcome = outcome.clone();
     for stream in [&mut outcome.stdout, &mut outcome.stderr] {
-        let relative_prefix = format!("{workspace_component}/");
         let mut rewritten = String::with_capacity(stream.len());
         for line in stream.split_inclusive('\n') {
             let trimmed = line.trim_start();
             let location = ["--> ", "::: ", "Diff in "]
                 .into_iter()
-                .find_map(|marker| trimmed.strip_prefix(marker));
+                .find_map(|marker| trimmed.strip_prefix(marker))
+                .or_else(|| {
+                    (trimmed.starts_with("thread '") || trimmed.starts_with("- "))
+                        .then(|| trimmed.split_once(" panicked at ").map(|(_, path)| path))
+                        .flatten()
+                });
             if let Some(location) = location
-                && let Some(local) = location.strip_prefix(&prefix).or_else(|| {
-                    if workspace_component.is_empty() {
-                        None
-                    } else {
-                        location.strip_prefix(&relative_prefix)
-                    }
-                })
-                && (local.starts_with("src/") || local.starts_with("tests/"))
+                && let Some((file, tail)) = location.split_once(':')
+                && let Some(path) = project_path(source, file)
             {
-                rewritten.push_str(&line[..line.len() - location.len()]);
-                rewritten.push_str(local);
-            } else {
-                rewritten.push_str(line);
+                let alias = match suite {
+                    Some(suite) => path.strip_prefix(suite).ok().and_then(|relative| {
+                        crate::contract_tests::only_name(relative)
+                            .map(|name| Path::new("tests").join(name))
+                    }),
+                    None => path
+                        .strip_prefix(workspace_component)
+                        .ok()
+                        .and_then(|relative| {
+                            (relative.starts_with("src") || relative.starts_with("tests"))
+                                .then(|| relative.to_owned())
+                        }),
+                };
+                if let Some(alias) = alias.and_then(|path| path.into_os_string().into_string().ok())
+                {
+                    rewritten.push_str(&line[..line.len() - location.len()]);
+                    rewritten.push_str(&alias);
+                    rewritten.push(':');
+                    rewritten.push_str(tail);
+                    continue;
+                }
             }
+            rewritten.push_str(line);
         }
         *stream = rewritten;
     }
@@ -296,11 +333,7 @@ pub(super) fn failure_excerpt(value: String, redactions: &[String], limit: usize
     format!("{}{OMITTED}{}", &value[..head], &value[tail..])
 }
 
-pub(super) fn failed_test_output(value: String, redactions: &[String], limit: usize) -> String {
-    use std::collections::BTreeMap;
-    use std::fmt::Write as _;
-
-    let value = super::redact_bounded(value, redactions, usize::MAX);
+fn failed_cases(value: &str) -> BTreeMap<&str, Option<(&str, Option<&str>)>> {
     let mut cases: BTreeMap<_, _> = value
         .lines()
         .filter_map(|line| {
@@ -310,10 +343,6 @@ pub(super) fn failed_test_output(value: String, redactions: &[String], limit: us
             ))
         })
         .collect();
-    if cases.is_empty() {
-        return failure_excerpt(value, &[], limit);
-    }
-
     let mut lines = value.lines().peekable();
     while let Some(line) = lines.next() {
         let Some((thread, location)) = line
@@ -334,6 +363,14 @@ pub(super) fn failed_test_output(value: String, redactions: &[String], limit: us
             *evidence = Some((location, message));
         }
     }
+    cases
+}
+
+pub(super) fn failed_test_output(value: String, redactions: &[String], limit: usize) -> String {
+    use std::fmt::Write as _;
+
+    let value = super::redact_bounded(value, redactions, usize::MAX);
+    let cases = failed_cases(&value);
 
     let mut summary = format!("Failing libtest cases ({} observed):\n", cases.len());
     let mut shown = 0;
@@ -377,6 +414,7 @@ pub(super) fn failure_details(outcome: &VerificationResult, redactions: &[String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task_commands::TaskContext;
 
     #[test]
     fn an_external_rust_error_is_not_a_local_repair() {
@@ -496,22 +534,92 @@ mod tests {
 
     #[test]
     fn broker_diagnostics_rebase_owned_locations_without_rewriting_external_paths() {
+        let project = tempfile::tempdir().unwrap();
         let context = TaskContext {
-            project_dir: "/project".into(),
-            component_dir: "/project/maerg".into(),
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("maerg"),
             component_path: "maerg".into(),
         };
+        std::fs::create_dir_all(context.component_dir.join("src")).unwrap();
+        std::fs::write(context.component_dir.join("src/lib.rs"), "").unwrap();
         let outcome = VerificationResult {
             stdout: "Diff in /rust/project/maerg/tests/cli.rs:15:\n".into(),
             stderr: " --> maerg/src/lib.rs:3:7\n ::: /rust/project/blad/src/lib.rs:4:2\n".into(),
             ..outcome()
         };
-        let rebased = broker_diagnostics(&outcome, &context);
+        let rebased = broker_diagnostics(&outcome, context.source(), None);
         assert_eq!(rebased.stdout, "Diff in tests/cli.rs:15:\n");
         assert_eq!(
             rebased.stderr,
             " --> src/lib.rs:3:7\n ::: /rust/project/blad/src/lib.rs:4:2\n"
         );
+    }
+
+    #[test]
+    fn failed_external_fixture_gets_an_owner_but_assertions_do_not() {
+        let project = tempfile::tempdir().unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("maerg"),
+            component_path: "maerg".into(),
+        };
+        let suite = project.path().join("tests/maerg");
+        std::fs::create_dir_all(&suite).unwrap();
+        std::fs::write(suite.join("detached.rs"), "").unwrap();
+        let scope = [AttemptWriteScope {
+            path: "maerg/src".into(),
+            pre_digest: String::new(),
+        }];
+        let output = |message: &str| {
+            format!(
+                "test detached::fixture ... FAILED\nthread 'detached::fixture' (5) panicked at tests/maerg/detached.rs:880:5:\n{message}\ntest result: FAILED. 0 passed; 1 failed\n"
+            )
+        };
+        let prerequisite = output(
+            "detached shelf fixture requires the outer Linux host Rust lane: launch `/usr/bin/rustup show active-toolchain`: No such file or directory (os error 2)",
+        );
+        let observe = |stdout: &str| {
+            FailureSites::observe(
+                context.source(),
+                "cargo test --offline --locked",
+                stdout,
+                "",
+            )
+        };
+        let sites = observe(&prerequisite);
+        assert!(sites.external_only(&scope, false));
+        assert!(
+            sites
+                .describe(&scope, false)
+                .contains("tests/maerg/detached.rs")
+        );
+        assert!(
+            !observe(&output(
+                "assertion failed: implementation behaved incorrectly"
+            ))
+            .external_only(&scope, false)
+        );
+        assert!(
+            !observe(&output("called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: \"No such file or directory\" }"))
+                .external_only(&scope, false)
+        );
+        assert!(
+            !observe(&format!("{prerequisite}\ntest second ... FAILED"))
+                .external_only(&scope, false)
+        );
+
+        let outcome = VerificationResult {
+            stdout: prerequisite,
+            ..outcome()
+        };
+        let writer = broker_diagnostics(&outcome, context.source(), Some(&suite));
+        assert!(
+            writer
+                .stdout
+                .contains("panicked at tests/detached.rs:880:5:")
+        );
+        let implementer = broker_diagnostics(&outcome, context.source(), None);
+        assert_eq!(implementer.stdout, outcome.stdout);
     }
 
     #[test]

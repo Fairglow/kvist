@@ -28,7 +28,7 @@ pub struct Cli {
     #[cfg(feature = "sessions")]
     log_dir: Option<PathBuf>,
 
-    /// Output plain text without paging; stdin waits for EOF
+    /// Output without paging; plain unless --color always is explicit
     #[clap(long, global = true)]
     dump: bool,
 
@@ -49,7 +49,7 @@ pub struct Cli {
     #[clap(long, global = true, value_name = "PATH")]
     theme_file: Option<PathBuf>,
 
-    /// Color policy; plain dumps always override this setting
+    /// Color policy for viewing and dumps
     #[clap(long, global = true, value_enum, default_value = "auto")]
     color: ColorChoice,
 
@@ -217,8 +217,8 @@ fn render_options_in(
     let options = RenderOptions {
         theme,
         color_depth,
-        plain: cli.dump
-            || (!std::io::stdout().is_terminal() && !matches!(cli.color, ColorChoice::Always)),
+        plain: (cli.dump || !std::io::stdout().is_terminal())
+            && !matches!(cli.color, ColorChoice::Always),
         math: cli.math,
         mermaid: cli.mermaid,
         mermaid_tree: cli.mermaid_tree,
@@ -342,10 +342,13 @@ fn main() {
         report_io("read session", run_session_command(command, &cli, &options));
         return;
     }
-    report_io(
-        "display markdown",
-        display::view_files_with_options(&cli.files, line_numbers, &options, cli.syntax.as_deref()),
-    );
+    let syntax = cli.syntax.as_deref();
+    let result = if cli.dump {
+        display::dump_files_with_options(&cli.files, &options, syntax)
+    } else {
+        display::view_files_with_options(&cli.files, line_numbers, &options, syntax)
+    };
+    report_io("display document", result);
 }
 
 #[cfg(feature = "sessions")]

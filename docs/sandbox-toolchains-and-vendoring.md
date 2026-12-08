@@ -360,6 +360,20 @@ before rerunning, rather than weakening the scope checks.
 
 Run the full workspace suite on the host (locally or in CI). The suite includes
 trials that start a real Galla sandbox, so those trials must start outside it.
+Verified runner copies use owner-only temporary directories outside the
+project and its VCS worktree. An existing absolute `KVIST_TEMPORARY_DIR`
+overrides the location; otherwise Kvist uses a valid outside-checkout
+`TMPDIR` or `/tmp`. On a host with non-executable temporary storage, point
+`KVIST_TEMPORARY_DIR` at a private directory on an executable filesystem.
+
+Maerg's detached-shelf public fixtures use a fake runner but still exercise
+production Rust readiness. Run them in the workspace's outer Linux host lane,
+with `/usr/bin/rustup` and a host toolchain including rustfmt and Clippy:
+
+```bash
+cargo test --offline --locked -p kvist-maerg --test kvist-contract detached_task_shelves::
+```
+
 Galla's own tests have two explicit lanes:
 
 ```bash

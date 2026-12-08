@@ -53,6 +53,14 @@ request MUST fail closed.
 
 ## Functional requirements
 
+### SR-REQ-STANDALONE-LOG-ROUTING
+
+When no usable scoped runner log is available, Galla MUST diagnose the
+logging failure on stderr without redirecting logs to the working directory,
+writing to protocol stdout, or changing the execution result. Verify this
+with missing and invalid standalone state configuration and an unusable log
+destination, in addition to successful project and standalone routing.
+
 ### SR-REQ-NATIVE-CARGO-CACHE
 
 Protected Cargo verification MUST resolve native registry index, archives,

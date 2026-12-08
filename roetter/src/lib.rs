@@ -12,7 +12,9 @@ pub mod review;
 pub mod rust;
 pub mod vendoring;
 
+pub use fs::{StateScope, state_root};
 pub use limits::VendorLimits;
+pub use rust::cache::{cache_operation_lock, cache_receipt};
 
 /// Shared dependency failure domains, without captured subprocess payloads.
 #[derive(Debug, thiserror::Error)]

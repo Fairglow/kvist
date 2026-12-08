@@ -87,43 +87,52 @@ pub fn view_files_with_options(
     syntax: Option<&str>,
 ) -> io::Result<()> {
     let interactive = is_tty() && !options.plain;
-    let keyboard = if interactive && !is_stdin_tty() {
+    if !interactive {
+        return dump_files_with_options(paths, options, syntax);
+    }
+    let keyboard = if !is_stdin_tty() {
         Some(require_controlling_terminal()?)
     } else {
         None
     };
-    let files = load_files(paths, interactive)?;
-    if interactive {
-        let stream = if files
-            .iter()
-            .any(|file| file.path.is_none() && file.descriptor.is_none())
-        {
-            let keyboard = keyboard.as_ref().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "stdin paging requires redirected input",
-                )
-            })?;
-            Some(StdinStream::take_stdin(keyboard)?)
-        } else {
-            None
-        };
-        run_open_files(files, line_numbers, None, options, stream, syntax)
+    let files = load_files(paths, true)?;
+    let stream = if files
+        .iter()
+        .any(|file| file.path.is_none() && file.descriptor.is_none())
+    {
+        let keyboard = keyboard.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "stdin paging requires redirected input",
+            )
+        })?;
+        Some(StdinStream::take_stdin(keyboard)?)
     } else {
-        let renderer = MarkdownRenderer::with_options(options.clone());
-        let mut stdout = io::stdout().lock();
-        for file in files {
-            let syntax = document_syntax(syntax, file.path.as_deref(), &file.content);
-            renderer.render_document(&file.content, syntax, &mut stdout)?;
-            if !matches!(syntax, DocumentSyntax::Markdown)
-                && !file.content.is_empty()
-                && !file.content.ends_with('\n')
-            {
-                writeln!(stdout)?;
-            }
+        None
+    };
+    run_open_files(files, line_numbers, None, options, stream, syntax)
+}
+
+/// Write files directly to stdout with the selected rendering and no pager.
+pub fn dump_files_with_options(
+    paths: &[std::path::PathBuf],
+    options: &RenderOptions,
+    syntax: Option<&str>,
+) -> io::Result<()> {
+    let files = load_files(paths, false)?;
+    let renderer = MarkdownRenderer::with_options(options.clone());
+    let mut stdout = io::stdout().lock();
+    for file in files {
+        let syntax = document_syntax(syntax, file.path.as_deref(), &file.content);
+        renderer.render_document(&file.content, syntax, &mut stdout)?;
+        if !matches!(syntax, DocumentSyntax::Markdown)
+            && !file.content.is_empty()
+            && !file.content.ends_with('\n')
+        {
+            writeln!(stdout)?;
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn document_syntax(

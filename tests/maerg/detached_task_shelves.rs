@@ -70,6 +70,27 @@ fn contract_detached_task_shelves_status_reports_uncommitted_task_definitions() 
 }
 
 #[test]
+fn contract_detached_deferred_attempt_is_parked_without_stopping_independent_work() {
+    let gateway = Gateway::start_with_deferral(true);
+    let project = Project::new(&gateway.address.to_string());
+    enable_shelves(&project);
+    let output = project.checked(&["task", "run", "src"]);
+    assert!(output.contains("pending (attempt parked)"), "{output}");
+    project.assert_phase(FIRST, "implement-code", "pending", &output);
+    assert!(
+        project
+            .journal(FIRST, "implement-code")
+            .contains("\"deferred\":true")
+    );
+    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    assert_eq!(project.read(TRACKED), ORIGINAL);
+
+    project.assert_phase(SECOND, "implement-code", "completed", &output);
+    assert_eq!(project.read(PEER), PEER_EDIT);
+    assert_eq!(project.read(TRACKED), ORIGINAL);
+}
+
+#[test]
 fn contract_detached_clean_checkout() {
     const OUTSIDE: &str = "operator.txt";
     const UNTRACKED: &str = "src/src/operator-note.txt";
@@ -878,13 +899,18 @@ context_limit = 131072
     }
 
     fn provision_rust_resources(&self) {
-        let active = Command::new("rustup")
+        const RUSTUP: &str = "/usr/bin/rustup";
+        const HOST_LANE: &str = "detached shelf fixture requires the outer Linux host Rust lane";
+        let active = Command::new(RUSTUP)
             .args(["show", "active-toolchain"])
+            .env("RUSTUP_AUTO_INSTALL", "0")
             .output()
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!("{HOST_LANE}: launch `{RUSTUP} show active-toolchain`: {error}")
+            });
         assert!(
             active.status.success(),
-            "rustup show active-toolchain: {active:?}"
+            "{HOST_LANE}: `{RUSTUP} show active-toolchain`: {active:?}"
         );
         let active = String::from_utf8(active.stdout).unwrap();
         let toolchain = active.split_whitespace().next().unwrap();
@@ -901,13 +927,18 @@ context_limit = 131072
         fs::create_dir_all(rust.join("bin")).unwrap();
         fs::create_dir_all(rust.join("lib/rustlib")).unwrap();
         fs::create_dir(self.scratch.path().join(".cargo")).unwrap();
-        let sysroot = Command::new("rustc")
-            .args(["--print", "sysroot"])
+        let sysroot = Command::new(RUSTUP)
+            .args(["run", toolchain, "rustc", "--print", "sysroot"])
+            .env("RUSTUP_AUTO_INSTALL", "0")
             .output()
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{HOST_LANE}: launch `{RUSTUP} run {toolchain} rustc --print sysroot`: {error}"
+                )
+            });
         assert!(
             sysroot.status.success(),
-            "rustc --print sysroot: {sysroot:?}"
+            "{HOST_LANE}: `{RUSTUP} run {toolchain} rustc --print sysroot`: {sysroot:?}"
         );
         let sysroot = String::from_utf8(sysroot.stdout).unwrap();
         let installed = Path::new(sysroot.trim()).join("lib/rustlib");
@@ -916,7 +947,9 @@ context_limit = 131072
                 installed.join(manifest),
                 rust.join("lib/rustlib").join(manifest),
             )
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!("{HOST_LANE}: copy Rustup manifest `{manifest}`: {error}")
+            });
         }
         // The fake runner never builds Rust. Supply local, version-only tools
         // so the normal Rustup discovery can run without the host's caches.
@@ -940,13 +973,15 @@ context_limit = 131072
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let configured = self
-            .command("rustup")
+            .command(RUSTUP)
             .args(["default", toolchain])
             .output()
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!("{HOST_LANE}: launch `{RUSTUP} default {toolchain}`: {error}")
+            });
         assert!(
             configured.status.success(),
-            "configure disposable Rustup: {configured:?}"
+            "{HOST_LANE}: configure disposable Rustup: {configured:?}"
         );
     }
 
@@ -1318,6 +1353,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_deferral(false)
+    }
+
+    fn start_with_deferral(defer_first: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1333,7 +1372,13 @@ impl Gateway {
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
-                answer(stream.unwrap(), &released, &requests, &authoring);
+                answer(
+                    stream.unwrap(),
+                    &released,
+                    &requests,
+                    &authoring,
+                    defer_first,
+                );
             }
         });
         Self {
@@ -1369,6 +1414,7 @@ fn answer(
     unblock: &AtomicBool,
     requests: &AtomicUsize,
     authoring: &AtomicUsize,
+    defer_first: bool,
 ) {
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -1408,7 +1454,12 @@ fn answer(
     {
         requests.fetch_add(1, Ordering::SeqCst);
         let body: Value = serde_json::from_slice(&body).unwrap();
-        let message = model_reply(&body, unblock.load(Ordering::SeqCst), authoring);
+        let message = model_reply(
+            &body,
+            unblock.load(Ordering::SeqCst),
+            authoring,
+            defer_first,
+        );
         let reason = if message["tool_calls"].is_array() {
             "tool_calls"
         } else {
@@ -1440,7 +1491,7 @@ fn test_name(item: &str) -> String {
     format!("{}_public_case", item.replace('-', "_"))
 }
 
-fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize) -> Value {
+fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize, defer_first: bool) -> Value {
     let text = |content: &str| json!({"role":"assistant","content":content});
     let can_write = body["tools"].as_array().is_some_and(|tools| {
         tools
@@ -1458,7 +1509,7 @@ fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize) -> Value 
         }
         return text(r#"{"report":"Fixture evidence observed.","decision_required":false}"#);
     }
-    authoring.fetch_add(1, Ordering::SeqCst);
+    let turn = authoring.fetch_add(1, Ordering::SeqCst);
     let messages = body["messages"].as_array().unwrap();
     let prompt = messages
         .iter()
@@ -1485,6 +1536,13 @@ fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize) -> Value 
             json!({"destination":path,"content":content}),
         )
     };
+    if defer_first && prompt.contains("first-shelf-implement-code") {
+        return tool(
+            &format!("outside-read-{turn}"),
+            "read_file",
+            json!({"path":"/outside/fixture.rs"}),
+        );
+    }
     let written = if let Some(item) = [FIRST, SECOND]
         .into_iter()
         .find(|item| prompt.contains(&format!("{item}-contract-tests")))

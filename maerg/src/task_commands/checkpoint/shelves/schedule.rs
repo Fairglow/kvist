@@ -238,7 +238,7 @@ pub(in crate::task_commands) fn run(
                     eprintln!("{error}");
                     run_reporting::phase(context, task, "blocked (parked)", next);
                 }
-                PhaseDisposition::Deferred(error) => {
+                PhaseDisposition::PreflightDeferred(error) => {
                     pass.deferred.insert(task.id.clone());
                     if current.task_run.require_clean_checkout
                         && let KvistError::TaskDeferred { reason, .. } = &error
@@ -250,6 +250,11 @@ pub(in crate::task_commands) fn run(
                         eprintln!("{error}");
                     }
                     run_reporting::phase(context, task, "pending (deferred)", next);
+                }
+                PhaseDisposition::AttemptDeferred(error) => {
+                    pass.deferred.insert(task.id.clone());
+                    eprintln!("{error}");
+                    run_reporting::phase(context, task, "pending (attempt parked)", next);
                 }
             }
             continue 'dispatch;

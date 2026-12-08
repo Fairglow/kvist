@@ -198,7 +198,7 @@ impl AgentAttempt<'_> {
             _ if cancelled => Err(self.interrupted(&reason, log_path)?),
             _ if deferred => {
                 self.disposition(TaskStatus::Pending, &reason)?;
-                Err(KvistError::TaskDeferred {
+                Err(KvistError::TaskAttemptDeferred {
                     task_id: self.task_id.to_owned(),
                     reason,
                 })

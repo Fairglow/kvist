@@ -23,13 +23,22 @@ impl Fixtures {
     }
 
     fn render(&self, name: &str, input: &str, syntax: Option<&str>) -> StyledOutput {
+        self.render_with(name, input, syntax, &["--color", "always"])
+    }
+
+    fn render_with(
+        &self,
+        name: &str,
+        input: &str,
+        syntax: Option<&str>,
+        args: &[&str],
+    ) -> StyledOutput {
         let path = self.0.join(name);
         fs::write(&path, input).expect("write contract fixture");
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_blad"));
-        // Force styling on redirected stdout instead of requesting the plain --dump mode.
         command
-            .args(["--color", "always"])
+            .args(args)
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .env_remove("NO_COLOR")
@@ -231,6 +240,122 @@ fn test_polyglot_source_detection_and_highlighting() {
             1,
             "expected no syntax emphasis in {name}, syntax {syntax:?}; got {styles:?}"
         );
+    }
+}
+
+#[test]
+fn test_polyglot_files_preserve_source_and_highlight() {
+    let fixtures = Fixtures::new("polyglot-files");
+    let dump = |name, input, syntax| {
+        fixtures.render_with(name, input, syntax, &["--dump", "--color", "always"])
+    };
+    let rust = "//! Doc comment with `backticks`.\n\nfn main() {\n    println!(\"hello\");\n}\n";
+    for (name, input, ordinary, styled) in [
+        (
+            "config.json",
+            "{\n  \"name\": \"demo\",\n  \"count\": 42\n}\n",
+            ",",
+            ["\"demo\"", "42"],
+        ),
+        (
+            "settings.toml",
+            "title = \"Demo\"\n\n[owner]\nports = [8080]\n",
+            "=",
+            ["\"Demo\"", "8080"],
+        ),
+        (
+            "manifest.yaml",
+            "summary: |\n  Block scalar stays\n    deeper indent\nname: demo\ncount: 42\n",
+            ":",
+            ["Block scalar stays", "42"],
+        ),
+        ("main.rs", rust, "main", ["fn", "\"hello\""]),
+        (
+            "main.go",
+            "package main\n\nfunc main() {\n    msg := \"gopher\"\n}\n",
+            "msg",
+            ["func", "\"gopher\""],
+        ),
+        (
+            "main.c",
+            "int main(void) {\n    puts(\"hello\");\n    return 0;\n}\n",
+            "puts",
+            ["return", "\"hello\""],
+        ),
+        (
+            "widget.cpp",
+            "class Widget {\n    const char *name = \"widget\";\n};\n",
+            "name",
+            ["class", "\"widget\""],
+        ),
+        (
+            "app.js",
+            "const greet = (name) => {\n    return \"hello\";\n};\n",
+            "name",
+            ["const", "\"hello\""],
+        ),
+        (
+            "change.diff",
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old line\n+new line\n ctx line\n",
+            " ctx line",
+            ["+new line", "-old line"],
+        ),
+    ] {
+        dump(name, input, None).assert_distinct_roles(ordinary, &styled);
+    }
+    let python = "def classify(value):\n    \"\"\"Docstring first line\nstill inside the docstring\"\"\"\n    return value\n";
+    let extensionless = dump("classifier", python, Some("python"));
+    let overridden = dump("classifier.go", python, Some("python"));
+    extensionless.assert_distinct_roles("value", &["def", "still inside the docstring"]);
+    for marker in ["def", "still inside the docstring"] {
+        assert_eq!(
+            extensionless.styles_for(marker),
+            overridden.styles_for(marker)
+        );
+    }
+    for plain in [
+        fixtures.render_with("plain.rs", rust, None, &["--dump", "--color", "never"]),
+        dump(
+            "archive.unknown-blad-test",
+            "  [left] & not source  \n\n",
+            None,
+        ),
+    ] {
+        assert!(plain.styles.iter().all(|style| *style == Style::default()));
+    }
+    dump("notes.md", "# Polyglot notes\n\nSome prose.\n", None)
+        .assert_distinct_roles("Some prose", &["# Polyglot notes"]);
+
+    let path = fixtures.0.join("main.rs").canonicalize().unwrap();
+    let mut terminal = pty::Viewer::start(&path, "rust", 80, 10);
+    let rows = terminal.frame_after(b"");
+    assert!(
+        rows.iter()
+            .any(|row| row.trim_end() == "    println!(\"hello\");")
+    );
+    let mut viewer = DocumentViewer::from_file(
+        &path,
+        ViewerOptions {
+            syntax: None,
+            show_line_numbers: false,
+            theme: "default".into(),
+            wrap: false,
+        },
+    )
+    .unwrap();
+    let viewport = Viewport {
+        top: 0,
+        left: 0,
+        width: 40,
+        height: 5,
+    };
+    let mut buffer = Buffer::empty(Rect::new(0, 0, viewport.width, viewport.height));
+    viewer.render(viewport, &mut buffer);
+    for (y, expected) in rust.lines().enumerate() {
+        let line: String = (0..viewport.width)
+            .map(|x| buffer[(x, y as u16)].symbol())
+            .collect();
+        assert_eq!(line.trim_end(), expected);
     }
 }
 
@@ -704,17 +829,23 @@ fn test_standalone_xdg_configuration_loading() {
         }
         found
     }
-    fn assert_no_pollution(work: &Path, config_home: &Path, system_root: &Path, label: &str) {
-        for dir in [work, config_home, system_root] {
-            assert!(
-                walk(dir).iter().all(|name| !name.ends_with(".kvist")),
-                "standalone startup must create no .kvist artifacts under {} ({label})",
-                dir.display()
-            );
-        }
-    }
+    let all_roots: [&Path; 6] = [
+        &work,
+        &config_home,
+        &system_root,
+        &state_home,
+        &data_home,
+        &cache_home,
+    ];
+    let inventory = || {
+        all_roots
+            .iter()
+            .flat_map(|dir| walk(dir))
+            .collect::<BTreeSet<_>>()
+    };
 
     // R-021: with no configuration anywhere, rendering succeeds with defaults.
+    let before = inventory();
     let default = run_blad(&env, &work, &[]);
     assert_eq!(
         default.text.trim_end(),
@@ -722,7 +853,7 @@ fn test_standalone_xdg_configuration_loading() {
         "default styling must render the fixture heading verbatim"
     );
     let default_heading = default.styles_for("# Fixture heading");
-    assert_no_pollution(&work, &config_home, &system_root, "default run");
+    assert_eq!(inventory(), before, "default run must not write files");
 
     // R-022 + R-023: user config selects a custom theme whose palette entry is
     // applied to the heading.
@@ -739,6 +870,7 @@ fn test_standalone_xdg_configuration_loading() {
     )
     .expect("write custom theme");
 
+    let before = inventory();
     let themed = run_blad(&env, &work, &[]);
     assert_eq!(
         themed.text.trim_end(),
@@ -757,7 +889,7 @@ fn test_standalone_xdg_configuration_loading() {
             .any(|style| style.foreground == Some(Color::Rgb(255, 0, 170))),
         "custom theme palette heading #ff00aa must be applied verbatim (R-023); got {heading_styles:?}"
     );
-    assert_no_pollution(&work, &config_home, &system_root, "themed run");
+    assert_eq!(inventory(), before, "themed run must not write files");
 
     // Explicit `--theme dark` overrides the configured custom theme (R-022:
     // theme selection via the documented CLI flag).
@@ -777,7 +909,7 @@ fn test_standalone_xdg_configuration_loading() {
     );
 
     // Zero pollution across the full sequence and fixtures left untouched.
-    assert_no_pollution(&work, &config_home, &system_root, "override run");
+    assert_eq!(inventory(), before, "override run must not write files");
     assert_eq!(
         fs::read_to_string(&document).expect("read fixture after runs"),
         document_text,
@@ -787,6 +919,11 @@ fn test_standalone_xdg_configuration_loading() {
         fs::read_to_string(kvist_config.join("config.toml")).expect("read config after runs"),
         "[ui]\ncustom_theme = \"fixture\"\n",
         "standalone rendering must not mutate the configuration"
+    );
+    assert_eq!(
+        fs::read_to_string(kvist_config.join("themes/fixture.toml")).unwrap(),
+        "[palette]\nheading = \"#ff00aa\"\n",
+        "standalone rendering must not mutate the theme"
     );
 }
 

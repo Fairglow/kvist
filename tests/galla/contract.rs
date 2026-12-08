@@ -338,6 +338,76 @@ fn test_galla_scope_aware_log_routing() {
     );
 }
 
+#[test]
+fn standalone_unavailable_log_preserves_protocol_and_avoids_fallback_writes() {
+    use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let work = scratch.path().join("work");
+    let redirected = scratch.path().join("redirected");
+    fs::create_dir(&work).unwrap();
+    fs::create_dir(&redirected).unwrap();
+    symlink(&redirected, work.join(".kvist")).unwrap();
+    let blocked = scratch.path().join("not-a-directory");
+    fs::write(&blocked, "unchanged").unwrap();
+    let traversal = work.join("../redirected");
+    let run = |state: Option<&Path>, home: Option<&Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_galla"));
+        command.current_dir(&work).env_clear();
+        if let Some(state) = state {
+            command.env("XDG_STATE_HOME", state);
+        }
+        if let Some(home) = home {
+            command.env("HOME", home);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("a protocol mode argument is required"),
+            "{stderr}"
+        );
+        stderr
+    };
+
+    for (state, home) in [
+        (None, None),
+        (Some(Path::new("")), Some(Path::new(""))),
+        (
+            Some(Path::new("relative-state")),
+            Some(Path::new("relative-home")),
+        ),
+        (Some(traversal.as_path()), None),
+    ] {
+        let stderr = run(state, home);
+        assert!(
+            stderr.contains("set XDG_STATE_HOME to a writable absolute directory"),
+            "{stderr}"
+        );
+    }
+    let stderr = run(Some(&blocked), None);
+    assert!(
+        stderr.contains("runner log unavailable") && stderr.contains("writable"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&blocked).unwrap(), "unchanged");
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&redirected).unwrap().count(), 0);
+
+    let home = scratch.path().join("home");
+    assert!(!run(Some(Path::new("relative-state")), Some(&home)).contains("runner log"));
+    assert!(home.join(".local/state/kvist/runner.log").is_file());
+
+    fs::write(work.join("kvist.toml"), "").unwrap();
+    let stderr = run(Some(&redirected), Some(&home));
+    assert!(
+        stderr.contains("runner log unavailable in the project's .kvist/logs"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(&redirected).unwrap().count(), 0);
+}
+
 /// Recursively collects the paths of every `.kvist` entry beneath `dir`,
 /// skipping unreadable subtrees (the sandbox only contains directories this
 /// test itself created).

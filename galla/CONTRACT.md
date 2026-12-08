@@ -67,6 +67,13 @@ Galla processes log and state outputs according to scope:
 - **Standalone Scope**: When executing outside a project root, runtime state routes
   to `$XDG_STATE_HOME/kvist/` (logs, locks) and `$XDG_DATA_HOME/kvist/` (sessions, transcripts).
   Arbitrary working directories never receive uncoordinated `.kvist/` trees.
+  Runner logs use an absolute `XDG_STATE_HOME`, or `$HOME/.local/state` when
+  `XDG_STATE_HOME` is unset, empty, or invalid and `HOME` is absolute. Neither
+  root may contain parent-directory traversal. If neither root is usable or
+  the scoped log cannot be opened, Galla warns on stderr and continues
+  without a log; it does not change protocol stdout, request diagnostics,
+  or the exit status. A symlink is not a project marker or a log destination
+  within the selected scope.
 
 ## Provided interfaces
 

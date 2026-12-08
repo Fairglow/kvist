@@ -172,7 +172,10 @@ the task, its prerequisite, and the states that prevent dispatch.
 Name the verification lane if it matters. A test that launches real Galla
 belongs in the approved outer-host lane, not in a nested sandbox; its evidence
 must be collected there. A fixture compile error or an unavailable host
-prerequisite is not a failed product assertion.
+prerequisite is not a failed product assertion. Format and compile the named
+test target before running the full verification lane. When a prerequisite is
+unavailable, give the owning suite, exact failing operation, and required lane
+in the handoff rather than asking the repair agent to edit out-of-scope files.
 
 For source-blind tests, point to approved signatures and exact CLI arguments,
 wire shapes, or fixture examples. Put supporting examples in the flat
@@ -255,6 +258,8 @@ sandbox cannot create that external entry, and the independent writer sees it
 as `tests/contract.rs`, not by its host path. Give the writer the downstream
 signatures, required fields, invocation, and exact fixture inputs needed to
 exercise the public behavior. Its author starts with the existing suite.
+Use `tests/<file>` aliases for reads and searches within the selected flat
+suite; do not pass the absolute verifier path to the broker.
 For behavior that requires a real outer Linux host, keep those assertions in
 the component's approved host lane and retain that evidence separately. For
 example, Galla's `kvist-contract` suite checks network profile admission with

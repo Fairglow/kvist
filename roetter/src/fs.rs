@@ -4,6 +4,7 @@ use nix::{
     sys::stat::Mode,
 };
 use std::{
+    ffi::OsString,
     fs::{File, OpenOptions},
     io::{Read, Write},
     os::{
@@ -14,6 +15,97 @@ use std::{
 };
 
 pub(crate) const O_NOFOLLOW: i32 = nix::libc::O_NOFOLLOW;
+pub(crate) const PROJECT_STATE: &str = ".kvist";
+
+/// Resolved Kvist metadata paths, independent of Cargo's native cache home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateScope {
+    /// Directory for cache receipts and staging.
+    pub cache: PathBuf,
+    /// Directory for operation locks and runtime state.
+    pub state: PathBuf,
+}
+
+/// Selects Kvist state paths without creating them.
+pub fn state_root(project: Option<&Path>) -> Result<StateScope> {
+    state_root_with(project, |name| std::env::var_os(name))
+}
+
+fn state_root_with(
+    project: Option<&Path>,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Result<StateScope> {
+    if let Some(project) = project {
+        let state = absolute(project)?.join(PROJECT_STATE);
+        return Ok(StateScope {
+            cache: state.clone(),
+            state,
+        });
+    }
+    let root = |name, fallback| {
+        let value = lookup(name).filter(|value| !value.is_empty());
+        let (root, suffix) = match value {
+            Some(value) => (PathBuf::from(value), "kvist"),
+            None => (PathBuf::from(lookup("HOME").unwrap_or_default()), fallback),
+        };
+        if !root.is_absolute() || root == Path::new("/") {
+            return Err(unavailable(
+                Path::new(name),
+                "standalone state needs an absolute non-root XDG directory or absolute non-root HOME when unset",
+            ));
+        }
+        Ok(absolute(&root)?.join(suffix))
+    };
+    Ok(StateScope {
+        cache: root("XDG_CACHE_HOME", ".cache/kvist")?,
+        state: root("XDG_STATE_HOME", ".local/state/kvist")?,
+    })
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    #[test]
+    fn project_and_standalone_state_have_distinct_authority() {
+        let project = Path::new("/work/project");
+        let scope =
+            state_root_with(Some(project), |_| panic!("project uses no XDG state")).unwrap();
+        assert_eq!(scope.cache, project.join(".kvist"));
+        assert_eq!(scope.state, scope.cache);
+
+        let entries = [
+            ("HOME", "/home/fixture"),
+            ("XDG_CACHE_HOME", "/private/cache"),
+        ];
+        let scope = state_root_with(None, |name| {
+            entries
+                .iter()
+                .find(|(key, _)| name == *key)
+                .map(|(_, value)| OsString::from(value))
+        })
+        .unwrap();
+        assert_eq!(scope.cache, Path::new("/private/cache/kvist"));
+        assert_eq!(scope.state, Path::new("/home/fixture/.local/state/kvist"));
+    }
+
+    #[test]
+    fn standalone_never_falls_back_from_an_invalid_explicit_root() {
+        for invalid in ["relative/cache", "/", "/safe/../other"] {
+            let entries = [("HOME", "/home/fixture"), ("XDG_STATE_HOME", invalid)];
+            assert!(
+                state_root_with(None, |name| {
+                    entries
+                        .iter()
+                        .find(|(key, _)| name == *key)
+                        .map(|(_, value)| OsString::from(value))
+                })
+                .is_err()
+            );
+        }
+        assert!(state_root_with(None, |_| None).is_err());
+    }
+}
 
 pub(crate) fn io_error(operation: &'static str, path: &Path, source: std::io::Error) -> Error {
     Error::Io {

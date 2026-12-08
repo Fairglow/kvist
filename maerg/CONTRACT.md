@@ -197,6 +197,9 @@ by delivery-task identity and reason, without displaying saved file content.
 Queue dependency readiness alone does not grant eligibility to dispatch a
 retained shelf. A safe pause can allow other tasks to run; cancellation or
 uncertain effects stop dispatch and require explicit recovery.
+Kvist reports whether a pending deferral stopped before model inference or
+followed a durably reconciled attempt. A reconciled deferred attempt retains
+its evidence without completing its phase.
 
 A matching shelf can resume without consuming the saved copy. Unpublished
 snapshots are best-effort and may expire under ordinary Git garbage collection;

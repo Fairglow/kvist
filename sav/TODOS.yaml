@@ -2356,7 +2356,7 @@ tasks:
     item: "sa-11"
     title: "Public contract: sa 11"
     description: "Add contract_sa_11 in tests/contract.rs. Verify that the selected external-agent tier fails closed when enforcement is unavailable and records bounded launch evidence."
-    context: "Use the ExternalAgentLaunch fixture in tests/public-inputs.md. The selected tier and capability evidence are explicit constructor inputs; testing the launch decision does not spawn an agent."
+    context: "Use the ExternalAgentLaunch fixture via tests/public-inputs.md. Read, search and edit the test via the exact broker path tests/contract.rs, never an absolute or project-relative path. Capability evidence is explicit; the fixture does not spawn an agent."
     purpose: "Independently verify explicit selection of supervised external runtimes through its public interface."
     expected_outcome: "The public fixture verifies classification, capability refusal, cancellation, and launch evidence."
     kind: contract-test

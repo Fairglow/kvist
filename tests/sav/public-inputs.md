@@ -4,6 +4,22 @@ Keep fixtures in the external suite, use `sav` downstream imports, and keep
 test state in temporary directories. Cases do not need a real model or external
 agent, access to `sav/src`, or any internal Sav test files.
 
+The contract-test broker exposes only the flat suite: use `tests/contract.rs`
+and `tests/public-inputs.md` for reads and searches. Do not prefix either
+path with `sav/` or `tests/sav/`, or pass an absolute path.
+
+## Cancellation
+
+The ACP, native runtime, and external-agent fixtures use the root-exported
+token. Construct it before calling the public API and pass `&cancel`. Call
+`cancel.cancel()` first when testing prior cancellation; construct a fresh
+token for the non-cancelled case.
+
+```rust
+let cancel = sav::CancellationToken::new();
+cancel.cancel();
+```
+
 ## ACP session (`contract_acp_session`)
 
 Import `sav::acp::{run_session, SessionRequest, AcpEvent, AcpStopReason}`.
@@ -52,8 +68,29 @@ Use `sav::runtime::{AgentSession, ContextManager, Event, EventSink, ModelIdentit
 NativeRuntime, ToolExecutor, ToolOutcome, redact_event}` and the root exports
 `sav::{CancellationToken, FinishReason, LocalModelProvider, ModelRequest,
 ModelTransport, ModelTurn, ReasoningEffort, ToolDefinition, ToolIntent}`.
-Construct a session with `AgentSession::new(ModelIdentity { id, model },
-ReasoningEffort::None, definitions, system_prompt)` and `push_user`.
+Construct a session and add a user message as follows:
+
+```rust
+use sav::runtime::{AgentSession, ModelIdentity};
+use sav::{ReasoningEffort, ToolDefinition};
+
+let definitions: Vec<ToolDefinition> = vec![ToolDefinition {
+    name: String::from("fixture_lookup"),
+    description: String::from("Read a fixture value"),
+    parameters: serde_json::json!({"type": "object"}),
+}];
+let mut session: AgentSession = AgentSession::new(
+    ModelIdentity {
+        id: String::from("fixture"),
+        model: String::from("from-explicit"),
+    },
+    ReasoningEffort::None,
+    definitions,
+    String::from("You are a test fixture."),
+);
+session.push_user("Look up the fixture value.");
+```
+
 `ModelTransport::complete(&self, &ModelRequest, &CancellationToken) ->
 sav::Result<ModelTurn>` can return a scripted tool-intent turn followed by
 a normal terminal turn; both must report the selected model. The trait also
@@ -91,6 +128,10 @@ with `serde_json` to verify what the sink may publish.
 
 ## External agent admission (`contract_sa_11`)
 
+Read this fixture via `tests/public-inputs.md`; read and edit the downstream
+test via `tests/contract.rs`. For a scoped search in that file, pass the
+literal `tests/contract.rs` path to `search_files`.
+
 `sav::runtime::{ExternalAgentLaunch, ExternalAgentTier}` exposes launch
 admission without spawning a process. Construct with
 `ExternalAgentLaunch::new(tier, executable: String, version: Option<String>,
@@ -118,11 +159,53 @@ After the implementation prerequisite provides the pull API, construct
 call `sav::StreamHandle::start(decoder, deadline: Duration, source)`. The
 scripted source is a `Send + 'static` closure
 `FnOnce(&sav::StreamDecoderFeed) -> sav::Result<()>`. Use `feed.push(bytes)?`
-with in-memory, blank-line-delimited SSE frames like those in the
-journal-routing fixture below. Distinct reasoning and answer fragments let
+with in-memory, blank-line-delimited SSE frames like those in this fixture. Distinct
+reasoning and answer fragments let
 the test check `ModelStreamEvent::ReasoningDelta(String)`, `TextDelta(String)`,
 and `ToolIntent(ToolIntent)` in provider order without assuming one event per
 wire frame. Use a complete, valid tool call for a declared request tool.
+
+```rust
+use sav::{ModelMessage, ModelRequest, ToolChoice, ToolDefinition};
+
+let request = ModelRequest {
+    model: String::from("from-explicit"),
+    messages: vec![ModelMessage::User(String::from("Look up the fixture value."))],
+    tools: vec![ToolDefinition {
+        name: String::from("fixture_lookup"),
+        description: String::from("Read a fixture value"),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {"key": {"type": "string"}},
+            "required": ["key"]
+        }),
+    }],
+    tool_choice: ToolChoice::Auto,
+    reasoning_effort: None,
+    output_schema: None,
+    max_output_tokens: None,
+};
+let frames: &[u8] = br#"data: {"model":"from-explicit","choices":[{"index":0,"delta":{"reasoning_content":"think"},"finish_reason":null}]}
+
+data: {"model":"from-explicit","choices":[{"index":0,"delta":{"content":"look up"},"finish_reason":null}]}
+
+data: {"model":"from-explicit","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_fixture","type":"function","function":{"name":"fixture_lookup","arguments":"{\"key\":\"demo\"}"}}]},"finish_reason":null}]}
+
+data: {"model":"from-explicit","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+"#;
+assert_eq!(request.tools[0].name, "fixture_lookup");
+assert!(frames.ends_with(b"data: [DONE]\n\n"));
+```
+
+Until the pull API is delivered, the same request and frames can drive the
+public `ModelTransport::stream` through the loopback HTTP fixture below.
+The completed tool intent names `fixture_lookup`, carries provider ID
+`call_fixture`, and has object arguments `{"key":"demo"}`; compare the
+canonical `id` to the corresponding terminal-turn call instead of assuming
+it equals the wire ID.
 
 `handle.poll(timeout)` returns `sav::StreamPull::Event(event)`, `Empty`, or
 `Finished(Option<ModelTurn>)`. Drain to `Finished` and verify the terminal

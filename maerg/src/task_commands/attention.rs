@@ -110,7 +110,8 @@ pub(super) fn failure(
     inherited_lock: Option<&TaskLock>,
 ) -> KvistError {
     // No queue/ledger mutation or model call: even preflight failures can be explained.
-    let deferred = matches!(error, KvistError::TaskDeferred { .. });
+    let attempt_deferred = matches!(error, KvistError::TaskAttemptDeferred { .. });
+    let deferred = attempt_deferred || matches!(error, KvistError::TaskDeferred { .. });
     let task_only = deferred || matches!(error, KvistError::TaskLocallyBlocked { .. });
     let component_fence = continuous::is_component_fence(&error);
     let (component, config) = match context::normalize_component_path(component_path).and_then(
@@ -136,7 +137,8 @@ pub(super) fn failure(
     };
     let redactions = evidence_redactions(&config);
     let mut cause = match &error {
-        KvistError::TaskDeferred { reason, .. } => reason.clone(),
+        KvistError::TaskDeferred { reason, .. }
+        | KvistError::TaskAttemptDeferred { reason, .. } => reason.clone(),
         _ => error.to_string(),
     };
     for value in redactions.iter().filter(|value| !value.is_empty()) {
@@ -249,7 +251,9 @@ pub(super) fn failure(
                 "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
                 path.display()
             );
-            if deferred {
+            if attempt_deferred {
+                KvistError::TaskAttemptDeferred { task_id, reason }
+            } else if deferred {
                 KvistError::TaskDeferred { task_id, reason }
             } else if task_only {
                 KvistError::TaskLocallyBlocked { task_id, reason }

@@ -32,6 +32,16 @@ const RECEIPT: &str = "cargo-cache.json";
 const OPERATION: &str = "cargo-cache-operation.lock";
 const CRATES_IO: &str = "https://github.com/rust-lang/crates.io-index";
 
+/// Location of the native cache receipt for the selected execution scope.
+pub fn cache_receipt(project: Option<&Path>) -> Result<PathBuf> {
+    Ok(crate::state_root(project)?.cache.join(RECEIPT))
+}
+
+/// Location of the native cache operation lock for the selected execution scope.
+pub fn cache_operation_lock(project: Option<&Path>) -> Result<PathBuf> {
+    Ok(crate::state_root(project)?.state.join(OPERATION))
+}
+
 /// Selected native data roots and a cheap locked-package catalogue observation.
 #[derive(Debug, Clone)]
 pub struct CacheView {
@@ -560,7 +570,7 @@ fn provision_using(
     let home = ensure_home(home)?;
     // These roots are validated even when not currently required by the lock.
     roots(&graph, &home)?;
-    let state = project.ensure_child(".kvist")?;
+    let state = project.ensure_child(crate::fs::PROJECT_STATE)?;
     let operation = HeldLock::acquire(&state, OPERATION)?;
     let matching = receipt_matches(&state, &graph)?;
     let mut view = complete(&project, &graph, &home, cancellation, &mut validate)?;

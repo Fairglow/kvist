@@ -379,6 +379,9 @@ and concurrent landing edits including permission-only drift.
    attempt has not written; uncertain effects or unverified runner integrity
    MUST still stop execution. Give source-blind writers a bounded test-harness
    description without exposing implementation files or dependency origins.
+   A reconciled detached attempt returned to pending MUST NOT be confused
+   with a failure before dispatch. Preserve its journal and proven effects
+   without holding independent tasks.
 6. **Rust Verification Readiness**: Before dispatching work in a locked Rust
    workspace, validate the selected Cargo identity, executable Rust tools, and
    offline dependency readiness. A shared blocker MUST stop dispatch without inference

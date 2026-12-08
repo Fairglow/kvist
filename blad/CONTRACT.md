@@ -29,7 +29,7 @@ The `blad` executable provides:
 - `blad --line-numbers` / `-n` — Enable left-margin line numbering.
 - `blad --syntax <SYNTAX>` — Override automatic syntax detection explicitly.
 - `blad --theme <THEME>` — Specify active color theme.
-- `blad --dump` — Render formatted text directly to standard output without starting an interactive viewer.
+- `blad --dump` — Render formatted text directly to standard output without starting an interactive viewer. Output is plain unless `--color always` is explicit.
 - `blad --version` / `-V` — Display package version without opening files.
 
 Piping data into `blad` via standard input when connected to a terminal automatically engages the streaming pager. When standard output is redirected or piped, Blad defaults to plain-text rendering equivalent to `--dump`.

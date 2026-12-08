@@ -326,6 +326,12 @@ verification, but verification retains its own approved enforcement ceiling
 and does not spend model tokens. Four ordinary source repair rounds are the bound;
 unknown verification outcomes never authorize replay. Fresh review contexts
 remain separate.
+Lead with the latest failed command and its located owners, not an earlier
+repair or generic exhaustion message. Defer repair for a positively located
+missing prerequisite outside the write scope; ordinary assertion failures
+and incomplete or ambiguous diagnostic output are not prerequisite evidence.
+Translate file locations into flat-suite aliases only for a writer already
+admitted to that suite.
 
 Take the process/thread allowance directly from the runner protocol. Classify
 the runner's process-limit exit and terminal diagnostic before redacting or
@@ -2318,6 +2324,9 @@ permitting shared-worktree fallback.
 An explicit preflight deferral before an attempt starts may return to a
 parked receipt only after proving the queue, journal and private projection
 are unchanged. A pristine projection has no saved attempt and cannot land.
+Use a distinct execution disposition when the attempt returned to pending.
+Park it through the normal journal and exact-effect checks without recording
+completion; only a true preflight deferral uses the unchanged-state check.
 
 Compare exact changed paths (including ancestor/descendant collisions) and
 controlled inputs before a same-target rebase. Reapply disjoint work only

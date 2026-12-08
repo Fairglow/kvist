@@ -851,7 +851,10 @@ fn run_locked(
             (
                 Err(KvistError::TaskLocallyBlocked { .. }),
                 TaskStatus::Blocked
-            ) | (Err(KvistError::TaskDeferred { .. }), TaskStatus::Pending)
+            ) | (
+                Err(KvistError::TaskDeferred { .. } | KvistError::TaskAttemptDeferred { .. }),
+                TaskStatus::Pending
+            )
         );
         if reconciled
             && let Err(diagnostic) = &outcome

@@ -6,11 +6,11 @@
 //! unknown requests with an actionable diagnostic, and enforces valid requests
 //! via Bubblewrap-backed Linux isolation. It never falls back to unconstrained host execution.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 
@@ -18,6 +18,8 @@ use galla::probe::{self, ProbeOutcome};
 use galla::protocol::{MAX_REQUEST_BYTES, REQUEST_PROTOCOL};
 use galla::session::{self, MAX_SESSION_BYTES};
 use galla::validation;
+use nix::fcntl::{OFlag, openat};
+use nix::sys::stat::{Mode, mkdirat};
 
 mod context;
 
@@ -86,10 +88,7 @@ const RUNNER_LOG_NAME: &str = "runner.log";
 /// Emits a runner diagnostic on stderr and records the same line in the
 /// scoped runner log.
 ///
-/// The protocol streams are unchanged: stdout and stderr keep exactly the
-/// bytes they carried before scoped routing existed. The log is an
-/// additional, best-effort copy, so a logging failure never alters the
-/// diagnostic, the exit status, or either protocol stream.
+/// The log is a best-effort copy, never a substitute for the diagnostic.
 macro_rules! diagnostic {
     ($runner_log:expr, $($arg:tt)*) => {{
         let line = format!($($arg)*);
@@ -123,70 +122,125 @@ enum RuntimeScope {
 /// every project root is standalone scope and resolves against the XDG state
 /// root, which defaults to `~/.local/state` when `XDG_STATE_HOME` is unset,
 /// per the XDG Base Directory convention the contract relies on.
-fn runtime_scope(working_directory: &Path, xdg_state_home: Option<&Path>) -> RuntimeScope {
-    let mut ancestor = Some(working_directory);
-    while let Some(directory) = ancestor {
-        if directory.join("kvist.toml").exists() || directory.join(".kvist").exists() {
-            return RuntimeScope::Project(directory.to_path_buf());
+fn runtime_scope(
+    working_directory: Option<&Path>,
+    xdg_state_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<RuntimeScope> {
+    if let Some(working_directory) = working_directory {
+        for directory in working_directory.ancestors() {
+            if directory
+                .join("kvist.toml")
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_file())
+                || directory
+                    .join(".kvist")
+                    .symlink_metadata()
+                    .is_ok_and(|metadata| metadata.is_dir())
+            {
+                return Some(RuntimeScope::Project(directory.to_path_buf()));
+            }
         }
-        ancestor = directory.parent();
     }
-    let state = xdg_state_home
-        .filter(|value| !value.as_os_str().is_empty())
-        .map_or_else(user_state_directory, Path::to_path_buf);
-    RuntimeScope::Standalone(state)
+    let absolute = |path: &&Path| {
+        path.is_absolute() && !path.components().any(|part| part == Component::ParentDir)
+    };
+    xdg_state_home
+        .filter(absolute)
+        .map(Path::to_path_buf)
+        .or_else(|| home.filter(absolute).map(|home| home.join(".local/state")))
+        .map(RuntimeScope::Standalone)
 }
 
-/// The XDG state directory of the current user (`$HOME/.local/state`).
-fn user_state_directory() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(
-        || PathBuf::from(".local/state"),
-        |home| PathBuf::from(home).join(".local/state"),
-    )
-}
-
-/// The scoped directory that receives runner logs for a resolved scope.
-fn scoped_log_directory(scope: &RuntimeScope) -> PathBuf {
-    match scope {
-        RuntimeScope::Project(root) => root.join(".kvist").join("logs"),
-        RuntimeScope::Standalone(state) => state.join("kvist"),
+fn open_log_directory(parent: &File, name: &str) -> io::Result<File> {
+    match mkdirat(parent, name, Mode::S_IRWXU) {
+        Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
+        Err(error) => return Err(error.into()),
     }
+    Ok(openat(
+        parent,
+        name,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?
+    .into())
 }
 
 /// Mirrors a runner diagnostic line into the scoped runner log.
-///
-/// The protocol contract owns stdout and stderr: the log is a copy for
-/// operator inspection, never a substitute for either stream. A log that
-/// cannot be opened, created, or written never changes the diagnostic or the
-/// exit status; the runner fails toward the protocol, not toward the log.
 struct RunnerLog(Mutex<Option<File>>);
 
 impl RunnerLog {
     /// Resolves the destination from the current scope and opens (creating)
     /// the log file. Must run before diagnostics are emitted.
     fn initialize(scoped: bool) -> Self {
-        if !scoped {
-            return Self(Mutex::new(None));
-        }
-        Self::open(runtime_scope(
-            &current_working_directory(),
-            std::env::var_os("XDG_STATE_HOME").as_deref().map(Path::new),
-        ))
+        let file = if scoped {
+            match runtime_scope(
+                std::env::current_dir().ok().as_deref(),
+                std::env::var_os("XDG_STATE_HOME").as_deref().map(Path::new),
+                std::env::var_os("HOME").as_deref().map(Path::new),
+            ) {
+                Some(scope) => return Self::open(scope),
+                None => {
+                    eprintln!(
+                        "galla: runner log disabled; set XDG_STATE_HOME to a writable absolute directory or set HOME to an absolute directory"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self(Mutex::new(file))
     }
 
     /// Builds the scoped log for a resolved scope, creating the log directory
     /// and the log file. An unusable destination degrades to no log, never to
     /// a protocol change.
     fn open(scope: RuntimeScope) -> Self {
-        let directory = scoped_log_directory(&scope);
-        let file = std::fs::create_dir_all(&directory).ok().and_then(|_| {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(directory.join(RUNNER_LOG_NAME))
-                .ok()
-        });
+        let file = match Self::open_file(&scope) {
+            Ok(file) => Some(file),
+            Err(error) => {
+                let destination = match scope {
+                    RuntimeScope::Project(_) => "the project's .kvist/logs",
+                    RuntimeScope::Standalone(_) => {
+                        "$XDG_STATE_HOME/kvist (or $HOME/.local/state/kvist)"
+                    }
+                };
+                eprintln!(
+                    "galla: runner log unavailable in {destination}: {error}; check that the log directory is writable and the log is a regular file"
+                );
+                None
+            }
+        };
         Self(Mutex::new(file))
+    }
+
+    fn open_file(scope: &RuntimeScope) -> io::Result<File> {
+        let directory = match scope {
+            RuntimeScope::Project(root) => {
+                let state = open_log_directory(&File::open(root)?, ".kvist")?;
+                open_log_directory(&state, "logs")?
+            }
+            RuntimeScope::Standalone(state) => {
+                std::fs::create_dir_all(state)?;
+                open_log_directory(&File::open(state)?, "kvist")?
+            }
+        };
+        let file = File::from(openat(
+            &directory,
+            RUNNER_LOG_NAME,
+            OFlag::O_WRONLY
+                | OFlag::O_APPEND
+                | OFlag::O_CREAT
+                | OFlag::O_NOFOLLOW
+                | OFlag::O_NONBLOCK
+                | OFlag::O_CLOEXEC,
+            Mode::S_IRUSR | Mode::S_IWUSR,
+        )?);
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("runner.log is not a regular file"));
+        }
+        Ok(file)
     }
 
     fn record(&self, line: &str) {
@@ -194,9 +248,13 @@ impl RunnerLog {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some(file) = slot.as_mut() {
-            let _ = writeln!(file, "{line}");
-            let _ = file.flush();
+        if let Some(file) = slot.as_mut()
+            && let Err(error) = writeln!(file, "{line}")
+        {
+            eprintln!(
+                "galla: runner log disabled after a write failure: {error}; check the scoped log destination"
+            );
+            *slot = None;
         }
     }
 }
@@ -210,21 +268,12 @@ fn arguments_is_isolated_payload() -> bool {
         .is_some_and(|first| first.as_os_str() == galla::private_network::ARGUMENT)
 }
 
-/// The canonical current working directory, falling back to the uncanonical
-/// path or `.` when it cannot be determined at all.
-fn current_working_directory() -> PathBuf {
-    std::env::current_dir()
-        .ok()
-        .and_then(|path| path.canonicalize().ok().or(Some(path)))
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 fn main() -> ExitCode {
     // Scope-aware runtime state routing
     // (CONTRACT.md#scope-aware-runtime-state-routing): resolve the runner log
     // destination from the project scope and the XDG state root before any
     // diagnostics are initialized, so every runner diagnostic reaches the
-    // scoped log without changing the protocol streams. The isolated payload
+    // scoped log without changing protocol stdout. The isolated payload
     // helper already runs inside the sandbox and never writes a host-side
     // scoped log, so sandbox working directories never receive routing state.
     let runner_log = RunnerLog::initialize(!arguments_is_isolated_payload());
@@ -673,7 +722,7 @@ mod tests {
         std::fs::create_dir_all(&working).unwrap();
 
         let isolated = tempfile::tempdir().unwrap();
-        let scope = runtime_scope(&working, Some(isolated.path()));
+        let scope = runtime_scope(Some(&working), Some(isolated.path()), None).unwrap();
         assert_eq!(scope, RuntimeScope::Project(root.clone()));
 
         let runner_log = RunnerLog::open(scope);
@@ -695,7 +744,7 @@ mod tests {
         let working = working.path().canonicalize().unwrap();
         let state = tempfile::tempdir().unwrap();
 
-        let scope = runtime_scope(&working, Some(state.path()));
+        let scope = runtime_scope(Some(&working), Some(state.path()), None).unwrap();
         assert_eq!(scope, RuntimeScope::Standalone(state.path().to_path_buf()));
 
         let runner_log = RunnerLog::open(scope);
@@ -729,8 +778,9 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let working = standalone.path().canonicalize().unwrap();
 
-        let project_log = RunnerLog::open(runtime_scope(&root, None));
-        let standalone_log = RunnerLog::open(runtime_scope(&working, Some(state.path())));
+        let project_log = RunnerLog::open(runtime_scope(Some(&root), None, None).unwrap());
+        let standalone_log =
+            RunnerLog::open(runtime_scope(Some(&working), Some(state.path()), None).unwrap());
         project_log.record("galla: shared routing diagnostic");
         standalone_log.record("galla: shared routing diagnostic");
 
@@ -758,11 +808,9 @@ mod tests {
         std::fs::write(root.join("kvist.toml"), "").unwrap();
         let state = tempfile::tempdir().unwrap();
 
-        let scope = runtime_scope(&root, Some(state.path()));
+        let scope = runtime_scope(Some(&root), Some(state.path()), None).unwrap();
         assert_eq!(scope, RuntimeScope::Project(root.clone()));
-        assert_eq!(
-            scoped_log_directory(&scope),
-            root.join(".kvist").join("logs")
-        );
+        RunnerLog::open(scope).record("galla: project marker");
+        assert!(root.join(".kvist/logs/runner.log").exists());
     }
 }

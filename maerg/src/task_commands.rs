@@ -6559,11 +6559,8 @@ fn execute_task_under_lock(
                     let Ok((verify_res, scopes)) = res else {
                         break res;
                     };
-                    let verification_cause =
+                    let mut verification_cause =
                         agent_outcome::verification_cause(&verify_res, &redactions);
-                    if !verify_res.success {
-                        history.remember(&verification_cause, &redactions);
-                    }
                     let process_limit = verify_res.process_limit_exceeded;
                     let quality_fix = rust_verification
                         .then(|| QualityFix::for_failed_check(&verify_res.command))
@@ -6581,7 +6578,10 @@ fn execute_task_under_lock(
                         .filter(|_| agent_outcome::reconciled_verification_failure(&verify_res));
                     let repairable =
                         agent_outcome::repairable(&verify_res) || quality_fix.is_some();
-                    if rust_verification && repairable {
+                    if rust_verification
+                        && repairable
+                        && agent_outcome::reconciled_verification_failure(&verify_res)
+                    {
                         let sites = repair::FailureSites::observe(
                             source,
                             &verify_res.command,
@@ -6589,6 +6589,13 @@ fn execute_task_under_lock(
                             &verify_res.stderr,
                         );
                         let flat = task.kind == TaskKind::ContractTest;
+                        let ownership = sites.describe(&write_scope, flat);
+                        if !ownership.is_empty() {
+                            verification_cause = format!(
+                                "Latest failed check: `{}` (exit {:?}).\n{ownership}\n{verification_cause}",
+                                verify_res.command, verify_res.exit_code
+                            );
+                        }
                         if sites.external_only(&write_scope, flat) {
                             let external_suite = crate::contract_tests::relative_to_project(
                                 source.project_dir,
@@ -6608,9 +6615,8 @@ fn execute_task_under_lock(
                                 external_suite,
                             )?;
                             let reason = attempt.cause(Some(&history.cause()), &format!(
-                                "Verification failed outside this task's write scope; no repair model was dispatched.\n{}\n\
+                                "Verification failed outside this task's write scope; no repair model was dispatched.\n{verification_cause}\n\
                                  Repair the owning input, recover this task to pending, then rerun the original mode to verify without inference.",
-                                sites.describe(&write_scope, flat)
                             ));
                             return Err(attempt.block_authoring(
                                 &reason,
@@ -6619,6 +6625,9 @@ fn execute_task_under_lock(
                                 continuous,
                             )?);
                         }
+                    }
+                    if !verify_res.success {
+                        history.remember(&verification_cause, &redactions);
                     }
                     let mut fixer_diagnostic = None;
                     if let Some(fix) = quality_fix
@@ -6753,7 +6762,7 @@ fn execute_task_under_lock(
                             let reason = attempt.cause(
                                 Some(&history.cause()),
                                 &format!(
-                                    "{focused}\n{}",
+                                    "{verification_cause}\n{focused}\n{}",
                                     sequence
                                         .diagnostics(sav::runtime::StopReason::Stalled)
                                         .message()
@@ -6778,17 +6787,16 @@ fn execute_task_under_lock(
                         };
                         format!(
                             "{prompt}\n\n## Verification Failure (Repair Round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS})\n\
-                         `{}` failed with exit code {:?}.\n\
+                         {verification_cause}\n\
                          {runtime_context}\n\
                          Inspect the diagnostics. For a path inside the approved scope, use `read_file` with a literal `search` \
-                         or a line range, e.g. `{{\"path\":\"src/lib.rs\",\"start_line\":1,\"end_line\":20}}`. \
+                         or a line range. Use a component-relative `src/<file>` or, for a flat suite, `tests/<file>`. \
                          Resolve uncertain paths with `list_files`. Edit only owned files using `edit_file` \
                          or `write_file`, then submit `report_result` alone with file evidence for reverification.",
-                            verify_res.command, verify_res.exit_code
                         )
                     };
                     let mut diagnostics = repair::failure_details(
-                        &repair::broker_diagnostics(&verify_res, &context),
+                        &repair::broker_diagnostics(&verify_res, source, suite.as_deref()),
                         &redactions,
                     );
                     if let Some(diagnostic) = fixer_diagnostic {
@@ -6829,7 +6837,7 @@ fn execute_task_under_lock(
                             "verification-repair"
                         },
                         repair_execution,
-                        Some(&history.cause()),
+                        Some(&format!("{verification_cause}\n\n{}", history.cause())),
                         Some(sequence),
                         agent_outcome::reconciled_verification_failure(&verify_res),
                     )?;
@@ -6840,7 +6848,10 @@ fn execute_task_under_lock(
                     }
                     if repair_run.information_blocked {
                         *explanation = None;
-                        let reason = attempt.cause(Some(&history.cause()), &repair_run.stderr);
+                        let reason = attempt.cause(
+                            Some(&history.cause()),
+                            &format!("{verification_cause}\n{}", repair_run.stderr),
+                        );
                         return Err(attempt.block_authoring(
                             &reason,
                             &repair_run,
@@ -6852,7 +6863,7 @@ fn execute_task_under_lock(
                         let reason = attempt.cause(
                             Some(&history.cause()),
                             &format!(
-                                "{}\n{}",
+                                "{verification_cause}\n{}\n{}",
                                 repair_run.stderr,
                                 sequence.diagnostics(sequence.last_stop).message()
                             ),
@@ -7294,6 +7305,7 @@ fn execute_task_under_lock(
                     | KvistError::TaskRunCancelled { .. }
                     | KvistError::TaskLocallyBlocked { .. }
                     | KvistError::TaskDeferred { .. }
+                    | KvistError::TaskAttemptDeferred { .. }
                     | KvistError::ContinuousComponentFenced { .. }
             ) =>
         {

@@ -215,10 +215,15 @@ pub fn runner_identity(
     project_root: &Path,
     vcs_selection: VcsSelection,
 ) -> Result<RunnerIdentity> {
-    validate_runner(config, project_root, vcs_selection)?;
-    let canonical_path = Path::new(&config.runner)
-        .canonicalize()
-        .map_err(|source| sandbox_error(config, "canonicalize trusted sandbox runner", source))?;
+    identify_runner(config, project_root, vcs_selection).map(|(identity, _)| identity)
+}
+
+fn identify_runner(
+    config: &SandboxConfig,
+    project_root: &Path,
+    vcs_selection: VcsSelection,
+) -> Result<(RunnerIdentity, [PathBuf; 2])> {
+    let (canonical_path, checkout_roots) = validate_runner(config, project_root, vcs_selection)?;
     // The runner can be a directory (containing probe/execute handlers) or a file.
     // If it is a directory, we compute the digest over the concatenation of its
     // handler scripts in a deterministic order. If it is a file, we read that file.
@@ -247,10 +252,13 @@ pub fn runner_identity(
         fs::read(&canonical_path)
             .map_err(|source| sandbox_error(config, "read trusted sandbox runner", source))?
     };
-    Ok(RunnerIdentity {
-        canonical_path: canonical_path.to_string_lossy().into_owned(),
-        digest: format!("sha256:{}", hex::encode(Sha256::digest(bytes))),
-    })
+    Ok((
+        RunnerIdentity {
+            canonical_path: canonical_path.to_string_lossy().into_owned(),
+            digest: format!("sha256:{}", hex::encode(Sha256::digest(bytes))),
+        },
+        checkout_roots,
+    ))
 }
 
 /// Validates and identifies the configured enforcement backend executable.
@@ -3451,7 +3459,7 @@ fn validate_runner(
     config: &SandboxConfig,
     project_root: &Path,
     vcs_selection: VcsSelection,
-) -> Result<()> {
+) -> Result<(PathBuf, [PathBuf; 2])> {
     let runner = Path::new(&config.runner);
     if !runner.is_absolute() {
         return Err(KvistError::SandboxUnavailable {
@@ -3527,7 +3535,7 @@ fn validate_runner(
             reason: "the runner must be installed outside the selected VCS worktree".to_owned(),
         });
     }
-    Ok(())
+    Ok((canonical_runner, [canonical_project, canonical_worktree]))
 }
 
 /// Builds the environment visible to the sandbox runner and declared for the
@@ -3556,14 +3564,61 @@ fn checked_runner_launch(
     vcs_selection: VcsSelection,
     expected_runner: &RunnerIdentity,
 ) -> Result<VerifiedRunnerLaunch> {
-    let current = runner_identity(config, project_root, vcs_selection)?;
+    let (current, checkout_roots) = identify_runner(config, project_root, vcs_selection)?;
     if &current != expected_runner {
         return Err(KvistError::SandboxUnavailable {
             runner: config.runner.clone(),
             reason: "trusted sandbox runner identity or content changed after approval".to_owned(),
         });
     }
-    VerifiedRunnerLaunch::create(expected_runner)
+    let scratch = runner_scratch_root(
+        config,
+        &checkout_roots,
+        std::env::var_os("KVIST_TEMPORARY_DIR").as_deref(),
+        std::env::var_os("TMPDIR").as_deref(),
+    )?;
+    VerifiedRunnerLaunch::create(expected_runner, &scratch)
+}
+
+fn runner_scratch_root(
+    config: &SandboxConfig,
+    checkout_roots: &[PathBuf],
+    explicit: Option<&std::ffi::OsStr>,
+    tmpdir: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf> {
+    let checked = |candidate: &Path| {
+        if !candidate.is_absolute() {
+            return Err(io::Error::other("temporary base must be absolute"));
+        }
+        let canonical = candidate.canonicalize()?;
+        if !canonical.is_dir()
+            || checkout_roots
+                .iter()
+                .any(|root| canonical.starts_with(root))
+        {
+            return Err(io::Error::other(
+                "temporary base must be a directory outside the project and VCS worktree",
+            ));
+        }
+        Ok(canonical)
+    };
+    if let Some(explicit) = explicit {
+        return checked(Path::new(explicit)).map_err(|error| KvistError::SandboxUnavailable {
+            runner: config.runner.clone(),
+            reason: format!("invalid KVIST_TEMPORARY_DIR: {error}"),
+        });
+    }
+    if let Some(tmpdir) = tmpdir
+        && let Ok(root) = checked(Path::new(tmpdir))
+    {
+        return Ok(root);
+    }
+    checked(Path::new("/tmp")).map_err(|error| KvistError::SandboxUnavailable {
+        runner: config.runner.clone(),
+        reason: format!(
+            "no safe runner temporary base: {error}; set KVIST_TEMPORARY_DIR to an existing absolute directory on an executable filesystem outside the checkout"
+        ),
+    })
 }
 
 /// A security-hardened runner launch handle.
@@ -3583,7 +3638,9 @@ struct VerifiedRunnerLaunch {
 }
 
 impl VerifiedRunnerLaunch {
-    fn create(expected_runner: &RunnerIdentity) -> Result<Self> {
+    fn create(expected_runner: &RunnerIdentity, scratch: &Path) -> Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+
         let canonical_path = Path::new(&expected_runner.canonical_path);
         let is_directory_runner = canonical_path.is_dir();
 
@@ -3626,15 +3683,16 @@ impl VerifiedRunnerLaunch {
             });
         }
 
-        let temp_dir = tempfile::tempdir_in(
-            std::env::var("KVIST_TEMPORARY_DIR")
-                .ok()
-                .unwrap_or_else(|| std::env::var("TMPDIR").unwrap_or_else(|_| ".".into())),
-        )
-        .map_err(|source| KvistError::SandboxUnavailable {
-            runner: expected_runner.canonical_path.clone(),
-            reason: format!("create secure runner state directory: {source}"),
-        })?;
+        let temp_dir = tempfile::Builder::new()
+            .prefix("kvist-runner-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(scratch)
+            .map_err(|source| KvistError::SandboxUnavailable {
+                runner: expected_runner.canonical_path.clone(),
+                reason: format!(
+                    "create private runner directory: {source}; check KVIST_TEMPORARY_DIR"
+                ),
+            })?;
 
         let (file, copy_path, launch_path) =
             create_descriptor_bound_copy(canonical_path, &temp_dir, &bytes, is_directory_runner)?;
@@ -4278,8 +4336,52 @@ mod tests {
             environment_allowlist: Vec::new(),
             acquisition: crate::config::AcquisitionConfig::default(),
         };
-        let launch = VerifiedRunnerLaunch::create(&identity).expect("create verified launch");
+        let launch = VerifiedRunnerLaunch::create(&identity, directory.path())
+            .expect("create verified launch");
         (directory, config, launch)
+    }
+
+    #[test]
+    fn runner_scratch_never_uses_the_checkout() {
+        let (outside, config, launch) = launched_test_runner("#!/bin/sh\nexit 0\n");
+        let outside = outside.path().canonicalize().unwrap();
+        let checkout = outside.join("worktree");
+        fs::create_dir(&checkout).unwrap();
+        let project = checkout.join("nested");
+        fs::create_dir(&project).unwrap();
+        let alias = outside.join("alias");
+        std::os::unix::fs::symlink(&checkout, &alias).unwrap();
+        let roots = [project, checkout];
+        let choose = |explicit, tmpdir| runner_scratch_root(&config, &roots, explicit, tmpdir);
+        for invalid in [
+            std::ffi::OsStr::new("."),
+            roots[1].as_os_str(),
+            alias.as_os_str(),
+        ] {
+            assert!(
+                choose(Some(invalid), None)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("KVIST_TEMPORARY_DIR")
+            );
+            assert_eq!(
+                choose(None, Some(invalid)).unwrap(),
+                Path::new("/tmp").canonicalize().unwrap()
+            );
+        }
+        assert_eq!(choose(Some(outside.as_os_str()), None).unwrap(), outside);
+        assert_eq!(choose(None, Some(outside.as_os_str())).unwrap(), outside);
+        assert_eq!(
+            launch
+                ._temp_dir
+                .path()
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
     }
 
     #[test]

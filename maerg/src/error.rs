@@ -651,9 +651,17 @@ pub enum KvistError {
         /// Bounded, redacted failure diagnostic.
         reason: String,
     },
-    /// A reconciled task left or returned to pending without replay.
+    /// Dispatch was deferred before preparing an attempt.
     #[error("task `{task_id}` deferred until the next run: {reason}")]
     TaskDeferred {
+        /// The deferred task.
+        task_id: String,
+        /// Bounded, redacted failure and recovery detail.
+        reason: String,
+    },
+    /// An execution attempt was reconciled back to pending.
+    #[error("task `{task_id}` deferred after a reconciled attempt: {reason}")]
+    TaskAttemptDeferred {
         /// The deferred task.
         task_id: String,
         /// Bounded, redacted failure and recovery detail.

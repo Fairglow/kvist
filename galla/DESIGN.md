@@ -112,6 +112,12 @@ Kvist's state routing:
 - **Standalone Scope**: In standalone CLI runs, logs route to `$XDG_STATE_HOME/kvist/`
   and session data to `$XDG_DATA_HOME/kvist/`.
 
+Resolve log scope from the nearest regular `kvist.toml` or real `.kvist`
+directory. Open Galla-owned directories and the log relative to directory
+descriptors without following links, and mirror diagnostics only into a
+regular file. Report an unavailable log once and keep ordinary diagnostics
+on stderr. The isolated payload helper does not initialize a host log.
+
 ### Versioned Session Mode
 
 Session mode (`--kvist-sandbox-session-v1`) provides interactive agent execution:

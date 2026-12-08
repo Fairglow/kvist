@@ -73,6 +73,16 @@ Storage of cache metadata, receipts, and locks routes based on project bounds:
 
 #### Native Offline Cache (Default Mode)
 
+`roetter::state_root(project: Option<&Path>) -> Result<StateScope>` selects
+the Kvist-owned `cache` and `state` directories without creating them.
+`Some(project)` selects `<project>/.kvist/` for both. `None` resolves separate
+XDG cache and state roots, with absolute `HOME/.cache` and `HOME/.local/state`
+defaults when the corresponding variable is unset or empty. An invalid
+configured root fails rather than falling back to the working directory.
+`roetter::cache_receipt(project)` and `roetter::cache_operation_lock(project)`
+return the corresponding file paths. These selectors do not select native Cargo
+material or grant filesystem access.
+
 `rust::cache::home() -> Result<PathBuf>` selects explicit absolute `CARGO_HOME`,
 otherwise absolute `HOME/.cargo`. Invalid explicit selection fails rather than
 falling back. These paths are operator authority, never receipt-derived grants.

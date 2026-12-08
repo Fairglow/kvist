@@ -13,7 +13,8 @@ pub(super) enum PhaseDisposition {
     Completed(String),
     Decision(String),
     LocallyBlocked(KvistError),
-    Deferred(KvistError),
+    PreflightDeferred(KvistError),
+    AttemptDeferred(KvistError),
 }
 
 impl Store<'_> {
@@ -182,7 +183,10 @@ impl Store<'_> {
                 PhaseDisposition::LocallyBlocked(error)
             }
             (Err(error @ KvistError::TaskDeferred { .. }), TaskStatus::Pending) => {
-                PhaseDisposition::Deferred(error)
+                PhaseDisposition::PreflightDeferred(error)
+            }
+            (Err(error @ KvistError::TaskAttemptDeferred { .. }), TaskStatus::Pending) => {
+                PhaseDisposition::AttemptDeferred(error)
             }
             (Err(error), _) => {
                 if let Some(retained) = retained
@@ -216,7 +220,7 @@ impl Store<'_> {
                 reason: "Interrupted before parking; the private projection and attempt were retained for recovery.".into(),
             });
         }
-        if matches!(disposition, PhaseDisposition::Deferred(_)) {
+        if matches!(disposition, PhaseDisposition::PreflightDeferred(_)) {
             reject(
                 after != *queue || !revisions.is_empty(),
                 "deferred preflight reported effects or changed the canonical queue",
