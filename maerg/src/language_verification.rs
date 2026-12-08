@@ -144,6 +144,15 @@ fn offline_profile(
     project_root: &Path,
     test_command: Option<&[String]>,
 ) -> Result<LanguageProfile> {
+    offline_profile_with_toolchain(language, project_root, test_command, locate_host_binary)
+}
+
+fn offline_profile_with_toolchain(
+    language: &str,
+    project_root: &Path,
+    test_command: Option<&[String]>,
+    resolve_binary: impl Fn(&str) -> Result<String>,
+) -> Result<LanguageProfile> {
     let mut environment: BTreeMap<String, String> = BTreeMap::new();
     environment.insert("HOME".to_owned(), format!("{SCRATCH_DEST}/home"));
     environment.insert("PATH".to_owned(), SANDBOX_PATH.to_owned());
@@ -174,7 +183,7 @@ fn offline_profile(
             // `locate_host_binary` prefers a candidate under a bound prefix;
             // the guard below fails closed with an actionable message when no
             // such install exists.
-            let program = locate_host_binary("go")?;
+            let program = resolve_binary("go")?;
             let goroot = Path::new(&program)
                 .parent()
                 .and_then(|parent| parent.parent())
@@ -223,7 +232,7 @@ fn offline_profile(
             // committed node_modules (provisioned on the host from the vendored
             // package cache); node never reaches the network for this.
             Ok(LanguageProfile {
-                program: locate_host_binary("node")?,
+                program: resolve_binary("node")?,
                 arguments: vec!["--test".to_owned()],
                 environment,
             })
@@ -241,7 +250,7 @@ fn offline_profile(
             environment.insert("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned());
             environment.insert("PYTHONNOUSERSITE".to_owned(), "1".to_owned());
             Ok(LanguageProfile {
-                program: locate_host_binary("python3")?,
+                program: resolve_binary("python3")?,
                 arguments: vec!["-m".to_owned(), "unittest".to_owned(), "-v".to_owned()],
                 environment,
             })
@@ -508,10 +517,15 @@ mod tests {
     fn go_profile_uses_readonly_native_modules_and_denies_network() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "go");
-        let profile = offline_profile("go", &project, None).expect("go profile");
+        let profile = offline_profile_with_toolchain("go", &project, None, |name| {
+            assert_eq!(name, "go");
+            Ok("/usr/local/go/bin/go".into())
+        })
+        .expect("go profile");
+        assert_eq!(profile.program, "/usr/local/go/bin/go");
         assert_eq!(
-            profile.program,
-            locate_host_binary("go").unwrap_or_default()
+            profile.environment.get("GOROOT").map(String::as_str),
+            Some("/usr/local/go")
         );
         assert_eq!(
             profile.arguments,
@@ -600,8 +614,12 @@ mod tests {
     fn javascript_profile_runs_node_test() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "js");
-        let profile = offline_profile("javascript", &project, None).expect("javascript profile");
-        assert!(profile.program.ends_with("node"));
+        let profile = offline_profile_with_toolchain("javascript", &project, None, |name| {
+            assert_eq!(name, "node");
+            Ok("/usr/bin/node".into())
+        })
+        .expect("javascript profile");
+        assert_eq!(profile.program, "/usr/bin/node");
         assert_eq!(profile.arguments, vec!["--test".to_owned()]);
     }
 
@@ -618,21 +636,12 @@ mod tests {
             .join("python3.14")
             .join("site-packages");
         std::fs::create_dir_all(&site).expect("venv site-packages");
-        let profile = offline_profile("python", &project, None).expect("python profile");
-        // The host `python3` is normally a symlink to `python3.<version>`; the
-        // resolved interpreter version differs between hosts (3.14 locally,
-        // 3.12 on the CI runner), so match the basename prefix rather than a
-        // specific patch version.
-        let program = profile
-            .program
-            .rsplit('/')
-            .next()
-            .expect("program basename");
-        assert!(
-            program.starts_with("python3"),
-            "python profile must resolve to a python3 interpreter, got `{}`",
-            profile.program
-        );
+        let profile = offline_profile_with_toolchain("python", &project, None, |name| {
+            assert_eq!(name, "python3");
+            Ok("/usr/bin/python3.14".into())
+        })
+        .expect("python profile");
+        assert_eq!(profile.program, "/usr/bin/python3.14");
         assert_eq!(
             profile.arguments,
             vec!["-m".to_owned(), "unittest".to_owned(), "-v".to_owned()]

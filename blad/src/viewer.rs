@@ -721,6 +721,57 @@ mod tests {
     }
 
     #[test]
+    fn embedded_file_highlighting_preserves_source_and_styles_tokens() {
+        let source = "fn main() {\n    // a comment\n\n    let x = [1, 2, 3];\n}\n";
+        let temp = tempfile::tempdir().unwrap();
+        let rust_path = temp.path().join("sample.rs");
+        let unknown_path = temp.path().join("sample.kvist-unknown-extension");
+        std::fs::write(&rust_path, source).unwrap();
+        std::fs::write(&unknown_path, source).unwrap();
+        let viewport = Viewport {
+            width: 40,
+            height: 5,
+            ..Viewport::default()
+        };
+        let render = |path, syntax| {
+            let options = ViewerOptions {
+                syntax,
+                wrap: true,
+                ..ViewerOptions::default()
+            };
+            let mut viewer = DocumentViewer::from_file(path, options).unwrap();
+            let mut buf = Buffer::empty(ratatui::layout::Rect::new(
+                0,
+                0,
+                viewport.width,
+                viewport.height,
+            ));
+            viewer.render(viewport, &mut buf);
+            assert!(
+                rendered_text(&buf, &viewport)
+                    .lines()
+                    .map(str::trim_end)
+                    .eq(source.lines()),
+                "source layout changed for {path:?}"
+            );
+            buf
+        };
+
+        let plain = render(&rust_path, Some("text".into()));
+        let highlighted = render(&rust_path, None);
+        let unknown = render(&unknown_path, None);
+        assert_eq!(unknown, plain, "unknown syntax must render as plain text");
+        assert!(
+            plain.area().positions().any(|position| {
+                let cell = &plain[position];
+                !cell.symbol().trim().is_empty()
+                    && highlighted[position].style().fg != cell.style().fg
+            }),
+            "a source token must differ from the plain foreground"
+        );
+    }
+
+    #[test]
     fn viewer_scrolls_but_ignores_host_function_keys() {
         // R-020: forwarded keyboard and mouse scroll events are consumed and
         // change the rendered location, while global host shortcuts (F-keys,

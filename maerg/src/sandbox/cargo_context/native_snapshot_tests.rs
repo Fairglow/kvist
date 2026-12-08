@@ -2,9 +2,13 @@ use super::tests::config;
 use super::*;
 
 fn fixture() -> tempfile::TempDir {
+    fixture_in(std::env::current_dir().unwrap())
+}
+
+fn fixture_in(parent: impl AsRef<Path>) -> tempfile::TempDir {
     let project = tempfile::Builder::new()
         .prefix(".native-snapshot-fixture-")
-        .tempdir_in(std::env::current_dir().unwrap())
+        .tempdir_in(parent)
         .unwrap();
     fs::write(
         project.path().join("Cargo.toml"),
@@ -71,7 +75,7 @@ fn verification_projects_only_local_intent_documents_read_only() {
 
 #[test]
 fn native_snapshot_ignores_unrelated_socket_and_deep_module_tree() {
-    let project = fixture();
+    let project = fixture_in(std::env::temp_dir());
     let output = destination();
     fs::create_dir(project.path().join("src")).unwrap();
     fs::write(project.path().join("src/lib.rs"), "PRIVATE_SOURCE").unwrap();
@@ -201,7 +205,11 @@ fn native_snapshot_selected_targets_retain_type_and_link_causes() {
             "2 hard links",
         ),
     ] {
-        let project = fixture();
+        let project = if kind == "Unix socket" {
+            fixture_in(std::env::temp_dir())
+        } else {
+            fixture()
+        };
         let output = destination();
         let path = project.path().join(target);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

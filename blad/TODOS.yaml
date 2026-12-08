@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:03e368ab88e22a487b8012da26b3f8e4ebe6d5d4924061f38246d3e1d5aeb3ca"
-  contract_revision: "sha256:02bde348944007d0223a91c29b2b4edee10d11c1cccdec9fd6d9327c10e60848"
-  design_revision: "sha256:9e22b0967102b8141d54b1e452f370d488f6e1f22ac29a062cea59a07b0681f8"
+  requirements_revision: "sha256:4da25daeba95342447df18f3f68264bf4f3a65bfbde77be34510d1c2372144ec"
+  contract_revision: "sha256:d3b82c608ebe76882348fba58b8447c36941de2c87c8e66c0271557e4a43d15d"
+  design_revision: "sha256:27556ae810bb7d37b87fba77c54cd8e6f173923353be4d788656ea36b24fbfea"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-08T15:32:44Z"
+    checked_at: "2026-12-08T22:10:24Z"
     stale_since: null
     causes: []
 tasks:
@@ -3409,7 +3409,7 @@ tasks:
     purpose: "Make Blad a faithful, highlighted viewer for complete source and data files without changing their meaning or layout."
     expected_outcome: "With color enabled, JSON, TOML, YAML (.yaml and .yml), Rust, Go, C, C++, JavaScript and unified .diff/.patch samples are visibly styled. All other bundled syntect syntaxes remain selectable. A recognized file is treated as one document in its selected language, including multiline constructs; indentation, blank lines, comments, punctuation and Markdown-looking text stay literal. No parser-driven reserialization or indentation changes. Explicit syntax still wins, known extensions precede shebangs, unsupported input remains inert, and existing wrapping, line numbers, color-off behavior and Markdown stay intact."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on:
       - "blad-diff-log-contract-tests"
       - "blad-polyglot-source-contract-tests"
@@ -3431,9 +3431,9 @@ tasks:
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-08T19:36:17Z"
+      updated_at: "2026-12-08T20:14:31Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "no confirmed file change after 3 refocus restarts; observed this run: 346 successful inspections, 0 other read or revision results, 0 applied effects; last action: search_files src/inline.rs. Last write rejection: none.\ntest-command verification failed. Command: 'cargo test --offline --locked', Exit code: Some(101).\n---\nStdout:\nFailing libtest cases (1 observed):\n- viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens panicked at blad/src/viewer.rs:804:9: unsupported input must remain unstyled\n\n\nrunning 162 tests\ntest browser::tests::diagnostic_reads_are_bounded_and_do_not_require_eof ... ok\ntest descriptor_input::tests::descriptor_paths_are_exact_and_bounded ... ok\ntest descriptor_input::tests::unsupported_and_closed_descriptors_fail_without_reading ... ok\ntest display::tests::footer_displays_top_middle_and_bottom_locations ... ok\ntest display::tests::standalone_footer_status_matches_the_embedded_location_api ... ok\ntest file_input::tests::byte_limit_is_inclusive_and_consumes_only_one_probe_byte ... ok\ntest file_input::tests::endless_input_stops_after_one_probe_byte ... ok\ntest file_input::tests::read_errors_propagate_instead_of_returning_a_prefix ... ok\ntest file_input::tests::descriptor_size_type_and_missing_file_errors_are_explicit ... ok\ntest html::tests::entities_preserve_invalid_values_and_make_decoded_controls_inert_later ... ok\ntest file_input::tests::final_symlinks_are_rejected_without_reading_the_target ... ok\ntest html::tests::raw_elements_keep_fake_tags_and_survive_chunk_boundaries ... ok\ntest html::tests::style_stack_is_bounded_and_unmatched_closes_do_not_cancel_other_styles ... ok\ntest links::tests::bare_autolinks_are_not_extracted_from_code_blocks ..\n[... middle omitted ...]\n markdown::tests::test_code_block_preserves_syntect_foreground ... ok\ntest markdown::tests::test_code_panel_background_is_mode_appropriate ... ok\ntest markdown::tests::syntax_assets_are_shared_across_repeated_and_cloned_renderers ... ok\ntest viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens ... FAILED\ntest display::tests::source_document_rendering_preserves_wrap_and_line_numbers ... ok\ntest stream_input::tests::streamed_corpora_match_one_shot_bytes_links_and_anchors_at_eof ... ok\ntest table::tests::exact_solver_matches_exhaustive_small_tables ... ok\ntest syntax::tests::whole_file_syntax_covers_source_and_data_formats ... ok\ntest browser::tests::launcher_timeout_is_typed_bounded_and_reaps_the_owned_child ... ok\ntest browser::tests::flooding_launcher_cannot_extend_the_deadline_or_capture_limit ... ok\n\nfailures:\n\n---- viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens stdout ----\n\nthread 'viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens' (3017) panicked at blad/src/viewer.rs:804:9:\nunsupported input must remain unstyled\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens\n\ntest result: FAILED. 161 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s\n\n\n---\nStderr:\nKvist expected passing tests for [syntax::tests::whole_file_syntax_covers_source_and_data_formats]; expectation not met.\n   Compiling libc v0.2.191\n   Compiling arrayvec v0.7.9\n   Compiling fastrand v2.5.0\n   Compiling vte v0.15.0\n   Compiling parking_lot_core v0.9.12\n   Compiling errno v0.3.15\n   Compiling time v0.3.55\n   Compiling mio v1.2.5\n   Compiling getrandom v0.4.4\n   Compiling nix v0.32.0\n   Compiling signal-hook-registry v1.4.9\n   Compiling tempfile v3.27.0\n   Compiling parking_lot v0.12.5\n   Compiling signal-hook v0.3.18\n   Compiling string_cache v0.11.0\n   Compiling signal-hook-mio v0.2.5\n   Compiling web_atoms v0.3.0\n   Compiling crossterm v0.29.0\n   Compiling markup5ever v0.40.0\n   Compiling html5ever v0.40.1\n   Compiling ratatui-crossterm v0.1.2\n   Compiling merman-markup v0.11.0\n   Compiling ratatui-widgets v0.3.2\n   Compiling plist v1.10.5\n   Compiling merman-core v0.11.0\n   Compiling syntect v5.3.0\n   Compiling ratatui-macros v0.7.2\n   Compiling ratatui v0.30.2\n   Compiling merman v0.11.0\n   Compiling kvist-blad v0.3.5 (/rust/project/blad)\n    Finished `test` profile [optimized + debuginfo] target(s) in 11.65s\n     Running unittests src/lib.rs (/workspace/scratch/target/debug/deps/blad-dff2a969a0a852cc)\nerror: test failed, to rerun pass `--lib`\n\nAuthoring sequence: elapsed 1942.49s; remaining 1657.51s; model charge 23356346 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 3 interventions; repair rounds 3 remaining; stop Some(Stalled). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo test --offline --locked', Exit code: Some(101).\n---\nStdout:\nFailing libtest cases (1 observed):\n- viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens panicked at blad/src/viewer.rs:804:9: unsupported input must remain unstyled\n\n\nrunning 162 tests\ntest browser::tests::diagnostic_reads_are_bounded_and_do_not_require_eof ... ok\ntest descriptor_input::tests::descriptor_paths_are_exact_and_bounded ... ok\ntest descriptor_input::tests::unsupported_and_closed_descriptors_fail_without_reading ... ok\ntest display::tests::footer_displays_top_middle_and_bottom_locations ... ok\ntest display::tests::standalone_footer_status_matches_the_embedded_location_api ... ok\ntest file_input::tests::byte_limit_is_inclusive_and_consumes_only_one_probe_byte ... ok\ntest file_input::tests::endless_input_stops_after_one_probe_byte ... ok\ntest file_input::tests::read_errors_propagate_instead_of_returning_a_prefix ... ok\ntest file_input::tests::descriptor_size_type_and_missing_file_errors_are_explicit ... ok\ntest html::tests::entities_preserve_invalid_values_and_make_decoded_controls_inert_later ... ok\ntest file_input::tests::final_symlinks_are_rejected_without_reading_the_target ... ok\ntest html::tests::raw_elements_keep_fake_tags_and_survive_chunk_boundaries ... ok\ntest html::tests::style_stack_is_bounded_and_unmatched_closes_do_not_cancel_other_styles ... ok\ntest links::tests::bare_autolinks_are_not_extracted_from_code_blocks ..\n[... middle omitted ...]\n markdown::tests::test_code_block_preserves_syntect_foreground ... ok\ntest markdown::tests::test_code_panel_background_is_mode_appropriate ... ok\ntest markdown::tests::syntax_assets_are_shared_across_repeated_and_cloned_renderers ... ok\ntest viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens ... FAILED\ntest display::tests::source_document_rendering_preserves_wrap_and_line_numbers ... ok\ntest stream_input::tests::streamed_corpora_match_one_shot_bytes_links_and_anchors_at_eof ... ok\ntest table::tests::exact_solver_matches_exhaustive_small_tables ... ok\ntest syntax::tests::whole_file_syntax_covers_source_and_data_formats ... ok\ntest browser::tests::launcher_timeout_is_typed_bounded_and_reaps_the_owned_child ... ok\ntest browser::tests::flooding_launcher_cannot_extend_the_deadline_or_capture_limit ... ok\n\nfailures:\n\n---- viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens stdout ----\n\nthread 'viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens' (3017) panicked at blad/src/viewer.rs:804:9:\nunsupported input must remain unstyled\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    viewer::tests::embedded_file_highlighting_preserves_source_and_styles_tokens\n\ntest result: FAILED. 161 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s\n\n\n---\nStderr:\nKvist expected passing tests for [syntax::tests::whole_file_syntax_covers_source_and_data_formats]; expectation not met.\n   Compiling libc v0.2.191\n   Compiling arrayvec v0.7.9\n   Compiling fastrand v2.5.0\n   Compiling vte v0.15.0\n   Compiling parking_lot_core v0.9.12\n   Compiling errno v0.3.15\n   Compiling time v0.3.55\n   Compiling mio v1.2.5\n   Compiling getrandom v0.4.4\n   Compiling nix v0.32.0\n   Compiling signal-hook-registry v1.4.9\n   Compiling tempfile v3.27.0\n   Compiling parking_lot v0.12.5\n   Compiling signal-hook v0.3.18\n   Compiling string_cache v0.11.0\n   Compiling signal-hook-mio v0.2.5\n   Compiling web_atoms v0.3.0\n   Compiling crossterm v0.29.0\n   Compiling markup5ever v0.40.0\n   Compiling html5ever v0.40.1\n   Compiling ratatui-crossterm v0.1.2\n   Compiling merman-markup v0.11.0\n   Compiling ratatui-widgets v0.3.2\n   Compiling plist v1.10.5\n   Compiling merman-core v0.11.0\n   Compiling syntect v5.3.0\n   Compiling ratatui-macros v0.7.2\n   Compiling ratatui v0.30.2\n   Compiling merman v0.11.0\n   Compiling kvist-blad v0.3.5 (/rust/project/blad)\n    Finished `test` profile [optimized + debuginfo] target(s) in 11.65s\n     Running unittests src/lib.rs (/workspace/scratch/target/debug/deps/blad-dff2a969a0a852cc)\nerror: test failed, to rerun pass `--lib`\n"
     recovery_state: null
     disposition: reset
   - id: "blad-polyglot-files-contract-tests"
@@ -3857,7 +3857,7 @@ tasks:
     purpose: "Independently verify standalone Blad preferences and themes through its public interface."
     expected_outcome: "Zero pollution test passes and XDG theme values are honored."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-implement-code"
     requirements:
@@ -3868,11 +3868,110 @@ tasks:
       - "test_standalone_xdg_configuration_loading"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T19:36:19Z"
-      completed_at: null
+      updated_at: "2026-12-08T20:18:48Z"
+      completed_at: "2026-12-08T20:18:48Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: "blad-xdg-config-isolate-malformed-layers"
+    item: "standalone-xdg-config-layer-isolation"
+    title: "Keep valid Blad configuration when another layer is malformed"
+    description: "Start at src/xdg_config.rs and the standalone CLI configuration call site. Parse each layer independently, report its actionable parse reason once on stderr, and add focused white-box tests for malformed system and user layers."
+    context: "Keep system-to-user precedence, strict unknown [ui] validation, read-only startup, and explicit --theme error behavior. A missing file is not a malformed layer."
+    purpose: "Preserve zero-setup standalone use without hiding malformed configuration."
+    expected_outcome: "A valid layer remains effective when the other layer is malformed; one diagnostic per skipped layer includes its path and parse reason and does not change stdout."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#R-022"
+    timestamps:
+      created_at: "2026-12-08T22:10:24Z"
+      updated_at: "2026-12-08T22:10:24Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-malformed-layer-contract-tests"
+    item: "standalone-xdg-config-layer-isolation"
+    title: "Verify standalone Blad configuration layer isolation"
+    description: "Independently exercise the standalone CLI with a malformed system file and valid user file, then a valid system file and malformed user file. Check that the valid layer is reflected in rendered output, the malformed layer is ignored atomically, and exactly one actionable diagnostic appears on stderr."
+    context: "Use isolated system and user config locations and public CLI flags. Include an unknown [ui] key and preserve the assertion that an explicitly requested invalid theme fails."
+    purpose: "Verify that the chosen failure policy is externally observable without inspecting implementation."
+    expected_outcome: "The CLI preserves valid settings and rendered stdout, diagnoses only the malformed layer, and does not treat an explicit invalid theme as success."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "blad-xdg-config-isolate-malformed-layers"
+    requirements:
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    regression_tests:
+      - "test_standalone_xdg_malformed_layers_preserve_valid_settings"
+    timestamps:
+      created_at: "2026-12-08T22:10:24Z"
+      updated_at: "2026-12-08T22:10:24Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-malformed-layer-source-review"
+    item: "standalone-xdg-config-layer-isolation"
+    title: "Review the implementation of malformed Blad layer isolation"
+    description: "Independently review the layer merge and diagnostic paths against the observed contract checks. Report concrete discrepancies about precedence, duplicate diagnostics, or accidental fallback for an explicit theme."
+    context: "Review only the changed loader and CLI behavior and the relevant tests."
+    purpose: "Verify maintainability and identify any remaining user-visible defect."
+    expected_outcome: "A source review records actionable defects or their absence without claiming acceptance."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "blad-xdg-config-malformed-layer-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    timestamps:
+      created_at: "2026-12-08T22:10:24Z"
+      updated_at: "2026-12-08T22:10:24Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-malformed-layer-security-audit"
+    item: "standalone-xdg-config-layer-isolation"
+    title: "Audit malformed Blad layer diagnostics and file access"
+    description: "Audit the bounded read-only config path, validation of unknown UI keys, and safe rendering of paths and parser reasons in diagnostics."
+    context: "The CLI reads untrusted local files and emits diagnostics separately from rendered output."
+    purpose: "Make sure graceful failure does not widen file authority or leak unsafe output."
+    expected_outcome: "An independent audit records findings about bounded reads and diagnostic safety."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "blad-xdg-config-malformed-layer-source-review"
+    requirements:
+      - "REQUIREMENTS.md#R-022"
+    timestamps:
+      created_at: "2026-12-08T22:10:24Z"
+      updated_at: "2026-12-08T22:10:24Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "blad-xdg-config-malformed-layer-compliance-review"
+    item: "standalone-xdg-config-layer-isolation"
+    title: "Compare Blad layer isolation evidence with approved intent"
+    description: "Compare source-blind implementation observations and current test evidence with the approved malformed-layer and explicit theme behavior."
+    context: "The decision fixes configuration failure policy, not implementation acceptance."
+    purpose: "Preserve independent compliance evaluation before the original review resumes."
+    expected_outcome: "The review identifies any mismatch and limits of evidence without altering intent or tests."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "blad-xdg-config-malformed-layer-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#R-022"
+      - "REQUIREMENTS.md#R-023"
+    timestamps:
+      created_at: "2026-12-08T22:10:24Z"
+      updated_at: "2026-12-08T22:10:24Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "blad-xdg-config-source-review"
     item: "standalone-xdg-config"
     title: "Independent source review: standalone-xdg-config"
@@ -3884,13 +3983,18 @@ tasks:
     status: pending
     depends_on:
       - "blad-xdg-config-contract-tests"
+      - "blad-xdg-config-isolate-malformed-layers"
+      - "blad-xdg-config-malformed-layer-compliance-review"
+      - "blad-xdg-config-malformed-layer-contract-tests"
+      - "blad-xdg-config-malformed-layer-security-audit"
+      - "blad-xdg-config-malformed-layer-source-review"
     requirements:
       - "REQUIREMENTS.md#R-021"
       - "REQUIREMENTS.md#R-022"
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T19:36:19Z"
+      updated_at: "2026-12-08T22:10:24Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

@@ -2613,15 +2613,33 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
 #[cfg(target_os = "linux")]
 fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
     use maerg::task_queue::TaskStatus;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     for recovers in [true, false] {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let captured = requests.clone();
+        let referrals = Arc::new(AtomicUsize::new(0));
+        let captured_referrals = referrals.clone();
         let gateway = MockGateway::serve(
             move |body| {
                 let body: serde_json::Value = serde_json::from_slice(body).unwrap();
                 let serialized = body.to_string();
+                if serialized.contains("decision-task-refinement") {
+                    assert!(body["tools"].as_array().is_none_or(Vec::is_empty));
+                    assert!(serialized.contains("STALLED_TASK.json"), "{serialized}");
+                    assert!(
+                        serialized.contains("read argument correction allowance exhausted"),
+                        "{serialized}"
+                    );
+                    captured_referrals.fetch_add(1, Ordering::Relaxed);
+                    return gateway_review_body(
+                        r#"{"outcome":"needs_input","reason":"Provide a readable component-relative fixture path."}"#,
+                        false,
+                    );
+                }
                 if !serialized.contains("selected task `one-implement-code`")
                     || !serialized.contains("Implement the selected task for `src`.")
                     || !body["tools"].is_array()
@@ -2683,6 +2701,7 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
 
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 3);
+        assert_eq!(referrals.load(Ordering::Relaxed), usize::from(!recovers));
         let messages = requests[1]["messages"].as_array().unwrap();
         for (id, expected) in [
             ("missing-path", "missing required argument `path`"),
@@ -2723,6 +2742,8 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
             assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
             assert!(queue.tasks[1].blocked_reason.is_none());
             assert!(attempt.contains("read argument correction allowance exhausted"));
+            assert!(attempt.contains("Pending architect refinement."));
+            assert!(!attempt.contains(r#""phase":"verification""#));
             let messages = requests[2]["messages"].as_array().unwrap();
             assert!(messages.iter().any(|message| {
                 message["content"]
@@ -6901,7 +6922,23 @@ fn continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item()
 
 #[test]
 #[cfg(target_os = "linux")]
-fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
+fn status_proposal_is_steered_before_dispatch_and_only_a_qualifying_choice_pauses() {
+    let status = serde_json::json!({
+        "model":"kvist-test-mock",
+        "choices":[{"finish_reason":"tool_calls","index":0,"message":{
+            "role":"assistant","content":"","tool_calls":[
+                {"id":"premature-write","type":"function","function":{
+                    "name":"write_file",
+                    "arguments":r#"{"destination":"tests/premature.rs","content":"must not run"}"#
+                }},
+                {"id":"status-proposal","type":"function","function":{
+                    "name":"propose_decision",
+                    "arguments":r#"{"summary":"The work appears complete","why":"There is no known unmet requirement."}"#
+                }}
+            ]
+        }}]
+    })
+    .to_string();
     let response = serde_json::json!({
         "model":"kvist-test-mock",
         "choices":[{"finish_reason":"tool_calls","index":0,"message":{
@@ -6922,7 +6959,32 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
             }]
         }}]
     }).to_string();
-    let gateway = MockGateway::spawn(&response, std::time::Duration::ZERO);
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request: serde_json::Value = serde_json::from_slice(body).unwrap();
+            let messages = request["messages"].as_array().unwrap();
+            if !messages.iter().any(|message| message["role"] == "tool") {
+                return status.clone();
+            }
+            for (id, feedback) in [
+                ("status-proposal", "intent_reference"),
+                ("premature-write", "not executed"),
+            ] {
+                assert!(
+                    messages.iter().any(|message| {
+                        message["role"] == "tool"
+                            && message["tool_call_id"] == id
+                            && message["content"]
+                                .as_str()
+                                .is_some_and(|content| content.contains(feedback))
+                    }),
+                    "{messages:?}"
+                );
+            }
+            response.clone()
+        },
+        std::time::Duration::ZERO,
+    );
     let project = continuous_project(&gateway.endpoint, "manual");
     let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
     assert!(
@@ -6951,6 +7013,7 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect::<Vec<_>>();
+    assert_eq!(files.len(), 2, "only the corrected decision was retained");
     assert!(
         files
             .iter()
@@ -6968,6 +7031,7 @@ fn tool_only_authoring_decision_has_agent_markdown_and_response_steps() {
         queue.tasks[0].status,
         maerg::task_queue::TaskStatus::AwaitingDecision
     );
+    assert!(!project.path().join("src/tests/premature.rs").exists());
     assert!(!project.path().join("sandbox-request.json").exists());
 }
 

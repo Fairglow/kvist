@@ -511,7 +511,7 @@ mod tests {
             return;
         }
 
-        let fixture = tempfile::tempdir_in(".").unwrap();
+        let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("selected.rs");
         fs::write(&path, "original regular file").unwrap();
         let listener = UnixListener::bind(fixture.path().join("reader.sock")).unwrap();

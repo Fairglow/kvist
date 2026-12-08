@@ -364,16 +364,20 @@ Provision links to the compiler and binutils and to fixed system test utilities
 already visible through the read-only system mounts. Require `git`, `head`, and
 `tr` for the protected verification runtime; validate executable candidates as
 part of the pre-authoring baseline, not by consulting the host `PATH`. Tests
-that exercise a real runner are excluded from the portable suite and run
-explicitly in CI on an outer host. No nested launch, host fallback, or sandbox
-authority change is introduced.
+that exercise a real runner run in the mandatory outer Linux lane. The
+Rustup-dependent acquisition and metadata tests use the same lane. Portable
+language-profile tests supply fixture executable paths; their end-to-end
+counterparts use the real host tools. Portable pathname-socket fixtures use
+private temporary space, not the projected checkout. No nested launch, host
+fallback, or sandbox authority change is introduced.
 
 For malformed read batches, give a concrete broker-relative example, then
 allow one fresh-context refocus on repeated rejection without replaying calls.
-Exhaustion is deferred only for initial authoring with no observed writes
-or uncertain effects. Contract writers get a generated harness document
-containing Cargo target names and declared dependency aliases and matching
-lockfile versions; it exposes no source, dependency origins or new mounts.
+Exhaustion in initial authoring uses the existing architect referral only
+when no writes were observed and no effects are uncertain. Contract writers
+get a generated harness document containing Cargo target names and declared
+dependency aliases and matching lockfile versions; it exposes no source,
+dependency origins or new mounts.
 
 For observed Rust quality failures, interpret primary compiler locations and
 rustfmt diff paths as advisory attribution. Normalize locations within the

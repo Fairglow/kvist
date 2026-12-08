@@ -29,6 +29,8 @@ When embedded in Krona, the host application owns the Ratatui event loop and all
 
 I/O errors, parser warnings, or encoding issues emit non-fatal diagnostic notices in the status line. Malformed files render as unstyled plain text rather than aborting.
 
+The standalone configuration loader parses each existing layer before merging it. Keep per-file parsing diagnostics separate from the merged settings so the CLI can report them once on stderr without affecting rendering or explicit theme validation.
+
 ## Security and resource design
 
 Blad enforces memory limits: documents are memory-mapped or streamed in bounded chunks to avoid allocation spikes on large files. Standalone execution never touches disk outside `$XDG_CACHE_HOME/kvist/syntax_cache/`.

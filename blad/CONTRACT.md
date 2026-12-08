@@ -105,6 +105,8 @@ None. Blad operates as an independent, self-contained terminal rendering library
 
 Malformed documents or unrecognized syntax tags fall back gracefully to unstyled plain text without aborting or corrupting the terminal buffer. File I/O errors are reported as structured `std::io::Error` values.
 
+Standalone configuration merges valid system and user files in that order. A malformed configuration file, including a file containing unknown `[ui]` keys, is ignored in full; Blad emits one stderr diagnostic naming the file and the parse error. Other valid layers still apply, and diagnostics do not alter rendered stdout. A missing configuration file is silent. An explicitly requested invalid theme still fails.
+
 ## Security and authority
 
 Blad operates strictly with read-only authority. Standalone execution never writes to disk or mutates workspace files. It never opens network connections or evaluates remote code.

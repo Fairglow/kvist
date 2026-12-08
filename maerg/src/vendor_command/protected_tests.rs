@@ -372,11 +372,9 @@ fn protected_native_readiness_leaves_legacy_export_fences_untouched() {
 }
 
 #[test]
+#[ignore = "resolves the host Rust toolchain in the mandatory outer Linux host lane (tools/test-maerg-host.sh)"]
 fn configured_acquisition_leaves_locked_workspace_and_cache_untouched() {
     let mut fixture = Fixture::new();
-    // These assertions are portable: the sandbox runner is never launched here,
-    // so the approved fixture runner stays configured instead of requiring a
-    // Galla installation that is not part of the test suite's own lane.
     fixture.sandbox.backend = "/usr/bin/bwrap".into();
     fs::create_dir_all(fixture.project.join("app/src")).unwrap();
     fs::create_dir_all(fixture.project.join("src/dependency/src")).unwrap();
@@ -441,6 +439,7 @@ fn protected_vendor_does_not_replace_the_approved_runner_identity() {
 }
 
 #[test]
+#[ignore = "resolves the host Rust toolchain in the mandatory outer Linux host lane (tools/test-maerg-host.sh)"]
 fn protected_metadata_uses_the_attempts_approved_request_identities() {
     let mut fixture = Fixture::new();
     let scratch = fixture._root.path().canonicalize().unwrap();

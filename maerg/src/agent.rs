@@ -2650,6 +2650,7 @@ fn execute_agent_inner(
                 )?;
                 if exhausted {
                     *defer_malformed_reads = repair.is_none() && history.edits == 0;
+                    stalled_authoring = true;
                     return Ok(Some(TurnFailure {
                         reason: notice,
                         stop_reason: sav::runtime::StopReason::Stalled,
