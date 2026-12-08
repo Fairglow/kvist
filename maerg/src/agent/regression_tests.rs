@@ -635,12 +635,15 @@ fn selected_queue_context_contains_only_exact_authored_task_fields() {
 fn selected_context_rejects_an_oversize_escaped_task_without_truncating_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut request = tests::test_execution_request(dir.path());
-    let escaped = "\"".repeat(4096);
+    let previously_rejected = "\"".repeat(5000);
+    request.prompt = &previously_rejected;
+    assert!(context::system_context(&request, "").is_ok());
+    let escaped = "\"".repeat(64 * 1024);
     request.prompt = &escaped;
     let error = context::system_context(&request, "")
         .err()
         .expect("reject oversize escaped prompt");
-    assert!(error.to_string().contains("8 KiB"), "{error}");
+    assert!(error.to_string().contains("128 KiB"), "{error}");
 }
 
 #[test]

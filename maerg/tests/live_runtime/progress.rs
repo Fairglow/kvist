@@ -237,7 +237,7 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
                 assert_eq!(replay.final_success, None, "handoff is not completion");
                 refocused = true;
             }
-            if refocused || index >= 20 {
+            if refocused || index >= 28 {
                 (serde_json::json!([]), "Inspection is complete.".to_owned())
             } else {
                 let calls = match index {
@@ -254,7 +254,7 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
         None,
     );
     assert!(result.success, "{}", result.stderr);
-    assert!(calls < 20, "same tool loop was not broken");
+    assert!(calls < 28, "same tool loop was not broken");
     assert!(!dir.path().join("src/new.rs").exists());
     let journal = events(dir.path());
     assert!(journal.iter().any(|e| {

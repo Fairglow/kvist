@@ -252,7 +252,7 @@ pub(super) fn run(
     item: Option<&str>,
     stream: bool,
     allow_control: bool,
-    deferred: &mut BTreeSet<String>,
+    deferred: &mut DeferredTasks,
 ) -> Result<String> {
     run_inner(
         project_dir,
@@ -280,7 +280,7 @@ fn run_inner(
     item: Option<&str>,
     stream: bool,
     allow_control: bool,
-    deferred: &mut BTreeSet<String>,
+    deferred: &mut DeferredTasks,
 ) -> Result<String> {
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
@@ -312,7 +312,7 @@ pub(super) fn run_workspace_component(
     context: &TaskContext,
     stream: bool,
     allow_control: bool,
-    deferred: &mut BTreeSet<String>,
+    deferred: &mut DeferredTasks,
 ) -> Result<String> {
     run_inner(
         &context.project_dir,
@@ -359,11 +359,57 @@ pub(super) fn component_fence(source: KvistError) -> KvistError {
     }
 }
 
+#[derive(Default)]
+pub(super) struct DeferredTasks {
+    ordinary: BTreeSet<String>,
+    refinement: BTreeSet<String>,
+}
+
+impl DeferredTasks {
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.ordinary.contains(id) || self.refinement.contains(id)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.ordinary.is_empty() && self.refinement.is_empty()
+    }
+
+    pub(super) fn insert(&mut self, id: String) {
+        self.ordinary.insert(id);
+    }
+
+    pub(super) fn extend(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.ordinary.extend(ids);
+    }
+
+    pub(super) fn after_outcome(&mut self, id: String, error: &KvistError) -> bool {
+        match error {
+            KvistError::TaskAttemptDeferred {
+                refinement: Some(RefinementReferral::New),
+                ..
+            } => return true,
+            KvistError::TaskAttemptDeferred {
+                refinement: Some(RefinementReferral::Repeated),
+                ..
+            }
+            | KvistError::TaskRefinementDeferred { .. } => {
+                self.refinement.insert(id);
+            }
+            _ => self.insert(id),
+        }
+        false
+    }
+
+    pub(super) fn baseline_moved(&mut self) {
+        self.ordinary.clear();
+    }
+}
+
 pub(in crate::task_commands) struct Pass<'a> {
     pub item: Option<&'a str>,
     pub stream: bool,
     pub allow_control: bool,
-    pub deferred: &'a mut BTreeSet<String>,
+    pub deferred: &'a mut DeferredTasks,
 }
 
 fn run_locked(
@@ -852,7 +898,9 @@ fn run_locked(
                 Err(KvistError::TaskLocallyBlocked { .. }),
                 TaskStatus::Blocked
             ) | (
-                Err(KvistError::TaskDeferred { .. } | KvistError::TaskAttemptDeferred { .. }),
+                Err(KvistError::TaskDeferred { .. }
+                    | KvistError::TaskRefinementDeferred { .. }
+                    | KvistError::TaskAttemptDeferred { .. }),
                 TaskStatus::Pending
             )
         );
@@ -861,11 +909,12 @@ fn run_locked(
             && !sav::take_interrupted()
         {
             ensure_component_attempts_recovered_except(&context.component_dir, &after, None)?;
-            if status == TaskStatus::Pending {
-                deferred.insert(task.id.clone());
-            }
+            let retry_after_refinement = status == TaskStatus::Pending
+                && deferred.after_outcome(task.id.clone(), diagnostic);
             eprintln!("{diagnostic}");
-            let next = if item.is_none() {
+            let next = if retry_after_refinement {
+                "Requesting architect guidance before retrying this phase."
+            } else if item.is_none() {
                 "Continuing with independent ready work."
             } else {
                 "No later phase of the selected task will run."

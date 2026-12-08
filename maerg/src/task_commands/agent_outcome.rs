@@ -22,6 +22,7 @@ impl AgentAttempt<'_> {
         prior_cause: Option<&str>,
         sequence: Option<&crate::agent::AuthoringSequence>,
         can_defer: bool,
+        handoff: Option<&refinement::Handoff>,
     ) -> Result<AgentRunResult> {
         let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
         let (success, timed_out, output_limit_exceeded, stdout, stderr) = match &execution {
@@ -81,7 +82,6 @@ impl AgentAttempt<'_> {
         } else {
             stderr
         };
-        let reason = self.cause(prior_cause, &stderr);
         let cancelled_review = matches!(&execution, Err(KvistError::ReviewCancelled { .. }));
         let capacity_rejected = matches!(&execution, Err(KvistError::AgentContextTooSmall { .. }));
         let authoring_fenced = phase == "agent-execution"
@@ -97,7 +97,24 @@ impl AgentAttempt<'_> {
             || execution.as_ref().err().is_some_and(|error| {
                 crate::agent::error_stop(error) == sav::runtime::StopReason::Cancelled
             });
-        let deferred = cancelled_review
+        let referral = handoff
+            .filter(|_| !cancelled && sequence.is_some_and(|sequence| sequence.needs_refinement));
+        let reason = self.cause(prior_cause, &stderr);
+        let reason = if referral.is_some() {
+            format!("Pending architect refinement. {reason}")
+        } else {
+            reason
+        };
+        let refinement_token = referral.map(|handoff| handoff.token(self.attempt_id, &reason));
+        let refinement = referral.map(|handoff| {
+            if handoff.guidance.is_none() {
+                RefinementReferral::New
+            } else {
+                RefinementReferral::Repeated
+            }
+        });
+        let deferred = referral.is_some()
+            || cancelled_review
             || authoring_fenced && !cancelled
             || capacity_rejected && can_defer && !cancelled
             || can_defer
@@ -144,6 +161,8 @@ impl AgentAttempt<'_> {
                 cancelled,
                 surfaced_decision: execution.as_ref().is_ok_and(|run| run.surfaced_decision),
                 deferred,
+                refinement_token: refinement_token.as_deref(),
+                architect_guidance: handoff.and_then(|handoff| handoff.guidance.as_deref()),
                 model_sequence: diagnostics.map(serde_json::to_value).transpose().map_err(
                     |error| KvistError::AgentEvidenceFailed {
                         reason: format!("cannot encode sequence diagnostics: {error}"),
@@ -175,7 +194,7 @@ impl AgentAttempt<'_> {
                     }),
                 })
             }
-            _ if capacity_rejected && deferred => {
+            _ if capacity_rejected && deferred && handoff.is_none() => {
                 self.disposition(TaskStatus::Pending, &reason)?;
                 Err(KvistError::TaskRunFailed {
                     task_id: self.task_id.to_owned(),
@@ -201,6 +220,7 @@ impl AgentAttempt<'_> {
                 Err(KvistError::TaskAttemptDeferred {
                     task_id: self.task_id.to_owned(),
                     reason,
+                    refinement,
                 })
             }
             Ok(run) => Ok(run),

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const INITIAL_BYTES: usize = 8 * 1024;
+const INITIAL_BYTES: usize = 64 * 1024;
 const EXCERPT_BYTES: usize = 2 * 1024;
 const EXCERPT_LINES: usize = 40;
 pub(crate) const ROUNDS: usize = 2;
@@ -84,6 +84,10 @@ impl ReviewEvidence {
                     "TASK_PROJECTION" => "canonical authored task definitions",
                     "TASK_GRAPH.json" => "ordered tasks, dependencies, and requirement references",
                     "PAUSED_TASK.json" => "selected task and retained pause reason",
+                    "STALLED_TASK.json" => "selected phase definition (approved scope)",
+                    "PREVIOUS_HANDOFF.json" => {
+                        "earlier advisory steps that did not advance the task"
+                    }
                     "DISCUSSION.md" => "prior exchanges for this decision revision",
                     "SELECTED_OPTION.json" => "option explicitly selected by the operator",
                     "PROPOSED_DRAFT.json" => "proposed edits and paths to replacement documents",
@@ -215,11 +219,24 @@ mod tests {
     fn escaped_initial_evidence_budget_is_not_a_raw_string_length_limit() {
         let mut evidence = ReviewEvidence::new(BTreeMap::new());
         evidence.add("linked_clauses", json!("relevant"));
-        evidence.add("linked_clauses", json!("\0".repeat(2000)));
+        evidence.add("linked_clauses", json!("\0".repeat(INITIAL_BYTES / 3)));
         let initial = evidence.initial_text();
         assert!(initial.len() <= INITIAL_BYTES);
         let initial: Value = serde_json::from_str(&initial).unwrap();
         assert_eq!(initial["evidence"]["linked_clauses"], json!(["relevant"]));
         assert_eq!(initial["budget_omissions"], true);
+    }
+
+    #[test]
+    fn complete_named_contract_cases_can_exceed_the_old_eight_kib_limit() {
+        let mut evidence = ReviewEvidence::new(BTreeMap::new());
+        let case = json!({
+            "case":"checks_integrated_behavior",
+            "assertions": "assert_eq!(run_case(input), output);\n".repeat(300)
+        });
+        assert!(evidence.add_if_fits("named_contract_verification", case.clone()));
+        let initial: Value = serde_json::from_str(&evidence.initial_text()).unwrap();
+        assert_eq!(initial["evidence"]["named_contract_verification"][0], case);
+        assert_eq!(initial["budget_omissions"], false);
     }
 }

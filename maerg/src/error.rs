@@ -7,6 +7,15 @@ use thiserror::Error;
 
 use crate::{config::Role, context::PROJECT_MARKER};
 
+/// Whether an architect handoff already guided a stalled attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefinementReferral {
+    /// Request guidance before continuing this run.
+    New,
+    /// Leave the phase pending until a later run.
+    Repeated,
+}
+
 /// Errors that Kvist can report independently of its presentation layer.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -665,6 +674,14 @@ pub enum KvistError {
         /// Bounded, redacted failure and recovery detail.
         reason: String,
     },
+    /// A pending task could not obtain useful architect guidance.
+    #[error("task `{task_id}` deferred until the next run: {reason}")]
+    TaskRefinementDeferred {
+        /// The deferred task.
+        task_id: String,
+        /// Bounded, redacted failure and recovery detail.
+        reason: String,
+    },
     /// An execution attempt was reconciled back to pending.
     #[error("task `{task_id}` deferred after a reconciled attempt: {reason}")]
     TaskAttemptDeferred {
@@ -672,6 +689,8 @@ pub enum KvistError {
         task_id: String,
         /// Bounded, redacted failure and recovery detail.
         reason: String,
+        /// Whether to send the task back to the architect.
+        refinement: Option<RefinementReferral>,
     },
     /// An authenticated retained run cannot adopt the current definitions.
     #[error(

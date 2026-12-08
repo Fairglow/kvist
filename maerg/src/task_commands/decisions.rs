@@ -839,7 +839,7 @@ fn intent_evidence(
     ))
 }
 
-fn ask(
+pub(super) fn ask(
     context: &TaskContext,
     task_id: &str,
     phase: &'static str,
@@ -1030,7 +1030,7 @@ fn strict_parse<T: for<'a> Deserialize<'a>>(text: &str) -> Result<T> {
     })
 }
 
-fn bounded_read(path: &Path) -> Result<String> {
+pub(super) fn bounded_read(path: &Path) -> Result<String> {
     let metadata = fs::symlink_metadata(path).map_err(|source| KvistError::Io {
         operation: "inspect bounded decision file",
         path: path.to_path_buf(),

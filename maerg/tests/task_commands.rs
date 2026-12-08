@@ -2738,7 +2738,15 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
 #[cfg(target_os = "linux")]
 fn protected_authoring_does_not_verify_a_prose_only_completion() {
     let gateway = MockGateway::serve(
-        |_| gateway_text_body("This is done."),
+        |body| {
+            if String::from_utf8_lossy(body).contains("decision-task-refinement") {
+                return gateway_review_body(
+                    r#"{"outcome":"needs_input","reason":"Provide the missing fixture invocation."}"#,
+                    false,
+                );
+            }
+            gateway_text_body("This is done.")
+        },
         std::time::Duration::ZERO,
     );
     let project = continuous_project(&gateway.endpoint, "manual");
@@ -2753,14 +2761,11 @@ fn protected_authoring_does_not_verify_a_prose_only_completion() {
     let queue = maerg::task_queue::parse(&fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
         queue.tasks[1].status,
-        maerg::task_queue::TaskStatus::Blocked
+        maerg::task_queue::TaskStatus::Pending
     );
     assert!(
-        queue.tasks[1]
-            .blocked_reason
-            .as_deref()
-            .unwrap()
-            .contains("no confirmed net file change")
+        String::from_utf8_lossy(&output.stderr).contains("Provide the missing fixture invocation."),
+        "{output:?}"
     );
     let journal = fs::read_to_string(
         project
@@ -2768,7 +2773,145 @@ fn protected_authoring_does_not_verify_a_prose_only_completion() {
             .join("src/.kvist-attempts/one-implement-code.jsonl"),
     )
     .unwrap();
+    assert!(journal.contains("no confirmed net file change"));
     assert!(!journal.contains(r#""phase":"verification""#));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_authoring_uses_an_architect_handoff_without_holding_independent_work() {
+    use maerg::task_queue::TaskStatus;
+    for (usable, advances) in [(false, false), (true, true), (true, false)] {
+        let gateway = MockGateway::serve(
+            move |body| {
+                let raw = String::from_utf8_lossy(body);
+                if raw.contains("decision-task-refinement") {
+                    let request: serde_json::Value = serde_json::from_slice(body).unwrap();
+                    assert!(request["tools"].as_array().is_none_or(Vec::is_empty));
+                    assert!(raw.contains("STALLED_TASK.json"));
+                    assert!(raw.contains("Need the fixture shape"));
+                    return gateway_review_body(
+                        if usable {
+                            r#"{"outcome":"plan","steps":[{"change":"Write a minimal test fixture","example":"Use a fixture guidance marker followed by a newline","check":"Read the stored content"},{"change":"Check the observable result","example":"An empty fixture remains unchanged","check":"Run the approved checks"}]}"#
+                        } else {
+                            r#"{"outcome":"needs_input","reason":"The agreed fixture shape was not documented."}"#
+                        },
+                        false,
+                    );
+                }
+                if !raw.contains("`one-write-tests`") {
+                    return gateway_text_body("Independent work complete.");
+                }
+                let request_information = || {
+                    (
+                        "need-fixture",
+                        "request_information",
+                        serde_json::json!({
+                            "need":"Need the fixture shape",
+                            "checked":"Read the task and contract.",
+                            "unblocks":"Writing the regression.",
+                        }),
+                    )
+                };
+                let (id, name, args) = if raw.contains("fixture-write") {
+                    (
+                        "report",
+                        "report_result",
+                        serde_json::json!({
+                            "summary":"Added the fixture.", "evidence":[{
+                                "path":"/workspace/component/tests/refined.txt",
+                                "observation":"The stored content matches the fixture."
+                            }],
+                        }),
+                    )
+                } else if raw.contains("fixture guidance marker") {
+                    if advances {
+                        (
+                            "fixture-write",
+                            "write_file",
+                            serde_json::json!({
+                                "destination":"/workspace/component/tests/refined.txt",
+                                "content":"fixture guidance marker\n",
+                            }),
+                        )
+                    } else {
+                        request_information()
+                    }
+                } else if raw.contains("ARCHITECT_HANDOFF.json") {
+                    (
+                        "read-handoff",
+                        "read_file",
+                        serde_json::json!({"path":"ARCHITECT_HANDOFF.json"}),
+                    )
+                } else {
+                    request_information()
+                };
+                serde_json::json!({"model":"fixture","choices":[{
+                    "index":0,"finish_reason":"tool_calls","message":{
+                        "role":"assistant","content":"","tool_calls":[{
+                            "id":id,"type":"function",
+                            "function":{"name":name,"arguments":args.to_string()}
+                        }]
+                    }
+                }]})
+                .to_string()
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = continuous_project(&gateway.endpoint, "manual");
+        fs::create_dir_all(project.path().join("src/tests")).unwrap();
+        fs::write(
+            project.path().join("src/tests/result-evidence.txt"),
+            "use the fixture applier\n",
+        )
+        .unwrap();
+        let path = project.path().join("src/TODOS.yaml");
+        let read = || maerg::task_queue::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut queue = read();
+        queue.tasks.truncate(5);
+        queue.tasks[4].depends_on.clear();
+        fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+        let output = run_kvist(&project, &["task", "run", "src"]);
+        assert!(output.status.success(), "{output:?}");
+        let after = read();
+        assert_eq!(after.tasks[4].status, TaskStatus::Completed);
+        assert_eq!(after.tasks[0].description, queue.tasks[0].description);
+        assert_eq!(after.tasks[0].depends_on, queue.tasks[0].depends_on);
+        assert_eq!(after.tasks.len(), queue.tasks.len());
+        let journal = fs::read_to_string(
+            project
+                .path()
+                .join("src/.kvist-attempts/one-write-tests.jsonl"),
+        )
+        .unwrap();
+        assert!(journal.contains(r#""from_status":"in-progress","to_status":"pending""#));
+        let file = project.path().join("src/tests/refined.txt");
+        assert_eq!(
+            journal.matches(r#""phase":"agent-execution""#).count(),
+            if usable { 2 } else { 1 }
+        );
+        if advances {
+            assert_eq!(after.tasks[0].status, TaskStatus::Completed);
+            assert_eq!(
+                fs::read_to_string(file).unwrap(),
+                "fixture guidance marker\n"
+            );
+            assert!(journal.contains("Check the observable result"));
+            assert!(journal.contains(r#""phase":"verification""#));
+        } else {
+            assert_eq!(after.tasks[0].status, TaskStatus::Pending);
+            assert_eq!(after.tasks[1].status, TaskStatus::Pending);
+            assert!(!file.exists());
+            assert!(!journal.contains(r#""phase":"verification""#));
+        }
+        if usable && !advances {
+            let rerun = run_kvist(&project, &["task", "run", "src"]);
+            assert!(rerun.status.success(), "{rerun:?}");
+            assert!(String::from_utf8_lossy(&rerun.stderr).contains("repeated guidance"));
+            assert_eq!(read(), after);
+        }
+    }
 }
 
 #[test]

@@ -59,7 +59,7 @@ mod workspace_feed;
 
 use clap::Parser;
 
-pub use error::{KvistError, Result};
+pub use error::{KvistError, RefinementReferral, Result};
 pub use logging::{init_logging, init_test_logging};
 
 /// Parses process arguments and dispatches the requested command.

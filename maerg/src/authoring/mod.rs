@@ -814,6 +814,7 @@ fn read_argument_error(intent: &ToolIntent, documents: &BTreeMap<&str, String>) 
             Some(value) if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {
                 let path = value.as_str()?.trim();
                 if Path::new(path).is_absolute()
+                    && component_relative(path).is_err()
                     && !Path::new(path)
                         .components()
                         .any(|part| part == Component::ParentDir)
@@ -1198,8 +1199,23 @@ fn string_arg(
     }
 }
 
-/// Normalize a relative destination to a component-root-anchored path, rejecting
-/// absolute paths, `..`, protected documents, non-writable roots, over-deep paths,
+pub(super) fn component_relative(path: &str) -> Result<&str, String> {
+    let candidate = Path::new(path);
+    if !candidate.is_absolute() {
+        return Ok(path);
+    }
+    let relative = candidate
+        .strip_prefix("/workspace/component")
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or_else(|| {
+            format!("path `{path}` must be relative or inside `/workspace/component`")
+        })?;
+    Ok(if relative.is_empty() { "." } else { relative })
+}
+
+/// Normalize a destination to a component-root-anchored path, rejecting
+/// other absolute paths, `..`, protected documents, non-writable roots, over-deep paths,
 /// and any escape from the component root. Reused by the effect applier so host
 /// authorization and in-sandbox application share one normalization.
 pub(crate) fn normalize_destination(
@@ -1210,11 +1226,7 @@ pub(crate) fn normalize_destination(
     if destination.is_empty() {
         return Err("destination is empty".to_owned());
     }
-    if Path::new(destination).is_absolute() {
-        return Err(format!(
-            "destination `{destination}` must be relative to the component"
-        ));
-    }
+    let relative = component_relative(destination)?;
 
     // Rebuild the destination under the component root, rejecting any component
     // that is not a normal path segment. This both validates and canonicalizes the
@@ -1222,7 +1234,7 @@ pub(crate) fn normalize_destination(
     // joined.
     let mut resolved = PathBuf::from(component_root);
     let mut depth = 0usize;
-    for component in Path::new(destination).components() {
+    for component in Path::new(relative).components() {
         match component {
             Component::Normal(part) => {
                 resolved.push(part);
@@ -1533,7 +1545,9 @@ fn check_manifest_decision(
     obj: &serde_json::Map<String, serde_json::Value>,
 ) -> Option<BrokerOutcome> {
     let destination = obj.get("destination").and_then(serde_json::Value::as_str)?;
-    let normalized = destination.trim().trim_start_matches("./");
+    let normalized = component_relative(destination.trim())
+        .ok()?
+        .trim_start_matches("./");
     if normalized != "Cargo.toml" {
         return None;
     }
@@ -1865,11 +1879,7 @@ fn resolve_safe_read_path(
     if trimmed.is_empty() {
         return Err("path must be non-empty".to_owned());
     }
-    if Path::new(trimmed).is_absolute() {
-        return Err(format!(
-            "path `{trimmed}` must be relative to the component"
-        ));
-    }
+    let trimmed = component_relative(trimmed)?;
     if flat {
         let path = Path::new(trimmed);
         if allow_root && matches!(trimmed, "." | "tests" | "tests/") {
@@ -1951,8 +1961,16 @@ fn authorize_read_file(
     flat: bool,
 ) -> Result<ReadRecord, String> {
     let raw_path = string_arg(obj, "path", false)?;
-    if let Some(text) = documents.get(raw_path.as_str()) {
-        return Ok(render_file_page(intent, obj, raw_path, text));
+    if let Some(alias) = documents
+        .get_key_value(raw_path.as_str())
+        .or_else(|| documents.get_key_value(component_relative(&raw_path).ok()?))
+    {
+        return Ok(render_file_page(
+            intent,
+            obj,
+            (*alias.0).to_owned(),
+            alias.1,
+        ));
     }
     let (resolved, rel) = resolve_safe_read_path(component_root, &raw_path, false, flat)?;
     if let Some(text) = documents.get(rel.as_str()) {
@@ -2581,6 +2599,65 @@ mod tests {
         assert!(plan.effects.is_empty());
         assert_eq!(plan.dropped_count(), 1);
         assert!(plan.dropped[0].reason.contains("relative"));
+    }
+
+    #[test]
+    fn sandbox_component_paths_use_the_same_read_and_write_scope() {
+        let dir = tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/lib.rs"), "fn marker() {}\n").unwrap();
+        let plan = authorize_intents(
+            dir.path(),
+            &[
+                intent(
+                    "read_file",
+                    serde_json::json!({"path":"/workspace/component/src/lib.rs"}),
+                ),
+                intent(
+                    "list_files",
+                    serde_json::json!({"path":"/workspace/component"}),
+                ),
+                intent(
+                    "search_files",
+                    serde_json::json!({"path":"/workspace/component/src","query":"marker"}),
+                ),
+                write_intent("/workspace/component/src/extra.rs", "fn extra() {}"),
+            ],
+            &policy(),
+        );
+        assert!(plan.dropped.is_empty(), "{plan:?}");
+        assert_eq!(plan.reads.len(), 3);
+        assert!(
+            plan.reads
+                .iter()
+                .all(|read| read.outcome == ReadOutcome::Inspection)
+        );
+        assert!(plan.reads[2].content.contains("src/lib.rs:1:"));
+        assert_eq!(plan.effects[0].destination, "src/extra.rs");
+
+        for denied in [
+            "/workspace/component-other/src/extra.rs",
+            "/workspace/component/../src/extra.rs",
+            "/workspace/component/src/../src/extra.rs",
+            "/workspace/component/src/CONTRACT.md",
+        ] {
+            let plan = authorize_intents(
+                dir.path(),
+                &[write_intent(denied, "not applied")],
+                &policy(),
+            );
+            assert!(plan.effects.is_empty(), "{plan:?}");
+            assert_eq!(plan.dropped_count(), 1, "{plan:?}");
+        }
+        let flat = authorize_intents(
+            dir.path(),
+            &[write_intent(
+                "/workspace/component/tests/check.rs",
+                "fn case() {}",
+            )],
+            &BrokerPolicy::contract_suite(),
+        );
+        assert_eq!(flat.effects[0].destination, "tests/check.rs");
     }
 
     #[test]

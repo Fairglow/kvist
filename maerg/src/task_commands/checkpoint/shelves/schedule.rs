@@ -164,7 +164,7 @@ pub(in crate::task_commands) fn run(
                 .map_err(|error| stopped_operation(item, error))?;
             eprintln!("Local unaccepted detached checkpoint for `{item}`: {commit}");
             if current.task_run.require_clean_checkout {
-                pass.deferred.clear();
+                pass.deferred.baseline_moved();
                 reported_deferrals.clear();
             }
             continue 'dispatch;
@@ -254,7 +254,7 @@ pub(in crate::task_commands) fn run(
                     run_reporting::phase(context, task, "blocked (parked)", next);
                 }
                 PhaseDisposition::PreflightDeferred(error) => {
-                    pass.deferred.insert(task.id.clone());
+                    pass.deferred.after_outcome(task.id.clone(), &error);
                     if current.task_run.require_clean_checkout
                         && let KvistError::TaskDeferred { reason, .. } = &error
                     {
@@ -267,7 +267,11 @@ pub(in crate::task_commands) fn run(
                     run_reporting::phase(context, task, "pending (deferred)", next);
                 }
                 PhaseDisposition::AttemptDeferred(error) => {
-                    pass.deferred.insert(task.id.clone());
+                    let next = if pass.deferred.after_outcome(task.id.clone(), &error) {
+                        "Requesting architect guidance before retrying this phase."
+                    } else {
+                        next
+                    };
                     eprintln!("{error}");
                     run_reporting::phase(context, task, "pending (attempt parked)", next);
                 }

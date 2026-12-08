@@ -129,6 +129,19 @@ all capitals.
   A declared authoring input that cannot be read leaves the phase pending
   before it creates an attempt. The diagnostic names the input to provide
   or the task declaration to correct.
+  When guided authoring repeatedly makes no confirmed change, or requests
+  missing information before writing, a safely reconciled attempt returns to
+  `pending`. Kvist automatically asks the configured architect for a scoped
+  handoff, then retries the same phase with ordered, actionable steps and
+  examples. No queue definition, dependency, scope, or success criterion is
+  changed. The phase's normal checks still gate completion. Unavailable
+  guidance or another stall leaves the phase pending for a later run;
+  independent ready work remains eligible. Changes requiring a product
+  decision or separately scheduled work still use the existing approval paths.
+  Broker tools accept `/workspace/component/...` as an alternate spelling
+  for the same authorized component-relative location. This does not expose
+  host paths, other sandbox mounts, protected writes, or traversal. Exact
+  selected read-only artifact aliases remain available to `read_file`.
   Compliance comparison requires current passing evidence and complete named
   public-contract cases from the registered test suite. If the evidence cannot
   be collected, the phase is held for verification, not queued for arbitration.

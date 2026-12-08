@@ -1803,6 +1803,7 @@ fn execute_agent_inner(
     sequence.current_log_path = None;
     sequence.last_stop = sav::runtime::StopReason::NoWork;
     sequence.defer_malformed_reads = false;
+    sequence.needs_refinement = false;
     let timestamp = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     if repair.is_some()
         && suite.is_none()
@@ -1889,6 +1890,7 @@ fn execute_agent_inner(
     };
     let mut current_turn: Option<RunTurn> = None;
     let mut information_blocked = false;
+    let mut stalled_authoring = false;
     let AuthoringSequence {
         model_wall: budget,
         tokens,
@@ -1903,6 +1905,7 @@ fn execute_agent_inner(
         proposal_corrections,
         tool_interventions,
         projected_revisions,
+        refinement_guidance,
         ..
     } = sequence;
     let outcome: Result<Option<TurnFailure>> = (|| {
@@ -1922,6 +1925,8 @@ fn execute_agent_inner(
         }
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
+        } else if let Some(guidance) = refinement_guidance.as_deref() {
+            task_context.add_refinement(guidance, execution_prompt)?;
         }
         if let Some(reason) = task_context.missing_required_read(authoring_root, &broker_policy) {
             let reason = redact_bounded(&reason, &redactions, 2048);
@@ -1942,8 +1947,9 @@ fn execute_agent_inner(
             true,
         )?;
         eprintln!(
-            "Task brief and original instructions: {} bytes (8 KiB limit; tool schemas and framing separate).",
-            task_context.message_bytes
+            "Task brief and original instructions: {} bytes ({} KiB limit; tool schemas and framing separate).",
+            task_context.message_bytes,
+            context::MAX_INITIAL_MESSAGE_KIB
         );
         let capacity_model = choice.capacity_model()?;
         let mut conversation = sav::runtime::AgentSession::new(
@@ -2074,6 +2080,9 @@ fn execute_agent_inner(
         loop {
             if let Some(turn) = current_turn.take() {
                 history.record(&turn)?;
+                if !turn.effects.iter().any(|effect| effect.changed) {
+                    focus.note_turn();
+                }
             }
             if cancellation.is_cancelled() || controls.is_shutdown() {
                 return Err(KvistError::Sav(ModelError::Cancelled));
@@ -2094,12 +2103,15 @@ fn execute_agent_inner(
                     &redactions,
                 )?;
                 if action == progress::Refocus::Exhausted {
+                    stalled_authoring = true;
                     return Ok(Some(TurnFailure {
                         reason: format!(
-                            "no confirmed file change after two refocus restarts; observed this run: {} successful inspections, {} other read or revision results, {} applied effects; last action: {last_action_label}. No specific missing information was established.",
+                            "no confirmed file change after {} refocus restarts; observed this run: {} successful inspections, {} other read or revision results, {} applied effects; last action: {last_action_label}. Last write rejection: {}.",
+                            progress::MAX_REFOCUS_RESTARTS,
                             history.inspections,
                             history.reads - history.inspections,
-                            history.edits
+                            history.edits,
+                            focus.last_write_rejection().unwrap_or("none")
                         ),
                         stop_reason: sav::runtime::StopReason::Stalled,
                         timed_out: false,
@@ -2553,6 +2565,7 @@ fn execute_agent_inner(
                     true,
                 )?;
                 information_blocked = true;
+                stalled_authoring = true;
                 return Ok(Some(TurnFailure::blocked_information(format!(
                     "Information requested by the agent (advisory):\n\nNeed: {}\n\nChecked: {}\n\nUnblocks: {}\n\nProvide the answer through approved authoring guidance or supply the artifact within broker scope before retrying.",
                     crate::presentation::literal(&request.need),
@@ -3168,6 +3181,7 @@ fn execute_agent_inner(
                         );
                         continue;
                     }
+                    stalled_authoring = true;
                     return Ok(Some(TurnFailure {
                         stop_reason: sav::runtime::StopReason::Stalled,
                         reason: "authoring ended after focused guidance with no confirmed net file change".into(),
@@ -3374,6 +3388,7 @@ fn execute_agent_inner(
         .map_or(Ok(()), |turn| history.record(turn));
     let effect_cancelled = history.cancelled;
     let effect_timed_out = history.timed_out;
+    let had_effects = history.edits != 0;
     let recorded = final_turn
         .and_then(|()| history.finish(&log_path, &mut log_file, failure.as_ref(), tokens))
         .map(|mut run| {
@@ -3396,6 +3411,12 @@ fn execute_agent_inner(
     sequence.information_blocked = outcome
         .as_ref()
         .is_ok_and(|run| run.information_blocked && !run.halt_scheduling);
+    sequence.needs_refinement = repair.is_none()
+        && stalled_authoring
+        && !had_effects
+        && outcome.as_ref().is_ok_and(|run| {
+            !run.success && !run.halt_scheduling && !run.timed_out && !run.output_limit_exceeded
+        });
     sequence.last_stop = if effect_cancelled {
         sav::runtime::StopReason::Cancelled
     } else if effect_timed_out {

@@ -7530,7 +7530,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-12-07T11:51:03Z"
+      updated_at: "2026-12-08T16:40:35Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7769,15 +7769,15 @@ tasks:
     purpose: "Preserve the task and approved checks when a verifier is killed for concurrency."
     expected_outcome: "Verification uses 4096 tasks, keeps the exact commands and independently bounds resource recovery. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: blocked
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-07T11:56:00Z"
+      updated_at: "2026-12-08T17:24:13Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "invalid configuration: approved task context: initial message text needs 8454 bytes, above 8 KiB; shorten the prompt and use artifact locators instead of copying document text\nAuthoring sequence: elapsed 2531.26s; remaining 1068.74s; model charge 70555029 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 5 interventions; repair rounds 3 remaining; stop Some(Failed). Next step: Inspect retained verification, effects and decisions; reconcile uncertain state before an explicitly approved new attempt. Review configured limits only with human approval.\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo test --offline --locked', Exit code: Some(101).\n---\nStdout:\nFailing libtest cases (8 observed):\n- language_verification::tests::go_profile_uses_readonly_native_modules_and_denies_network panicked at maerg/src/language_verification.rs:511:61: go profile: SandboxUnavailable { runner: \"<language-verification>\", reason: \"host binary `go` was not found on the host PATH; install the go toolchain before verifying this project\" }\n- language_verification::tests::javascript_profile_runs_node_test panicked at maerg/src/language_verification.rs:603:69: javascript profile: SandboxUnavailable { runner: \"<language-verification>\", reason: \"host binary `node` was not found on the host PATH; install the node toolchain before verifying this project\" }\n- language_verification::tests::python_profile_points_at_the_provisioned_venv panicked at maerg/src/language_verification.rs:621:65: python profile: SandboxUnavailable { runner: \"<language-verification>\", reason: \"host binary `python3` was not found on the host PATH; install the python3 toolchain before verifying this project\" }\n- sandbox::cargo_context::native_snapshot_tests::native_snapshot_ignores_unrelated_socket_and_deep_module_tree panicked at maerg/src/sandbox/cargo_context/native_snapshot_tests.rs:79:69: called `Result::unwrap()` on an `Err` value: Os { code: 13, kind: PermissionDenied, message: \"Permission denied\" }\n- sandbox::cargo_context::native_snapshot_tests::native_snapshot_select\n[... middle omitted ...]\n- vendor_command::protected_tests::protected_metadata_uses_the_attempts_approved_request_identities stdout ----\n\nthread 'vendor_command::protected_tests::protected_metadata_uses_the_attempts_approved_request_identities' (9284) panicked at maerg/src/vendor_command/protected_tests.rs:481:6:\ncalled `Result::unwrap()` on an `Err` value: ToolchainUnavailable { path: \"offline metadata sandbox\", reason: \"cannot invoke rustup: No such file or directory (os error 2); install rustup to provision toolchains\" }\n\n\nfailures:\n    language_verification::tests::go_profile_uses_readonly_native_modules_and_denies_network\n    language_verification::tests::javascript_profile_runs_node_test\n    language_verification::tests::python_profile_points_at_the_provisioned_venv\n    sandbox::cargo_context::native_snapshot_tests::native_snapshot_ignores_unrelated_socket_and_deep_module_tree\n    sandbox::cargo_context::native_snapshot_tests::native_snapshot_selected_targets_retain_type_and_link_causes\n    task_commands::completion::tests::phase4_scope_fifo_substitution_is_rejected_without_writer\n    vendor_command::protected_tests::configured_acquisition_leaves_locked_workspace_and_cache_untouched\n    vendor_command::protected_tests::protected_metadata_uses_the_attempts_approved_request_identities\n\ntest result: FAILED. 904 passed; 8 failed; 2 ignored; 0 measured; 0 filtered out; finished in 6.15s\n\n\n---\nStderr:\n   Compiling uuid v1.29.3\n   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n    Finished `test` profile [optimized + debuginfo] target(s) in 28.59s\n     Running unittests src/lib.rs (/workspace/scratch/target/debug/deps/maerg-5dfc66b736b781f0)\nerror: unrecognized subcommand 'unknown-command'\n\nUsage: kvist [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\nSelect or transition component tasks\n\nUsage: kvist task [OPTIONS] <COMMAND>\n\nCommands:\n  plan            Draft and review new component work; scheduling requires separate approval\n  apply           Schedule one reviewed plan using its exact approval; do not run it\n  next            Print the first ready task without changing durable state\n  transition      Persist one legal task status transition and audit attempt\n  run             Run an external AI agent to execute a task, tracking progress and token usage\n  log             View the raw execution log of an agent task attempt\n  replay          Replay an agent execution session from a structured JSONL journal file\n  approve-policy  Approve the current test-command policy\n  unlock          Unlock a locked component directory\n  recover         Reconcile one fenced attempt only when durable host evidence proves no execution began\n  finalize        Finalize a completed task attempt with explicit human disposition\n\nOptions:\n      --json  Output structured JSO\n[... middle omitted ...]\nstate=\"current\" components_count=1\n2026-12-08T17:24:08.157329Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpQoSohl/src\n2026-12-08T17:24:08.157363Z DEBUG maerg::discovery: found component component= status=Complete\n2026-12-08T17:24:08.157462Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpQoSohl/src components_found=1 directories_scanned=4\n2026-12-08T17:24:08.157689Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpQoSohl selection=Auto required_paths_count=8\n2026-12-08T17:24:08.161333Z DEBUG maerg::project_state: inspected project state project_dir=/tmp/.tmpQoSohl state=\"current\" components_count=1\n2026-12-08T17:24:08.162189Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpQoSohl/src\n2026-12-08T17:24:08.162226Z DEBUG maerg::discovery: found component component= status=Complete\n2026-12-08T17:24:08.162315Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpQoSohl/src components_found=1 directories_scanned=4\n2026-12-08T17:24:08.162557Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpQoSohl selection=Auto required_paths_count=8\n2026-12-08T17:24:08.166552Z DEBUG maerg::project_state: inspected project state project_dir=/tmp/.tmpQoSohl state=\"current\" components_count=1\nerror: test failed, to rerun pass `--lib`\n\n\ntest-command verification failed. Command: 'cargo test --offline --locked', Exit code: Some(101).\n---\nStdout:\nFailing libtest cases (8 observed):\n- language_verification::tests::go_profile_uses_readonly_native_modules_and_denies_network panicked at maerg/src/language_verification.rs:511:61: go profile: SandboxUnavailable { runner: \"<language-verification>\", reason: \"host binary `go` was not found on the host PATH; install the go toolchain before verifying this project\" }\n- language_verification::tests::javascript_profile_runs_node_test panicked at maerg/src/language_verification.rs:603:69: javascript profile: SandboxUnavailable { runner: \"<language-verification>\", reason: \"host binary `node` was not found on the host PATH; install the node toolchain before verifying this project\" }\n- language_verification::tests::python_profile_points_at_the_provisioned_venv panicked at maerg/src/language_verification.rs:621:65: python profile: SandboxUnavailable { runner: \"<language-verification>\", reason: \"host binary `python3` was not found on the host PATH; install the python3 toolchain before verifying this project\" }\n- sandbox::cargo_context::native_snapshot_tests::native_snapshot_ignores_unrelated_socket_and_deep_module_tree panicked at maerg/src/sandbox/cargo_context/native_snapshot_tests.rs:79:69: called `Result::unwrap()` on an `Err` value: Os { code: 13, kind: PermissionDenied, message: \"Permission denied\" }\n- sandbox::cargo_context::native_snapshot_tests::native_snapshot_select\n[... middle omitted ...]\n- vendor_command::protected_tests::protected_metadata_uses_the_attempts_approved_request_identities stdout ----\n\nthread 'vendor_command::protected_tests::protected_metadata_uses_the_attempts_approved_request_identities' (9284) panicked at maerg/src/vendor_command/protected_tests.rs:481:6:\ncalled `Result::unwrap()` on an `Err` value: ToolchainUnavailable { path: \"offline metadata sandbox\", reason: \"cannot invoke rustup: No such file or directory (os error 2); install rustup to provision toolchains\" }\n\n\nfailures:\n    language_verification::tests::go_profile_uses_readonly_native_modules_and_denies_network\n    language_verification::tests::javascript_profile_runs_node_test\n    language_verification::tests::python_profile_points_at_the_provisioned_venv\n    sandbox::cargo_context::native_snapshot_tests::native_snapshot_ignores_unrelated_socket_and_deep_module_tree\n    sandbox::cargo_context::native_snapshot_tests::native_snapshot_selected_targets_retain_type_and_link_causes\n    task_commands::completion::tests::phase4_scope_fifo_substitution_is_rejected_without_writer\n    vendor_command::protected_tests::configured_acquisition_leaves_locked_workspace_and_cache_untouched\n    vendor_command::protected_tests::protected_metadata_uses_the_attempts_approved_request_identities\n\ntest result: FAILED. 904 passed; 8 failed; 2 ignored; 0 measured; 0 filtered out; finished in 6.15s\n\n\n---\nStderr:\n   Compiling uuid v1.29.3\n   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n    Finished `test` profile [optimized + debuginfo] target(s) in 28.59s\n     Running unittests src/lib.rs (/workspace/scratch/target/debug/deps/maerg-5dfc66b736b781f0)\nerror: unrecognized subcommand 'unknown-command'\n\nUsage: kvist [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\nSelect or transition component tasks\n\nUsage: kvist task [OPTIONS] <COMMAND>\n\nCommands:\n  plan            Draft and review new component work; scheduling requires separate approval\n  apply           Schedule one reviewed plan using its exact approval; do not run it\n  next            Print the first ready task without changing durable state\n  transition      Persist one legal task status transition and audit attempt\n  run             Run an external AI agent to execute a task, tracking progress and token usage\n  log             View the raw execution log of an agent task attempt\n  replay          Replay an agent execution session from a structured JSONL journal file\n  approve-policy  Approve the current test-command policy\n  unlock          Unlock a locked component directory\n  recover         Reconcile one fenced attempt only when durable host evidence proves no execution began\n  finalize        Finalize a completed task attempt with explicit human disposition\n\nOptions:\n      --json  Output structured JSO\n[... middle omitted ...]\nstate=\"current\" components_count=1\n2026-12-08T17:24:08.157329Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpQoSohl/src\n2026-12-08T17:24:08.157363Z DEBUG maerg::discovery: found component component= status=Complete\n2026-12-08T17:24:08.157462Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpQoSohl/src components_found=1 directories_scanned=4\n2026-12-08T17:24:08.157689Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpQoSohl selection=Auto required_paths_count=8\n2026-12-08T17:24:08.161333Z DEBUG maerg::project_state: inspected project state project_dir=/tmp/.tmpQoSohl state=\"current\" components_count=1\n2026-12-08T17:24:08.162189Z DEBUG maerg::discovery: starting component discovery component_root=/tmp/.tmpQoSohl/src\n2026-12-08T17:24:08.162226Z DEBUG maerg::discovery: found component component= status=Complete\n2026-12-08T17:24:08.162315Z  INFO maerg::discovery: completed component discovery component_root=/tmp/.tmpQoSohl/src components_found=1 directories_scanned=4\n2026-12-08T17:24:08.162557Z DEBUG maerg::vcs: inspecting VCS tracking status project_dir=/tmp/.tmpQoSohl selection=Auto required_paths_count=8\n2026-12-08T17:24:08.166552Z DEBUG maerg::project_state: inspected project state project_dir=/tmp/.tmpQoSohl state=\"current\" components_count=1\nerror: test failed, to rerun pass `--lib`\n"
     recovery_state: null
     disposition: reset
   - id: "verification-process-recovery-write-tests"
@@ -10543,5 +10543,75 @@ tasks:
       created_at: "2026-12-08T15:51:29Z"
       updated_at: "2026-12-08T15:51:29Z"
       completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "stalled-authoring-implementation"
+    item: "stalled-authoring"
+    title: "Recover stalled authoring through architect guidance"
+    description: "Raise practical prompt and evidence budgets, recognize sandbox component path aliases, and refer clean stalls to the architect before retrying. Add white-box tests."
+    context: "Use the existing pending deferral, advisory roles and detached shelf receipts. No automatic intent acceptance or compliance certification is requested."
+    purpose: "Give developers a concrete way forward without stopping independent work."
+    expected_outcome: "A bounded architect handoff yields focused steps and a fresh developer attempt without changing approved scope."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    timestamps: {created_at: "2026-12-08T19:00:32Z", updated_at: "2026-12-08T19:00:32Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "stalled-authoring-contract-tests"
+    item: "stalled-authoring"
+    title: "Verify the architect handoff from the public task interface"
+    description: "Use local model fixtures to observe a clean deferral, ordered guidance, fresh verification and independent task continuation."
+    context: "Test externally with unavailable guidance as well as a usable handoff. Do not consult implementation."
+    purpose: "Verify the operational recovery contract independently."
+    expected_outcome: "A missing handoff leaves a pending phase; a usable handoff does not bypass normal completion gates."
+    kind: contract-test
+    status: pending
+    depends_on: ["stalled-authoring-implementation"]
+    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    timestamps: {created_at: "2026-12-08T19:00:32Z", updated_at: "2026-12-08T19:00:32Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "stalled-authoring-source-review"
+    item: "stalled-authoring"
+    title: "Review retry and refinement state transitions"
+    description: "Inspect crash, stale evidence and repeat-stall handling with the public verification evidence."
+    context: "Check shared and detached scheduling independently of authoring success."
+    purpose: "Find logic errors before security and compliance review."
+    expected_outcome: "Record findings and separately schedule any required correction."
+    kind: source-review
+    status: pending
+    depends_on: ["stalled-authoring-contract-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    timestamps: {created_at: "2026-12-08T19:00:32Z", updated_at: "2026-12-08T19:00:32Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "stalled-authoring-security-audit"
+    item: "stalled-authoring"
+    title: "Audit architect and sandbox authority boundaries"
+    description: "Verify that advisory guidance, stale evidence and path aliases never expand read, write or approval authority."
+    context: "Exercise outside paths, traversal, protected files and unreconciled attempts."
+    purpose: "Keep supportive recovery within existing execution boundaries."
+    expected_outcome: "Record concrete boundary evidence and findings."
+    kind: security-audit
+    status: pending
+    depends_on: ["stalled-authoring-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    timestamps: {created_at: "2026-12-08T19:00:32Z", updated_at: "2026-12-08T19:00:32Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "stalled-authoring-compliance-review"
+    item: "stalled-authoring"
+    title: "Compare stalled authoring behavior with accepted intent"
+    description: "Use a clean-slate implementation record and passing independent evidence to compare the recovery contract."
+    context: "Do not treat architect guidance as compliance evidence."
+    purpose: "Keep implementation and compliance review independent."
+    expected_outcome: "Record correspondence and surface discrepancies for arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["stalled-authoring-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-TASK-LIFECYCLE"]
+    timestamps: {created_at: "2026-12-08T19:00:32Z", updated_at: "2026-12-08T19:00:32Z", completed_at: null}
     blocked_reason: null
     recovery_state: null

@@ -19,6 +19,7 @@ use crate::{
     component_documents::{self, DocumentKind},
     context,
     discovery::{self, ComponentArtifact},
+    error::RefinementReferral,
     file_io::{
         replace_file_atomically, replace_file_matching_digest, sync_directory,
         write_new_file_atomically,
@@ -45,6 +46,7 @@ pub(crate) use checkpoint::publish_accepted_index;
 pub(crate) use checkpoint::shelves::{recover_all_shelves, recover_task_shelf};
 mod completion;
 mod continuous;
+use continuous::DeferredTasks;
 use continuous::recovery::retry_all;
 pub(crate) use continuous::recovery::{
     RecoveryReport, attempts_command as attempt_archive_command, command as run_recovery_command,
@@ -57,6 +59,7 @@ pub(crate) use contract_gate::recovery::recover_contract_suite;
 pub mod decisions;
 #[path = "task_commands/quality_fix.rs"]
 mod quality_fix;
+mod refinement;
 mod regression;
 mod repair;
 pub mod review;
@@ -1726,6 +1729,10 @@ struct AgentExecutionRecord<'a> {
     surfaced_decision: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     deferred: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refinement_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    architect_guidance: Option<&'a str>,
     model_sequence: Option<serde_json::Value>,
     log_path: Option<String>,
 }
@@ -6154,6 +6161,9 @@ fn execute_task_under_lock(
         if sav::take_interrupted() {
             return Err(cancelled_before_authoring());
         }
+        let handoff = (!review && !reverification)
+            .then(|| refinement::prepare(&context, &queue, task, &policy_identity, &secret, lock))
+            .transpose()?;
         let reverification_scopes = retained_suite
             .as_deref()
             .map(|suite| {
@@ -6347,6 +6357,9 @@ fn execute_task_under_lock(
         };
         agent_request.prompt = &prompt;
         let execution = if let Some(sequence) = sequence.as_mut() {
+            sequence.refinement_guidance = handoff
+                .as_ref()
+                .and_then(|handoff| handoff.guidance.clone());
             crate::agent::execute_agent_in_sequence(
                 agent_profile,
                 sandbox_config,
@@ -6390,8 +6403,14 @@ fn execute_task_under_lock(
             journal: &agent_attempt_path,
             redactions: &redactions,
         };
-        let run_result =
-            attempt.record("agent-execution", execution, None, sequence.as_ref(), true)?;
+        let run_result = attempt.record(
+            "agent-execution",
+            execution,
+            None,
+            sequence.as_ref(),
+            true,
+            handoff.as_ref(),
+        )?;
         *explanation = Some(run_result.stdout.clone());
 
         // 6. Transition task status depending on outcome
@@ -6844,6 +6863,7 @@ fn execute_task_under_lock(
                         Some(&format!("{verification_cause}\n\n{}", history.cause())),
                         Some(sequence),
                         agent_outcome::reconciled_verification_failure(&verify_res),
+                        None,
                     )?;
                     *explanation =
                         (!repair_run.stdout.trim().is_empty()).then(|| repair_run.stdout.clone());
@@ -7309,6 +7329,7 @@ fn execute_task_under_lock(
                     | KvistError::TaskRunCancelled { .. }
                     | KvistError::TaskLocallyBlocked { .. }
                     | KvistError::TaskDeferred { .. }
+                    | KvistError::TaskRefinementDeferred { .. }
                     | KvistError::TaskAttemptDeferred { .. }
                     | KvistError::ContinuousComponentFenced { .. }
             ) =>
@@ -7435,7 +7456,7 @@ pub fn run_task_or_item_with_controls(
         task_spec,
         stream,
         allow_control,
-        &mut BTreeSet::new(),
+        &mut DeferredTasks::default(),
     )
 }
 
@@ -7445,7 +7466,7 @@ fn run_task_with_deferrals(
     task_spec: Option<&str>,
     stream: bool,
     allow_control: bool,
-    deferred: &mut BTreeSet<String>,
+    deferred: &mut DeferredTasks,
 ) -> Result<String> {
     match task_spec {
         Some(spec) => {
@@ -7468,18 +7489,34 @@ fn run_task_with_deferrals(
                     deferred,
                 )
             } else {
-                run_task_under_lock(
-                    project_dir,
-                    component_path,
-                    (&task_id, &task_id),
-                    (stream, allow_control),
-                    TaskRunMode::Standalone,
-                    None,
-                    RunResources {
-                        baseline_cache: &mut crate::sandbox::RustBaselineCache::default(),
-                        projected_revisions: None,
+                let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
+                let mut run = || {
+                    run_task_under_lock(
+                        project_dir,
+                        component_path,
+                        (&task_id, &task_id),
+                        (stream, allow_control),
+                        TaskRunMode::Standalone,
+                        None,
+                        RunResources {
+                            baseline_cache: &mut baseline_cache,
+                            projected_revisions: None,
+                        },
+                    )
+                };
+                let result = run();
+                if let Err(
+                    error @ KvistError::TaskAttemptDeferred {
+                        refinement: Some(RefinementReferral::New),
+                        ..
                     },
-                )
+                ) = &result
+                {
+                    eprintln!("{error}");
+                    run()
+                } else {
+                    result
+                }
             }
         }
         None => continuous::run(
@@ -7504,7 +7541,7 @@ pub(crate) fn run_selection(
     let policy = HandoffPolicy::new(&project.project_dir, &config);
     let HandoffScan { holds, fenced } =
         inspect_run_handoffs(project, component, task_spec, &config, || policy.inputs())?;
-    let mut deferred = BTreeMap::<PathBuf, BTreeSet<String>>::new();
+    let mut deferred = BTreeMap::<PathBuf, DeferredTasks>::new();
     let mut reports = Vec::new();
     for hold in holds {
         if policy.is_current() && hold.phase.is_some() && task_spec.is_some() {
@@ -7603,7 +7640,9 @@ pub(crate) fn run_selection(
                                 // A detached checkpoint can repair a peer's build inputs.
                                 // Reconsider deferred work only after the committed base moves.
                                 settled.clear();
-                                deferred.values_mut().for_each(BTreeSet::clear);
+                                deferred
+                                    .values_mut()
+                                    .for_each(DeferredTasks::baseline_moved);
                             }
                             settled.insert(context.component_path.clone());
                         }
@@ -7684,7 +7723,7 @@ pub(crate) fn run_selection(
 fn has_workspace_work(
     context: &TaskContext,
     queue: &TaskQueue,
-    deferred: &BTreeSet<String>,
+    deferred: &DeferredTasks,
 ) -> Result<bool> {
     Ok(crate::task_queue::current_phases(&queue.tasks)
         .into_iter()
@@ -7718,10 +7757,10 @@ fn selection_needs_execution_policy(
                 }),
             );
         }
-        return has_workspace_work(&context, &queue, &BTreeSet::new());
+        return has_workspace_work(&context, &queue, &DeferredTasks::default());
     }
 
-    let deferred = BTreeSet::new();
+    let deferred = DeferredTasks::default();
     for context in workspace_run_components(&project.project_dir)? {
         // The workspace scheduler reports unreadable queues and tries the other components.
         if let Ok(queue) = read_queue(&context.component_dir)

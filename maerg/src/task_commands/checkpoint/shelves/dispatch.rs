@@ -182,9 +182,13 @@ impl Store<'_> {
             (Err(error @ KvistError::TaskLocallyBlocked { .. }), TaskStatus::Blocked) => {
                 PhaseDisposition::LocallyBlocked(error)
             }
-            (Err(error @ KvistError::TaskDeferred { .. }), TaskStatus::Pending) => {
-                PhaseDisposition::PreflightDeferred(error)
-            }
+            (
+                Err(
+                    error @ (KvistError::TaskDeferred { .. }
+                    | KvistError::TaskRefinementDeferred { .. }),
+                ),
+                TaskStatus::Pending,
+            ) => PhaseDisposition::PreflightDeferred(error),
             (Err(error @ KvistError::TaskAttemptDeferred { .. }), TaskStatus::Pending) => {
                 PhaseDisposition::AttemptDeferred(error)
             }

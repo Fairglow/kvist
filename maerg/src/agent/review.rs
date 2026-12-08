@@ -548,6 +548,20 @@ impl<'a> ReviewSession<'a> {
             "decision-queue-plan" => {
                 "Decompose the human idea into small work items using exactly the supplied draft_schema. Preserve the existing queue. Ground each item in approved intent or the human's requested intent change. Cite local requirement headings or stable clause IDs; add a needed clause with an exact local document edit and cite it. Use earlier public delivery IDs for real prerequisites. Keep shared context relevant to all phases and put role-specific details in the phase descriptions. Return the schema's strict JSON object as the report string."
             }
+            "decision-task-refinement" => {
+                "Help a stalled developer resume the selected phase. Inspect STALLED_TASK.json \
+                 and relevant approved clauses. If PREVIOUS_HANDOFF.json is available, do not \
+                 repeat those unsuccessful steps. Diagnose missing information, excessive scope, \
+                 or both. If the phase is complex, decompose it into small ordered pieces with \
+                 the first useful action first. Return either {\"outcome\":\"plan\",\"steps\":[\
+                 {\"change\":\"concrete bounded action\",\"example\":\"fixture, invocation or \
+                 input and expected result\",\"check\":\"observable assertion or verification\"}]} \
+                 with 1 to 6 distinct steps, or {\"outcome\":\"needs_input\",\"reason\":\"exact \
+                 missing prerequisite and how to provide it\"} if there is no safe useful path. \
+                 Keep each field under 1024 bytes. Do not invent requirements, paths, fixtures, \
+                 or approvals. Do not change the existing scope or weaken checks. These are \
+                 advisory steps for the same phase, not changes to the queue or intent."
+            }
             "decision-intent-review" => {
                 "Provide a separate bounded advisory intent review of the human-directed draft against the supplied local intent/root/parent constraints. You have no source access. Check that each phase has a bounded outcome, usable starting point, available or scheduled inputs, and evidence that distinguishes success from the old behavior. Flag private or unavailable inputs, missing fixture setup, unclear verification lanes, and unresolved choices for the operator; do not claim to have verified paths or run tests. Findings are nonbinding and not compliance certification; the human acknowledges them when approving the exact plan."
             }
@@ -568,7 +582,10 @@ impl<'a> ReviewSession<'a> {
         };
         let structured_decision_json = matches!(
             phase,
-            "decision-options" | "decision-plan" | "decision-queue-plan"
+            "decision-options"
+                | "decision-plan"
+                | "decision-queue-plan"
+                | "decision-task-refinement"
         );
         let task_handoff = if matches!(phase, "decision-plan" | "decision-queue-plan") {
             "Make each phase a handoff that stands on its own, without chat or peer internals. \
@@ -1145,7 +1162,7 @@ fn parse_review_report(
     }
     if matches!(
         phase,
-        "decision-options" | "decision-plan" | "decision-queue-plan"
+        "decision-options" | "decision-plan" | "decision-queue-plan" | "decision-task-refinement"
     ) {
         if let Some(stripped) = strip_markdown_json_fence(&report.report) {
             report.report = stripped.to_owned();

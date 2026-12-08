@@ -1033,7 +1033,8 @@ transport or gateway failure terminates it in fatal.
 Validate read argument shape separately from path authorization. The broker
 returns a revision observation for malformed syntax or fields and for
 unrecognized absolute path spelling without traversal, without reading or
-rewriting that path.
+rewriting that path. The `/workspace/component` prefix is interpreted only
+as a namespace alias; the same relative-path checks run after stripping it.
 Other scope denials still use the proposal correction budget. An exact
 `read_file` snapshot alias remains valid. The supervised loop pairs that
 observation and withheld siblings
@@ -1064,10 +1065,13 @@ proposal, with a matching requirement locator, and distinguish missing
 evidence from choices the contract has not settled. For initial
 authoring of a task with named regressions, use the same baseline-relative confirmed file revisions to
 reject tool-free completion without a net edit. Give one correction before
-recording a task-local blocker; this does not change decision, review or
-verification-repair authority. The refocus tracker also counts its fresh
-contexts until a confirmed file change or new operator guidance; exhaust the
-allowance with a reconciled task-local stop rather than another restart. Carry
+referring a clean attempt to the architect; this does not change decision,
+review or verification-repair authority. The refocus tracker counts its
+fresh contexts until a confirmed file change or new operator guidance.
+After the initial nudge and up to three refocus restarts, exhaustion before
+any applied effect produces an architect referral, not a blocked phase. The
+timer and model-turn cadence both detect activity without progress; configured
+resource limits, cancellation, and safety fences still take precedence. Carry
 at most six distinct recently read file locators across a refocus restart.
 Preserve bounded redacted excerpts from focused ranges, the selected task's
 starting guidance, and exact requirement locators/excerpts, including numbered
@@ -1088,12 +1092,26 @@ same durable pending disposition as context exhaustion. Record focused
 correction and withhold the entire rejected proposal group before deciding
 that a repeated proposal or unsupported blocker has stalled the task.
 
+Bind the referral to the selected phase definition and approved policy in
+the attempt journal, and consume it only after the matching pending
+transition is durable. Reuse the tool-free architect advisory session with
+local intent, root/parent contracts and bounded stall evidence; never supply
+implementation source or grant tools. Validate ordered steps with a concrete
+change, example and check; supply them as an advisory virtual artifact to a
+fresh developer attempt. Splitting here means ordered slices of the current
+phase, not minting independently schedulable queue entries. A genuine missing
+input or unusable response defers without invoking the developer. Auto-retry
+once in the current pass after a new referral and defer repeat referrals to a
+later pass, even if an independent detached checkpoint advances the baseline.
+A stale referral cannot override an edited task or approved intent.
+
 Dispatch `request_information` as an exclusive broker outcome before
 classifying siblings. Validate its bounded data shape without trusting its
 claims. Malformed or mixed submissions use existing proposal correction.
-A valid submission uses the mailbox finish boundary, records a redacted
-structured event and routes to the reconciled task-local block path and
-attention brief. It is not a result report or a decision. Validate required
+A valid submission uses the mailbox finish boundary and records a redacted
+structured event. An initial authoring attempt without applied effects uses
+the architect referral; other attempts use their ordinary task-local
+disposition and attention brief. It is not a result report or a decision. Validate required
 task files by requesting one line with the normal read broker before model
 startup; discard the preflight contents and keep the path and diagnostic
 only. This never introduces a new mount or alias.
@@ -2162,7 +2180,10 @@ and prerequisite verification metadata, not authored task text. Resolve exact
 local or inherited intent locators to line numbers for comparison. Clause text
 and observations are available only on demand. Verification metadata comes
 from the selected dependency chain and excludes raw output. Cap serialized
-initial evidence at 8 KiB regardless of model capacity. Each model request
+initial evidence at 64 KiB, independently of the provider's serving limit.
+Initial protected authoring message text has a separate 128 KiB escaped-byte
+ceiling; full documents and repair diagnostics remain paged artifacts.
+Each review request
 is fresh and carries the initial map plus only the bounded excerpts fetched
 explicitly in this phase. At most two batches of three exact-path line
 ranges or literal lookups are permitted. Limit each page to 40 lines and 2 KiB

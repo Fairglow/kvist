@@ -185,7 +185,7 @@ its producer and add that dependency before reopening the test.
 
 Protected authoring can read `TASK_BRIEF.json` for the selected definition,
 clause line hints, and bounded direct-prerequisite observations. The initial
-message-text budget is 8 KiB, separate from the model's context window. On
+message-text budget is 128 KiB, separate from the model's context window. On
 refocus, Kvist can carry bounded clauses, read excerpts, and guidance for the
 next action. Detailed scope refusals remain in the run log. Keep the brief
 self-contained enough to recover the goal without copying whole artifacts.
@@ -200,9 +200,11 @@ use `request_information` to say what is missing, what was checked, and why
 it blocks progress. Put the missing fact in a single line of at most 512 bytes
 in `need`; put inspection details in `checked` and the next action in
 `unblocks`. A missing signature, fixture, or scoped artifact is an information
-request, not a choice of design. Supply it in the authorized view (such as the
-suite's `tests/public-inputs.md`) and retry. If no producer has supplied the
-artifact yet, make the producer a prerequisite instead of expanding the
+request, not a choice of design. If no edits have been applied, Kvist returns
+the phase to pending and asks the architect for concrete steps, examples, and
+checks before retrying. If the architect identifies an unavailable input,
+supply it in the authorized view (such as the suite's `tests/public-inputs.md`).
+If it needs a producer, schedule that prerequisite instead of expanding the
 writer's scope. Use current file contents as the basis for the edit.
 When submitting an edit for verification, cite a confirmed net change.
 If a queued change appears to have landed outside Kvist, do not ask the agent

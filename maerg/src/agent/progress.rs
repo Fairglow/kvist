@@ -10,8 +10,10 @@ use super::{LiveRun, RunControls, RunTurn, redact_bounded};
 use crate::Result;
 
 const FOCUS_INTERVAL: Duration = Duration::from_secs(15 * 60);
-const MAX_RECURRENCES: u8 = 8;
-const MAX_REFOCUS_RESTARTS: u8 = 2;
+const REFOCUS_INTERVAL: Duration = Duration::from_secs(8 * 60);
+const TURNS_PER_INTERVENTION: u8 = 64;
+const MAX_RECURRENCES: u8 = 16;
+pub(super) const MAX_REFOCUS_RESTARTS: u8 = 3;
 const MAX_RECENT_READS: usize = 6;
 
 #[derive(serde::Serialize)]
@@ -26,6 +28,7 @@ pub(super) struct Focus {
     last_intervention: Instant,
     warned: bool,
     recurrences: u8,
+    turns: u8,
     restarts: u8,
     recent_reads: VecDeque<ReadLocator>,
     last_write_rejection: Option<String>,
@@ -35,6 +38,7 @@ pub(super) struct Focus {
 pub(super) enum Refocus {
     Nudge,
     Elapsed,
+    Turns,
     RepeatedTools,
     Exhausted,
 }
@@ -45,6 +49,7 @@ impl Focus {
             last_intervention: now,
             warned: false,
             recurrences: 0,
+            turns: 0,
             restarts: 0,
             recent_reads: VecDeque::new(),
             last_write_rejection: None,
@@ -67,6 +72,10 @@ impl Focus {
 
     pub(super) fn note_recurrence(&mut self) {
         self.recurrences = self.recurrences.saturating_add(1);
+    }
+
+    pub(super) fn note_turn(&mut self) {
+        self.turns = self.turns.saturating_add(1);
     }
 
     pub(super) fn note_read(
@@ -106,24 +115,32 @@ impl Focus {
     }
 
     pub(super) fn at_boundary(&mut self, now: Instant) -> Option<Refocus> {
+        let interval = if self.warned {
+            REFOCUS_INTERVAL
+        } else {
+            FOCUS_INTERVAL
+        };
         let action = if self.recurrences >= MAX_RECURRENCES {
             Refocus::RepeatedTools
-        } else if now.saturating_duration_since(self.last_intervention) < FOCUS_INTERVAL {
-            return None;
-        } else if self.warned {
+        } else if now.saturating_duration_since(self.last_intervention) >= interval {
             Refocus::Elapsed
+        } else if self.turns >= TURNS_PER_INTERVENTION {
+            Refocus::Turns
         } else {
-            Refocus::Nudge
+            return None;
         };
         self.last_intervention = now;
-        self.warned = true;
-        if action != Refocus::Nudge {
-            if self.restarts == MAX_REFOCUS_RESTARTS {
-                return Some(Refocus::Exhausted);
-            }
-            self.restarts += 1;
-            self.recurrences = 0;
+        self.turns = 0;
+        self.recurrences = 0;
+        if !self.warned && action != Refocus::RepeatedTools {
+            self.warned = true;
+            return Some(Refocus::Nudge);
         }
+        self.warned = true;
+        if self.restarts == MAX_REFOCUS_RESTARTS {
+            return Some(Refocus::Exhausted);
+        }
+        self.restarts += 1;
         Some(action)
     }
 }
@@ -142,7 +159,7 @@ impl Refocus {
             Self::Nudge => (
                 "task_refocus",
                 "no_confirmed_change",
-                "No confirmed file change for 15 minutes. Kvist is steering toward a focused next step.",
+                "No confirmed file change after sustained activity. Kvist is steering toward a focused next step.",
             ),
             Self::Elapsed => (
                 "context_rollover",
@@ -154,10 +171,15 @@ impl Refocus {
                 "repeated_tool_activity",
                 "Repeated tool activity continued after steering. Kvist is continuing the same attempt with a fresh model context.",
             ),
+            Self::Turns => (
+                "context_rollover",
+                "no_confirmed_change_across_turns",
+                "Many turns have passed without a confirmed change. Kvist is continuing with a fresh model context.",
+            ),
             Self::Exhausted => (
                 "task_refocus",
                 "refocus_exhausted",
-                "Two refocus restarts did not produce a confirmed file change. Kvist is blocking this task rather than repeating the investigation.",
+                "Refocus did not produce a confirmed change. Kvist is recording the stall rather than repeating the same investigation.",
             ),
         };
         live.record(
@@ -381,7 +403,7 @@ mod tests {
         assert_eq!(focus.at_boundary(start + interval), Some(Refocus::Nudge));
         assert_eq!(focus.at_boundary(start + interval), None);
         assert_eq!(
-            focus.at_boundary(start + interval * 2),
+            focus.at_boundary(start + interval + REFOCUS_INTERVAL),
             Some(Refocus::Elapsed)
         );
         let progress = start + interval * 3;
@@ -398,11 +420,10 @@ mod tests {
     fn repeated_inspection_cannot_keep_restarting_a_task() {
         let now = Instant::now();
         let mut focus = Focus::new(now);
-        for expected in [
-            Refocus::RepeatedTools,
-            Refocus::RepeatedTools,
-            Refocus::Exhausted,
-        ] {
+        for expected in
+            std::iter::repeat_n(Refocus::RepeatedTools, usize::from(MAX_REFOCUS_RESTARTS))
+                .chain(std::iter::once(Refocus::Exhausted))
+        {
             for _ in 0..MAX_RECURRENCES {
                 focus.note_recurrence();
             }
@@ -413,6 +434,24 @@ mod tests {
             focus.note_recurrence();
         }
         assert_eq!(focus.at_boundary(now), Some(Refocus::RepeatedTools));
+    }
+
+    #[test]
+    fn many_distinct_turns_without_an_edit_trigger_guidance_without_waiting_for_the_timer() {
+        let now = Instant::now();
+        let mut focus = Focus::new(now);
+        for _ in 1..TURNS_PER_INTERVENTION {
+            focus.note_turn();
+        }
+        assert_eq!(focus.at_boundary(now), None);
+        focus.note_turn();
+        assert_eq!(focus.at_boundary(now), Some(Refocus::Nudge));
+        for _ in 0..TURNS_PER_INTERVENTION {
+            focus.note_turn();
+        }
+        assert_eq!(focus.at_boundary(now), Some(Refocus::Turns));
+        focus.reset(now);
+        assert_eq!(focus.at_boundary(now), None);
     }
 
     #[test]

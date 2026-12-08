@@ -139,7 +139,7 @@ profile's `context_limit` to the actual per-request serving window for predictab
 compaction; context size does not measure throughput or predict prefill duration.
 Skott's separate workspace startup still requires configured or discovered capacity.
 
-Protected test and implementation tasks start with an 8 KiB escaped
+Protected test and implementation tasks start with a 128 KiB escaped
 message-text budget; provider tool schemas and protocol framing are separate.
 See [Writing and scheduling tasks](task-authoring.md#how-to-write-each-todosyaml-field)
 for how to specify task-specific context and exact requirement locators.
@@ -148,12 +148,15 @@ but initial instructions name only the selected task and the read-only
 document map. The model can read `TASK_BRIEF.json` for the selected definition,
 prerequisite observations, and clause locators. It can look up clauses by line
 range or literal search. Artifact size does not enlarge the initial prompt.
+The broker recognizes `/workspace/component/...` as an alternate spelling
+for the same scoped paths; it does not open host paths or arbitrary mounts.
 
 Independent reviews also start small: a source or test path map, or links to
 intent and observations for a source-blind comparison, with concise
 verification metadata. They can ask for literal matches or exact line ranges in up to two
 bounded follow-ups.
-Larger model windows do not increase the initial evidence budget. Name the
+The initial evidence budget is 64 KiB so ordinary named public-contract
+cases can be included whole. The actual serving window still applies. Name the
 first file or fixture in the task and cite exact requirement locators to make
 the evidence easier to find. Cancelling a review stops scheduling and leaves
 the reconciled task pending for an explicit rerun.
@@ -183,9 +186,14 @@ deadline, Kvist blocks only the safely reconciled task. After explicit recovery
 to pending, rerun with the original disposition mode and unchanged inputs to
 verify without invoking the model. Tool-free reviews still default to 7200
 seconds.
-Kvist guides stalled authoring toward a focused next step after 15 minutes
-without a confirmed change; if the pattern persists it can refresh model
-context without starting a new task. Working files and evidence remain in place.
+Kvist guides stalled authoring toward a focused next step after 15 minutes,
+64 turns, or sustained repeated tool activity without a confirmed change.
+If it persists, Kvist can refresh the model context up to three times. When
+an attempt still has no applied effects and cannot advance, Kvist returns
+the phase to pending and asks the architect for concrete steps, examples,
+and checks. Usable guidance goes to a fresh developer attempt. Missing inputs
+or a repeat stall leave the phase pending while independent work continues.
+This does not change approved task definitions or skip verification.
 
 The default response-byte limit is **16777216 bytes** (16 MiB).
 The same byte setting bounds each sandbox effect's combined stdout/stderr and

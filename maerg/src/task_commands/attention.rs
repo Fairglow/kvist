@@ -110,8 +110,14 @@ pub(super) fn failure(
     inherited_lock: Option<&TaskLock>,
 ) -> KvistError {
     // No queue/ledger mutation or model call: even preflight failures can be explained.
-    let attempt_deferred = matches!(error, KvistError::TaskAttemptDeferred { .. });
-    let deferred = attempt_deferred || matches!(error, KvistError::TaskDeferred { .. });
+    let attempt_deferral = match &error {
+        KvistError::TaskAttemptDeferred { refinement, .. } => Some(*refinement),
+        _ => None,
+    };
+    let awaiting_guidance = matches!(error, KvistError::TaskRefinementDeferred { .. });
+    let deferred = attempt_deferral.is_some()
+        || awaiting_guidance
+        || matches!(error, KvistError::TaskDeferred { .. });
     let task_only = deferred || matches!(error, KvistError::TaskLocallyBlocked { .. });
     let component_fence = continuous::is_component_fence(&error);
     let (component, config) = match context::normalize_component_path(component_path).and_then(
@@ -138,6 +144,7 @@ pub(super) fn failure(
     let redactions = evidence_redactions(&config);
     let mut cause = match &error {
         KvistError::TaskDeferred { reason, .. }
+        | KvistError::TaskRefinementDeferred { reason, .. }
         | KvistError::TaskAttemptDeferred { reason, .. } => reason.clone(),
         _ => error.to_string(),
     };
@@ -190,6 +197,11 @@ pub(super) fn failure(
     let task_id = public_id.as_deref().unwrap_or("continuous-run");
     let component = decisions::component_argument(&context.component_path);
     let actions = match public_id.as_deref().map(argument) {
+        Some(task) if attempt_deferral == Some(Some(RefinementReferral::New)) => format!(
+            "## Awaiting architect guidance\n\nKvist will ask the architect for a more concrete \
+             handoff before invoking the developer again. The task is pending and independent \
+             work remains eligible. Inspect `kvist task log {component} {task}` for retained evidence.\n"
+        ),
         Some(task) if deferred => format!(
             "## Deferred\n\nThe task is pending. Independent ready work remains eligible. \
              Address the diagnostic above before retrying; inspect `kvist task log {component} {task}` for retained evidence.\n"
@@ -251,8 +263,14 @@ pub(super) fn failure(
                 "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
                 path.display()
             );
-            if attempt_deferred {
-                KvistError::TaskAttemptDeferred { task_id, reason }
+            if let Some(refinement) = attempt_deferral {
+                KvistError::TaskAttemptDeferred {
+                    task_id,
+                    reason,
+                    refinement,
+                }
+            } else if awaiting_guidance {
+                KvistError::TaskRefinementDeferred { task_id, reason }
             } else if deferred {
                 KvistError::TaskDeferred { task_id, reason }
             } else if task_only {

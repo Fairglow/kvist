@@ -17,7 +17,8 @@ use crate::{
 };
 
 const MAX_CONTEXT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_INITIAL_MESSAGE_BYTES: usize = 8 * 1024;
+pub(super) const MAX_INITIAL_MESSAGE_KIB: usize = 128;
+const MAX_INITIAL_MESSAGE_BYTES: usize = MAX_INITIAL_MESSAGE_KIB * 1024;
 const TASK_BRIEF: &str = "TASK_BRIEF.json";
 const MODEL_GUIDANCE: &str = "MODEL_GUIDANCE.txt";
 const AUTHORING_GUIDANCE: &str = "AUTHORING_GUIDANCE.txt";
@@ -44,6 +45,18 @@ pub(super) struct TaskContext {
 }
 
 impl TaskContext {
+    pub(super) fn add_refinement(&mut self, guidance: &str, prompt: &str) -> Result<()> {
+        const REFINEMENT: &str = "ARCHITECT_HANDOFF.json";
+        self.documents.insert(REFINEMENT, guidance.to_owned());
+        self.system.push_str(&format!(
+            "\nRead `{REFINEMENT}` before investigating again, paging as needed. Use its ordered steps, examples, \
+             and checks as advisory starting guidance. Confirm details against current evidence \
+             and approved intent; the task, tool authority, and required verification are unchanged."
+        ));
+        self.message_bytes = check_message_size(&self.system, prompt)?;
+        Ok(())
+    }
+
     pub(super) fn missing_required_read(
         &self,
         root: &Path,
@@ -344,8 +357,8 @@ pub(super) fn system_context(
     prompt.push_str(
         "Use focused `read_file` ranges at the starting location. To locate a needed symbol, \
          use `search_files` with a narrow broker-relative path and a single-line literal query \
-         (not a regex or alternation). For file paths, use `list_files` results or an exact \
-         artifact alias below, not a verifier's absolute workspace path. When the change is ready, \
+         (not a regex or alternation). Use `list_files` paths, `/workspace/component/...`, \
+         or an exact artifact alias below. When the change is ready, \
          call `report_result` alone with a file changed in this run. Kvist runs verification. \
          If focused inspection leaves a missing prerequisite, call `request_information` alone \
          with the need, what you checked, and what it unblocks. For a material choice needing \
@@ -384,7 +397,7 @@ fn check_message_size(system: &str, user: &str) -> Result<usize> {
     let message_bytes = escaped_bytes(system).saturating_add(escaped_bytes(user));
     if message_bytes > MAX_INITIAL_MESSAGE_BYTES {
         return Err(invalid(format!(
-            "initial message text needs {message_bytes} bytes, above 8 KiB; shorten the prompt \
+            "initial message text needs {message_bytes} bytes, above {MAX_INITIAL_MESSAGE_KIB} KiB; shorten the prompt \
              and use artifact locators instead of copying document text"
         )));
     }

@@ -296,6 +296,20 @@ strict structural templates:
    complete the task, waive an assertion, grant execution authority, or
    release dependent work before fresh approved verification passes. Verify
    rejection of changed inputs, untrusted approvals, and a failing retry.
+8. **Stalled authoring recovery**: Continue authorized work by default. Offer
+   concrete guidance and fresh context before stopping a developer that makes
+   no confirmed change over sustained elapsed time, turns, or repeated tool
+   activity. A safely reconciled attempt with no writes that still cannot
+   advance MUST return to pending for an automatic architect handoff. The
+   architect identifies missing information and decomposes complex work into
+   small, ordered steps with examples and checks. Resume development with
+   that guidance when usable; unavailable guidance MUST NOT block independent
+   tasks or cause a tight retry loop. Verify handoff, retry, and failure without
+   completing the original task or bypassing verification, review, or fences.
+9. **Workable authoring budgets and paths**: Bound execution and evidence
+   without rejecting ordinary repair prompts or complete named test evidence.
+   Accept absolute component paths as alternate spellings in the authoring
+   broker without widening writable roots, snapshot access, or sandbox scope.
 
 ### REQ-DETACHED-TASK-SHELVES
 

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
@@ -25,6 +25,9 @@ const ORIGINAL: &str = "committed fixture baseline\n";
 const TRACKED_EDIT: &str = "private fixture tracked edit\n";
 const ADDED_EDIT: &str = "private fixture new file\n";
 const PEER_EDIT: &str = "independent fixture result\n";
+const HANDOFF_CHANGE: &str = "Identify the approved sample with its owner.";
+const HANDOFF_EXAMPLE: &str = "Ask the fixture maintainer for the sample identifier.";
+const HANDOFF_CHECK: &str = "Confirm the identifier before editing the fixture.";
 const PHASES: [(&str, &str); 5] = [
     ("implement-code", "implementation"),
     ("contract-tests", "contract-test"),
@@ -71,7 +74,7 @@ fn contract_detached_task_shelves_status_reports_uncommitted_task_definitions() 
 
 #[test]
 fn contract_detached_deferred_attempt_is_parked_without_stopping_independent_work() {
-    let gateway = Gateway::start_with_deferral(true);
+    let gateway = Gateway::start_with(FirstImplementation::ReadOutside);
     let project = Project::new(&gateway.address.to_string());
     enable_shelves(&project);
     let output = project.checked(&["task", "run", "src"]);
@@ -91,6 +94,85 @@ fn contract_detached_deferred_attempt_is_parked_without_stopping_independent_wor
 }
 
 #[test]
+fn contract_detached_architect_handoff_allows_independent_landing() {
+    for (report, expected_calls) in [
+        (
+            json!({"outcome":"plan","steps":[{
+                "change":HANDOFF_CHANGE,"example":HANDOFF_EXAMPLE,"check":HANDOFF_CHECK
+            }]}),
+            &[
+                "developer",
+                "architect",
+                "guided developer",
+                "independent developer",
+            ][..],
+        ),
+        (
+            json!({"outcome":"needs_input","reason":"Only the operator can identify the approved sample."}),
+            &["developer", "architect", "independent developer"][..],
+        ),
+    ] {
+        let calls = Arc::new(Mutex::default());
+        let gateway = Gateway::start_with(FirstImplementation::NeedsInformation {
+            report: report.to_string(),
+            calls: Arc::clone(&calls),
+        });
+        let project = Project::new(&gateway.address.to_string());
+        project.prepare_clean_checkout();
+        project.write(
+            "kvist.toml",
+            &project
+                .read("kvist.toml")
+                .replace(
+                    "detached_shelves = false",
+                    "detached_shelves = true\nrequire_clean_checkout = true",
+                )
+                .replace("timeout_seconds = 5\n", "timeout_seconds = 30\n"),
+        );
+        project.commit(
+            "Require a clean detached publishing checkout",
+            &["kvist.toml", ".gitignore"],
+        );
+        project.checked(&["task", "approve-policy"]);
+        assert_eq!(project.git(&["status", "--porcelain=v1"]), "");
+        let baseline = project.head();
+
+        let output = project.checked(&["task", "run", "src"]);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            expected_calls,
+            "{report}:\n{output}"
+        );
+        assert!(
+            project
+                .journal(FIRST, "implement-code")
+                .contains("\"deferred\":true"),
+            "{output}"
+        );
+        let committed = project.git(&["show", &format!("HEAD:{QUEUE}")]);
+        for (phase, _) in PHASES {
+            project.assert_phase(FIRST, phase, "pending", &output);
+            assert_queue_phase(&committed, FIRST, phase, "pending", &output);
+            if phase != "implement-code" {
+                assert!(
+                    project.journal(FIRST, phase).is_empty(),
+                    "{phase} ran:\n{output}"
+                );
+            }
+            project.assert_phase(SECOND, phase, "completed", &output);
+            assert_queue_phase(&committed, SECOND, phase, "completed", &output);
+        }
+        project.assert_unpublished_first(ORIGINAL);
+        assert_eq!(project.git(&["rev-parse", "HEAD^"]), baseline);
+        assert_eq!(
+            project.git(&["show", &format!("HEAD:{PEER}")]),
+            PEER_EDIT.trim_end()
+        );
+        assert_eq!(project.read(PEER), PEER_EDIT);
+    }
+}
+
+#[test]
 fn contract_detached_clean_checkout() {
     const OUTSIDE: &str = "operator.txt";
     const UNTRACKED: &str = "src/src/operator-note.txt";
@@ -98,16 +180,7 @@ fn contract_detached_clean_checkout() {
 
     let gateway = Gateway::start();
     let project = Project::new(&gateway.address.to_string());
-    project.git(&[
-        "restore",
-        "--source=HEAD",
-        "--staged",
-        "--worktree",
-        "--",
-        OUTSIDE,
-        IMPL,
-    ]);
-    fs::remove_file(project.root.join(UNTRACKED)).unwrap();
+    project.prepare_clean_checkout();
 
     let queue = project.read(QUEUE);
     let standalone = queue
@@ -118,11 +191,6 @@ fn contract_detached_clean_checkout() {
         .replacen("    item: first-shelf\n", "", 1);
     let queue = format!("{queue}\n  - id: {standalone}");
     project.write(QUEUE, &queue);
-    let ignore = project.read(".gitignore");
-    project.write(
-        ".gitignore",
-        &format!("{ignore}\n/src/.kvist/\n/src/.kvist-attempts/\n"),
-    );
     project.commit("Prepare strict checkout fixture", &[QUEUE, ".gitignore"]);
     enable_shelves(&project);
     let config = project.read("kvist.toml").replace(
@@ -1084,6 +1152,24 @@ context_limit = 131072
         project
     }
 
+    fn prepare_clean_checkout(&self) {
+        self.git(&[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            "operator.txt",
+            IMPL,
+        ]);
+        fs::remove_file(self.root.join("src/src/operator-note.txt")).unwrap();
+        let ignore = self.read(".gitignore");
+        self.write(
+            ".gitignore",
+            &format!("{ignore}\n/src/.kvist/\n/src/.kvist-attempts/\n"),
+        );
+    }
+
     fn provision_rust_resources(&self) {
         const RUSTUP: &str = "/usr/bin/rustup";
         const HOST_LANE: &str = "detached shelf fixture requires the outer Linux host Rust lane";
@@ -1528,6 +1614,23 @@ case "$request" in
 esac
 "#;
 
+enum FirstImplementation {
+    Write,
+    ReadOutside,
+    NeedsInformation {
+        report: String,
+        calls: Arc<Mutex<Vec<&'static str>>>,
+    },
+}
+
+impl FirstImplementation {
+    fn record(&self, call: &'static str) {
+        if let Self::NeedsInformation { calls, .. } = self {
+            calls.lock().unwrap().push(call);
+        }
+    }
+}
+
 struct Gateway {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -1540,10 +1643,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
-        Self::start_with_deferral(false)
+        Self::start_with(FirstImplementation::Write)
     }
 
-    fn start_with_deferral(defer_first: bool) -> Self {
+    fn start_with(first: FirstImplementation) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1562,13 +1665,7 @@ impl Gateway {
                     break;
                 }
                 traffic.fetch_add(1, Ordering::SeqCst);
-                answer(
-                    stream.unwrap(),
-                    &released,
-                    &requests,
-                    &authoring,
-                    defer_first,
-                );
+                answer(stream.unwrap(), &released, &requests, &authoring, &first);
             }
         });
         Self {
@@ -1605,7 +1702,7 @@ fn answer(
     unblock: &AtomicBool,
     requests: &AtomicUsize,
     authoring: &AtomicUsize,
-    defer_first: bool,
+    first: &FirstImplementation,
 ) {
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -1645,12 +1742,7 @@ fn answer(
     {
         requests.fetch_add(1, Ordering::SeqCst);
         let body: Value = serde_json::from_slice(&body).unwrap();
-        let message = model_reply(
-            &body,
-            unblock.load(Ordering::SeqCst),
-            authoring,
-            defer_first,
-        );
+        let message = model_reply(&body, unblock.load(Ordering::SeqCst), authoring, first);
         let reason = if message["tool_calls"].is_array() {
             "tool_calls"
         } else {
@@ -1682,14 +1774,37 @@ fn test_name(item: &str) -> String {
     format!("{}_public_case", item.replace('-', "_"))
 }
 
-fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize, defer_first: bool) -> Value {
+fn model_reply(
+    body: &Value,
+    unblocked: bool,
+    authoring: &AtomicUsize,
+    first: &FirstImplementation,
+) -> Value {
     let text = |content: &str| json!({"role":"assistant","content":content});
+    let messages = body["messages"].as_array().unwrap();
+    let prompt = messages
+        .iter()
+        .filter(|message| matches!(message["role"].as_str(), Some("system" | "user")))
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     let can_write = body["tools"].as_array().is_some_and(|tools| {
         tools
             .iter()
             .any(|tool| tool["function"]["name"] == "write_file")
     });
     if !can_write {
+        if let FirstImplementation::NeedsInformation { report, .. } = first
+            && prompt.contains("decision-task-refinement")
+        {
+            let tools = &body["tools"];
+            assert!(
+                tools.is_null() || tools.as_array().is_some_and(Vec::is_empty),
+                "{tools}"
+            );
+            first.record("architect");
+            return text(&json!({"report":report,"decision_required":false}).to_string());
+        }
         // A malformed source-only review has no uncertain write effects.
         let request = body.to_string();
         if !unblocked
@@ -1701,13 +1816,6 @@ fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize, defer_fir
         return text(r#"{"report":"Fixture evidence observed.","decision_required":false}"#);
     }
     let turn = authoring.fetch_add(1, Ordering::SeqCst);
-    let messages = body["messages"].as_array().unwrap();
-    let prompt = messages
-        .iter()
-        .filter(|message| matches!(message["role"].as_str(), Some("system" | "user")))
-        .filter_map(|message| message["content"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
     let had_call = |id: &str| {
         messages
             .iter()
@@ -1727,12 +1835,53 @@ fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize, defer_fir
             json!({"destination":path,"content":content}),
         )
     };
-    if defer_first && prompt.contains("first-shelf-implement-code") {
-        return tool(
-            &format!("outside-read-{turn}"),
-            "read_file",
-            json!({"path":"/outside/fixture.rs"}),
-        );
+    if prompt.contains("first-shelf-implement-code") {
+        match first {
+            FirstImplementation::Write => {}
+            FirstImplementation::ReadOutside => {
+                return tool(
+                    &format!("outside-read-{turn}"),
+                    "read_file",
+                    json!({"path":"/outside/fixture.rs"}),
+                );
+            }
+            FirstImplementation::NeedsInformation { .. } => {
+                assert!(
+                    !had_call("need-fixture-input"),
+                    "an information request must end the developer attempt"
+                );
+                let guidance = if let Some(response) = messages.iter().find(|message| {
+                    message["role"] == "tool" && message["tool_call_id"] == "read-handoff"
+                }) {
+                    response["content"].as_str().unwrap()
+                } else if prompt.contains("ARCHITECT_HANDOFF.json") {
+                    return tool(
+                        "read-handoff",
+                        "read_file",
+                        json!({"path":"ARCHITECT_HANDOFF.json"}),
+                    );
+                } else {
+                    &prompt
+                };
+                let guided = [HANDOFF_CHANGE, HANDOFF_EXAMPLE, HANDOFF_CHECK]
+                    .iter()
+                    .all(|instruction| guidance.contains(instruction));
+                first.record(if guided {
+                    "guided developer"
+                } else {
+                    "developer"
+                });
+                return tool(
+                    "need-fixture-input",
+                    "request_information",
+                    json!({
+                        "need":"The identifier of the approved fixture sample.",
+                        "checked":"The task description does not name a sample.",
+                        "unblocks":"Selecting the sample to use in the first implementation."
+                    }),
+                );
+            }
+        }
     }
     let written = if let Some(item) = [FIRST, SECOND]
         .into_iter()
@@ -1758,6 +1907,7 @@ fn model_reply(body: &Value, unblocked: bool, authoring: &AtomicUsize, defer_fir
         vec!["src/first.txt".to_owned(), "src/first-added.txt".to_owned()]
     } else if prompt.contains("second-shelf-implement-code") {
         if !had_call("write-peer") {
+            first.record("independent developer");
             return write("write-peer", "src/second.txt", PEER_EDIT);
         }
         vec!["src/second.txt".to_owned()]

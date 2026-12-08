@@ -24,6 +24,8 @@ pub(crate) struct AuthoringSequence {
     pub(super) provider_grammar_corrected: bool,
     pub(super) read_argument_corrections: u8,
     pub(crate) defer_malformed_reads: bool,
+    pub(crate) needs_refinement: bool,
+    pub(crate) refinement_guidance: Option<String>,
     pub(super) context_corrections: u8,
     pub(super) proposal_corrections: u8,
     pub(super) tool_interventions: u64,
@@ -88,6 +90,8 @@ impl AuthoringSequence {
             provider_grammar_corrected: false,
             read_argument_corrections: 0,
             defer_malformed_reads: false,
+            needs_refinement: false,
+            refinement_guidance: None,
             context_corrections: 0,
             proposal_corrections: 0,
             tool_interventions: 0,
@@ -170,6 +174,8 @@ impl AuthoringSequence {
             },
             disposition: if self.awaiting_decision {
                 "awaiting_decision"
+            } else if self.needs_refinement {
+                "architect_refinement_requested"
             } else if self.information_blocked {
                 "blocked_information"
             } else if stop_reason == StopReason::Completed {
@@ -183,6 +189,8 @@ impl AuthoringSequence {
             remaining_repair_rounds: 4usize.saturating_sub(self.repairs_started),
             next_step: if self.awaiting_decision {
                 "Resolve the retained decision through the human decision workflow; do not continue authoring or verification automatically."
+            } else if self.needs_refinement {
+                "Request scoped architect guidance before another developer attempt."
             } else if self.information_blocked {
                 "Provide the recorded input within the existing broker scope and retry explicitly."
             } else if stop_reason == StopReason::Completed {

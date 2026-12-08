@@ -49,7 +49,7 @@ pub(super) fn definition() -> ToolDefinition {
 
 impl ResultReport {
     pub(crate) fn parse(intent: &ToolIntent) -> Result<Self, String> {
-        let report: Self = serde_json::from_value(intent.arguments.clone()).map_err(|_| {
+        let mut report: Self = serde_json::from_value(intent.arguments.clone()).map_err(|_| {
             "Supply `summary` and an `evidence` array of objects with `path` and `observation`."
                 .to_owned()
         })?;
@@ -61,13 +61,16 @@ impl ResultReport {
             );
         }
         let mut paths = BTreeSet::new();
-        for file in &report.evidence {
+        for file in &mut report.evidence {
             if !bounded(&file.path, MAX_PATH)
                 || file.path.chars().any(char::is_control)
                 || !bounded(&file.observation, MAX_OBSERVATION)
-                || !paths.insert(&file.path)
             {
                 return Err("Each evidence entry needs a distinct bounded path and a nonempty bounded observation.".into());
+            }
+            file.path = super::component_relative(&file.path)?.to_owned();
+            if !paths.insert(&file.path) {
+                return Err("Each evidence entry needs a distinct path.".into());
             }
         }
         Ok(report)
