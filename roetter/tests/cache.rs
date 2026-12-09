@@ -67,6 +67,7 @@ fn warm_cache_bypasses_callback_and_preserves_legacy_interruption() {
     let dir = project();
     let home = dir.path().join("cargo-home");
     fill(&home);
+    fs::create_dir(home.join("registry/src").join(NAMESPACE).join("demo-2.0.0")).unwrap();
     fs::create_dir_all(dir.path().join(".kvist/vendor-publication")).unwrap();
     fs::write(
         dir.path().join(".kvist/vendor-operation.lock"),
@@ -85,6 +86,17 @@ fn warm_cache_bypasses_callback_and_preserves_legacy_interruption() {
     .unwrap();
     assert!(view.report.ready());
     assert_eq!(view.registry, Some(home.join("registry")));
+    let locked = [Path::new(NAMESPACE).join("demo-1.0.0")]
+        .into_iter()
+        .collect();
+    assert_eq!(view.locked_sources.registry, locked);
+    assert_eq!(
+        cache::sources(dir.path(), &home, &token())
+            .unwrap()
+            .locked_sources
+            .registry,
+        locked
+    );
     assert_eq!(
         fs::read_to_string(dir.path().join(".kvist/vendor-operation.lock")).unwrap(),
         "dead legacy owner"
@@ -595,11 +607,16 @@ fn actual_git_cache_is_validated_natively_and_reused_without_acquisition() {
             recorded_lock_admission: true
         }
     ));
+    let admitted = cache::admit(dir.path(), &home, &options, &token()).unwrap();
+    assert!(admitted.report.ready());
+    let checkouts = &admitted.locked_sources.git;
+    assert_eq!(checkouts.len(), 1);
     assert!(
-        cache::admit(dir.path(), &home, &options, &token())
-            .unwrap()
-            .report
-            .ready()
+        shared_git
+            .join("checkouts")
+            .join(checkouts.first().unwrap())
+            .join("src/lib.rs")
+            .is_file()
     );
     assert_eq!(source_view.git, Some(shared_git));
     fs::remove_file(home.join("git")).unwrap();

@@ -1,6 +1,6 @@
 use super::{
-    CacheView, ensure_root, inspect, native, optional, optional_root, receipt_matches, selected,
-    view,
+    CacheView, LockedSources, ensure_root, inspect, native, optional, optional_root,
+    receipt_matches, selected, view,
 };
 use crate::{
     Error, Result,
@@ -38,6 +38,8 @@ pub struct SourceView {
     pub git: Option<PathBuf>,
     /// Exact current lock identity when a project lock exists.
     pub lockfile_digest: Option<String>,
+    /// Expanded sources already identified by canonical catalogue inspection.
+    pub locked_sources: LockedSources,
     /// Evidence and obligations for the actual offline runtime consumer.
     pub admission: SourceAdmission,
 }
@@ -74,11 +76,15 @@ pub fn sources(
         .transpose()?
         .flatten()
         .map(|d| d.display);
+    let mut locked_sources = LockedSources::default();
     let (lockfile_digest, admission) = if project.exists("Cargo.lock")? {
         let graph = LockedGraph::read_native(&project, cancellation)?;
         let admission = match &home {
             Some(home) => match inspect(&graph, home, cancellation) {
-                Ok(view) => SourceAdmission::Catalogue(view.report),
+                Ok(view) => {
+                    locked_sources = view.locked_sources;
+                    SourceAdmission::Catalogue(view.report)
+                }
                 Err(Error::UnsupportedCacheSource { .. }) => {
                     let recorded_lock_admission = match optional(&project, ".kvist")? {
                         Some(state) => receipt_matches(&state, &graph)?,
@@ -117,6 +123,7 @@ pub fn sources(
         registry,
         git,
         lockfile_digest,
+        locked_sources,
         admission,
     })
 }

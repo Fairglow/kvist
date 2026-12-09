@@ -93,6 +93,12 @@ constraint set injected into component work.
   material incrementally (ADR 0020, Rust first; application authority remains
   separate). Rust uses Cargo.lock; Python/uv, Node/npm/yarn/pnpm, Go and
   Conan/vcpkg retain their native locked artifact/environment semantics.
+  Protected implementation and white-box test agents must be able to inspect
+  the locally provisioned sources of their locked dependencies read-only for
+  every supported language. Give them the locations in their initial
+  instructions, not in task briefs. Keep source-blind phases isolated and
+  verify this boundary under
+  [REQ-OFFLINE-LANGUAGE-SUPPORT](maerg/REQUIREMENTS.md#req-offline-language-support).
   Verification denies networking and uses read-only approved dependency data
   with private writable package-manager administrative/build state, never a
   mounted user home or credentials. No routine source copy or application

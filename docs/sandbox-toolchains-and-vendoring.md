@@ -429,8 +429,11 @@ uncolored missing-source diagnostics, including when CI forces
 missing material explicitly and reuses useful existing data; it does not impose
 one directory-source format on every language. Resources are read-only during
 verification, with private writable administrative/build state and OS-level
-network denial. See [Offline dependencies](offline-dependencies.md) for exact
-manager selection, paths and language limitations.
+network denial. Protected task agents inspect source through the read-only
+broker paths in their initial instructions, not through the verification
+mounts. See [Offline dependencies](offline-dependencies.md) for manager
+selection, [source inspection paths](offline-dependencies.md#reading-package-source-during-a-task),
+and language limitations.
 
 ### Rust (Cargo)
 

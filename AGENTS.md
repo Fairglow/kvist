@@ -2,11 +2,21 @@
 
 This is the Kvist workspace. When executing tasks, be aware of these environment characteristics:
 
+## Protected Kvist tasks
+
+Use the dependency source paths in the initial instructions. In a brokered
+task, list `/workspace/dependencies` with `list_files`, then inspect the
+locally provisioned locked package with `read_file` or `search_files`. This
+view is read-only. Do not consult online registries or guess a dependency API.
+
 ## Rust Build Environment
 
-- **Target directory**: `/workspace/target` — persistent, user-expected location
-- **Vendor directory**: `/rust/vendor` — project vendoring location, mounted read-only
-- **Offline builds**: `cargo` always runs with `--offline --locked` against the vendored sources
+- **Target directory**: `/workspace/target` when mounted by the shell image
+- **Vendor directory**: `/rust/vendor` when mounted by the shell image; native
+  Galla verification instead mounts approved Cargo data at
+  `/workspace/cargo-registry` and `/workspace/cargo-git` when present.
+- **Offline builds**: use `cargo build --offline --locked` or
+  `cargo test --offline --locked` against the prepared sources.
 - **Toolchain selection**: Use `rustup show active-toolchain` to discover the active toolchain
 - **Toolchain locations**: The default toolchain is at `/rust/toolchain`. Additional toolchains are under `/rust/toolchains/` (note the singular vs. plural naming).
 
@@ -24,7 +34,7 @@ cargo test
 
 ## Important Notes
 
-- Builds are always offline; dependencies come from the vendored snapshot at `/rust/vendor`
+- Builds in the protected task sandbox are offline; never fetch dependencies there.
 - The target directory is persistent across sandbox sessions
 - No network access is available in the sandbox
 - `cargo` and `rustc` are wrapper scripts that inject offline/vendor flags automatically

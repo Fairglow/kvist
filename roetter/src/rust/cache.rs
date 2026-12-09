@@ -14,6 +14,7 @@ use crate::{
 use sav::CancellationToken;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs::{File, OpenOptions},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -51,8 +52,19 @@ pub struct CacheView {
     pub registry: Option<PathBuf>,
     /// Available native Git data root only.
     pub git: Option<PathBuf>,
+    /// Expanded sources observed for the locked packages.
+    pub locked_sources: LockedSources,
     /// Package presence; not source-file integrity or an immutable cache promise.
     pub report: VendoringReport,
+}
+
+/// Relative source paths derived from locked identities, never from a cache scan.
+#[derive(Debug, Clone, Default)]
+pub struct LockedSources {
+    /// Expanded locked crate directories relative to `registry/src`.
+    pub registry: BTreeSet<PathBuf>,
+    /// Expanded locked Git revisions relative to `git/checkouts`.
+    pub git: BTreeSet<PathBuf>,
 }
 
 /// Choose operator authority without consulting project configuration or receipts.
@@ -134,6 +146,7 @@ fn roots(graph: &LockedGraph, home: &Dir) -> Result<CacheView> {
         cargo_home: home.display.clone(),
         registry,
         git,
+        locked_sources: LockedSources::default(),
         report: graph.report(&home.display),
     })
 }
@@ -224,6 +237,9 @@ fn inspect(graph: &LockedGraph, home: &Dir, token: &CancellationToken) -> Result
         if let Some(registry) = &registry {
             for (name, index) in &indexes {
                 if catalogue_package(graph, registry, index, name, package)? {
+                    view.locked_sources.registry.insert(
+                        Path::new(name).join(format!("{}-{}", package.name, package.version)),
+                    );
                     present = true;
                     break;
                 }
@@ -407,6 +423,7 @@ pub fn view(project: &Path, home: &Path, cancellation: &CancellationToken) -> Re
             cargo_home: home,
             registry: None,
             git: None,
+            locked_sources: LockedSources::default(),
             report,
         }
     };

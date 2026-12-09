@@ -857,7 +857,7 @@ fn populate_javascript(project_dir: &Path) -> Result<()> {
     })?;
     let vendored_str = vendored.to_str().ok_or_else(invalid_utf8_path_error)?;
     if project_dir.join("pnpm-lock.yaml").is_file() {
-        populate_pnpm(project_dir)
+        populate_pnpm(project_dir)?;
     } else if project_dir.join("yarn.lock").is_file() {
         run_host_tool(
             "yarn",
@@ -870,7 +870,7 @@ fn populate_javascript(project_dir: &Path) -> Result<()> {
             project_dir,
             "install JavaScript packages with yarn",
             &[],
-        )
+        )?;
     } else {
         run_host_tool(
             "npm",
@@ -878,8 +878,17 @@ fn populate_javascript(project_dir: &Path) -> Result<()> {
             project_dir,
             "install JavaScript packages with npm",
             &[],
-        )
+        )?;
     }
+    if crate::language_vendoring::javascript_installation(project_dir)?.is_none() {
+        let installation = project_dir.join("node_modules");
+        std::fs::create_dir(&installation).map_err(|source| KvistError::Io {
+            operation: "create empty locked JavaScript installation",
+            path: installation,
+            source,
+        })?;
+    }
+    Ok(())
 }
 
 /// Python provisioning: download the locked wheels, build the provisioned

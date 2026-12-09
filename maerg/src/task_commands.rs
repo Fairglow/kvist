@@ -5974,25 +5974,49 @@ fn execute_task_under_lock(
         }
         let attempt_id = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
         mode.require_attempt(&attempt_id, false)?;
+        let prepare_dependency_sources = !reverification
+            && suite.is_none()
+            && matches!(task.kind, TaskKind::Implementation | TaskKind::Test);
+        let cargo_admission = crate::vendor_command::ProtectedCargoAdmission {
+            vcs: config.vcs,
+            runner: &approved_runner,
+            backend: &approved_backend,
+            policy_identity: &policy_identity,
+        };
         if matches!(
             readiness,
             crate::rust_readiness::Readiness::NeedsOfflineAdmission
-        ) {
+        ) && !prepare_dependency_sources
+        {
             crate::rust_readiness::offline_dependencies(
                 project_dir,
                 sandbox_config,
-                crate::vendor_command::ProtectedCargoAdmission {
-                    vcs: config.vcs,
-                    runner: &approved_runner,
-                    backend: &approved_backend,
-                    policy_identity: &policy_identity,
-                },
+                cargo_admission,
                 &sav::CancellationToken::new(),
             )
             .map_err(classify_admission_error)?;
         } else if rust_verification {
             crate::rust_readiness::require_lockfile(project_dir)?;
         }
+        let dependency_sources = if prepare_dependency_sources {
+            crate::authoring::dependencies::DependencySources::select(
+                project_dir,
+                &sav::CancellationToken::new(),
+                Some((sandbox_config, cargo_admission)),
+            )
+            .map_err(|error| {
+                let error = classify_admission_error(error);
+                if matches!(error, KvistError::TaskRunCancelled { .. }) {
+                    error
+                } else if rust_verification {
+                    crate::rust_readiness::blocked(error)
+                } else {
+                    continuous::component_fence(error)
+                }
+            })?
+        } else {
+            Default::default()
+        };
         let rust_lockfile_scope = rust_verification
             .then(|| {
                 let lockfile = digest_path_tree(&source.project_dir.join("Cargo.lock"))?;
@@ -6067,6 +6091,7 @@ fn execute_task_under_lock(
                 && let Some(reason) = crate::agent::missing_required_authoring_input(
                     &agent_request,
                     authoring_workspace,
+                    &dependency_sources,
                 )
                 .map_err(continuous::component_fence)?
             {
@@ -6352,6 +6377,7 @@ fn execute_task_under_lock(
         };
         agent_request.prompt = &prompt;
         let execution = if let Some(sequence) = sequence.as_mut() {
+            sequence.dependency_sources = Some(dependency_sources);
             sequence.refinement_guidance = handoff
                 .as_ref()
                 .and_then(|handoff| handoff.guidance.clone());
@@ -9600,25 +9626,10 @@ fn vendored_language_verification(
         Ok(strategy) if strategy.id() != "rust" => strategy,
         _ => return Ok(None),
     };
-    // A vendoring failure means the project is not provisioned for offline
-    // builds: fall back to the generic approved-test-command path (host system
-    // toolchains, no vendored mounts), which is the documented support state
-    // for non-vendored projects.
-    let active_attempt = journal_context.is_some();
-    if let Err(error) = crate::language_vendoring::enforce_vendoring(
-        project_dir,
-        active_attempt,
-        Some(sandbox_config),
-    ) {
-        if active_attempt {
-            return Ok(None);
-        }
-        return Err(error);
-    }
     // C/C++ build systems are project-defined, so the approved test command
     // drives them; the other languages use their canonical offline commands.
     let language = strategy.id();
-    let test_command = if language == "c" {
+    let test_command = if matches!(language, "c" | "c-vcpkg") {
         let command_str = find_test_command(&context.component_dir, policy).ok_or_else(|| {
             KvistError::MissingTestCommand {
                 component: context.component_dir.to_string_lossy().into_owned(),
@@ -9629,10 +9640,10 @@ fn vendored_language_verification(
         None
     };
     let command_str = match language {
-        "go" => "go test -mod=vendor ./...".to_owned(),
+        "go" => "go test -mod=readonly ./...".to_owned(),
         "javascript" => "node --test".to_owned(),
         "python" => "python -m unittest -v".to_owned(),
-        "c" => "approved test command".to_owned(),
+        "c" | "c-vcpkg" => "approved test command".to_owned(),
         other => {
             return Err(KvistError::SandboxUnavailable {
                 runner: config

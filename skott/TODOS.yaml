@@ -26,7 +26,7 @@ tasks:
       - "host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics"
     timestamps:
       created_at: "2026-12-05T10:36:00Z"
-      updated_at: "2026-12-05T11:10:50Z"
+      updated_at: "2026-12-08T23:34:14Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -188,10 +188,11 @@ tasks:
       - "external_session_builds_confined_launch"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-18T12:00:00Z"
+      updated_at: "2026-12-09T07:51:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "external-session-relay-implement-code"
     item: "external-session"
     title: "Implement the bounded local and hosted inference relay"
@@ -415,7 +416,7 @@ tasks:
       - "contract_context_rollover"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-12-09T00:00:24Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -1902,7 +1903,7 @@ tasks:
       - "contract_shared_runtime_attachment"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-12-09T00:06:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3777,7 +3778,7 @@ tasks:
       - "CONTRACT.md#errors-and-failure-semantics"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
-      updated_at: "2026-11-28T11:23:48Z"
+      updated_at: "2026-12-09T00:11:30Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3796,10 +3797,10 @@ tasks:
     requirements:
       - "CONTRACT.md#2-bark-cli-and-headless-execution-skott-cli-v1"
       - "CONTRACT.md#errors-and-failure-semantics"
-    required_read_paths:
-      - "tests/contract.rs"
     regression_tests:
       - "contract_skott_exit_codes_and_list_models"
+    required_read_paths:
+      - "tests/contract.rs"
     timestamps:
       created_at: "2026-11-29T14:53:22Z"
       updated_at: "2026-11-29T14:53:22Z"
@@ -3888,7 +3889,7 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
-      updated_at: "2026-11-28T11:23:48Z"
+      updated_at: "2026-12-09T07:51:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4348,10 +4349,11 @@ tasks:
       - "review_model_selection_prefers_cli_then_config"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
+      updated_at: "2026-12-09T07:51:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "skott-review-lifecycle-implement-code"
     item: "skott-review"
     title: "Start a fresh reviewer only after completed headless work"
@@ -4621,7 +4623,7 @@ tasks:
       - "contract_reasoning_markdown_display"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-11-29T15:57:11Z"
+      updated_at: "2026-12-09T00:55:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4724,10 +4726,11 @@ tasks:
       - "src/session.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-09T07:51:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "krona-slots-contract-tests"
     item: "krona-slot-tab-manager"
     title: "Public contract: Krona slot allocation and LRU demotion"
@@ -4822,10 +4825,11 @@ tasks:
       - "src/tui/render.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-09T07:51:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "krona-tab-strip-contract-tests"
     item: "krona-tab-strip-ux"
     title: "Public contract: Krona Tab Strip status rendering"
@@ -4920,10 +4924,11 @@ tasks:
       - "src/tui/render.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-09T07:49:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "krona-clean-transcript-contract-tests"
     item: "krona-clean-transcript"
     title: "Public contract: Krona clean transcript copy-paste"

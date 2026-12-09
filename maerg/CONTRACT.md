@@ -140,8 +140,16 @@ all capitals.
   decision or separately scheduled work still use the existing approval paths.
   Broker tools accept `/workspace/component/...` as an alternate spelling
   for the same authorized component-relative location. This does not expose
-  host paths, other sandbox mounts, protected writes, or traversal. Exact
-  selected read-only artifact aliases remain available to `read_file`.
+  host paths, protected writes, or traversal. Exact selected artifact aliases
+  remain available to `read_file`. Implementation and white-box test sessions
+  also receive a read-only `/workspace/dependencies` view of the selected
+  offline language's materialized package sources. The initial system
+  instructions identify the available locations. Use `list_files` on that
+  root, then use `list_files`, `read_file`, or `search_files` on the returned
+  paths. These are broker aliases, not host filesystem paths. Source-blind
+  sessions do not receive the view. A successful inspection replenishes the
+  consecutive malformed-read allowance; rejected batches still execute no
+  sibling writes.
   Compliance comparison requires current passing evidence and complete named
   public-contract cases from the registered test suite. If the evidence cannot
   be collected, the phase is held for verification, not queued for arbitration.

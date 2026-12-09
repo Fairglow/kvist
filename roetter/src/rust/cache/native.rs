@@ -257,7 +257,7 @@ pub(super) fn validate_bytes(
             "native Cargo metadata output limit exceeded",
         ));
     }
-    let view = roots(graph, home)?;
+    let mut view = roots(graph, home)?;
     let metadata: Metadata = serde_json::from_slice(bytes).map_err(|_| {
         unavailable(
             &project.display,
@@ -339,6 +339,9 @@ pub(super) fn validate_bytes(
         })?;
         if relative.components().count() < 3
             || relative.components().count() > graph.limits.max_depth
+            || relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
             || package
                 .manifest_path
                 .file_name()
@@ -354,6 +357,13 @@ pub(super) fn validate_bytes(
             .parent()
             .ok_or_else(|| unavailable(&home.display, "native package manifest has no parent"))?;
         Dir::open(parent)?.regular("Cargo.toml", graph.limits.max_metadata_bytes)?;
+        if source.starts_with("git+") {
+            view.locked_sources
+                .git
+                .insert(relative.components().take(2).collect());
+        } else if let Some(directory) = relative.parent() {
+            view.locked_sources.registry.insert(directory.to_owned());
+        }
     }
     for package in &graph.packages {
         if !matches!(package.origin, Origin::Local)

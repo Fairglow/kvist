@@ -1101,6 +1101,7 @@ fn effect_request<'a>(
 pub(crate) fn missing_required_authoring_input(
     request: &AgentExecutionRequest<'_>,
     workspace: crate::sandbox::AuthoringWorkspace<'_>,
+    dependencies: &authoring::dependencies::DependencySources,
 ) -> Result<Option<String>> {
     let mut context = context::system_context(request, "")?;
     let (root, policy) = if let Some(suite) = workspace.suite {
@@ -1109,7 +1110,7 @@ pub(crate) fn missing_required_authoring_input(
     } else {
         (workspace.source.component_dir, BrokerPolicy::default())
     };
-    Ok(context.missing_required_read(root, &policy))
+    Ok(context.missing_required_read(root, &policy, dependencies))
 }
 
 pub(crate) fn preflight_authoring_effect(
@@ -1797,6 +1798,26 @@ fn execute_agent_inner(
     } else {
         BrokerPolicy::default()
     };
+    let can_inspect_dependencies =
+        suite.is_none() && request.role == crate::config::Role::Developer;
+    if can_inspect_dependencies && sequence.dependency_sources.is_none() {
+        let admission = expected_runner.zip(probe).map(|(runner, probe)| {
+            (
+                sandbox_config,
+                crate::vendor_command::ProtectedCargoAdmission {
+                    vcs: request.vcs_selection,
+                    runner,
+                    backend: &probe.backend,
+                    policy_identity: request.policy_identity,
+                },
+            )
+        });
+        sequence.dependency_sources = Some(authoring::dependencies::DependencySources::select(
+            request.project_root,
+            cancellation,
+            admission,
+        )?);
+    }
     let execution_prompt = repair
         .as_ref()
         .map_or(request.prompt, |repair| repair.prompt);
@@ -1900,6 +1921,7 @@ fn execute_agent_inner(
         corrections_used,
         provider_grammar_corrected,
         read_argument_corrections,
+        dependency_sources,
         defer_malformed_reads,
         context_corrections,
         proposal_corrections,
@@ -1908,6 +1930,12 @@ fn execute_agent_inner(
         refinement_guidance,
         ..
     } = sequence;
+    let no_dependencies = authoring::dependencies::DependencySources::default();
+    let dependency_sources = if can_inspect_dependencies {
+        dependency_sources.as_ref().unwrap_or(&no_dependencies)
+    } else {
+        &no_dependencies
+    };
     let outcome: Result<Option<TurnFailure>> = (|| {
         let _server = if allow_control {
             let server = sav::observation::bind_runtime_controls(controls, cancellation)?;
@@ -1922,13 +1950,17 @@ fn execute_agent_inner(
         )?;
         if suite.is_some() {
             task_context.add_contract_harness(workspace.source, request.prompt)?;
+        } else if can_inspect_dependencies {
+            task_context.add_dependency_sources(dependency_sources, execution_prompt)?;
         }
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
         } else if let Some(guidance) = refinement_guidance.as_deref() {
             task_context.add_refinement(guidance, execution_prompt)?;
         }
-        if let Some(reason) = task_context.missing_required_read(authoring_root, &broker_policy) {
+        if let Some(reason) =
+            task_context.missing_required_read(authoring_root, &broker_policy, dependency_sources)
+        {
             let reason = redact_bounded(&reason, &redactions, 2048);
             live.record(
                 &serde_json::json!({"type":"required_input_unavailable","data":{
@@ -2539,6 +2571,7 @@ fn execute_agent_inner(
                 &turn,
                 &broker_policy,
                 &task_context.documents,
+                dependency_sources,
             );
             current.drops = plan.dropped.clone();
             live.record(&serde_json::json!({"type":"broker_decision","data":{
@@ -3061,6 +3094,9 @@ fn execute_agent_inner(
                     },
                     read_page_bytes,
                 );
+                if is_real_file_read {
+                    *read_argument_corrections = 0;
+                }
                 current.reads.push(read.clone());
                 live.record(
                     &serde_json::json!({"type":"tool_result","data":{

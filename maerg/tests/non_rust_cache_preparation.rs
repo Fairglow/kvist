@@ -120,6 +120,7 @@ fn non_rust_cache_identity_uses_the_provisioning_managers_lock() {
             fs::write(project.path().join(lock), format!("distinct {lock}\n")).expect("lock");
         }
         fs::create_dir_all(project.path().join(".kvist/vendored-js")).expect("native cache");
+        fs::create_dir_all(project.path().join("node_modules")).expect("installed packages");
         fs::write(
             project.path().join(".kvist/vendored-js/.seed"),
             "native cache",
@@ -128,6 +129,7 @@ fn non_rust_cache_identity_uses_the_provisioning_managers_lock() {
 
         let strategy = detect_language_strategy(project.path()).expect("JavaScript strategy");
         let report = strategy.enforce(project.path()).expect("readiness report");
+        assert!(report.ready(), "{report}");
         assert_eq!(
             Path::new(&report.lockfile_path).file_name().unwrap(),
             selected
@@ -144,6 +146,10 @@ fn non_rust_cache_identity_uses_the_provisioning_managers_lock() {
                 .iter()
                 .all(|mount| mount.identity == report.lockfile_digest)
         );
+        assert!(mounts.iter().any(|mount| {
+            mount.destination == "/workspace/node_modules"
+                && mount.source == project.path().join("node_modules")
+        }));
     }
 }
 

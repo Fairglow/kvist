@@ -70,6 +70,9 @@ An explicit absolute `CARGO_HOME` takes precedence over absolute `HOME/.cargo`;
 neither receipts nor project configuration grants host cache paths. Catalogue
 inspection MUST be process-free, write-free, and network-free, bounded to locked
 packages and native metadata.
+Successful catalogue or resolver validation MUST identify the expanded source
+directories of those locked dependencies without enumerating unrelated cache
+entries for source inspection.
 
 ### DEP-REQ-NATIVE-PROVISION
 

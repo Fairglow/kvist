@@ -1,8 +1,8 @@
 //! Native Go module-cache selection and explicit locked preparation.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::{collections::BTreeSet, fs};
 
 use serde::Deserialize;
 
@@ -317,7 +317,18 @@ fn present(project: &Path, path: &Path, directory: bool) -> Result<bool> {
 }
 
 pub(crate) fn report(project: &Path) -> Result<VendoringReport> {
+    source_view(project).map(|(report, _, _)| report)
+}
+
+pub(crate) fn source_view(project: &Path) -> Result<(VendoringReport, PathBuf, BTreeSet<PathBuf>)> {
     let cache = cache_root(project)?;
+    source_view_at(project, cache)
+}
+
+fn source_view_at(
+    project: &Path,
+    cache: PathBuf,
+) -> Result<(VendoringReport, PathBuf, BTreeSet<PathBuf>)> {
     let (modfile, sums) = lock_inputs(project)?;
     let expected = digest(&modfile, &sums);
     let module: Module = serde_json::from_slice(&run_go(
@@ -334,6 +345,7 @@ pub(crate) fn report(project: &Path) -> Result<VendoringReport> {
     })?;
     let mut present_dependencies = 0;
     let mut missing = Vec::new();
+    let mut sources = BTreeSet::new();
     for requirement in module.require.as_deref().unwrap_or_default() {
         let requirement = module
             .replace
@@ -361,7 +373,8 @@ pub(crate) fn report(project: &Path) -> Result<VendoringReport> {
                 "native Go module version must not contain a path separator",
             ));
         }
-        let source = cache.join(format!("{module_path}@{version}"));
+        let relative = PathBuf::from(format!("{module_path}@{version}"));
+        let source = cache.join(&relative);
         let download = cache.join("cache/download").join(&module_path).join("@v");
         let expected_hash = sums.lines().find_map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
@@ -392,7 +405,10 @@ pub(crate) fn report(project: &Path) -> Result<VendoringReport> {
                     )
                 })?;
         match native_hash {
-            Ok(hash) if source_ready && expected_hash.is_some_and(|expected| expected == hash.trim()) => present_dependencies += 1,
+            Ok(hash) if source_ready && expected_hash.is_some_and(|expected| expected == hash.trim()) => {
+                present_dependencies += 1;
+                sources.insert(relative);
+            }
             Ok(_) => missing.push(format!("{}@{}: native module metadata/archive checksum missing or incomplete; run `kvist vendor`", requirement.path, requirement.version)),
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => missing.push(format!("{}@{}: native module cache is missing; run `kvist vendor`", requirement.path, requirement.version)),
             Err(source) => return Err(error(project, format!("cannot inspect native Go checksum `{}`: {source}", download.join(format!("{version}.ziphash")).display()))),
@@ -404,7 +420,7 @@ pub(crate) fn report(project: &Path) -> Result<VendoringReport> {
             "go.mod/go.sum changed during native cache inspection; retry only after host edits stop",
         ));
     }
-    Ok(VendoringReport {
+    let report = VendoringReport {
         language: "go".into(),
         project_root: project.to_string_lossy().into_owned(),
         lockfile_path: project.join("go.sum").to_string_lossy().into_owned(),
@@ -412,7 +428,8 @@ pub(crate) fn report(project: &Path) -> Result<VendoringReport> {
         vendored_dir: cache.to_string_lossy().into_owned(),
         present_dependencies,
         missing_dependencies: missing,
-    })
+    };
+    Ok((report, cache, sources))
 }
 
 pub(crate) fn populate(project: &Path) -> Result<()> {
@@ -436,4 +453,47 @@ pub(crate) fn populate(project: &Path) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_expanded_go_source_for_the_locked_module_version() {
+        if !std::process::Command::new("go")
+            .arg("version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            return;
+        }
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let cache = root.join("module-cache");
+        fs::write(
+            root.join("go.mod"),
+            "module example.test/project\n\ngo 1.23\n\nrequire example.test/demo v1.0.0\n",
+        )
+        .unwrap();
+        let hash = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        fs::write(
+            root.join("go.sum"),
+            format!("example.test/demo v1.0.0 {hash}\n"),
+        )
+        .unwrap();
+        for version in ["v1.0.0", "v2.0.0"] {
+            let expanded = cache.join(format!("example.test/demo@{version}"));
+            fs::create_dir_all(&expanded).unwrap();
+            fs::write(expanded.join("demo.go"), "package demo\n").unwrap();
+        }
+        let metadata = cache.join("cache/download/example.test/demo/@v");
+        fs::create_dir_all(&metadata).unwrap();
+        fs::write(metadata.join("v1.0.0.mod"), "module example.test/demo\n").unwrap();
+        fs::write(metadata.join("v1.0.0.info"), r#"{"Version":"v1.0.0"}"#).unwrap();
+        fs::write(metadata.join("v1.0.0.ziphash"), hash).unwrap();
+        let (report, _, sources) = source_view_at(root, cache).unwrap();
+        assert!(report.ready(), "{report}");
+        assert_eq!(sources, [PathBuf::from("example.test/demo@v1.0.0")].into());
+    }
 }

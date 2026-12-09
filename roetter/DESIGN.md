@@ -46,6 +46,12 @@ explicitly configured.
 
 ### Native Cache Preparation
 
+Record expanded source locations already encountered by the locked catalogue
+inspection or successful metadata validation. Registry paths are anchored to
+`registry/src`; Git paths are anchored to `git/checkouts` and retain the
+checkout revision so workspace siblings and documentation remain readable.
+This map is returned in memory only, not written to the cache receipt.
+
 #### Pure Catalogue Inspection
 
 `rust::cache::view` inspects native registry index, archive, and expanded source

@@ -12,7 +12,9 @@ use nix::{
 
 use super::AgentExecutionRequest;
 use crate::{
-    KvistError, Result, component_documents::MAX_COMPONENT_DOCUMENT_BYTES,
+    KvistError, Result,
+    authoring::dependencies::{DependencySources, ROOT as DEPENDENCY_ROOT},
+    component_documents::MAX_COMPONENT_DOCUMENT_BYTES,
     task_commands::MAX_ATTEMPT_JOURNAL_BYTES,
 };
 
@@ -45,6 +47,44 @@ pub(super) struct TaskContext {
 }
 
 impl TaskContext {
+    pub(super) fn add_dependency_sources(
+        &mut self,
+        dependencies: &DependencySources,
+        prompt: &str,
+    ) -> Result<()> {
+        let aliases = dependencies.aliases().collect::<Vec<_>>();
+        if aliases.is_empty() {
+            return Ok(());
+        }
+        self.system.push_str(&format!(
+            "\nInspect dependency APIs and documentation in the local offline installation before using them. \
+             Use `list_files` with {{\"path\":\"{DEPENDENCY_ROOT}\"}} for the read-only source locations, \
+             then `list_files`, `read_file`, or `search_files` on paths returned there. \
+             Use `prefix` on large dependency listings to find a named package. \
+             For large source files, use `read_file` with `start_byte: 0` and the returned continuations. \
+             Choose the version from the project's lockfile. Do not fetch dependencies or use host paths."
+        ));
+        for alias in aliases {
+            let layout = match alias {
+                "cargo-registry" => "Cargo registry: <registry>/<crate>-<version>/",
+                "cargo-git" => "Cargo Git: <repository>/<revision>/",
+                "go-modules" => "Go: <module>@<version>/",
+                "python" => "Python: python<version>/site-packages/",
+                "node_modules" => {
+                    "JavaScript packages: for pnpm use .pnpm/<package>@<version>/node_modules/"
+                }
+                "conan" => "Conan package cache: look for package headers and retained sources",
+                "vcpkg-installed" => "vcpkg: <triplet>/include/ and <triplet>/share/",
+                "vcpkg-sources" => "vcpkg retained port sources",
+                _ => "local dependency sources",
+            };
+            self.system
+                .push_str(&format!("\n- `{DEPENDENCY_ROOT}/{alias}`: {layout}."));
+        }
+        self.message_bytes = check_message_size(&self.system, prompt)?;
+        Ok(())
+    }
+
     pub(super) fn add_refinement(&mut self, guidance: &str, prompt: &str) -> Result<()> {
         const REFINEMENT: &str = "ARCHITECT_HANDOFF.json";
         self.documents.insert(REFINEMENT, guidance.to_owned());
@@ -61,9 +101,10 @@ impl TaskContext {
         &self,
         root: &Path,
         policy: &crate::authoring::BrokerPolicy,
+        dependencies: &DependencySources,
     ) -> Option<String> {
         self.required_read_paths.iter().find_map(|path| {
-            crate::authoring::check_required_read(root, path, policy, &self.documents)
+            crate::authoring::check_required_read(root, path, policy, &self.documents, dependencies)
                 .err()
                 .map(|reason| format!(
                     "Required authoring input `{}` in `required_read_paths` is unavailable through `read_file`: {}. Provide it or schedule its producer before retrying. No model was invoked.",

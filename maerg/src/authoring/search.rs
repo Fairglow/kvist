@@ -21,7 +21,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MATCHES: usize = 32;
 const TIME: Duration = Duration::from_secs(2);
 const MAX_QUERY: usize = 256;
-const FLAGS: OFlag = OFlag::O_PATH
+pub(super) const FLAGS: OFlag = OFlag::O_PATH
     .union(OFlag::O_NOFOLLOW)
     .union(OFlag::O_CLOEXEC);
 
@@ -69,7 +69,7 @@ pub(super) fn definition() -> ToolDefinition {
         parameters: json!({
             "type":"object","additionalProperties":false,"required":["path","query"],
             "properties":{
-                "path":{"type":"string","description":"Component-relative file or directory; prefer a narrow path."},
+                "path":{"type":"string","description":"Component-relative file or directory, or a listed dependency source path; prefer a narrow path."},
                 "query":{"type":"string","minLength":1,"maxLength":MAX_QUERY,"description":"Single-line literal substring."},
                 "file_pattern":{"type":"string","minLength":1,"maxLength":MAX_QUERY,"description":"Optional literal substring of the file path."}
             }
@@ -121,6 +121,31 @@ pub(super) fn authorize(
     let relative = resolved
         .strip_prefix(root)
         .map_err(|error| error.to_string())?;
+    observe(path, intent, obj, budget, |scan, path| {
+        scan.walk_scope(root, relative, path, flat)
+    })
+}
+
+pub(super) fn in_node(
+    node: &File,
+    path: String,
+    intent: &ToolIntent,
+    obj: &Map<String, Value>,
+    budget: &mut Budget,
+) -> Result<ReadRecord, String> {
+    observe(path, intent, obj, budget, |scan, path| {
+        scan.walk(node, path, 0, false)
+    })
+}
+
+fn observe(
+    path: String,
+    intent: &ToolIntent,
+    obj: &Map<String, Value>,
+    budget: &mut Budget,
+    scan_scope: impl FnOnce(&mut Search<'_>, &str) -> Result<(), Stop>,
+) -> Result<ReadRecord, String> {
+    budget.started.get_or_insert_with(Instant::now);
     let mut scan = Search {
         budget,
         query: obj
@@ -131,7 +156,7 @@ pub(super) fn authorize(
         matches: Vec::new(),
         skipped: 0,
     };
-    let partial = match scan.walk_scope(root, relative, &path, flat) {
+    let partial = match scan_scope(&mut scan, &path) {
         Ok(()) if scan.skipped == 0 => None,
         Ok(()) => Some("some entries were outside the searchable file scope"),
         Err(Stop::Bound(reason)) => Some(reason),
@@ -177,14 +202,25 @@ struct Search<'a> {
     skipped: usize,
 }
 
-fn descriptor_path(node: &File) -> PathBuf {
+pub(super) fn descriptor_path(node: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", node.as_raw_fd()))
 }
 
-fn child(parent: &File, name: &OsStr) -> io::Result<File> {
+pub(super) fn child(parent: &File, name: &OsStr) -> io::Result<File> {
     openat(parent, Path::new(name), FLAGS, Mode::empty())
         .map(File::from)
         .map_err(Into::into)
+}
+
+pub(super) fn child_directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    openat(
+        parent,
+        Path::new(name),
+        FLAGS | OFlag::O_DIRECTORY,
+        Mode::empty(),
+    )
+    .map(File::from)
+    .map_err(Into::into)
 }
 
 impl Search<'_> {

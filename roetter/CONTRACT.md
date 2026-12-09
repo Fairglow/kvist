@@ -90,7 +90,11 @@ falling back. These paths are operator authority, never receipt-derived grants.
 `rust::cache::view(project, home, cancellation) -> Result<CacheView>` performs
 bounded, process-free, write-free, and network-free native catalogue inspection.
 `CacheView` exposes `cargo_home: PathBuf`, `registry: Option<PathBuf>`,
-`git: Option<PathBuf>`, and `report: VendoringReport`. Registry and Git paths are
+`git: Option<PathBuf>`, `locked_sources: LockedSources`, and
+`report: VendoringReport`. `LockedSources` returns only observed locked crate
+directories (relative to `registry/src`) and Git revisions (relative to
+`git/checkouts`), not a per-file inventory or independent filesystem authority.
+Registry and Git paths are
 the selected home's canonical native subdirectories. The `registry` and `git`
 selectors may be symbolic links to shared native data. Returned data paths are
 canonical directories suitable for no-follow mounts in Galla sandboxes.
@@ -110,7 +114,7 @@ missing report is not readiness.
 `rust::cache::sources(project, home, cancellation) -> Result<SourceView>` returns
 safe runtime data selection without processes or writes, even with no lock.
 `SourceView` contains `cargo_home`, optional `registry`/`git`, optional
-`lockfile_digest`, and `admission: SourceAdmission`:
+`lockfile_digest`, catalogue `locked_sources`, and `admission: SourceAdmission`:
 
 - `Catalogue(VendoringReport)`: Current canonical catalogue observation.
 - `CargoOfflineRequired { recorded_lock_admission: bool }`: Requires actual

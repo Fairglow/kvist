@@ -705,7 +705,13 @@ impl LanguageStrategy for JavaScriptStrategy {
             "yarn" => "yarn cache",
             _ => "npm cache",
         };
-        if !directory_non_empty(&vendored) {
+        let installation = javascript_installation(project_dir)?;
+        if !directory_non_empty(&vendored) || installation.is_none() {
+            let missing = if installation.is_none() {
+                "node_modules installation"
+            } else {
+                catalogue
+            };
             return Ok(VendoringReport {
                 language: "javascript".to_owned(),
                 project_root: project_dir.to_string_lossy().into_owned(),
@@ -714,7 +720,7 @@ impl LanguageStrategy for JavaScriptStrategy {
                 vendored_dir: vendored.to_string_lossy().into_owned(),
                 present_dependencies: 0,
                 missing_dependencies: vec![format!(
-                    "javascript: {catalogue} not provisioned; run `kvist vendor` on the host"
+                    "javascript: {missing} not provisioned; run `kvist vendor` on the host"
                 )],
             });
         }
@@ -752,7 +758,7 @@ impl LanguageStrategy for JavaScriptStrategy {
             ),
         };
         let config_dir = config::prepare(project_dir, "sandbox-npm", ".npmrc", &contents)?;
-        Ok(vec![
+        let mut mounts = vec![
             VendoredMount {
                 source: vendored,
                 destination: self.vendored_mount_dest().to_owned(),
@@ -763,8 +769,166 @@ impl LanguageStrategy for JavaScriptStrategy {
                 destination: self.sandbox_config_dest().to_owned(),
                 identity: lockfile_digest.to_owned(),
             },
-        ])
+        ];
+        if let Some(source) = javascript_installation(project_dir)? {
+            mounts.push(VendoredMount {
+                source,
+                destination: "/workspace/node_modules".into(),
+                identity: lockfile_digest.to_owned(),
+            });
+        }
+        Ok(mounts)
     }
+}
+
+pub(crate) fn javascript_installation(project: &Path) -> Result<Option<PathBuf>> {
+    let path = project.join("node_modules");
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some(path)),
+        Ok(_) => Err(KvistError::VendoringUnavailable {
+            path: path.display().to_string(),
+            reason: "the locked JavaScript installation must be a real directory".into(),
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(KvistError::Io {
+            operation: "inspect locked JavaScript installation",
+            path,
+            source,
+        }),
+    }
+}
+
+/// Select only expanded package data, never administrative homes, config,
+/// download caches, or paths sourced from a model or task brief.
+pub(crate) struct DependencySourcePath {
+    pub(crate) alias: &'static str,
+    pub(crate) directory: PathBuf,
+    pub(crate) packages: Option<std::collections::BTreeSet<PathBuf>>,
+    pub(crate) optional: bool,
+}
+
+pub(crate) fn dependency_source_paths(
+    project: &Path,
+    cancellation: &sav::CancellationToken,
+    admission: Option<(
+        &crate::config::SandboxConfig,
+        crate::vendor_command::ProtectedCargoAdmission<'_>,
+    )>,
+) -> Result<Vec<DependencySourcePath>> {
+    let Some(strategy) = language_strategies()
+        .into_iter()
+        .find(|s| s.detects(project))
+    else {
+        return Ok(Vec::new());
+    };
+    let tree = |alias, directory, optional| DependencySourcePath {
+        alias,
+        directory,
+        optional,
+        packages: None,
+    };
+    let locked =
+        |alias, directory: Option<PathBuf>, packages: std::collections::BTreeSet<PathBuf>| {
+            if packages.is_empty() {
+                return Ok(None);
+            }
+            directory
+                .map(|directory| {
+                    Some(DependencySourcePath {
+                        alias,
+                        directory,
+                        packages: Some(packages),
+                        optional: false,
+                    })
+                })
+                .ok_or_else(|| KvistError::VendoringUnavailable {
+                    path: project.display().to_string(),
+                    reason: format!("locked dependency source root `{alias}` is missing"),
+                })
+        };
+    if !matches!(strategy.id(), "rust" | "go") {
+        require_ready(&strategy.enforce(project)?)?;
+    }
+    let paths = match strategy.id() {
+        "rust" => {
+            let view = RustStrategy::native_sources(project, cancellation)?;
+            use roetter::rust::cache::SourceAdmission;
+            let (registry, git, sources) = match view.admission {
+                SourceAdmission::Catalogue(report) => {
+                    require_ready(&RustStrategy::summarize(report))?;
+                    (view.registry, view.git, view.locked_sources)
+                }
+                SourceAdmission::CargoOfflineRequired { .. } => {
+                    let (sandbox, scope) = admission.ok_or_else(|| KvistError::VendoringUnavailable {
+                        path: project.display().to_string(),
+                        reason: "locked registry or Git source inspection requires approved offline Cargo admission".into(),
+                    })?;
+                    let admitted = crate::vendor_command::protected_cargo_admission(
+                        project,
+                        &view.cargo_home,
+                        sandbox,
+                        scope,
+                        cancellation,
+                    )?;
+                    require_ready(&RustStrategy::summarize(admitted.report))?;
+                    (admitted.registry, admitted.git, admitted.locked_sources)
+                }
+                SourceAdmission::NoLock => {
+                    return Err(KvistError::VendoringUnavailable {
+                        path: project.display().to_string(),
+                        reason: "Cargo.lock disappeared before dependency source selection".into(),
+                    });
+                }
+            };
+            [
+                locked(
+                    "cargo-registry",
+                    registry.map(|path| path.join("src")),
+                    sources.registry,
+                )?,
+                locked(
+                    "cargo-git",
+                    git.map(|path| path.join("checkouts")),
+                    sources.git,
+                )?,
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        }
+        "go" => {
+            let (report, cache, sources) = go_cache::source_view(project)?;
+            require_ready(&report)?;
+            locked("go-modules", Some(cache), sources)?
+                .into_iter()
+                .collect()
+        }
+        "python" => vec![tree(
+            "python",
+            project.join(".kvist").join(PYTHON_VENV_DIRNAME).join("lib"),
+            false,
+        )],
+        "javascript" => vec![tree("node_modules", project.join("node_modules"), false)],
+        "c" => vec![tree(
+            "conan",
+            strategy.vendored_dir(project).join("p"),
+            false,
+        )],
+        "c-vcpkg" => {
+            let root = strategy.vendored_dir(project);
+            vec![
+                tree("vcpkg-installed", root.join("installed"), false),
+                tree("vcpkg-sources", root.join("buildtrees"), true),
+            ]
+        }
+        other => {
+            return Err(KvistError::VendoringUnavailable {
+                path: project.display().to_string(),
+                reason: format!("no dependency source view for `{other}`"),
+            });
+        }
+    };
+    Ok(paths)
 }
 
 /// A locked C/C++ project (`Conan`). The vendored material is a project-local

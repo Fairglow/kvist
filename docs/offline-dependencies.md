@@ -23,6 +23,37 @@ Within Python, `requirements.lock.txt` takes precedence over `uv.lock`.
 Within JavaScript, pnpm takes precedence over yarn, then npm; preparation now
 uses that same lock for the mount identity.
 
+## Reading package source during a task
+
+Protected implementation and white-box test sessions receive the available
+read-only source paths in their initial system instructions, not in the task
+brief. Start with `list_files({"path":"/workspace/dependencies"})`, then use
+`list_files`, `read_file`, or `search_files` on paths inside the package version
+selected by the project's lockfile. Use `prefix` to narrow a large directory
+listing to one package name. For large source files, use `read_file` with
+`start_byte: 0` and continue from the returned byte offset. If a result is
+truncated, retry the same offset with a smaller `max_bytes`.
+
+| Selected backend | Source view under `/workspace/dependencies/` |
+| --- | --- |
+| Rust | `cargo-registry/<registry>/<crate>-<version>/`, `cargo-git/<repository>/<revision>/` for locked packages |
+| Go | `go-modules/<module>@<version>/` for the locked module source |
+| Python | `python/python<version>/site-packages/` |
+| npm, Yarn, pnpm | `node_modules/`; pnpm's physical package tree is under `.pnpm/` |
+| Conan | `conan/` for installed headers, recipe files, and retained sources |
+| vcpkg | `vcpkg-installed/` and `vcpkg-sources/` when build sources were retained |
+
+These are broker paths, not host paths. The broker does not follow symlinks,
+access package-manager credentials, write to the stores, or contact registries.
+It shows the files available in the prepared installation; binary-only packages
+may ship interfaces or headers rather than upstream implementation source.
+Public-contract authors and other source-blind sessions do not get this view.
+If material is missing, provision it separately on the host with `kvist vendor`
+and retry the task. Do not fetch it from a task, guess the API, or copy it into
+the consuming component's `CONTRACT.md`. The required behavior and regression
+gate are defined in
+[Maerg's offline language requirements](../maerg/REQUIREMENTS.md#req-offline-language-support).
+
 ### Python: a wheelhouse is not the uv cache
 
 Current provisioning exports `uv.lock` with `uv export --locked`, when selected,
@@ -69,9 +100,10 @@ integrity information. There is no reason to add Cargo checksum files.
 writable `node_modules` and may need writable cache/log/temporary locations
 even when package bytes are already cached and installation is offline.
 A read-only npm cache alone is not a promise that `npm ci --offline` works.
-Verification currently runs `node --test` against the installed tree; it does
-not install packages from the mounted cache. Packages with install scripts or
-native addons may require additional materialization/build tools.
+Verification runs `node --test` with the installed tree mounted read-only at
+`/workspace/node_modules`; it does not install packages from the mounted cache.
+Packages with install scripts or native addons may require additional
+materialization/build tools.
 
 Yarn provisioning runs `yarn install --frozen-lockfile --cache-folder ...`.
 Classic Yarn's native cache may include unpacked packages and retained tarballs;
@@ -178,7 +210,7 @@ was not validated by the native-manager checks described for the other tools.
 Non-Rust readiness is deliberately coarse:
 
 - Python checks for a nonempty wheelhouse and a venv interpreter.
-- JavaScript checks for a nonempty native cache/store directory.
+- JavaScript checks for a nonempty native cache/store and a real `node_modules` directory.
 - Conan checks for a nonempty `p/` directory; vcpkg checks `installed/`.
 - Go checks declared native module metadata/checksum presence; its combined
   identity covers `go.mod` and `go.sum`.

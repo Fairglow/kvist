@@ -483,6 +483,59 @@ fn selected_context_is_bounded_and_never_follows_links_or_expands_source() {
 }
 
 #[test]
+fn dependency_source_locations_are_initial_instructions_not_task_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'").unwrap();
+    fs::create_dir_all(root.join(".kvist/vendored-js")).unwrap();
+    fs::write(root.join(".kvist/vendored-js/index"), "cache marker").unwrap();
+    let source = root.join("node_modules/.pnpm/example@2.0.0/node_modules/example");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(
+        source.join("index.js"),
+        "module.exports = 'vendor sentinel';",
+    )
+    .unwrap();
+    let request = tests::test_execution_request(root);
+    let mut prepared = context::system_context(&request, "").unwrap();
+    let deps =
+        authoring::dependencies::DependencySources::select(root, &CancellationToken::new(), None)
+            .unwrap();
+    prepared
+        .add_dependency_sources(&deps, request.prompt)
+        .unwrap();
+    assert!(
+        prepared
+            .system
+            .contains("`/workspace/dependencies/node_modules`")
+    );
+    assert!(prepared.system.contains("project's lockfile"));
+    assert!(!prepared.system.contains("vendor sentinel"));
+    assert!(!prepared.system.contains(root.to_str().unwrap()));
+    assert!(!request.prompt.contains("/workspace/dependencies"));
+    let mut turn = effect_turn();
+    turn.tool_intents.truncate(1);
+    turn.tool_intents[0].name = "read_file".into();
+    turn.tool_intents[0].arguments = serde_json::json!({
+        "path":"/workspace/dependencies/node_modules/.pnpm/example@2.0.0/node_modules/example/index.js",
+        "start_line":1,
+        "end_line":1
+    });
+    let plan = authoring::authorize_turn_with_context(
+        root,
+        &turn,
+        &BrokerPolicy::default(),
+        &prepared.documents,
+        &deps,
+    );
+    assert!(
+        plan.reads[0]
+            .content
+            .contains("module.exports = 'vendor sentinel';")
+    );
+}
+
+#[test]
 fn large_selected_artifacts_fit_a_small_initial_prompt_but_remain_bounded() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
     let root = dir.path().canonicalize().expect("absolute workspace");
@@ -686,6 +739,7 @@ fn selected_contract_snapshot_only_resolves_exact_read_aliases() {
         &turn,
         &BrokerPolicy::default(),
         &prepared.documents,
+        &Default::default(),
     );
     assert_eq!(plan.dropped.len(), 1);
     assert_eq!(plan.dropped[0].call_id, "context-2");

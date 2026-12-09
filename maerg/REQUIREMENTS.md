@@ -472,6 +472,27 @@ discard, and resumed and fresh work checkpoint at the same frequency.
    report the required human action. If the task is safely reconciled as
    blocked, continue independent ready work without changing manifests,
    provisioning on the host, or overriding shared readiness failures.
+5. **Dependency source inspection**: Protected implementation and white-box
+   test agents MUST be able to list, read and search the source and API
+   documentation shipped with the project's locally provisioned locked
+   dependencies. This applies to every supported offline backend, not only
+   Rust. If a distribution ships only compiled code, expose the headers and
+   interface files it provides. Initial system instructions MUST identify the
+   read-only source locations and direct agents to the exact locked versions.
+   Inspection MUST NOT grant writes, host-path access or network access.
+   Report missing material with a host provisioning action instead of fetching
+   it during a task. Do not rely on task brief text or copy a third-party API
+   into the consumer's contract. Source-blind phases MUST NOT receive the view.
+6. **Read argument recovery**: A successfully delivered broker inspection
+   MUST restore the bounded allowance for successive malformed read batches.
+   Missing files, failed reads, rejected batches and context restarts MUST NOT
+   restore it. Malformed batches still withhold sibling effects.
+7. **Regression gate**: The required CI suites MUST cover source discovery in
+   initial instructions, a readable locked package for each supported
+   backend, read-only and source-blind isolation, and the correction recovery
+   in clause 6. A new backend MUST provide equivalent offline fixture coverage
+   before it is considered supported. A cache-readiness result alone is not
+   evidence that an agent can inspect the source.
 
 ### REQ-AUTOMATIC-QUALITY-REPAIR
 
@@ -526,4 +547,4 @@ discard, and resumed and fresh work checkpoint at the same frequency.
 | `REQ-TASK-LIFECYCLE`              | Deterministic Workflow | Task Engine (`src/task_queue.rs`)             | `tests/maerg/task_queue_test.rs`        |
 | `REQ-DETACHED-TASK-SHELVES`       | Isolated Task Effects  | Task Execution and Checkpoints               | `contract_detached_task_shelves` (planned) |
 | `REQ-SANDBOX-EXECUTION-BOUNDARY`  | Isolation Boundary     | Galla Connector (`src/sandbox/`)              | `tests/maerg/sandbox_test.rs`           |
-| `REQ-OFFLINE-LANGUAGE-SUPPORT`    | Reproducibility        | Language Strategies (`src/languages/`)        | `tests/maerg/offline_languages_test.rs` |
+| `REQ-OFFLINE-LANGUAGE-SUPPORT`    | Reproducibility        | Language vendoring and protected authoring   | Language and broker unit tests, `tests/task_commands.rs`, `tests/language_offline_e2e.rs`, and `roetter/tests/cache.rs` |

@@ -2611,6 +2611,80 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
 
 #[test]
 #[cfg(target_os = "linux")]
+fn dependency_source_is_discoverable_in_the_first_protected_model_request() {
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
+
+    const ALIAS: &str = "/workspace/dependencies/node_modules";
+    const SOURCE: &str = "module.exports = 'locked fixture API';";
+
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = requests.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request = serde_json::from_slice(body).unwrap();
+            let mut requests = captured.lock().unwrap();
+            requests.push(request);
+            if requests.len() == 1 {
+                return json!({
+                    "model":"fixture","choices":[{"index":0,"finish_reason":"tool_calls",
+                    "message":{"role":"assistant","content":"","tool_calls":[
+                        {"id":"dependency-read","type":"function","function":{
+                            "name":"read_file","arguments":json!({
+                                "path":format!("{ALIAS}/demo/index.js")
+                            }).to_string()
+                        }}
+                    ]}}]
+                })
+                .to_string();
+            }
+            gateway_text_body("KVIST_TASK_BLOCKED: Stop after inspecting the fixture.")
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    for (path, contents) in [
+        (
+            "package-lock.json",
+            r#"{"lockfileVersion":3,"packages":{"node_modules/demo":{"version":"1.0.0"}}}"#,
+        ),
+        (".kvist/vendored-js/index", "prepared local cache"),
+        ("node_modules/demo/index.js", SOURCE),
+    ] {
+        let path = project.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    let requests = requests.lock().unwrap();
+    let [initial, followup, ..] = requests.as_slice() else {
+        panic!("expected the initial instructions and a tool result: {output:?}");
+    };
+    let initial = initial["messages"].as_array().unwrap();
+    assert!(initial.iter().any(|message| {
+        message["role"] == "system"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(ALIAS))
+    }));
+    assert!(initial.iter().all(|message| {
+        message["content"].as_str().is_none_or(|text| {
+            !text.contains(SOURCE) && (message["role"] == "system" || !text.contains(ALIAS))
+        })
+    }));
+    let followup = followup["messages"].as_array().unwrap();
+    assert!(followup.iter().any(|message| {
+        message["role"] == "tool"
+            && message["tool_call_id"] == "dependency-read"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(SOURCE))
+    }));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
     use maerg::task_queue::TaskStatus;
     use std::sync::{
@@ -2651,12 +2725,17 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
                 let mut requests = captured.lock().unwrap();
                 requests.push(body);
                 let calls = match (recovers, requests.len()) {
-                    (true, 2) => serde_json::json!([
+                    (true, 2 | 4 | 6) => serde_json::json!([
                         {"id":"corrected","type":"function","function":{
                             "name":"read_file","arguments":"{\"path\":\"TASK_BRIEF.json\",\"start_line\":1,\"end_line\":2}"
                         }}
                     ]),
-                    (true, 3) => return gateway_text_body("Done inspecting the fixture."),
+                    (true, 7) => return gateway_text_body("Done inspecting the fixture."),
+                    (false, 2) => serde_json::json!([
+                        {"id":"missing-file","type":"function","function":{
+                            "name":"read_file","arguments":"{\"path\":\"src/missing.rs\"}"
+                        }}
+                    ]),
                     _ => serde_json::json!([
                         {"id":"missing-path","type":"function","function":{
                             "name":"read_file","arguments":"{}"
@@ -2700,7 +2779,7 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
         assert_eq!(read().tasks[4].status, TaskStatus::Completed);
 
         let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), if recovers { 7 } else { 4 });
         assert_eq!(referrals.load(Ordering::Relaxed), usize::from(!recovers));
         let messages = requests[1]["messages"].as_array().unwrap();
         for (id, expected) in [
@@ -2729,7 +2808,7 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
         if recovers {
             assert_eq!(queue.tasks[1].status, TaskStatus::Completed);
             assert!(
-                requests[2]["messages"]
+                requests[6]["messages"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -2744,7 +2823,7 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
             assert!(attempt.contains("read argument correction allowance exhausted"));
             assert!(attempt.contains("Pending architect refinement."));
             assert!(!attempt.contains(r#""phase":"verification""#));
-            let messages = requests[2]["messages"].as_array().unwrap();
+            let messages = requests[3]["messages"].as_array().unwrap();
             assert!(messages.iter().any(|message| {
                 message["content"]
                     .as_str()

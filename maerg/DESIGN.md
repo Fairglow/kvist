@@ -148,6 +148,24 @@ The dedicated user document describes current native Rust storage and
 language-specific materialization, distinguishing deferred consolidation from
 the implemented acquisition adapters.
 
+### Protected dependency source view
+
+Resolve the same local dependency topology used by locked verification.
+Project only expanded Cargo registry sources and Git checkouts, Go's expanded
+modules (not its download cache), the Python virtualenv's library, installed
+Node packages (including pnpm's physical package tree), Conan's package store
+and vcpkg's installed packages and retained build sources. This is source
+inspection, not package acquisition or an integrity attestation. Binary-only
+distributions expose the headers or interfaces they actually ship.
+
+Place the available aliases in the initial system message. The
+`/workspace/dependencies` namespace is independent of the component and
+immutable artifact aliases. The broker opens package paths descriptor-relative
+without following links and uses bounded observations; it does not open
+administrative homes or grant dependency writes. Verification mounts the
+installed Node tree read-only at the workspace root so Node resolves it from
+nested components. Source-blind authoring omits the dependency namespace.
+
 ## Contextual sandbox failures
 
 Before entering `in-progress` for component implementation or test authoring,
@@ -1043,8 +1061,9 @@ Other scope denials still use the proposal correction budget. An exact
 `read_file` snapshot alias remains valid. The supervised loop pairs that
 observation and withheld siblings
 with failed tool results before dispatching effects or publishing decisions.
-The authoring sequence owns the correction counter across context changes and
-verification repair; exhaustion uses the reconciled task-local stop path.
+The authoring sequence owns the consecutive correction counter across context
+changes and verification repair. Only a delivered successful inspection
+resets it. Exhaustion uses the reconciled task-local stop path.
 
 Preflight the follow-up tool group against the actual context limit with
 bounded result envelopes, before broker dispatch. Use short observation pages

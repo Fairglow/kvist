@@ -418,6 +418,75 @@ fn javascript_offline_verification_builds_and_tests_denied_network() {
     );
 }
 
+#[test]
+#[ignore = "requires the outer Linux Galla host lane"]
+fn javascript_nested_component_reads_the_installed_dependency_read_only() {
+    let (runner, bwrap) =
+        live_sandbox_ready().expect("Galla and bubblewrap in the outer host lane");
+    let project = tempfile::tempdir_in(git_worktree_root().unwrap()).unwrap();
+    let root = project.path();
+    let component = root.join("nested/component");
+    let package = root.join("node_modules/local-package/index.js");
+    let package_source = "module.exports = 'provisioned source';\n";
+    for directory in [
+        &component,
+        package.parent().unwrap(),
+        &root.join(".kvist/vendored-js"),
+    ] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    write_file(
+        root.join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{"node_modules/local-package":{"version":"1.0.0"}}}"#,
+    );
+    write_file(root.join(".kvist/vendored-js/retained"), "local cache");
+    write_file(package.clone(), package_source);
+    write_file(
+        component.join("main.test.js"),
+        r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+test('installed source is readable but immutable', () => {
+  const source = require.resolve('local-package');
+  assert.equal(source, '/workspace/node_modules/local-package/index.js');
+  assert.equal(require('local-package'), 'provisioned source');
+  assert.match(fs.readFileSync(source, 'utf8'), /provisioned source/);
+  assert.throws(() => fs.writeFileSync(source, 'changed'), { code: 'EROFS' });
+});
+"#,
+    );
+    let config = sandbox_config(&runner, &bwrap);
+    let approved_runner = runner_identity(&config, root, VcsSelection::Git).unwrap();
+    let approved_backend = backend_identity(&config, root, VcsSelection::Git).unwrap();
+    let probe = ensure_available(
+        &config,
+        root,
+        VcsSelection::Git,
+        &approved_runner,
+        &approved_backend,
+    )
+    .unwrap();
+    let result = run_offline_language_verification(
+        &config,
+        root,
+        VcsSelection::Git,
+        &probe,
+        POLICY_IDENTITY,
+        &component,
+        None,
+        ExecutionOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        result.output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.output.stdout),
+        String::from_utf8_lossy(&result.output.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(package).unwrap(), package_source);
+}
+
 /// End-to-end: a small Python project with one pinned pure-wheel dependency is
 /// provisioned on the host (`pip download` plus a provisioned virtualenv via
 /// `kvist vendor`) and `python3 -m unittest` runs its real test suite offline

@@ -40,6 +40,7 @@
 
 pub mod apply;
 pub(crate) mod decision;
+pub(crate) mod dependencies;
 pub(crate) mod report;
 mod search;
 
@@ -55,6 +56,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod information;
+use dependencies::DependencySources;
 pub use information::InformationRequest;
 
 /// The fixed, closed vocabulary of authoring tools the broker will ever authorize.
@@ -266,9 +268,9 @@ impl ReadOutcome {
 pub struct ReadRecord {
     /// Turn-local call identity, echoed from the model intent.
     pub call_id: String,
-    /// Authorized read tool name (`read_file` or `list_files`).
+    /// Authorized inspection tool name.
     pub tool: String,
-    /// Normalized component-relative path inspected.
+    /// Normalized component path or broker alias inspected.
     pub path: String,
     /// Bounded UTF-8 result returned to the model.
     pub content: String,
@@ -281,7 +283,7 @@ pub struct ReadRecord {
 /// intent can panic, wedge, or silently vanish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrokerOutcome {
-    /// A bounded, read-only inspection of component files.
+    /// A bounded, read-only inspection within the selected scope.
     Read(ReadRecord),
     /// An authorized write effect.
     Effect(CheckedIntent),
@@ -446,7 +448,13 @@ pub fn authorize_turn(
     turn: &ModelTurn,
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
-    authorize_turn_with_context(component_root, turn, policy, &Default::default())
+    authorize_turn_with_context(
+        component_root,
+        turn,
+        policy,
+        &Default::default(),
+        &DependencySources::default(),
+    )
 }
 
 pub(crate) fn authorize_turn_with_context(
@@ -454,8 +462,21 @@ pub(crate) fn authorize_turn_with_context(
     turn: &ModelTurn,
     policy: &BrokerPolicy,
     documents: &BTreeMap<&str, String>,
+    dependencies: &DependencySources,
 ) -> AuthoringPlan {
-    let mut plan = authorize_with_context(component_root, &turn.tool_intents, policy, documents);
+    let no_dependencies = DependencySources::default();
+    let dependencies = if policy.flat_contract_suite {
+        &no_dependencies
+    } else {
+        dependencies
+    };
+    let mut plan = authorize_with_context(
+        component_root,
+        &turn.tool_intents,
+        policy,
+        documents,
+        dependencies,
+    );
 
     let mut retained_drops = Vec::new();
     for dropped in plan.dropped.drain(..) {
@@ -494,7 +515,13 @@ pub fn authorize_intents(
     intents: &[ToolIntent],
     policy: &BrokerPolicy,
 ) -> AuthoringPlan {
-    authorize_with_context(component_root, intents, policy, &Default::default())
+    authorize_with_context(
+        component_root,
+        intents,
+        policy,
+        &Default::default(),
+        &DependencySources::default(),
+    )
 }
 
 pub(crate) fn check_required_read(
@@ -502,7 +529,14 @@ pub(crate) fn check_required_read(
     path: &str,
     policy: &BrokerPolicy,
     documents: &BTreeMap<&str, String>,
+    dependencies: &DependencySources,
 ) -> Result<(), String> {
+    let no_dependencies = DependencySources::default();
+    let dependencies = if policy.flat_contract_suite {
+        &no_dependencies
+    } else {
+        dependencies
+    };
     let intent = ToolIntent {
         id: "required-input".into(),
         provider_id: None,
@@ -514,6 +548,7 @@ pub(crate) fn check_required_read(
         &intent,
         policy,
         documents,
+        dependencies,
         &mut search::Budget::default(),
     ) {
         BrokerOutcome::Read(read) if read.outcome == ReadOutcome::Inspection => Ok(()),
@@ -528,6 +563,7 @@ fn authorize_with_context(
     intents: &[ToolIntent],
     policy: &BrokerPolicy,
     documents: &BTreeMap<&str, String>,
+    dependencies: &DependencySources,
 ) -> AuthoringPlan {
     if let Some(intent) = intents
         .iter()
@@ -612,6 +648,7 @@ fn authorize_with_context(
             intent,
             policy,
             documents,
+            dependencies,
             &mut search_budget,
         ) {
             BrokerOutcome::Read(read) => plan.reads.push(read),
@@ -657,6 +694,7 @@ fn classify_intent(
     intent: &ToolIntent,
     policy: &BrokerPolicy,
     documents: &BTreeMap<&str, String>,
+    dependencies: &DependencySources,
     search_budget: &mut search::Budget,
 ) -> BrokerOutcome {
     if intent.name.trim().is_empty() {
@@ -680,13 +718,13 @@ fn classify_intent(
             Err(reason) => BrokerOutcome::Read(decision::revision(intent, &reason)),
         };
     }
-    if matches!(
+    let read_tool = matches!(
         intent.name.as_str(),
         "read_file" | "list_files" | "search_files"
-    ) && let Some(reason) = read_argument_error(intent, documents)
-    {
+    );
+    if read_tool && let Some(reason) = read_argument_error(intent, documents, dependencies) {
         let guidance = if intent.name == "read_file" {
-            r#"Use a component-relative path returned by `list_files` or an exact context alias, e.g. {"path":"CONTRACT.md","search":"Verification"}. For a dependency, use its supplied public contract; ask for that contract if it is not in the brief."#
+            r#"Use a path returned by `list_files` or an exact context alias, e.g. {"path":"CONTRACT.md","search":"Verification"}."#
         } else if intent.name == "search_files" {
             r#"Use a narrow component-relative path and one literal, e.g. {"path":"src","query":"verification_pause"} (no newline or regex)."#
         } else {
@@ -726,6 +764,17 @@ fn classify_intent(
         });
     }
     warn_extra_tool_arguments(&intent.name, obj);
+    if read_tool
+        && let Some(path) = obj
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+        && dependencies.contains(path)
+    {
+        return dependencies
+            .inspect(intent, obj, path, search_budget)
+            .map_or_else(BrokerOutcome::Drop, BrokerOutcome::Read);
+    }
     match intent.name.as_str() {
         "read_file" => match authorize_read_file(
             component_root,
@@ -802,7 +851,11 @@ fn classify_intent(
     }
 }
 
-fn read_argument_error(intent: &ToolIntent, documents: &BTreeMap<&str, String>) -> Option<String> {
+fn read_argument_error(
+    intent: &ToolIntent,
+    documents: &BTreeMap<&str, String>,
+    dependencies: &DependencySources,
+) -> Option<String> {
     let Some(obj) = intent.arguments.as_object() else {
         return Some("arguments must be a JSON object".into());
     };
@@ -819,6 +872,7 @@ fn read_argument_error(intent: &ToolIntent, documents: &BTreeMap<&str, String>) 
                         .components()
                         .any(|part| part == Component::ParentDir)
                     && !(intent.name == "read_file" && documents.contains_key(path))
+                    && !dependencies.contains(path)
                 {
                     return Some(
                         "absolute path is not a broker-readable location for this tool".into(),
@@ -832,7 +886,44 @@ fn read_argument_error(intent: &ToolIntent, documents: &BTreeMap<&str, String>) 
             return search::argument_error(obj);
         }
     }
+    if intent.name == "list_files"
+        && let Some(prefix) = obj.get("prefix")
+        && !prefix.as_str().is_some_and(|prefix| {
+            !prefix.is_empty()
+                && prefix.len() <= 256
+                && !prefix.contains('/')
+                && !prefix.chars().any(char::is_control)
+                && obj
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|path| dependencies.contains(path.trim()))
+        })
+    {
+        return Some("`prefix` must be a nonempty filename prefix on a dependency listing".into());
+    }
     if intent.name == "read_file" {
+        if let Some(limit) = obj.get("max_bytes")
+            && (!limit
+                .as_u64()
+                .is_some_and(|limit| (4..=dependencies::MAX_SOURCE_PAGE_BYTES).contains(&limit))
+                || !obj.contains_key("start_byte"))
+        {
+            return Some("`max_bytes` must be between 4 and 4096 and requires `start_byte`".into());
+        }
+        if let Some(offset) = obj.get("start_byte")
+            && (offset.as_u64().is_none()
+                || ["start_line", "end_line", "search"]
+                    .iter()
+                    .any(|key| obj.contains_key(*key))
+                || !obj
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|path| dependencies.contains(path.trim())))
+        {
+            return Some(
+                "use `start_byte` with a dependency path and no line range or search".into(),
+            );
+        }
         for key in ["start_line", "end_line"] {
             if obj.get(key).is_some_and(|value| {
                 !value
@@ -1066,7 +1157,7 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Path relative to the working scope or an exact artifact path from the context"
+                        "description": "Working-scope path, exact context artifact, or listed dependency source path"
                     },
                     "start_line": {
                         "type": "integer",
@@ -1079,6 +1170,17 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                     "search": {
                         "type": "string",
                         "description": "Optional substring to search for inside the file; returns matching lines with surrounding context and 1-based line numbers"
+                    },
+                    "start_byte": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Optional zero-based offset for reading large dependency source files in pages; omit line and search options"
+                    },
+                    "max_bytes": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": dependencies::MAX_SOURCE_PAGE_BYTES,
+                        "description": "Optional smaller byte page (defaults to 4096); use only with start_byte"
                     }
                 },
                 "required": ["path"],
@@ -1095,7 +1197,11 @@ pub fn authoring_tool_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Optional component-relative directory path to list (defaults to \".\")"
+                        "description": "Component-relative directory (defaults to \".\") or a dependency source directory named in the instructions"
+                    },
+                    "prefix": {
+                        "type": "string",
+                        "description": "Optional filename prefix to narrow a dependency directory listing"
                     }
                 },
                 "additionalProperties": false
@@ -1783,8 +1889,15 @@ pub(crate) fn explicit_incomplete_report(report: &str) -> bool {
 
 fn warn_extra_tool_arguments(tool: &str, obj: &serde_json::Map<String, serde_json::Value>) {
     let known: &[&str] = match tool {
-        "read_file" => &["path", "start_line", "end_line", "search"],
-        "list_files" => &["path"],
+        "read_file" => &[
+            "path",
+            "start_line",
+            "end_line",
+            "search",
+            "start_byte",
+            "max_bytes",
+        ],
+        "list_files" => &["path", "prefix"],
         "search_files" => &["path", "query", "file_pattern"],
         "write_file" => &["destination", "content"],
         "edit_file" => &["destination", "replace", "content"],
@@ -2169,11 +2282,7 @@ fn authorize_list_files(
         });
     }
     let mut entries = Vec::new();
-    let mut scan = ListScan {
-        started: std::time::Instant::now(),
-        visited: 0,
-        truncated: false,
-    };
+    let mut scan = ListScan::new();
     if let Err(error) =
         collect_directory_entries(component_root, &resolved, 0, &mut entries, &mut scan, flat)
     {
@@ -2233,6 +2342,14 @@ enum ListError {
 }
 
 impl ListScan {
+    fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            visited: 0,
+            truncated: false,
+        }
+    }
+
     fn check_time(&self) -> Result<(), ListError> {
         if self.started.elapsed() >= LIST_SCAN_TIME {
             return Err(ListError::TimedOut);
@@ -2462,13 +2579,18 @@ mod tests {
         fs::create_dir(dir.path().join("nested")).unwrap();
         std::os::unix::fs::symlink("reference.md", dir.path().join("link.md")).unwrap();
         let documents = BTreeMap::new();
-        assert!(check_required_read(dir.path(), "reference.md", &policy(), &documents).is_ok());
+        let deps = DependencySources::default();
+        assert!(
+            check_required_read(dir.path(), "reference.md", &policy(), &documents, &deps).is_ok()
+        );
         for path in ["absent.md", "nested", "link.md", "../reference.md"] {
-            assert!(check_required_read(dir.path(), path, &policy(), &documents).is_err());
+            assert!(check_required_read(dir.path(), path, &policy(), &documents, &deps).is_err());
         }
         let flat = BrokerPolicy::contract_suite();
-        assert!(check_required_read(dir.path(), "reference.md", &flat, &documents).is_err());
-        assert!(check_required_read(dir.path(), "tests/reference.md", &flat, &documents).is_ok());
+        assert!(check_required_read(dir.path(), "reference.md", &flat, &documents, &deps).is_err());
+        assert!(
+            check_required_read(dir.path(), "tests/reference.md", &flat, &documents, &deps).is_ok()
+        );
     }
 
     fn write_intent(destination: &str, content: &str) -> ToolIntent {
