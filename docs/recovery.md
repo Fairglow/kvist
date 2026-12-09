@@ -183,6 +183,20 @@ evidence is insufficient, status gives the exact reset command; reset keeps
 the files and journal. None of this reconciles a pending commit or a detached
 worktree.
 
+### Recover across the project
+
+Run `kvist recover --all` to preview ordinary retained-run recovery for
+every component. Review the plan, then copy the exact
+`kvist recover --all --approve SHA256` command to apply it. Either command can
+be pasted into `kvist shell` as printed.
+
+The batch can finish an exact prepared checkpoint or archive an authenticated,
+reconciled run. It never resets, runs, or accepts tasks, dismisses decisions,
+or manually handles disposable shelves. Runs needing explicit archive,
+keep-work, or other reconciliation are listed separately with their scoped
+commands. If the preview changes or only part of an application succeeds,
+run `kvist recover --all` again to inspect what's left.
+
 ## Detached task shelves
 
 Set `kind = "git"` in `[vcs]`, and set `detached_shelves = true` and

@@ -49,8 +49,8 @@ use continuous::recovery::retry_all;
 pub(crate) use continuous::recovery::{
     RecoveryReport, attempts_command as attempt_archive_command, command as run_recovery_command,
     keep_work as keep_run_work, keep_work_command as keep_run_work_command,
-    recover_all_task_retries, recover_retired_attempts, recover_run, recover_task_retry,
-    task_retry_command,
+    recover_all_task_retries, recover_project, recover_retired_attempts, recover_run,
+    recover_task_retry, task_retry_command,
 };
 mod contract_gate;
 pub(crate) use contract_gate::recovery::recover_contract_suite;

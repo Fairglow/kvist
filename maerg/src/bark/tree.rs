@@ -121,11 +121,11 @@ impl CommandNode {
     }
 }
 
-/// Builds the static tree for the public CLI surface plus the shell builtins.
+/// Builds the static tree for the public CLI surface.
 pub fn build_root() -> CommandNode {
     let command = cli::Cli::command();
     let mut root = node_from_command(&command);
-    inject_shell_builtins(&mut root);
+    reexpose_task_slots(&mut root);
     let globals = root
         .flags
         .iter()
@@ -135,180 +135,6 @@ pub fn build_root() -> CommandNode {
     propagate_globals(&mut root, &globals);
     annotate_synthesized(&mut root, true);
     root
-}
-
-/// Appends the shell builtins to the root node so they complete like commands.
-///
-/// The builtins are dispatched by the shell before a line is re-parsed by
-/// clap; injecting them here keeps completion in step with the parseable
-/// surface the user actually gets. The clap `prompt` command is re-pointed at
-/// the task-ID domain because in the shell `prompt TASK_ID` is the explicit
-/// authoring flow, not free prompt text.
-pub fn inject_shell_builtins(root: &mut CommandNode) {
-    fn positional(value_name: &str, help: &str) -> PositionalSpec {
-        PositionalSpec {
-            value_name: Some(value_name.to_owned()),
-            possible_values: Vec::new(),
-            help: Some(help.to_owned()),
-        }
-    }
-
-    let component_help = "Component directory; `.` selects the root component.".to_owned();
-    let status_flag = FlagSpec {
-        long: Some("status".to_owned()),
-        short: None,
-        takes_value: true,
-        value_name: Some("STATUS".to_owned()),
-        possible_values: vec![
-            "pending".to_owned(),
-            "in-progress".to_owned(),
-            "blocked".to_owned(),
-            "completed".to_owned(),
-        ],
-        help: Some("Filter tasks by durable status".to_owned()),
-        global: false,
-    };
-
-    let builtins = [
-        CommandNode {
-            name: "settings".to_owned(),
-            help: Some("Open workspace settings (F2 in the TUI)".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: Vec::new(),
-        },
-        CommandNode {
-            name: "cd".to_owned(),
-            help: Some("Select a component; no argument returns to project scope".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: vec![positional("COMPONENT_DIR", &component_help)],
-        },
-        CommandNode {
-            name: "tasks".to_owned(),
-            help: Some("List a component's tasks with status".to_owned()),
-            subcommands: Vec::new(),
-            flags: vec![status_flag],
-            positionals: vec![positional("COMPONENT_DIR", &component_help)],
-        },
-        CommandNode {
-            name: "run".to_owned(),
-            help: Some("Run continuously, or stop after an explicit task".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: vec![
-                positional(
-                    "COMPONENT_DIR",
-                    "Omit to run ready work across the project.",
-                ),
-                positional(
-                    "TASK_ID",
-                    "Task ID; omit for continuous component execution.",
-                ),
-            ],
-        },
-        CommandNode {
-            name: "help".to_owned(),
-            help: Some("List builtins, or one help topic".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: vec![PositionalSpec {
-                value_name: Some("TOPIC".to_owned()),
-                possible_values: vec![
-                    "concepts".to_owned(),
-                    "lifecycle".to_owned(),
-                    "task-states".to_owned(),
-                ],
-                help: Some("Help topic; omitted lists builtins and topics".to_owned()),
-            }],
-        },
-        CommandNode {
-            name: "last".to_owned(),
-            help: Some("Show recent agent runs with tokens and log links".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: vec![positional("COUNT", "How many runs to show (default 10).")],
-        },
-        CommandNode {
-            name: "history".to_owned(),
-            help: Some("Show recent editor history lines".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: vec![positional("COUNT", "How many lines to show (default 20).")],
-        },
-        CommandNode {
-            name: "theme".to_owned(),
-            help: Some("Preview themes, or switch the session theme".to_owned()),
-            subcommands: vec![CommandNode {
-                name: "set".to_owned(),
-                help: Some("Switch the session theme and persist the preference".to_owned()),
-                subcommands: Vec::new(),
-                flags: Vec::new(),
-                positionals: vec![positional(
-                    "THEME",
-                    "Theme name (dark, light, user spec name) or a path to a theme.toml.",
-                )],
-            }],
-            flags: Vec::new(),
-            positionals: Vec::new(),
-        },
-        CommandNode {
-            name: "journal".to_owned(),
-            help: Some("Show the append-only session journal".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: Vec::new(),
-        },
-        CommandNode {
-            name: "locks".to_owned(),
-            help: Some("Inspect live and stale task locks".to_owned()),
-            subcommands: vec![CommandNode {
-                name: "clean".to_owned(),
-                help: Some("Remove stale task locks".to_owned()),
-                subcommands: Vec::new(),
-                flags: Vec::new(),
-                positionals: Vec::new(),
-            }],
-            flags: Vec::new(),
-            positionals: Vec::new(),
-        },
-        CommandNode {
-            name: "exit".to_owned(),
-            help: Some("Leave the shell".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: Vec::new(),
-        },
-        CommandNode {
-            name: "quit".to_owned(),
-            help: Some("Leave the shell".to_owned()),
-            subcommands: Vec::new(),
-            flags: Vec::new(),
-            positionals: Vec::new(),
-        },
-    ];
-    for builtin in builtins {
-        if root.find_subcommand(&builtin.name).is_none() {
-            root.subcommands.push(builtin);
-        }
-    }
-
-    // In the shell, `prompt TASK_ID` authors a prompt for a task; complete the
-    // positional from the task-ID domain instead of free prompt text.
-    if let Some(prompt) = root.find_subcommand_mut("prompt") {
-        for positional in &mut prompt.positionals {
-            if positional.value_name.as_deref() == Some("PROMPT") {
-                positional.value_name = Some("TASK_ID".to_owned());
-                positional.help =
-                    Some("Task ID to author a prompt for; opens the seeded editor.".to_owned());
-            }
-        }
-    }
-
-    // Task subcommands that parse their trailing positionals as one `args`
-    // vector would expose a single opaque ARG slot in the derived tree. Re-expose
-    // the documented slot shapes so completion and help stay precise.
-    reexpose_task_slots(root);
 }
 
 /// One documented positional slot of a task subcommand.
@@ -421,7 +247,17 @@ fn node_from_command(command: &clap::Command) -> CommandNode {
     let subcommands = command
         .get_subcommands()
         .filter(|sub| !sub.is_hide_set())
-        .map(node_from_command)
+        .flat_map(|sub| {
+            let node = node_from_command(sub);
+            sub.get_visible_aliases()
+                .map(|alias| CommandNode {
+                    name: alias.to_owned(),
+                    ..node.clone()
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .chain(std::iter::once(node))
+        })
         .collect();
 
     CommandNode {
@@ -461,24 +297,23 @@ fn possible_values_of(arg: &clap::Arg) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn builtin_run_help_explains_continuous_default_and_explicit_stop() {
+    fn run_shorthand_exposes_the_same_parameter_names_and_flags() {
         let root = super::build_root();
         let run = root.find_subcommand("run").unwrap();
-        assert!(run.help.as_deref().unwrap().contains("Run continuously"));
-        assert!(
-            run.help
-                .as_deref()
-                .unwrap()
-                .contains("stop after an explicit task")
-        );
-        assert!(!run.help.as_deref().unwrap().contains("TODO item"));
-        assert!(
-            run.positionals[1]
-                .help
-                .as_deref()
-                .unwrap()
-                .contains("omit for continuous")
-        );
+        let canonical = root
+            .find_subcommand("task")
+            .unwrap()
+            .find_subcommand("run")
+            .unwrap();
+        let names = |command: &CommandNode| {
+            command
+                .positionals
+                .iter()
+                .map(|item| item.value_name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(run), names(canonical));
+        assert_eq!(run.flag_candidates(), canonical.flag_candidates());
     }
 
     use super::*;
@@ -500,33 +335,24 @@ mod tests {
     #[test]
     fn root_lists_every_first_order_command() {
         let root = root();
-        for name in [
-            "shell",
-            "init",
-            "convert",
-            "import",
-            "tree",
-            "doctor",
-            "repair",
-            "recover",
-            "reverse-discover",
-            "prompt",
-            "status",
-            "task",
-            "decision",
-            "component",
-            "agent",
-            "completions",
-            "vendor",
-            "toolchain",
-        ] {
-            assert!(root.find_subcommand(name).is_some(), "missing {name}");
-        }
-        assert_eq!(root.subcommands.len(), 18 + 12);
+        let cli = cli::Cli::command();
+        let expected = cli
+            .get_subcommands()
+            .filter(|command| !command.is_hide_set())
+            .flat_map(|command| {
+                std::iter::once(command.get_name()).chain(command.get_visible_aliases())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let actual = root
+            .subcommands
+            .iter()
+            .map(|command| command.name.as_str())
+            .collect();
+        assert_eq!(expected, actual);
     }
 
     #[test]
-    fn root_includes_the_shell_builtins() {
+    fn root_includes_the_shared_utility_commands() {
         let root = root();
         for name in [
             "cd", "tasks", "run", "help", "last", "history", "theme", "journal", "locks", "exit",
@@ -548,14 +374,20 @@ mod tests {
         let status = tasks.find_flag_by_long("status").expect("status flag");
         assert_eq!(
             tasks.flags[status].possible_values,
-            vec!["pending", "in-progress", "blocked", "completed"]
+            vec![
+                "pending",
+                "in-progress",
+                "blocked",
+                "awaiting-decision",
+                "completed"
+            ]
         );
         let locks = node(&root, "locks");
-        assert!(locks.find_subcommand("clean").is_some());
+        assert_eq!(locks.positionals[0].possible_values, ["clean"]);
     }
 
     #[test]
-    fn prompt_positional_is_the_task_id_domain_in_the_shell() {
+    fn prompt_task_flag_is_the_task_id_domain() {
         let root = root();
         let prompt = node(&root, "prompt");
         let value_names: Vec<_> = prompt
@@ -563,8 +395,13 @@ mod tests {
             .iter()
             .map(|pos| pos.value_name.as_deref().unwrap_or("<none>"))
             .collect();
-        assert!(value_names.contains(&"TASK_ID"), "got {value_names:?}");
-        assert!(!value_names.contains(&"PROMPT"), "got {value_names:?}");
+        assert_eq!(value_names, ["PROMPT"]);
+        assert_eq!(
+            prompt.flags[prompt.find_flag_by_long("task").unwrap()]
+                .value_name
+                .as_deref(),
+            Some("TASK_ID")
+        );
     }
 
     #[test]
@@ -817,15 +654,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["SHELL"]
         );
-        // In the shell tree the `prompt` positional is re-pointed at the task
-        // ID domain (the explicit authoring flow), not free prompt text.
         assert_eq!(
             node(&root, "prompt")
                 .positionals
                 .iter()
                 .map(|pos| pos.value_name.as_deref().unwrap_or("<none>"))
                 .collect::<Vec<_>>(),
-            vec!["TASK_ID"]
+            vec!["PROMPT"]
         );
     }
 

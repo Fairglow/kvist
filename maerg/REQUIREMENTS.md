@@ -85,7 +85,11 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
 `kvist shell` or direct CLI subcommands.
 
 1. **Direct Command Execution**: Bark MUST dispatch all Kvist commands directly
-   without initializing conversational models or AI agents.
+   without initializing conversational models or AI agents merely to interpret
+   a command. Bark and direct invocation MUST use the same command definitions
+   and execution semantics, including output formats and approval requirements.
+   Bark MUST accept the optional leading `kvist` so displayed commands can be
+   copied without editing.
 2. **Dynamic Completion**: Bark MUST provide dynamic Tab completion via
    `reedline` for commands, subcommands, component paths, task IDs, and Sovra
    decision option numbers.
@@ -95,6 +99,12 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
 4. **Deterministic Scripting**: Bark MUST execute idempotently in headless
    environments, returning standard POSIX exit codes (0 for success, non-zero
    for failure).
+5. **Project Recovery**: Operators MUST be able to preview recoverable retained
+   runs across the project and explicitly approve the exact plan. Recovery
+   MUST preserve tasks, decisions, and attempt evidence, and MUST NOT require
+   manual handling of disposable shelves. Verify a clean preview, a successful
+   recovery, a stale approval, and equivalent prefixed and unprefixed shell
+   commands.
 
 ### REQ-SOVRA-DECISION-ENGINE
 

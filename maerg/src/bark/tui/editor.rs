@@ -31,11 +31,7 @@ impl Input {
     pub(super) fn insert(&mut self, text: &str) -> bool {
         let clean: String = text
             .chars()
-            .filter_map(|ch| match ch {
-                '\n' | '\r' | '\t' => Some(' '),
-                ch if ch.is_control() => None,
-                ch => Some(ch),
-            })
+            .filter(|ch| matches!(ch, '\n' | '\r' | '\t') || !ch.is_control())
             .collect();
         if self.text.len() + clean.len() > INPUT_BYTES {
             return false;
@@ -189,8 +185,12 @@ mod tests {
         );
         editor.prefill(&prefill);
         assert_eq!(editor.text, "task run \"other folder\" ");
-        editor.insert("one\n two\r\nexit");
-        assert!(!editor.text.contains('\n'));
+        editor.set("kvist prompt ");
+        editor.insert("'one\n\ttwo'");
+        assert_eq!(
+            crate::bark::command_arguments(&editor.text).unwrap(),
+            ["prompt", "one\n\ttwo"]
+        );
     }
 
     #[test]

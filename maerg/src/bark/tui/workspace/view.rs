@@ -167,7 +167,7 @@ impl Workspace {
         let display = if self.running.is_some() && self.mask_answers {
             "*".repeat(self.input.text[..self.input.cursor].graphemes(true).count())
         } else {
-            self.input.text.clone()
+            self.input.text.replace(['\n', '\r', '\t'], " ")
         };
         let cursor = if self.running.is_some() && self.mask_answers {
             display.len()

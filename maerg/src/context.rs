@@ -13,11 +13,44 @@
 //! cached, nothing is created, and an explicit argument always wins.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
 
 use crate::{KvistError, Result, config, project_state};
+
+pub(crate) fn task_directories(
+    inspection: &project_state::ProjectInspection,
+) -> Result<BTreeMap<PathBuf, PathBuf>> {
+    let project_dir = &inspection.project_dir;
+    let unavailable = |reason| KvistError::TaskQueueUnavailable {
+        path: project_dir.clone(),
+        reason,
+    };
+    if let Some(reason) = &inspection.discovery_error {
+        return Err(unavailable(reason.clone()));
+    }
+    let root = inspection
+        .component_root
+        .as_ref()
+        .ok_or_else(|| unavailable("component root is unavailable; run `kvist doctor`".into()))?;
+    let root = project_dir.join(root);
+    let mut components: BTreeMap<_, _> = inspection
+        .components
+        .iter()
+        .map(|component| (component.path.clone(), root.join(&component.path)))
+        .collect();
+    if inspection.conversion.as_ref().is_some_and(|conversion| {
+        conversion.state == crate::conversion_state::ConversionState::Accepted
+    }) {
+        components.insert(
+            ".".into(),
+            project_dir.join(crate::conversion_state::CONVERSION_METADATA_DIRECTORY),
+        );
+    }
+    Ok(components)
+}
 
 /// Name of the project marker file that identifies a Kvist project root.
 pub const PROJECT_MARKER: &str = "kvist.toml";
@@ -236,7 +269,7 @@ pub fn component_not_found_hint(component: &Path) -> String {
 }
 
 /// Resolves the current working directory with a descriptive failure.
-fn current_dir() -> Result<PathBuf> {
+pub(crate) fn current_dir() -> Result<PathBuf> {
     std::env::current_dir().map_err(|source| KvistError::Io {
         operation: "determine current working directory",
         path: PathBuf::from("."),

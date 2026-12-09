@@ -113,12 +113,12 @@ Removed from the previous surface (and why):
   current directory (the root component `.` when standing at the project
   root). When it is given, it is interpreted relative to the project's
   component root, as before.
-- **The shell's `cd` builtin** does the same job interactively: after
+- **The shell's `cd` command** does the same job interactively: after
   `cd maerg`, commands such as `task next` and `component validate`
   target `maerg` without repetition. `task run` treats the editable component
-  prefill as an explicit argument; if omitted, it runs project-wide. The
-  prompt shows the focus, and typing a command that names a _different_
-  component prints a one-line reminder.
+  prefill as an explicit argument; if omitted, it runs project-wide.
+  The prompt shows the focus. A direct `kvist cd` reports the target without
+  changing the caller's directory.
 - **Failure outside a project** is never cryptic: the error names what is
   missing and suggests the two exits (`kvist init` here, or pass an
   explicit directory).
@@ -170,7 +170,7 @@ or use acceptance merely to bypass recovery.
   each). Topics are tab-completable. Every topic ends with a pointer to the
   deeper documentation (`GUIDE.md`, `docs/command-set.md`, a component's
   `CONTRACT.md`).
-- The shell's `help [TOPIC]` builtin shares the same renderer: builtins and
+- The shell's `help [TOPIC]` shares the same renderer: commands and
   workflow commands with their focus-aware forms (no component argument
   needed after `cd`), and the same topics with completion.
 - `kvist completions <SHELL>` remains for tab completion outside the shell.
@@ -193,6 +193,7 @@ script: no confirmation, no pager, no terminal.
 | `kvist shell [PROJECT_DIR]`                                                                                                                                                            | explicit project selection for the same workspace                                                                                                                                                                 |
 | `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--format overview\|text\|json] [--only-documents] [--only-impls] [--unfinished]`                                    | One project table row per component; exact-component details or `--details` for the whole project. Distinguishes no ready work from known execution and checkpoint blockers. `--unfinished` retains blocked components even when all tasks are complete. Does not probe models or start work. Text/JSON remain available for scripts. `.` selects the root component. |
 | `kvist recover COMPONENT run [--archive\|--keep-work] [--approve SHA256]` | Preview or reconcile a retained run. `--keep-work` preserves staged and working files without disabling automatic checkpoints. Its preview supports `--page N` and `--paths-per-page N`; see [recovery](recovery.md). |
+| `kvist recover --all [--approve SHA256]` | Preview or apply ordinary retained-run recovery across the project, reporting unsafe runs separately. |
 | `kvist recover COMPONENT task TASK_ID\|--all [--approve SHA256]` | Preview or return one or all unfinished tasks to pending without accepting results or rolling back files. |
 | `kvist recover COMPONENT attempts [--approve SHA256]` | Preview or preserve exact attempt journals of removed tasks, independently of retained-run recovery. |
 | `kvist tree [PROJECT_DIR]`                                                                                                                                                             | browse the component hierarchy                                                                                                                                                                                    |
@@ -205,9 +206,10 @@ script: no confirmation, no pager, no terminal.
 | `kvist vendor [PROJECT_DIR] [--vendored-dir PATH]`                                                                                                                                     | prepare native offline caches incrementally; explicit Rust directory export only with `--vendored-dir` (ADR-0020)                                                                                                    |
 | `kvist toolchain [PROJECT_DIR]`                                                                                                                                                        | provision the pinned Rust toolchain on the host (ADR-0012)                                                                                                                                                        |
 | `kvist task <...>`                                                                                                                                                                     | work the queue (below)                                                                                                                                                                                            |
+| `kvist tasks [COMPONENT_DIR] [--all] [--status STATUS]` | List ready tasks or filter the full queue; at the project root, groups tasks by component if there is no root component. Supports `--json`. |
 | `kvist component <...>`                                                                                                                                                                | manage intent (below)                                                                                                                                                                                             |
 | `kvist agent <...>`                                                                                                                                                                    | configure models/roles (below)                                                                                                                                                                                    |
-| `kvist prompt [PROMPT] [options]`                                                                                                                                                      | run a free-form supervised prompt                                                                                                                                                                                 |
+| `kvist prompt [PROMPT] [options]`                                                                                                                                                      | Run a free-form supervised prompt; `--task TASK_ID` opens a seeded editor for review before submitting. |
 | `kvist help [TOPIC]`                                                                                                                                                                   | guided tour; TOPIC: `concepts`, `lifecycle`, `task-states` (tab-completable)                                                                                                                                      |
 | `kvist completions SHELL`                                                                                                                                                              | shell completion scripts                                                                                                                                                                                          |
 | `kvist authoring-apply`                                                                                                                                                                | _(hidden)_ internal effect-applier entry point                                                                                                                                                                    |
@@ -404,13 +406,13 @@ component. The result and live TUI header count tasks awaiting
 decisions in the run's scope, not dependents or other blockers. The project-wide
 result lists where to review queued decisions, even if no component ran.
 
-**Ready work and numbered runs.** The shell `tasks` builtin lists only the
+**Ready work and numbered runs.** `kvist tasks` lists only the
 ready (schedulable) tasks, numbered in queue order so row 1 is the next task,
 with the full count always shown; `tasks --all` (or an explicit `--status`) lists
 every task with its state. A bare positive integer targets the Nth ready task:
-`run 1` runs the next task, `run 3` the third ready task. On the command line
-the component is explicit (`kvist task run COMPONENT_DIR 3`); in the shell it
-comes from focus. An exact task ID always wins over a number, so an all-digit
+`kvist run COMPONENT_DIR 1` runs the next task, and
+`kvist task run COMPONENT_DIR 3` the third ready task. An exact task ID
+always wins over a number, so an all-digit
 ID is never mistaken for a position.
 The ID represents a whole delivery task, not a phase. A selected run advances
 only that task; the phase appears as its current state.
@@ -538,12 +540,11 @@ or pass an explicit PROJECT_DIR`.
    Success → render the overview and a footer: `tip: run 'kvist help' for
 all commands`. Failure (not in a project) → print the top-level help
    with exit status 0.
-4. The interactive shell's `cd [COMPONENT]` builtin sets the session focus.
-   When a dispatched command has an omitted optional component argument and
-   a focus is set, the shell injects the focus value before execution.
-   Explicit component arguments in the typed command always win, with the
-   existing one-line reminder. The shell's `help [TOPIC]` builtin offers the
-   same topics as `kvist help [TOPIC]` with tab completion.
+4. The interactive shell's `cd [COMPONENT]` sets the effective working
+   directory of subsequent commands for the normal CLI context rules.
+   The editor can complete an explicit component for unprefixed input.
+   Type or paste any `kvist COMMAND` to keep the argument list unchanged,
+   or leave off `kvist`. Both forms use the same parser and command handlers.
 
 ## 6. Output and guidance rules (normative)
 

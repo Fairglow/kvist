@@ -1,8 +1,7 @@
 //! Guided help: a short tour of the core concepts plus closed-set topics.
 //!
-//! Both the CLI (`kvist help [TOPIC]`) and the shell's `help [TOPIC]` builtin
-//! render through [`render`], so the content cannot drift between the two
-//! surfaces. Every topic ends with a pointer to the deeper documentation.
+//! The CLI and shell dispatch `help [TOPIC]` through [`render`]. Every topic
+//! ends with a pointer to the deeper documentation.
 
 use clap::ValueEnum;
 
@@ -141,10 +140,10 @@ Kvist component lifecycle
   An exact `task run DIR TASK` runs the task's ordered phases until it finishes
   or pauses. Phase IDs cannot be scheduled separately. Retained attempts use
   the public TASK and exact ATTEMPT with `task finalize DIR TASK ATTEMPT`.
-  The shell `tasks` builtin lists only ready (schedulable) tasks, numbered in
+  `kvist tasks` lists only ready (schedulable) tasks, numbered in
   queue order so row 1 is the next task, with the full count always shown;
   `tasks --all` (or an explicit `--status`) lists every task with its state.
-  `run N` (or `task run DIR N`) executes the Nth ready task; an exact task ID
+  `kvist run DIR N` (or `kvist task run DIR N`) executes the Nth ready task; an exact task ID
   always wins over a number.
 
   Intent changed after accept -> the component is STALE:
@@ -191,7 +190,7 @@ How to achieve them
   in-progress -> awaiting-decision
                               kvist task transition [DIR] TASK awaiting-decision --reason \"...\"
   blocked -> pending          fix the blocker (read blocked_reason in `kvist status`
-                              or the shell `tasks` builtin; e.g. add [[test_policy.commands]]
+                              or `kvist tasks`; e.g. add [[test_policy.commands]]
                               to kvist.toml), then kvist task transition [DIR] TASK pending
                               Review any changed policy at the next interactive task run.
                               For non-interactive runs, use kvist task approve-policy first.

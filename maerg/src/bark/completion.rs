@@ -212,6 +212,11 @@ fn walk<'a>(root: &'a CommandNode, resolved: &[Token], scope: &mut Scope) -> Cur
     let mut no_flags = false;
     let mut valid = true;
 
+    let resolved = if resolved.first().is_some_and(|token| token.text == "kvist") {
+        &resolved[1..]
+    } else {
+        resolved
+    };
     for token in resolved {
         let text = &token.text;
         if no_flags {
@@ -309,7 +314,7 @@ pub(super) fn component_position(
     pos: usize,
 ) -> Option<ComponentPosition> {
     let prefix = line.get(..pos)?;
-    if line.contains(['\n', '\r']) || sav::split_raw_command(line).is_err() {
+    if line.contains(['\n', '\r']) || lex(line).1.is_some() {
         return None;
     }
     let mut scope = Scope::default();
@@ -821,6 +826,18 @@ struct Token {
 
 /// Splits `region` into quote-aware tokens with byte spans.
 fn tokenize(region: &str) -> Vec<Token> {
+    lex(region).0
+}
+
+pub(super) fn split_arguments(line: &str) -> Result<Vec<String>, &'static str> {
+    let (tokens, error) = lex(line);
+    match error {
+        Some(message) => Err(message),
+        None => Ok(tokens.into_iter().map(|token| token.text).collect()),
+    }
+}
+
+fn lex(region: &str) -> (Vec<Token>, Option<&'static str>) {
     let mut tokens = Vec::new();
     let mut start: Option<usize> = None;
     let mut current = String::new();
@@ -836,11 +853,23 @@ fn tokenize(region: &str) -> Vec<Token> {
             (Some(q), c) if c == q => {
                 quote = None;
             }
-            (Some(q), '\\') => {
+            (None, '\\') => {
+                if let Some((_, next)) = characters.next() {
+                    if next != '\n' {
+                        start.get_or_insert(i);
+                        current.push(next);
+                    }
+                } else {
+                    return (tokens, Some("unfinished escape"));
+                }
+            }
+            (Some('"'), '\\') => {
                 if let Some((_, next)) = characters.peek().copied()
-                    && (next == q || next == '\\')
+                    && matches!(next, '"' | '\\' | '$' | '`' | '\n')
                 {
-                    current.push(next);
+                    if next != '\n' {
+                        current.push(next);
+                    }
                     characters.next();
                 } else {
                     current.push('\\');
@@ -873,7 +902,7 @@ fn tokenize(region: &str) -> Vec<Token> {
             end: region.len(),
         });
     }
-    tokens
+    (tokens, quote.map(|_| "unclosed quote"))
 }
 
 /// Orders completion candidates for a pool with no domain-driven order.
@@ -965,6 +994,7 @@ mod tests {
             "reverse-discover",
             "prompt",
             "status",
+            "overview",
             "task",
             "decision",
             "component",
@@ -987,7 +1017,6 @@ mod tests {
         ] {
             assert!(got.contains(&name), "missing {name} in {got:?}");
         }
-        assert_eq!(got.len(), 18 + 12);
     }
 
     #[test]
@@ -1649,15 +1678,28 @@ mod tests {
     }
 
     #[test]
-    fn prompt_positional_offers_the_project_task_ids() {
+    fn prompt_task_option_offers_project_task_ids_without_completing_free_text() {
         let c = completer_with_state(fixture_state());
-        // In the shell, `prompt TASK_ID` authors a prompt: the positional is
-        // the task-ID domain, ordered by component.
-        assert_eq!(
-            positional_values(&complete(&c, "prompt ")),
-            vec!["write-tests", "implement-code", "build-tree"]
-        );
-        assert_eq!(values(&complete(&c, "prompt b")), vec!["build-tree"]);
+        assert!(positional_values(&complete(&c, "prompt ")).is_empty());
+        assert_eq!(values(&complete(&c, "prompt --task b")), vec!["build-tree"]);
+    }
+
+    #[test]
+    fn optional_kvist_prefix_preserves_candidates_and_edit_spans() {
+        let c = completer_with_state(fixture_state());
+        let line = "recover --a";
+        let plain = complete(&c, line);
+        assert!(values(&plain).contains(&"--all"));
+        let prefixed = complete(&c, &format!("kvist {line}"));
+        let shifted: Vec<_> = plain
+            .into_iter()
+            .map(|mut candidate| {
+                candidate.span.0 += "kvist ".len();
+                candidate.span.1 += "kvist ".len();
+                candidate
+            })
+            .collect();
+        assert_eq!(prefixed, shifted);
     }
 
     #[test]

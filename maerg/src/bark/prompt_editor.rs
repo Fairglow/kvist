@@ -6,30 +6,36 @@ use std::process::{Command as ProcessCommand, ExitStatus, Stdio};
 use sav::{MAX_PROMPT_BYTES, split_raw_command};
 
 use super::state::DynamicState;
-use crate::{KvistError, Result, cli, task_queue};
+use crate::{KvistError, Result, task_queue};
 
-/// Parses one line and either runs the `prompt <task_id>` editor flow or
-/// dispatches the line as a normal command.
-pub fn prompt_editor_command(project_dir: &Path, task_id: &str) -> Result<Option<cli::Command>> {
-    let state = DynamicState::load(project_dir);
+/// Opens the task-seeded editor and requires consent before submission.
+pub(crate) fn author_task_prompt(task_id: &str) -> Result<String> {
+    use std::io::IsTerminal;
+
+    let project = crate::context::ProjectContext::resolve(None)?;
+    let state = DynamicState::load(&project.project_dir);
     let Some((component, task)) = state.find_task(task_id) else {
-        return Ok(None);
+        return Err(KvistError::InvalidPromptInput {
+            reason: format!("no such task `{task_id}`; run `kvist tasks --all` to list tasks"),
+        });
     };
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err(KvistError::InvalidPromptInput {
+            reason:
+                "`prompt --task` requires an interactive terminal to review and approve the prompt"
+                    .into(),
+        });
+    }
 
-    println!("Authoring a prompt for task `{task_id}` in component `{component}`:");
+    eprintln!("Authoring a prompt for task `{task_id}` in component `{component}`:");
     let prompt = edit_prompt_with_seed(&build_prompt_seed(task))?;
     print_prompt_block(&prompt);
-
-    Ok(Some(cli::Command::Prompt {
-        prompt: Some(prompt),
-        file: None,
-        editor: false,
-        role: "developer".to_owned(),
-        model: None,
-        reasoning_effort: None,
-        allow_host_execution: false,
-        multi_turn: false,
-    }))
+    if !super::confirm("Submit this prompt and start the agent run? [y/N] ") {
+        return Err(KvistError::InvalidPromptInput {
+            reason: "Prompt submission cancelled.".into(),
+        });
+    }
+    Ok(prompt)
 }
 
 /// Opens `$VISUAL`/`$EDITOR` (defaulting to `vi`) on a temporary file seeded
@@ -245,12 +251,12 @@ Edit the prompt below and save to submit:
 
 /// Displays the authored prompt as a formatted block before submission.
 pub fn print_prompt_block(prompt: &str) {
-    println!("--------------------------------------------------");
-    println!(" prompt");
+    eprintln!("--------------------------------------------------");
+    eprintln!(" prompt");
     for line in prompt.lines() {
-        println!("   {line}");
+        eprintln!("   {line}");
     }
-    println!("--------------------------------------------------");
+    eprintln!("--------------------------------------------------");
 }
 
 #[cfg(test)]
@@ -284,12 +290,6 @@ mod tests {
             acceptance_id: None,
             disposition: None,
         }
-    }
-
-    #[test]
-    fn prompt_editor_command_is_none_for_an_unknown_task() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(prompt_editor_command(dir.path(), "nope").unwrap().is_none());
     }
 
     #[test]

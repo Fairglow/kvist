@@ -1612,14 +1612,22 @@ still compares `CONTRACT.md`, `IMPL.md`, and test evidence.
 
 ### Interactive shell design
 
-The shell hosts a reedline line editor (Emacs mode, IDE completion menu) over
-the exact `clap` command surface: `shell/tree.rs` introspects the same
-`clap::Command` the parser uses into a static node tree, so static completion
-(verbs, flags, enum literals) cannot drift from parseable commands. Shell
-builtins (`cd`, `tasks`, `run`, `help`, `last`, `history`, `journal`, `locks`,
-`exit`/`quit`) are appended to the root node for completion and are dispatched
-before the line is re-parsed by clap; `prompt TASK_ID` is intercepted as the
-explicit authoring flow and submits only after confirmation.
+The shell hosts its editors over the exact `clap` command surface:
+`bark/tree.rs` introspects the same `clap::Command` the parser uses into a
+static node tree. Both hosts remove an optional first `kvist` token and
+dispatch the resulting argument vector through the current executable, not
+through a system shell. Commands inherit the effective working directory
+selected by `cd`; the editors may insert an editable component argument but
+dispatch does not fill or rewrite one. Session navigation consumes the same
+typed `cd` and `exit` commands. Explicit `prompt --task TASK_ID` preserves
+seeded authoring without reinterpreting the CLI's positional prompt text.
+
+Project recovery creates a sorted plan from the ordinary per-component
+retained-run previews. The project approval binds the canonical project
+and the exact ordered component approvals. Application rebuilds and checks
+that plan, then delegates to the same locked component recovery operation,
+which revalidates each approval. Unsafe components get their own diagnostics;
+the batch does not infer decisions, reset task state, or inspect shelf caches.
 
 Dynamic values are snapshotted into `shell/state.rs` after every command:
 component paths, queue tasks, attempt journals, model profiles, and the active

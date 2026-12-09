@@ -468,14 +468,6 @@ impl Workspace {
         })
     }
 
-    pub(super) fn start_agent_session(&mut self, prompt: &str) -> io::Result<()> {
-        self.task_skott.shown = false;
-        self.prepare_skott_view();
-        self.send_free_prompt(prompt, true)?;
-        self.select_pane(ActivePane::Skott);
-        Ok(())
-    }
-
     fn send_free_prompt(&mut self, prompt: &str, echo: bool) -> io::Result<()> {
         if self.running.is_some() {
             return Err(io::Error::other(

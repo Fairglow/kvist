@@ -32,6 +32,7 @@ fn pump(master: &impl AsFd, output: &mut Vec<u8>) {
     }
 }
 
+#[track_caller]
 fn wait_for(master: &impl AsFd, output: &mut Vec<u8>, predicate: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -86,7 +87,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
         );
     }
     let stub = dir.path().join("stub-skott");
-    std::fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' '{\"report\":\"# Agent report\\n\\n**Readable** output.\\n\\n| Key | Value |\\n|---|---|\\n| mode | test |\",\"decision_required\":false}'\nread answer || :\nprintf 'Accepted default\\n'\nprintf '\\033]52;c;inert\\007' >&2\n").unwrap();
+    std::fs::write(&stub, "#!/bin/sh\nif [ \"$1\" != --headless ]; then\n  printf 'Interactive fixture prompt\\n'\n  exit 0\nfi\nprintf '%s\\n' '{\"report\":\"# Agent report\\n\\n**Readable** output.\\n\\n| Key | Value |\\n|---|---|\\n| mode | test |\",\"decision_required\":false}'\nread answer || :\nprintf 'Accepted default\\n'\nprintf '\\033]52;c;inert\\007' >&2\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
     let user_config = dir.path().join("user-config/kvist");
     std::fs::create_dir_all(&user_config).unwrap();
@@ -223,7 +224,11 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     });
     write(&pty.master, b"prompt \"fixture markdown\"\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("# Agent report")
+        transcript(&component).contains("Foreground command: exit status: 0")
+    });
+    write(&pty.master, b"kvist --json prompt \"fixture markdown\"\r").unwrap();
+    wait_for(&pty.master, &mut output, || {
+        transcript(&component).contains(r##""report":"# Agent report\n\n**Readable** output."##)
     });
     // The prompt child is waiting on Kvist stdin. Switch views through the
     // live menu without answering it, then use F4 to return to the command.
@@ -285,9 +290,9 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
             .contains("profile = \"fixture-b\"")
     );
     escape(&pty.master, 3);
-    write(&pty.master, b"prompt --file -\r").unwrap();
+    write(&pty.master, b"prompt --json --file -\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("prompt --file -")
+        transcript(&component).contains("prompt --json --file -")
     });
     write(&pty.master, b"stdin prompt body\r\x04").unwrap();
     wait_for(&pty.master, &mut output, || {
@@ -342,21 +347,26 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     let original = b"invalid run ledger";
     std::fs::write(&ledger, original).unwrap();
     let queue = std::fs::read(component.join("TODOS.yaml")).unwrap();
-    write(&pty.master, b"recover run --archive\r").unwrap();
+    write(&pty.master, b"kvist recover --all\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("# Recovery preview")
+        let stored = transcript(&component);
+        stored.contains("Needs separate recovery:")
+            && stored.contains("**Command finished**: `recover` (exit status: 0)")
     });
     assert_eq!(std::fs::read(&ledger).unwrap(), original);
-    write(&pty.master, b"n").unwrap();
+    write(&pty.master, b"recover . run --archive\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("Operation cancelled.")
+        let stored = transcript(&component);
+        stored.contains("**To apply this recovery**")
+            && stored.contains("**Command finished**: `recover run` (exit status: 0)")
     });
     assert_eq!(std::fs::read(&ledger).unwrap(), original);
-    write(&pty.master, b"recover run --archive\r").unwrap();
-    wait_for(&pty.master, &mut output, || {
-        transcript(&component).matches("# Recovery preview").count() == 2
-    });
-    write(&pty.master, b"y").unwrap();
+    let preview = transcript(&component);
+    let apply = preview
+        .lines()
+        .find(|line| line.starts_with("kvist recover . run --archive --approve sha256:"))
+        .unwrap();
+    write(&pty.master, format!("{apply}\r").as_bytes()).unwrap();
     wait_for(&pty.master, &mut output, || {
         let stored = transcript(&component);
         let result = stored.rsplit("# Recovery preview").next().unwrap();
@@ -365,7 +375,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     });
     assert!(!ledger.exists());
     assert_eq!(std::fs::read(component.join("TODOS.yaml")).unwrap(), queue);
-    write(&pty.master, b"recover run\r").unwrap();
+    write(&pty.master, b"recover . run\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).contains("# No retained run")
     });
@@ -391,13 +401,10 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     let stored = transcript(&component);
     assert!(stored.contains("task next ."), "{stored}");
     assert!(
-        stored.contains("**Readable** output.") && stored.contains("| Key | Value |"),
+        stored.contains("```json") && stored.contains("| Key | Value |"),
         "{stored}"
     );
-    assert!(
-        !stored.contains("\"report\":") && !stored.contains('\x1b'),
-        "{stored}"
-    );
+    assert!(!stored.contains('\x1b'), "{stored}");
     assert!(stored.contains("Accepted default"));
     assert!(stored.contains("answer not retained"));
     assert!(

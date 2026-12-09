@@ -55,7 +55,13 @@ all capitals.
 2. **`kvist shell [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
    - Launches the deterministic, non-conversational shell environment with
      dynamic Tab completion via `reedline`.
-   - Supports direct execution of all Kvist subcommands.
+   - Accepts the same subcommands, arguments, and flags as direct invocation,
+     with or without the leading `kvist`. Command output and approval semantics
+     are the same; the shell hosts the editor, completion and session display.
+     `cd [COMPONENT_DIR|-]` changes the shell session's effective working
+     directory (`cd` or `cd -` returns to the project root); direct invocation
+     validates and reports the target without changing the caller's directory.
+     `exit` (alias `quit`) ends the current session.
    - Exposes scriptable formats via `--format overview|text|json` and global `--json`.
 
 ### Core Command Set
@@ -69,6 +75,19 @@ all capitals.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR]`**: Read-only diagnostic of root artifacts, component
   integrity, and recovery guidance.
+- **`kvist tasks [COMPONENT_DIR] [--all] [--status STATUS]`**: Lists ready
+  tasks in queue order by default, with the total task count. `--all` includes
+  all current task phases; `--status` restricts the listing to that durable
+  status. Defaults to the current component; from the project root, it
+  lists the root component if present, or groups tasks by component
+  otherwise. `--json` returns the same selection as structured data.
+- **`kvist recover --all [--approve SHA256]`**: Previews ordinary retained-run
+  recovery across the project under one exact approval. It may finish an
+  already-prepared checkpoint or archive an authenticated, reconciled run,
+  but never resets, runs, or accepts tasks, and never manipulates shelves.
+  Unsafe runs are listed with their scoped recovery guidance. Changed plans
+  require a fresh preview; independently locked component operations that
+  fail during apply are reported as incomplete.
 - **`kvist repair [PROJECT_DIR] [--dry-run]`**: Repairs managed artifacts with
   backups, preserving every queue entry. Repairs that require human judgment
   are previewed for exact approval.

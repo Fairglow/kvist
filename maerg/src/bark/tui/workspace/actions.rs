@@ -2,9 +2,8 @@ use std::io;
 use std::path::Path;
 
 use super::super::{process::Running, storage::Transcript};
-use super::{Overlay, Screen, TerminalGuard, Workspace, menus::Page};
+use super::{Overlay, Screen, TerminalGuard, Workspace};
 use crate::{bark, cli, presentation};
-use clap::Parser;
 
 impl Workspace {
     pub(super) fn submit(&mut self, terminal: &mut Screen) -> io::Result<()> {
@@ -41,255 +40,14 @@ impl Workspace {
         self.notice.clear();
         self.last_failed = false;
         self.follow = true;
-        let (program, arguments) = sav::split_raw_command(&line).map_err(io::Error::other)?;
-        match program.as_str() {
-            "exit" | "quit" if arguments.is_empty() => self.request_quit(),
-            "shell" => self.append("Already in the Kvist workspace.\n")?,
-            "settings" if arguments.is_empty() => self.open_menu(Page::Root)?,
-            "cd" => {
-                let focus = match arguments.as_slice() {
-                    [] => None,
-                    [component] if component == "-" => None,
-                    [component] => {
-                        let normalized = component.strip_prefix("./").unwrap_or(component);
-                        if !self
-                            .state
-                            .components()
-                            .iter()
-                            .any(|known| known == normalized)
-                        {
-                            return Err(io::Error::other(format!(
-                                "unknown component `{component}`; use Tab to choose a discovered component"
-                            )));
-                        }
-                        Some(normalized.to_owned())
-                    }
-                    _ => return Err(io::Error::other("usage: cd [COMPONENT_DIR|-]")),
-                };
-                self.change_focus(focus)?;
-            }
-            "tasks" => {
-                let parsed = bark::parse_tasks_args(&arguments).map_err(io::Error::other)?;
-                let component = parsed
-                    .component
-                    .or_else(|| self.focus())
-                    .unwrap_or_else(|| ".".into());
-                let scope = self.state.scopes.get(&component).ok_or_else(|| {
-                    io::Error::other(format!("no readable queue for `{component}`; run doctor"))
-                })?;
-                let visible = crate::task_queue::current_phases(&scope.tasks);
-                let total = visible.len();
-                let ready_ids = crate::task_queue::ready_task_ids(&scope.tasks);
-                // Ready tasks are the default view; `--all` or an explicit
-                // `--status` lists the rest. The full count is always reported.
-                let ready_only = !parsed.all && parsed.status.is_none();
-                let rows: Vec<&crate::task_queue::Task> = visible
-                    .into_iter()
-                    .filter(|task| {
-                        if ready_only {
-                            ready_ids.iter().any(|id| id == task.public_id())
-                        } else {
-                            parsed.status.is_none_or(|status| status == task.status)
-                        }
-                    })
-                    .collect();
-                let mut markdown = format!("# Tasks in {}\n\n", presentation::literal(&component));
-                if ready_only {
-                    if rows.is_empty() {
-                        markdown.push_str(&format!(
-                            "No ready tasks ({} task{} total). `tasks --all` lists them all.\n",
-                            total,
-                            if total == 1 { "" } else { "s" }
-                        ));
-                    } else {
-                        markdown.push_str(&format!(
-                            "**{} of {} ready.** `run N` executes the Nth row; `tasks --all` lists the other {}.\n\n| # | Task | Phase | Title |\n| --- | --- | --- | --- |\n",
-                            rows.len(),
-                            total,
-                            total - rows.len()
-                        ));
-                        for (index, task) in rows.iter().enumerate() {
-                            markdown.push_str(&format!(
-                                "| {} | {} | {} | {} |\n",
-                                index + 1,
-                                presentation::literal(task.public_id()),
-                                task.phase_label(),
-                                presentation::literal(&task.title)
-                            ));
-                        }
-                    }
-                } else {
-                    markdown
-                        .push_str("| Task | State | Phase | Title |\n| --- | --- | --- | --- |\n");
-                    for task in rows.iter() {
-                        markdown.push_str(&format!(
-                            "| {} | {} | {} | {} |\n",
-                            presentation::literal(task.public_id()),
-                            bark::status_label(task.status),
-                            if task.status == crate::task_queue::TaskStatus::Completed {
-                                "—"
-                            } else {
-                                task.phase_label()
-                            },
-                            presentation::literal(&task.title)
-                        ));
-                    }
-                    for task in rows.iter() {
-                        if let Some(reason) = &task.blocked_reason {
-                            markdown.push_str(&format!(
-                                "\n## {}\n\n{}\n\n",
-                                presentation::literal(task.public_id()),
-                                presentation::fence(reason, "text")
-                            ));
-                        }
-                        if let Some(next) = bark::next_command_for(task, &scope.tasks, &component) {
-                            markdown.push_str(&format!(
-                                "\n**Next for {}:** {}\n",
-                                presentation::literal(task.public_id()),
-                                presentation::fence(&next, "text")
-                            ));
-                        }
-                    }
-                }
-                self.append(&markdown)?;
-            }
-            "overview" if arguments.is_empty() => self.start(vec!["status".into()])?,
-            "run" => {
-                let mut args = vec!["task".into(), "run".into()];
-                args.extend(arguments);
-                self.dispatch(args, terminal)?;
-            }
-            "help" if arguments.is_empty() => {
-                let markdown = "# Kvist workspace\n\n";
-                let mut rows = String::new();
-                for command in &self.tree.subcommands {
-                    rows.push_str(&format!(
-                        "| {} | {} |\n",
-                        presentation::literal(&command.name),
-                        presentation::literal(command.help.as_deref().unwrap_or(""))
-                    ));
-                }
-                let header = "Commands use the same grammar as `kvist COMMAND`. Component focus is inserted into the editable buffer, including `status`, but never `cd`. Bare `cd` (or `cd -`) returns to the project.\n\n| Command | Purpose |\n| --- | --- |\n";
-                self.append(&format!("{markdown}{header}{rows}\n\n{}", view_help()))?;
-            }
-            "history" => {
-                let count =
-                    bark::parse_count("history", &arguments, 20).map_err(io::Error::other)?;
-                let text = self
-                    .history
-                    .iter()
-                    .rev()
-                    .take(count)
-                    .map(|line| format!("- {}\n", presentation::literal(line)))
-                    .collect::<String>();
-                self.append(&format!("# Command history\n\n{text}"))?;
-            }
-            "journal" if arguments.is_empty() => {
-                let bytes = self.transcript.bytes();
-                let remaining = 1_048_576usize.saturating_sub(bytes);
-                let segments = self.transcript.latest() + 1;
-                let markdown = format!(
-                    "# Transcript\n\n**Directory:** {}\n\n{} segment(s). Current segment is {} bytes ({} bytes until rotation at 1 MiB).\n\nRotation: at 1 MiB the transcript splits at the next Markdown block boundary into a new segment (sequential numeric files). A single segment never exceeds 16 MiB.\n\nPageUp/PageDown browse; Ctrl+Home/End reach the ends. Source Markdown is local diagnostic history, not workflow evidence.\n",
-                    presentation::literal(&self.transcript.directory.display().to_string()),
-                    segments,
-                    bytes,
-                    remaining
-                );
-                self.append(&markdown)?;
-            }
-            "last" => {
-                let count = bark::parse_count("last", &arguments, 10).map_err(io::Error::other)?;
-                let runs = bark::runs::scan_recent_runs(&self.project, count);
-                let mut text = "# Recent runs\n\n| Component | Task | Result | Tokens in/out |\n| --- | --- | --- | --- |\n".to_owned();
-                for run in runs {
-                    text.push_str(&format!(
-                        "| {} | {} | {:?} | {:?}/{:?} |\n",
-                        presentation::literal(run.component.as_deref().unwrap_or(".")),
-                        presentation::literal(run.task_id.as_deref().unwrap_or("unknown")),
-                        run.success,
-                        run.tokens_input,
-                        run.tokens_output
-                    ));
-                }
-                self.append(&text)?;
-            }
-            "locks" if arguments.is_empty() || arguments == ["clean"] => {
-                let removed = if arguments.is_empty() {
-                    Vec::new()
-                } else {
-                    bark::locks::clean_stale()
-                };
-                let entries = bark::locks::scan();
-                let mut text = format!(
-                    "# Task locks\n\n{} stale locks removed.\n\n| Path | Task | State |\n| --- | --- | --- |\n",
-                    removed.len()
-                );
-                for entry in entries {
-                    text.push_str(&format!(
-                        "| {} | {} | {} |\n",
-                        presentation::literal(&entry.path.display().to_string()),
-                        presentation::literal(entry.task_id.as_deref().unwrap_or("unknown")),
-                        if entry.live { "live" } else { "stale" }
-                    ));
-                }
-                self.append(&text)?;
-                self.refresh();
-            }
-            "theme" => match arguments.as_slice() {
-                _ if arguments.is_empty() || arguments == ["list"] => {
-                    self.open_menu(Page::Theme)?
-                }
-                [set, value] if set == "set" => self.set_theme(value)?,
-                _ => return Err(io::Error::other("usage: theme [list|set NAME|PATH]")),
-            },
-            "prompt" if arguments.len() == 1 && self.state.find_task(&arguments[0]).is_some() => {
-                let (_, task) = self
-                    .state
-                    .find_task(&arguments[0])
-                    .ok_or_else(|| io::Error::other("task disappeared"))?;
-                let seed = bark::build_prompt_seed(task);
-                self.edit_prompt(&seed, vec!["prompt".into()], terminal)?;
-            }
-            "agent" => {
-                // Known agent subcommands are dispatched to the CLI; anything
-                // else is treated as a prompt to the embedded Skott agent.
-                let is_agent_subcommand = arguments.first().map(|arg| {
-                    matches!(
-                        arg.as_str(),
-                        "list"
-                            | "show"
-                            | "setup"
-                            | "enable"
-                            | "disable"
-                            | "remove"
-                            | "check"
-                            | "role"
-                    )
-                });
-                if is_agent_subcommand == Some(true) {
-                    let mut args = vec!["agent".into()];
-                    args.extend(arguments);
-                    self.dispatch(args, terminal)?;
-                } else if arguments.is_empty() {
-                    self.task_skott.shown = false;
-                    self.select_pane(super::ActivePane::Skott);
-                } else {
-                    self.start_agent_session(&arguments.join(" "))?;
-                }
-            }
-            _ => {
-                let mut args = vec![program];
-                args.extend(arguments);
-                self.dispatch(args, terminal)?;
-            }
-        }
-        Ok(())
+        let arguments = bark::command_arguments(&line).map_err(io::Error::other)?;
+        self.dispatch(arguments, terminal)
     }
 
-    fn dispatch(&mut self, mut arguments: Vec<String>, terminal: &mut Screen) -> io::Result<()> {
-        let parsed =
-            cli::Cli::try_parse_from(std::iter::once("kvist".to_owned()).chain(arguments.clone()));
-        let parsed = match parsed {
+    fn dispatch(&mut self, arguments: Vec<String>, terminal: &mut Screen) -> io::Result<()> {
+        use bark::commands::UtilityCommand;
+
+        let parsed = match bark::parse_arguments(&arguments) {
             Ok(parsed) => parsed,
             Err(error) => {
                 self.last_failed = error.exit_code() != 0;
@@ -304,103 +62,42 @@ impl Workspace {
             }
         };
         let json = parsed.json;
-        let Some(command) = parsed.command else {
-            return self.start(vec!["status".into()]);
-        };
-        let command = cli::normalize_task_positionals(command).map_err(io::Error::other)?;
-        if matches!(command, cli::Command::Shell { .. }) {
-            return self.append("Already in the Kvist workspace.\n");
-        }
-        if matches!(command, cli::Command::AuthoringApply { .. }) {
-            return Err(io::Error::other(
-                "internal effect application is not a workspace command",
-            ));
-        }
-        if !json
-            && let cli::Command::Recover {
-                component_dir,
-                command,
-            } = &command
-            && command.is_preview()
-        {
-            let project = crate::context::ProjectContext::resolve(Some(&self.project))
-                .map_err(io::Error::other)?;
-            let report =
-                cli::recover_request(&project, component_dir, command).map_err(io::Error::other)?;
-            if let Some(approval) = report.approval {
-                let end = arguments
-                    .iter()
-                    .position(|arg| arg == "--")
-                    .unwrap_or(arguments.len());
-                arguments.splice(end..end, ["--approve".into(), approval]);
-                self.append(&presentation::document("Recovery preview", &report.message))?;
-                self.overlay = Some(Overlay::Confirm {
-                    prompt: format!("**Apply this recovery?**\n\n{}", report.message),
-                    arguments,
-                    scroll: 0,
-                });
+        let command = parsed.command.map(cli::normalize_run_alias);
+        match &command {
+            Some(cli::Command::Utility(UtilityCommand::Exit)) => {
+                self.request_quit();
                 return Ok(());
             }
-            return self.append(&report.markdown());
-        }
-        if let Some(focus) = self.focus() {
-            let omitted = match &command {
-                cli::Command::Task {
-                    command:
-                        cli::TaskCommand::Next { component_dir }
-                        | cli::TaskCommand::Log { component_dir, .. }
-                        | cli::TaskCommand::Transition { component_dir, .. }
-                        | cli::TaskCommand::Unlock { component_dir, .. }
-                        | cli::TaskCommand::Recover { component_dir, .. }
-                        | cli::TaskCommand::Finalize { component_dir, .. },
-                }
-                | cli::Command::Component {
-                    command:
-                        cli::ComponentCommand::Validate { component_dir }
-                        | cli::ComponentCommand::Accept { component_dir, .. },
-                } => component_dir.is_none(),
-                _ => false,
-            };
-            if omitted
-                && let Some(index) = arguments
-                    .iter()
-                    .position(|arg| arg == "task" || arg == "component")
-            {
-                arguments.insert(index + 2, focus);
+            Some(cli::Command::Utility(UtilityCommand::Cd { component })) => {
+                let project = crate::context::ProjectContext {
+                    project_dir: self.project.clone(),
+                };
+                let focus = bark::commands::resolve_focus(&project, component.as_deref())
+                    .map_err(io::Error::other)?;
+                let output = bark::commands::focus_output(&focus, json);
+                self.change_focus(focus.component.map(|path| path.display().to_string()))?;
+                return self.append(&format!("{output}\n"));
             }
-        }
-        if matches!(
-            command,
-            cli::Command::Task {
-                command: cli::TaskCommand::Run { .. }
+            Some(cli::Command::AuthoringApply { .. }) => {
+                return Err(io::Error::other(
+                    "internal effect application is not a workspace command",
+                ));
             }
-        ) {
-            for flag in ["--stream", "--allow-control"] {
-                let insert_at = arguments
-                    .iter()
-                    .position(|arg| arg == "--")
-                    .unwrap_or(arguments.len());
-                if !arguments[..insert_at].iter().any(|arg| arg == flag) {
-                    arguments.insert(insert_at, flag.into());
-                }
+            Some(cli::Command::Prompt { .. }) if !json => {
+                return self.foreground(&arguments, terminal);
             }
-        }
-        if let cli::Command::Prompt { editor: true, .. } = command {
-            arguments.retain(|arg| arg != "--editor");
-            return self.edit_prompt("", arguments, terminal);
-        }
-        if matches!(
-            command,
-            cli::Command::Prompt {
-                allow_host_execution: true,
-                ..
+            Some(
+                cli::Command::Prompt { editor: true, .. }
+                | cli::Command::Prompt { task: Some(_), .. },
+            ) => {
+                return self.foreground(&arguments, terminal);
             }
-        ) {
-            return Err(io::Error::other(
-                "host execution requires the standalone interactive `kvist prompt --allow-host-execution` acknowledgement; the embedded transcript is sandbox-only",
-            ));
+            Some(cli::Command::Shell { .. }) | None if !json => {
+                return self.foreground(&arguments, terminal);
+            }
+            _ => {}
         }
-        if let Some(prompt) = bark::destructive_gate(&command) {
+        if let Some(prompt) = command.as_ref().and_then(bark::destructive_gate) {
             self.overlay = Some(Overlay::Confirm {
                 prompt: prompt.into(),
                 arguments,
@@ -408,22 +105,30 @@ impl Workspace {
             });
             return Ok(());
         }
-        if let cli::Command::Task {
+        if let Some(cli::Command::Task {
             command:
-                cli::TaskCommand::Run {
+                cli::TaskCommand::Run(cli::RunArguments {
                     component_dir,
                     task_id,
                     ..
-                },
-        } = &command
+                }),
+        }) = &command
         {
             self.ensure_can_start_command()?;
-            let progress = super::RunProgress::new(
+            let progress = match super::RunProgress::new(
                 &self.project,
                 component_dir.as_deref(),
                 task_id.as_deref(),
-            )
-            .map_err(io::Error::other)?;
+            ) {
+                Ok(progress) => Some(progress),
+                Err(error) => {
+                    self.append(&format!(
+                        "\n\nTask progress unavailable: {}\n\n",
+                        presentation::literal(&error.to_string())
+                    ))?;
+                    None
+                }
+            };
             if !json {
                 let project = crate::context::ProjectContext::resolve(Some(&self.project))
                     .map_err(io::Error::other)?;
@@ -450,10 +155,22 @@ impl Workspace {
         self.start(arguments)
     }
 
+    fn foreground(&mut self, arguments: &[String], terminal: &mut Screen) -> io::Result<()> {
+        self.ensure_can_start_command()?;
+        TerminalGuard::restore()?;
+        let result = bark::run_foreground(&self.command_directory, arguments);
+        TerminalGuard::activate()?;
+        *terminal = Screen::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
+        let status = result?;
+        self.last_failed = !status.success();
+        self.refresh();
+        self.append(&format!("\n\nForeground command: {status}\n\n"))
+    }
+
     pub(super) fn start_task_run(
         &mut self,
         arguments: Vec<String>,
-        progress: super::RunProgress,
+        progress: Option<super::RunProgress>,
     ) -> io::Result<()> {
         self.commit_frequency = Some(
             crate::config::load(&self.project)
@@ -466,34 +183,7 @@ impl Workspace {
         self.task_skott = super::TaskView::default();
         self.task_skott.feed = Some(feed);
         self.task_skott.shown = true;
-        self.task_progress = Some(progress);
-        Ok(())
-    }
-
-    fn edit_prompt(
-        &mut self,
-        seed: &str,
-        arguments: Vec<String>,
-        terminal: &mut Screen,
-    ) -> io::Result<()> {
-        TerminalGuard::restore()?;
-        let edited = bark::edit_prompt_with_seed(seed);
-        let guard = TerminalGuard::enter()?;
-        std::mem::forget(guard);
-        terminal.clear()?;
-        let prompt = edited.map_err(io::Error::other)?;
-        let mut arguments = arguments;
-        arguments.extend(["--file".into(), "-".into()]);
-        self.append(&presentation::document(
-            "Authored prompt",
-            &presentation::fence(&prompt, "markdown"),
-        ))?;
-        self.authored_prompt = Some(prompt);
-        self.overlay = Some(Overlay::Confirm {
-            prompt: "submit authored prompt".into(),
-            arguments,
-            scroll: 0,
-        });
+        self.task_progress = progress;
         Ok(())
     }
 
@@ -519,11 +209,24 @@ impl Workspace {
         self.ensure_can_start_command()?;
         self.capture_failed = false;
         self.follow = true;
-        self.streams = std::array::from_fn(|_| {
-            super::super::process::Stream::with_redactions(self.redactions.clone())
+        let structured = bark::parse_arguments(&arguments).is_ok_and(|parsed| {
+            parsed.json
+                || matches!(
+                    parsed.command,
+                    Some(cli::Command::Status {
+                        format: crate::status::StatusFormat::Json,
+                        ..
+                    })
+                )
+        });
+        self.streams = std::array::from_fn(|index| {
+            super::super::process::Stream::with_redactions(
+                self.redactions.clone(),
+                index == 0 && structured,
+            )
         });
         self.running = Some(Running::spawn_with_feed(
-            &self.project,
+            &self.command_directory,
             &arguments,
             feed,
             self.authored_prompt.take(),
@@ -571,6 +274,7 @@ impl Workspace {
             preferences.save(&self.project)?;
         }
         self.preferences = preferences;
+        self.command_directory = scope;
         *self
             .focus
             .lock()
@@ -595,22 +299,8 @@ impl Workspace {
                 "wait for the running command before changing appearance settings",
             ));
         }
-        let value = match bark::theme::match_preference(value) {
-            bark::theme::Preference::Path(path) => {
-                path.canonicalize()?.to_string_lossy().into_owned()
-            }
-            _ => value.to_owned(),
-        };
-        let theme = match bark::theme::match_preference(&value) {
-            bark::theme::Preference::Dark => bark::Theme::dark(),
-            bark::theme::Preference::Light => bark::Theme::light(),
-            bark::theme::Preference::Named(id) => bark::Theme::by_id(id),
-            bark::theme::Preference::Path(path) => {
-                bark::Theme::by_id(bark::theme::load_theme_file(&path).map_err(io::Error::other)?)
-            }
-        };
         super::super::storage::private_directory(&self.project.join(".kvist"))?;
-        bark::theme::save_preference(&self.project, &value).map_err(io::Error::other)?;
+        let theme = bark::commands::set_theme(&self.project, value).map_err(io::Error::other)?;
         self.theme = theme;
         self.dirty = true;
         self.append(&format!(

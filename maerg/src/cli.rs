@@ -7,6 +7,8 @@ use std::{
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+pub use crate::bark::commands::UtilityCommand;
+
 use crate::{
     KvistError, Result, component_documents, config, context, convert, discovery, help::HelpTopic,
     import, init, model_settings, project_state, prompt_input, repair, reverse_discovery, status,
@@ -164,24 +166,23 @@ pub enum RecoveryCommand {
     },
 }
 
-impl RecoveryCommand {
-    pub(crate) fn is_preview(&self) -> bool {
-        matches!(
-            self,
-            Self::Run { approve: None, .. }
-                | Self::Baseline { approve: None }
-                | Self::Attempts { approve: None }
-                | Self::Contract { approve: None, .. }
-                | Self::Task { approve: None, .. }
-        )
-    }
-}
-
-pub(crate) fn recover_request(
+fn recover_request(
     project: &context::ProjectContext,
-    component_dir: &Path,
-    command: &RecoveryCommand,
+    component_dir: Option<&Path>,
+    command: Option<&RecoveryCommand>,
+    all: bool,
+    approve: Option<&str>,
 ) -> Result<task_commands::RecoveryReport> {
+    let (component_dir, command) = match (component_dir, command, all, approve) {
+        (None, None, true, approve) => {
+            return task_commands::recover_project(&project.project_dir, approve);
+        }
+        (Some(component_dir), Some(command), false, None) => (component_dir, command),
+        _ => return Err(usage_error(
+            "use `kvist recover --all [--approve SHA256]` or `kvist recover COMPONENT OPERATION`"
+                .into(),
+        )),
+    };
     let component = project.resolve_component(Some(component_dir))?;
     match command {
         RecoveryCommand::Run {
@@ -323,12 +324,27 @@ pub enum Command {
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
     },
-    /// Diagnose or recover retained component workflow state.
+    /// Diagnose or recover retained workflow state.
     Recover {
-        #[arg(value_name = "COMPONENT_DIR")]
-        component_dir: PathBuf,
+        #[arg(
+            value_name = "COMPONENT_DIR",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        component_dir: Option<PathBuf>,
+        /// Preview recoverable retained runs across the project.
+        #[arg(long)]
+        all: bool,
+        /// Apply the exact project-wide recovery preview.
+        #[arg(
+            long,
+            value_name = "SHA256",
+            requires = "all",
+            conflicts_with = "component_dir"
+        )]
+        approve: Option<String>,
         #[command(subcommand)]
-        command: RecoveryCommand,
+        command: Option<RecoveryCommand>,
     },
     /// Recover artifacts with backups, without removing tasks.
     Repair {
@@ -373,15 +389,18 @@ pub enum Command {
     /// Execute a custom prompt under supervision.
     Prompt {
         /// Custom prompt text. Conflicts with --file and --editor.
-        #[arg(value_name = "PROMPT", conflicts_with_all = ["file", "editor"])]
+        #[arg(value_name = "PROMPT", conflicts_with_all = ["file", "editor", "task"])]
         prompt: Option<String>,
         /// Read the prompt from a UTF-8 file; use `-` for standard input.
         /// Read operator-authored text from stdin (`-`); files are not attached.
-        #[arg(short, long, value_name = "-", conflicts_with_all = ["prompt", "editor"])]
+        #[arg(short, long, value_name = "-", conflicts_with_all = ["prompt", "editor", "task"])]
         file: Option<PathBuf>,
         /// Author the prompt in VISUAL, EDITOR, or vi.
-        #[arg(long, conflicts_with_all = ["prompt", "file"])]
+        #[arg(long, conflicts_with_all = ["prompt", "file", "task"])]
         editor: bool,
+        /// Author and review a prompt seeded from a task's context.
+        #[arg(long, value_name = "TASK_ID")]
+        task: Option<String>,
         /// The role profile context to use (developer, architect, security-reviewer).
         #[arg(long, default_value = "developer")]
         role: String,
@@ -407,6 +426,7 @@ pub enum Command {
     /// progress, and the exact next action for anything that needs it.
     /// Defaults to the human-friendly report; `--format text|json` gives
     /// the stable report forms for scripts.
+    #[command(visible_alias = "overview")]
     Status {
         /// Component to inspect in detail, or a project directory to inspect.
         /// Literal `.` selects the root component.
@@ -457,19 +477,10 @@ pub enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
-    /// Inspect or clean task locks in the user-state directory.
-    ///
-    /// The interactive shell dispatches `locks` as a builtin before a line is
-    /// re-parsed by clap, so this variant is hidden from help and completion
-    /// (the shell's `locks` builtin is the user-facing surface); it is retained
-    /// so the destructive-confirmation gate can name `locks clean` and the
-    /// standalone CLI can still execute it.
-    #[command(hide = true)]
-    Locks {
-        /// Remove stale (non-live) lock files; requires confirmation.
-        #[arg(long)]
-        clean: bool,
-    },
+    /// Run ready work; shorthand for `task run`.
+    Run(RunArguments),
+    #[command(flatten)]
+    Utility(UtilityCommand),
     /// Generate shell completion scripts on stdout.
     Completions {
         /// Target shell for completion generation.
@@ -810,20 +821,7 @@ pub enum TaskCommand {
     /// Phase IDs are not selectors. Without a task ID, execute ready tasks
     /// continuously with the configured checkpoint policy. Decisions hold
     /// dependent work, not independent ready tasks. No confirmation is needed.
-    Run {
-        /// Component directory; omit to run ready work across the project.
-        #[arg(value_name = "COMPONENT_DIR")]
-        component_dir: Option<PathBuf>,
-        /// Exact task ID or numbered ready task; omit for continuous work.
-        #[arg(value_name = "TASK_ID")]
-        task_id: Option<String>,
-        /// Optional flag to stream agent stdout and stderr directly to the console.
-        #[arg(long)]
-        stream: bool,
-        /// Enable a private local cancel/guidance capability for this task attempt.
-        #[arg(long)]
-        allow_control: bool,
-    },
+    Run(RunArguments),
     /// View the raw execution log of an agent task attempt.
     ///
     /// Form: `kvist task log [COMPONENT_DIR] TASK_ID` where COMPONENT_DIR
@@ -986,6 +984,7 @@ impl std::fmt::Display for CommandOutput {
 /// This dispatch layer deliberately contains no process handling; callers can
 /// test command behavior and choose how errors are presented.
 pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
+    let command = command.map(normalize_run_alias);
     let json_agent_command = if json {
         match &command {
             Some(Command::Agent { command }) => Some(match command {
@@ -1012,6 +1011,7 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         || matches!(
             &command,
             Some(Command::Completions { .. } | Command::AuthoringApply { .. })
+                | Some(Command::Utility(UtilityCommand::Cd { .. }))
                 | Some(Command::Status {
                     format: status::StatusFormat::Text | status::StatusFormat::Json,
                     ..
@@ -1074,6 +1074,17 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             .map(CommandOutput::message);
     }
     let command = normalize_task_positionals(command)?;
+    if io::stdin().is_terminal()
+        && io::stderr().is_terminal()
+        && let Some(action) = crate::bark::destructive_gate(&command)
+        && !crate::bark::confirm(&format!("confirm {action}? [y/N] "))
+    {
+        return Ok(CommandOutput::message(if json {
+            r#"{"status":"cancelled","message":"Operation cancelled."}"#
+        } else {
+            "Operation cancelled."
+        }));
+    }
     if json {
         match command {
             Command::Convert { project_dir } => convert::convert(&project_dir).map(|outcome| {
@@ -1160,13 +1171,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 prompt,
                 file,
                 editor,
+                task,
                 role,
                 model,
                 reasoning_effort,
                 allow_host_execution,
                 ..
             } => {
-                let resolved_prompt = prompt_input::resolve(prompt, file.as_deref(), editor)?;
+                let resolved_prompt = resolve_prompt_input(prompt, file.as_deref(), editor, task)?;
                 // `--json` runs the standalone skott in headless mode; the
                 // NDJSON event stream is the complete machine-readable output of
                 // the run.
@@ -1327,9 +1339,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     "status":"success","command":"decision","result":result,
                 }).to_string()))
             }
-            Command::Recover { component_dir, command } => {
+            Command::Recover { component_dir, command, all, approve } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let result = recover_request(&project, &component_dir, &command).map_err(|error| {
+                let result = recover_request(&project, component_dir.as_deref(), command.as_ref(), all, approve.as_deref()).map_err(|error| {
                     KvistError::JsonCommandFailure {
                         output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
                     }
@@ -1501,12 +1513,12 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 )))
             }
             Command::Task {
-                command: TaskCommand::Run {
+                command: TaskCommand::Run(RunArguments {
                     component_dir,
                     task_id,
                     stream,
                     allow_control,
-                },
+                }),
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let (component, message) = task_commands::run_selection(
@@ -1756,9 +1768,8 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     r#"{{"status":"success","command":"help","topic":{topic_json},"text":{text_json}}}"#
                 )))
             }
-            Command::Locks { clean } => Ok(CommandOutput::message(
-                crate::bark::locks_command_output(clean),
-            )),
+            Command::Utility(command) => crate::bark::commands::execute(command, true),
+            Command::Run(_) => unreachable!("run was normalized"),
             // Dispatched above before presentation handling; retained so the
             // match stays total and the JSON branch never sees it.
             Command::AuthoringApply {
@@ -1773,9 +1784,17 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Recover {
                 component_dir,
                 command,
+                all,
+                approve,
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let report = recover_request(&project, &component_dir, &command)?;
+                let report = recover_request(
+                    &project,
+                    component_dir.as_deref(),
+                    command.as_ref(),
+                    all,
+                    approve.as_deref(),
+                )?;
                 if report.is_partial() {
                     Err(KvistError::VcsCommitFailed {
                         reason: report.markdown(),
@@ -1835,13 +1854,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 prompt,
                 file,
                 editor,
+                task,
                 role,
                 model,
                 reasoning_effort,
                 allow_host_execution,
                 multi_turn,
             } => {
-                let resolved_prompt = prompt_input::resolve(prompt, file.as_deref(), editor)?;
+                let resolved_prompt = resolve_prompt_input(prompt, file.as_deref(), editor, task)?;
                 // With a terminal, the standalone skott shell runs the prompt
                 // in the sandbox by default (multi-turn); --allow-host-execution opts
                 // into the interactive host escape. Without a terminal the same shell
@@ -2014,7 +2034,12 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Shell { path } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                crate::bark::run_shell(&project.project_dir)?;
+                let directory = if path.is_some() {
+                    project.project_dir.clone()
+                } else {
+                    context::current_dir()?
+                };
+                crate::bark::run_shell_at(&project.project_dir, &directory)?;
                 Ok(CommandOutput::none())
             }
             Command::Init { path } => {
@@ -2176,12 +2201,12 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Task {
                 command:
-                    TaskCommand::Run {
+                    TaskCommand::Run(RunArguments {
                         component_dir,
                         task_id,
                         stream,
                         allow_control,
-                    },
+                    }),
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 if can_prompt_for_run_policy()
@@ -2382,9 +2407,8 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 Ok(CommandOutput::message(script))
             }
             Command::Help { topic } => Ok(CommandOutput::message(crate::help::render(topic))),
-            Command::Locks { clean } => Ok(CommandOutput::message(
-                crate::bark::locks_command_output(clean),
-            )),
+            Command::Utility(command) => crate::bark::commands::execute(command, false),
+            Command::Run(_) => unreachable!("run was normalized"),
             // Dispatched above before presentation handling; retained so the
             // match stays total and the plain branch never sees it.
             Command::AuthoringApply {
@@ -2394,6 +2418,44 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
                 .map(CommandOutput::message),
         }
+    }
+}
+
+/// Options shared by `run` and `task run`.
+#[derive(Debug, clap::Args)]
+pub struct RunArguments {
+    /// Component directory; omit to run ready work across the project.
+    #[arg(value_name = "COMPONENT_DIR")]
+    pub component_dir: Option<PathBuf>,
+    /// Exact task ID or numbered ready task; omit for continuous work.
+    #[arg(value_name = "TASK_ID")]
+    pub task_id: Option<String>,
+    /// Stream agent stdout and stderr directly to the console.
+    #[arg(long)]
+    pub stream: bool,
+    /// Enable a private local cancel/guidance capability for this task attempt.
+    #[arg(long)]
+    pub allow_control: bool,
+}
+
+pub(crate) fn normalize_run_alias(command: Command) -> Command {
+    match command {
+        Command::Run(arguments) => Command::Task {
+            command: TaskCommand::Run(arguments),
+        },
+        command => command,
+    }
+}
+
+fn resolve_prompt_input(
+    prompt: Option<String>,
+    file: Option<&Path>,
+    editor: bool,
+    task: Option<String>,
+) -> Result<String> {
+    match task {
+        Some(task) => crate::bark::author_task_prompt(&task),
+        None => prompt_input::resolve(prompt, file, editor),
     }
 }
 
@@ -2572,7 +2634,7 @@ fn bare_invocation(json: bool) -> Result<CommandOutput> {
                     Err(error)
                 }
             })?;
-        crate::bark::run_shell(&directory)?;
+        crate::bark::run_shell_at(&directory, &context::current_dir()?)?;
         return Ok(CommandOutput::none());
     }
     match context::ProjectContext::resolve(None) {
@@ -2776,11 +2838,7 @@ fn delegate_interactive_prompt(
         reason: format!("could not start skott: {reason}"),
     })?;
 
-    let current_dir = std::env::current_dir().map_err(|source| KvistError::Io {
-        operation: "determine current project directory",
-        path: PathBuf::from("."),
-        source,
-    })?;
+    let current_dir = context::ProjectContext::resolve(None)?.project_dir;
     let config = crate::config::load(&current_dir)?;
     let role_config = resolve_role_config(&config, role_name)?;
     // Preselect the model the role is configured to use; an explicit `--model`
@@ -2849,11 +2907,7 @@ fn run_headless_prompt(
         reason: format!("could not start skott: {reason}"),
     })?;
 
-    let current_dir = std::env::current_dir().map_err(|source| KvistError::Io {
-        operation: "determine current project directory",
-        path: PathBuf::from("."),
-        source,
-    })?;
+    let current_dir = context::ProjectContext::resolve(None)?.project_dir;
     let config = crate::config::load(&current_dir)?;
     let role_config = resolve_role_config(&config, role_name)?;
     // Preselect the model the role is configured to use; an explicit `--model`
@@ -3439,12 +3493,12 @@ mod tests {
 
         let Some(Command::Task {
             command:
-                TaskCommand::Run {
+                TaskCommand::Run(RunArguments {
                     component_dir,
                     task_id,
                     stream,
                     ..
-                },
+                }),
         }) = cli.command
         else {
             panic!("expected task run command");
@@ -3462,12 +3516,12 @@ mod tests {
 
         let Some(Command::Task {
             command:
-                TaskCommand::Run {
+                TaskCommand::Run(RunArguments {
                     component_dir,
                     task_id,
                     stream,
                     ..
-                },
+                }),
         }) = cli.command
         else {
             panic!("expected task run command");
@@ -3485,12 +3539,12 @@ mod tests {
 
         let Some(Command::Task {
             command:
-                TaskCommand::Run {
+                TaskCommand::Run(RunArguments {
                     component_dir,
                     task_id,
                     stream,
                     ..
-                },
+                }),
         }) = cli.command
         else {
             panic!("expected task run command");
@@ -3507,11 +3561,11 @@ mod tests {
             .expect("task run without component is valid");
         let Some(Command::Task {
             command:
-                TaskCommand::Run {
+                TaskCommand::Run(RunArguments {
                     component_dir,
                     task_id,
                     ..
-                },
+                }),
         }) = cli.command
         else {
             panic!("expected task run command");
@@ -3521,8 +3575,20 @@ mod tests {
     }
 
     #[test]
-    fn shelves_have_no_recovery_commands() {
-        assert!(Cli::try_parse_from(["kvist", "recover", "--all"]).is_err());
+    fn project_recovery_does_not_restore_manual_shelf_commands() {
+        assert!(matches!(
+            Cli::try_parse_from(["kvist", "recover", "--all", "--approve", "token"])
+                .unwrap()
+                .command,
+            Some(Command::Recover {
+                component_dir: None,
+                command: None,
+                all: true,
+                approve: Some(_)
+            })
+        ));
+        assert!(Cli::try_parse_from(["kvist", "recover", "--all", "src"]).is_err());
+        assert!(Cli::try_parse_from(["kvist", "recover", "src", "--approve", "token"]).is_err());
         assert!(
             Cli::try_parse_from(["kvist", "recover", "src", "shelf", "item", "restart"]).is_err()
         );
@@ -3767,6 +3833,8 @@ mod tests {
             "tree",
             "doctor",
             "status",
+            "tasks",
+            "recover",
             "task",
             "component",
             "agent",
@@ -3778,10 +3846,7 @@ mod tests {
                 "help should mention {expected} command"
             );
         }
-        assert!(
-            !help.contains("overview"),
-            "overview is merged into status and must not appear as a command"
-        );
+        assert!(help.contains("[alias: overview]"));
         assert!(
             !help.contains("vcs"),
             "vcs commit-accepted moved under component commit"

@@ -495,7 +495,7 @@ pub fn save_preference(project_dir: &Path, value: &str) -> Result<(), KvistError
 }
 
 /// Loads an optional user theme once; only absence is silently ignored.
-fn load_user_theme_file() {
+pub(super) fn load_user_theme_file() {
     static LOADED: OnceLock<()> = OnceLock::new();
     if LOADED.get().is_some() {
         return;

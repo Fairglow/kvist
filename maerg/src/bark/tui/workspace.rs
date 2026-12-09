@@ -61,7 +61,7 @@ enum Overlay {
         prompt: String,
         approval: Box<crate::task_commands::RunPolicyApproval>,
         arguments: Vec<String>,
-        progress: RunProgress,
+        progress: Option<RunProgress>,
         scroll: usize,
     },
     Details {
@@ -74,6 +74,7 @@ enum Overlay {
 
 pub(super) struct Workspace {
     project: PathBuf,
+    command_directory: PathBuf,
     focus: Arc<Mutex<Option<String>>>,
     tree: CommandNode,
     state: DynamicState,
@@ -137,6 +138,11 @@ struct TerminalGuard;
 
 impl TerminalGuard {
     fn enter() -> io::Result<Self> {
+        Self::activate()?;
+        Ok(Self)
+    }
+
+    fn activate() -> io::Result<()> {
         enable_raw_mode()?;
         if let Err(error) = execute!(
             io::stdout(),
@@ -153,7 +159,7 @@ impl TerminalGuard {
             );
             return Err(error);
         }
-        Ok(Self)
+        Ok(())
     }
 
     fn restore() -> io::Result<()> {
@@ -174,11 +180,18 @@ impl Drop for TerminalGuard {
     }
 }
 
-pub(crate) fn run(project: &Path) -> Result<()> {
+pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
     sav::install_handler();
     let result = (|| {
         let (diagnostics, _logging) = crate::logging::WorkspaceDiagnostics::enter();
         let mut workspace = Workspace::new(project)?;
+        let context = crate::context::ProjectContext {
+            project_dir: project.to_path_buf(),
+        };
+        if let Some(component) = super::super::initial_component(&context, directory) {
+            workspace.change_focus(Some(component))?;
+        }
+        workspace.command_directory = directory.to_path_buf();
         let _guard = TerminalGuard::enter()?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         // Seed the transcript wrap width from the real terminal size so the
@@ -349,6 +362,7 @@ impl Workspace {
             state: DynamicState::load(&project),
             theme: crate::bark::Theme::resolve(&project),
             status: StatusContext::load(&project),
+            command_directory: project.clone(),
             project,
             focus,
             tree,
@@ -707,11 +721,14 @@ impl Workspace {
             }
             self.task_skott.feed.take();
             self.last_failed = self.capture_failed || !status.success();
-            let command = self
+            let label = self
                 .running
                 .as_ref()
-                .and_then(|run| run.command_label.as_deref())
-                .map_or_else(String::new, |label| format!(": `{label}`"));
+                .and_then(|run| run.command_label.as_deref());
+            if status.success() && label == Some("theme set") {
+                self.theme = crate::bark::Theme::resolve(&self.project);
+            }
+            let command = label.map_or_else(String::new, |label| format!(": `{label}`"));
             let detail = if self.capture_failed {
                 " Output capture was incomplete; inspect the retained evidence."
             } else if self.task_progress.is_some() {

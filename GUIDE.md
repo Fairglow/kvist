@@ -598,17 +598,16 @@ so hidden work is never silently dropped; `tasks --all` (or an explicit
 you can run a task by its row number without typing its ID:
 
 ```bash
-tasks            # ready tasks, numbered; row 1 is the next task
-tasks --all      # every task with its state
-run 1            # run the next task (row 1)
-run 3            # run the third ready task
+kvist tasks            # ready tasks, numbered; row 1 is the next task
+kvist tasks --all      # every task with its state
+kvist run COMPONENT 1 # run the next task in the component
+kvist run COMPONENT 3 # run its third ready task
 ```
 
-In the shell the component comes from focus, so `run 3` targets the focused
-component. On the command line the component is explicit: `kvist task run
-<component> 3`. A bare positive integer is a 1-based ready position; an exact
-task ID always wins, so a real ID that happens to be all digits is never
-mistaken for a position.
+The same commands work in the Kvist shell, with or without the `kvist` prefix.
+`kvist run` is shorthand for `kvist task run`. A bare positive integer in the
+task slot is a 1-based ready position; an exact task ID always wins, so a real
+ID that happens to be all digits is never mistaken for a position.
 
 **Already-implemented work.** When a task's work already exists — because it was
 done outside Kvist, or a previous run finished it — the supervised agent checks

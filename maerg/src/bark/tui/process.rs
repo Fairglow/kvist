@@ -132,11 +132,6 @@ impl Running {
         let mut child = command
             .args(arguments)
             .current_dir(directory)
-            .env("NO_COLOR", "1")
-            .env("CLICOLOR", "0")
-            .env_remove("CLICOLOR_FORCE")
-            .env("KVIST_NO_PAGER", "1")
-            .env("TERM", "dumb")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -279,6 +274,7 @@ pub(super) struct Stream {
     pending: String,
     redactions: Vec<String>,
     redactor: crate::agent::redaction::StreamRedactor,
+    structured: bool,
 }
 
 /// Render a captured line with terminal carriage-return semantics.
@@ -318,17 +314,18 @@ fn collapse_cr(line: &str) -> String {
 
 impl Default for Stream {
     fn default() -> Self {
-        Self::with_redactions(Vec::new())
+        Self::with_redactions(Vec::new(), false)
     }
 }
 
 impl Stream {
-    pub(super) fn with_redactions(redactions: Vec<String>) -> Self {
+    pub(super) fn with_redactions(redactions: Vec<String>, structured: bool) -> Self {
         let redactor = crate::agent::redaction::StreamRedactor::new(&redactions);
         Self {
             pending: String::new(),
             redactions,
             redactor,
+            structured,
         }
     }
 
@@ -345,13 +342,21 @@ impl Stream {
                 let mut stream = serde_json::Deserializer::from_str(&self.pending)
                     .into_iter::<serde_json::Value>();
                 match stream.next() {
-                    Some(Ok(_)) => {
+                    Some(Ok(value)) => {
                         let end = stream.byte_offset();
                         let record: String = self.pending.drain(..end).collect();
-                        output.push_str(&crate::presentation::report_redacted(
-                            &record,
-                            &self.redactions,
-                        ));
+                        if self.structured {
+                            output.push_str(&crate::presentation::structured_report(
+                                &record,
+                                value,
+                                &self.redactions,
+                            ));
+                        } else {
+                            output.push_str(&crate::presentation::report_redacted(
+                                &record,
+                                &self.redactions,
+                            ));
+                        }
                         output.push_str("\n\n");
                         continue;
                     }
@@ -436,7 +441,7 @@ mod tests {
     #[test]
     fn ordinary_multiline_secrets_remain_redacted_across_lines_and_chunks() {
         for chunks in [vec!["line\nsecret\n"], vec!["li", "ne\nse", "cret\n"]] {
-            let mut stream = Stream::with_redactions(vec!["line\nsecret".into()]);
+            let mut stream = Stream::with_redactions(vec!["line\nsecret".into()], false);
             let mut output = String::new();
             for chunk in chunks {
                 output.push_str(&stream.push(chunk).unwrap());
@@ -449,7 +454,8 @@ mod tests {
 
     #[test]
     fn pretty_json_and_cross_delta_secrets_remain_readable_and_redacted() {
-        let mut stream = Stream::with_redactions(vec!["top_secret".into(), "line\nsecret".into()]);
+        let mut stream =
+            Stream::with_redactions(vec!["top_secret".into(), "line\nsecret".into()], false);
         assert!(
             stream
                 .push("{\n \"report\": \"# Review\\nline\\n")

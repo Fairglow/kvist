@@ -16,7 +16,7 @@ use std::time::SystemTime;
 use crate::project_state;
 
 /// One discovered execution run.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RecentRun {
     /// Relative component path of the run; `None` for the project root.
     pub component: Option<String>,

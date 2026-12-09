@@ -3,6 +3,8 @@
 use super::*;
 use crate::file_io::write_new_bytes_atomically;
 
+mod project;
+pub(crate) use project::recover_project;
 pub(in crate::task_commands) mod retry_all;
 pub(crate) use retry_all::recover as recover_all_task_retries;
 

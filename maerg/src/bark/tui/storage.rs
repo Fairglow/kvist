@@ -87,6 +87,7 @@ fn block_boundary(source: &str) -> Option<usize> {
                     if range.end > SEGMENT_BYTES {
                         return before.or((range.end <= DOCUMENT_BYTES).then_some(range.end));
                     }
+
                     before = Some(range.end);
                 }
             }
@@ -94,6 +95,24 @@ fn block_boundary(source: &str) -> Option<usize> {
         }
     }
     before
+}
+
+pub(in crate::bark) fn command_history(scope: &Path) -> io::Result<Option<Vec<String>>> {
+    read_history(&scope.join(".kvist/transcript"))
+}
+
+fn read_history(directory: &Path) -> io::Result<Option<Vec<String>>> {
+    match read_private(&directory.join("commands.json"), SEGMENT_BYTES) {
+        Ok(text) => {
+            let history: Vec<String> = serde_json::from_str(&text).map_err(io::Error::other)?;
+            if history.len() > 500 || history.iter().any(|line| line.len() > 8192) {
+                return Err(io::Error::other("command history exceeds its bounds"));
+            }
+            Ok(Some(history))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) struct Transcript {
@@ -155,10 +174,6 @@ impl Transcript {
 
     pub(super) fn latest(&self) -> u64 {
         self.latest
-    }
-
-    pub(super) fn bytes(&self) -> usize {
-        self.bytes
     }
 
     pub(super) fn read(&self, sequence: u64) -> io::Result<String> {
@@ -250,18 +265,7 @@ impl Transcript {
     }
 
     pub(super) fn history(&self) -> io::Result<Vec<String>> {
-        let path = self.directory.join("commands.json");
-        match read_private(&path, SEGMENT_BYTES) {
-            Ok(text) => {
-                let history: Vec<String> = serde_json::from_str(&text).map_err(io::Error::other)?;
-                if history.len() > 500 || history.iter().any(|line| line.len() > 8192) {
-                    return Err(io::Error::other("command history exceeds its bounds"));
-                }
-                Ok(history)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error),
-        }
+        Ok(read_history(&self.directory)?.unwrap_or_default())
     }
 
     pub(super) fn save_history(&self, history: &[String]) -> io::Result<()> {

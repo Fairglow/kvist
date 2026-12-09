@@ -79,10 +79,14 @@ impl ComponentPrefill {
     }
 
     fn available(&self, line: &str, cursor: usize, consume: bool) -> bool {
+        // An executable prefix marks a literal CLI command, not shorthand.
+        if line.split_whitespace().next() == Some("kvist") {
+            return false;
+        }
         let Some(position) = component_position(&self.root, line, cursor) else {
             return false;
         };
-        if position.command == ["cd"] {
+        if position.command == ["cd"] || position.command == ["recover"] {
             return false;
         }
         let Ok(mut inserted) = self.inserted.lock() else {
@@ -168,7 +172,7 @@ impl Highlighter for ComponentPrefill {
 }
 
 fn bare_status(line: &str, cursor: usize) -> bool {
-    cursor == line.len() && line.trim() == "status"
+    cursor == line.len() && matches!(line.trim(), "status" | "overview")
 }
 
 fn collect_words(node: &CommandNode, words: &mut BTreeSet<String>) {
@@ -296,12 +300,34 @@ mod tests {
     #[test]
     fn cd_never_prefills_including_reedline_abbreviation_and_highlight_hooks() {
         let prefill = prefill(Some("maerg"));
-        for line in ["cd", "cd ", "cd -", "cd beta "] {
+        for line in [
+            "cd",
+            "cd ",
+            "cd -",
+            "cd beta ",
+            "recover ",
+            "kvist recover ",
+        ] {
             prefill.highlight(line, line.len());
             assert!(!prefill.break_signal().load(Ordering::Relaxed), "{line}");
             assert_eq!(prefill.insertion(line, line.len()), None, "{line}");
         }
         assert!(!prefill.should_expand_abbr("cd ", 0, AbbrExpandContext::WordAbbreviation));
+    }
+
+    #[test]
+    fn prefixed_cli_commands_are_never_rewritten() {
+        let prefill = prefill(Some("maerg"));
+        for line in [
+            "kvist status",
+            "kvist --json status ",
+            "kvist tasks --all --json ",
+            "kvist task run ",
+        ] {
+            prefill.highlight(line, line.len());
+            assert!(!prefill.break_signal().load(Ordering::Relaxed), "{line}");
+            assert_eq!(prefill.insertion(line, line.len()), None, "{line}");
+        }
     }
 
     #[test]
@@ -532,9 +558,9 @@ mod tests {
         assert!(matches!(
             parsed.command,
             Some(crate::cli::Command::Task {
-                command: crate::cli::TaskCommand::Run {
+                command: crate::cli::TaskCommand::Run(crate::cli::RunArguments {
                     component_dir: component, ..
-                }
+                })
             }) if component.as_deref() == Some(std::path::Path::new("./-child"))
         ));
         prefill.begin_submission();
