@@ -10,6 +10,99 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "detached-contract-fixture-retry-implementation"
+    item: "detached-contract-fixture-retry"
+    title: "Reverify an independently corrected detached contract fixture"
+    description: "Expose retained failures in status. Admit the exact committed suite for an explicit item retry and retain the original failure; keep bulk runs and uncorrected fixtures held."
+    context: "The operator requested selected-run consent for independently corrected tests. Do not infer any product decision or change the shared-checkout recovery command."
+    purpose: "Unblock real fixture defects without waiving public assertions or scheduling a dummy source change."
+    expected_outcome: "An explicit retry verifies only the corrected suite; original assertion evidence and unrelated private work survive."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "task_commands::contract_gate::tests::selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite"
+      - "task_commands::checkpoint::shelves::tests::selected_fixture_replay_replaces_only_the_held_suite"
+    timestamps:
+      created_at: "2026-12-09T19:35:57Z"
+      updated_at: "2026-12-09T19:35:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-contract-fixture-retry-contract-tests"
+    item: "detached-contract-fixture-retry"
+    title: "Verify detached fixture retry from the public CLI"
+    description: "Independently exercise a plain bulk run and a selected run after a committed fixture correction; observe the original hold, verification verdict and later phase eligibility."
+    purpose: "Prove the retry requires neither a fixture approval command nor a source edit."
+    expected_outcome: "Status and bulk runs explain the hold. The selected run reverifies the named cases before allowing a later phase."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "detached-contract-fixture-retry-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-09T19:35:57Z"
+      updated_at: "2026-12-09T19:35:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-contract-fixture-retry-source-review"
+    item: "detached-contract-fixture-retry"
+    title: "Review detached fixture admission and replay"
+    description: "Compare status, selected-run consent, parked suite replacement and fresh verification with the independent public results."
+    purpose: "Identify replay and task-state discrepancies before the specialist audit."
+    expected_outcome: "The independent review records concrete findings or evidence limits."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "detached-contract-fixture-retry-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-09T19:35:57Z"
+      updated_at: "2026-12-09T19:35:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-contract-fixture-retry-security-audit"
+    item: "detached-contract-fixture-retry"
+    title: "Audit detached fixture consent and replay boundaries"
+    description: "Independently inspect the provenance of replacement bytes and verify that a bulk run or edited private checkout cannot authorize a correction."
+    purpose: "Keep fixture recovery separate from execution approval and assertion waivers."
+    expected_outcome: "The audit retains any gaps in evidence binding or scope enforcement."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "detached-contract-fixture-retry-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-09T19:35:57Z"
+      updated_at: "2026-12-09T19:35:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-contract-fixture-retry-compliance-review"
+    item: "detached-contract-fixture-retry"
+    title: "Compare detached fixture retry evidence with intent"
+    description: "Obtain clean-slate observations, then independently compare them and test evidence with the approved intent without reading source."
+    purpose: "Preserve independent verification and human arbitration."
+    expected_outcome: "The review records correspondence and discrepancies without accepting the implementation."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "detached-contract-fixture-retry-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-09T19:35:57Z"
+      updated_at: "2026-12-09T19:35:57Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "contract-fixture-recovery-implementation"
     item: "contract-fixture-recovery"
     title: "Reconcile exact shared public-contract fixture corrections"

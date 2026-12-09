@@ -360,7 +360,8 @@ mod tests {
         let reason = "Use the fixture outcome for the current lane";
         let secret = || Ok(b"fixture recovery secret".to_vec());
         let preview = || review(&context, &queue, &queue_digest, &held, reason, None, secret);
-        let ready = |phase| ready_with_secret(&context, context.source(), phase, &queue, secret);
+        let ready =
+            |phase| ready_with_secret(&context, context.source(), phase, &queue, None, secret);
         assert!(
             preview().is_err(),
             "the old suite needs a linked development fix"

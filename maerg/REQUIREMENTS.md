@@ -306,6 +306,12 @@ strict structural templates:
    complete the task, waive an assertion, grant execution authority, or
    release dependent work before fresh approved verification passes. Verify
    rejection of changed inputs, untrusted approvals, and a failing retry.
+   For detached runs, an explicit run of the affected delivery item MUST
+   suffice to reverify an independently corrected suite committed to the
+   publishing branch under current execution approval. Bulk runs MUST NOT
+   infer that consent. A retry MUST preserve failure evidence, verify the
+   exact replacement and named cases without authoring, and leave unchanged
+   fixtures subject to the linked development correction rule.
 8. **Stalled authoring recovery**: Continue authorized work by default. Offer
    concrete guidance and fresh context before stopping a developer that makes
    no confirmed change over sustained elapsed time, turns, or repeated tool

@@ -2,7 +2,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::super::tests::Repo;
 use super::*;
-use crate::task_commands::continuous;
+use crate::task_commands::{continuous, contract_gate};
 use crate::task_queue::{
     ComponentState, Revalidation, RevalidationState, Task, TaskQueue, TaskStatus, TaskTimestamps,
     Timestamp,
@@ -505,7 +505,9 @@ fn defer_preflight_parks_only_a_proven_unchanged_projection() {
     repo.write("component/src/main.rs", "disjoint committed advance\n");
     repo.git(&["commit", "-qm", "advance", "--", "component/src/main.rs"]);
     let store = landing_store(&repo, &lock, "a");
-    store.replay(&BTreeSet::new(), |_| Ok(Vec::new())).unwrap();
+    store
+        .replay(&BTreeSet::new(), None, |_| Ok(Vec::new()))
+        .unwrap();
     let projection = store.begin(phase.clone()).unwrap();
     let projected_file = projection.source().component_dir.join("src/main.rs");
     assert_eq!(
@@ -789,7 +791,7 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     assert_eq!(committed.tasks[1].status, TaskStatus::Pending);
     assert_eq!(live.tasks[1].status, TaskStatus::Blocked);
     let advanced = landing_store(&repo, &lock, "b");
-    let replay = advanced.plan_replay(&BTreeSet::new()).unwrap();
+    let replay = advanced.plan_replay(&BTreeSet::new(), None).unwrap();
     assert!(replay.inventory.contains_key(parked_path));
     assert!(replay.inventory.contains_key("component/src/new.rs"));
     assert!(!private.join("component/src/new.rs").exists());
@@ -1360,7 +1362,7 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
     repo.git(&["commit", "-qm", "publish independent work"]);
     let (head, branch) = head_branch(&repo.context).unwrap();
     let advanced = store(&repo, &lock, "delivery");
-    let plan = advanced.plan_replay(&BTreeSet::new()).unwrap();
+    let plan = advanced.plan_replay(&BTreeSet::new(), None).unwrap();
     assert_eq!(plan.old_base, receipt.binding.base);
     assert_eq!(plan.parked_tree, pin);
     assert_eq!((plan.new_base, plan.target), (head, branch));
@@ -1372,7 +1374,7 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
     assert_eq!(advanced.read().unwrap().unwrap(), receipt);
     assert!(
         advanced
-            .plan_replay(&BTreeSet::from([independent.to_owned()]))
+            .plan_replay(&BTreeSet::from([independent.to_owned()]), None)
             .unwrap_err()
             .to_string()
             .contains("controlled input")
@@ -1384,13 +1386,91 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
     let overlapping = store(&repo, &lock, "delivery");
     assert!(
         overlapping
-            .plan_replay(&BTreeSet::new())
+            .plan_replay(&BTreeSet::new(), None)
             .unwrap_err()
             .to_string()
             .contains("overlaps a shelved path")
     );
     assert_eq!(repo.git(&["cat-file", "-t", &pin]), "tree");
     assert_eq!(fs::read(private.join(added)).unwrap(), b"shelved file\n");
+    lock.release().unwrap();
+}
+
+#[test]
+fn selected_fixture_replay_replaces_only_the_held_suite() {
+    let repo = Repo::new();
+    let fixture = "tests/component/contract.rs";
+    let source = "component/src/main.rs";
+    fs::create_dir_all(repo.directory.path().join("tests/component")).unwrap();
+    repo.write(fixture, "original fixture\n");
+    repo.git(&["add", fixture]);
+    repo.git(&["commit", "-qm", "baseline contract suite"]);
+    let lock = lock(&repo);
+    let first = store(&repo, &lock, "delivery");
+    let implementation = phase("implement", "attempt-0001", TaskKind::Implementation);
+    let projection = first.begin(implementation.clone()).unwrap();
+    let effects = |file: &str| {
+        BTreeMap::from([(
+            file.to_owned(),
+            Some(
+                tree::image(&projection.project, file, MAX_SCOPE_FILE_BYTES)
+                    .unwrap()
+                    .0,
+            ),
+        )])
+    };
+    fs::write(
+        projection.project.join(source),
+        "completed private source\n",
+    )
+    .unwrap();
+    observe_attempt(&repo, &implementation);
+    first.park(&implementation, &effects(source)).unwrap();
+
+    let test = phase("contract", "attempt-0001", TaskKind::ContractTest);
+    first.begin(test.clone()).unwrap();
+    fs::write(
+        projection.project.join(fixture),
+        "broken private assertion\n",
+    )
+    .unwrap();
+    let journal =
+        crate::task_commands::attempt_path(&repo.context.component_dir, &test.task_id).unwrap();
+    crate::task_commands::append_json_attempt(
+        &journal,
+        &serde_json::json!({
+            "schema_version": 1, "task_id": test.task_id, "attempt_id": test.attempt,
+            "phase": contract_gate::HELD,
+        }),
+        "retain fixture failure",
+    )
+    .unwrap();
+    first.park(&test, &effects(fixture)).unwrap();
+    let retained = fs::read(&journal).unwrap();
+
+    repo.write(fixture, "committed corrected assertion\n");
+    repo.git(&["add", fixture]);
+    repo.git(&["commit", "-qm", "correct contract fixture"]);
+    let advanced = store(&repo, &lock, "delivery");
+    assert!(advanced.plan_replay(&BTreeSet::new(), None).is_err());
+    advanced
+        .replay(&BTreeSet::new(), Some(&test.task_id), |candidate| {
+            assert_eq!(
+                fs::read(candidate.project_dir.join(source)).unwrap(),
+                b"completed private source\n"
+            );
+            assert_eq!(
+                crate::task_commands::contract_suite_digest(candidate).unwrap(),
+                replay::publishing_contract_suite(&repo.context).unwrap()
+            );
+            Ok(Vec::new())
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read(projection.project.join(fixture)).unwrap(),
+        b"broken private assertion\n"
+    );
+    assert_eq!(fs::read(&journal).unwrap(), retained);
     lock.release().unwrap();
 }
 
@@ -1418,10 +1498,10 @@ fn policy_drift_does_not_authorize_replay() {
     .unwrap();
     let mut current = old.clone();
     current.binding.policy = digest(b"new policy");
-    assert!(current.plan_replay(&BTreeSet::new()).is_err());
+    assert!(current.plan_replay(&BTreeSet::new(), None).is_err());
     assert!(
         current
-            .replay(&BTreeSet::new(), |_| panic!(
+            .replay(&BTreeSet::new(), None, |_| panic!(
                 "must not verify an incompatible candidate"
             ))
             .is_err()
@@ -1485,7 +1565,7 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
             Some(&advanced.binding.base),
         );
         let report = report_dir.join(format!("{artifact}.json"));
-        let result = advanced.replay(&BTreeSet::new(), |projection| {
+        let result = advanced.replay(&BTreeSet::new(), None, |projection| {
             assert_ne!(projection.project_dir, old);
             assert_eq!(
                 fs::read(projection.project_dir.join(owned)).unwrap(),
@@ -1532,7 +1612,7 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
             assert_eq!(advanced.read().unwrap().unwrap(), original);
             assert!(
                 advanced
-                    .plan_replay(&BTreeSet::new())
+                    .plan_replay(&BTreeSet::new(), None)
                     .unwrap_err()
                     .to_string()
                     .contains("unused replay candidate")

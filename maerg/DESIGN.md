@@ -200,6 +200,17 @@ verification scopes checked before and after execution. Keep siblings held
 until the failed phase completes, and retain a fresh hold on assertion
 failure.
 
+For detached fixture recovery, compare the publishing tree's flat suite digest
+against both the held digest and the authenticated attempt's pre-authoring
+suite. This prevents the original baseline from looking like a correction
+when a writer changed the suite privately. Only a selected run pins this
+replacement for verification. When replay advances a parked failed phase,
+use the committed correction in place of the failed phase's private suite
+delta, keeping the old evidence and all disjoint private effects subject to
+normal replay checks. Never replace a suite owned by a completed private
+contract phase. Check the pin in the verifier's projected source scopes and
+record both suite identities with the fresh verification evidence.
+
 The scheduler projects phase records sharing an explicit `item` into one
 user-facing task in queue order. Execution, dependency validation, scoped
 prompts, attempt journals and review evidence retain the phase ID. Selected

@@ -2,8 +2,9 @@ use crate::config::ProjectConfig;
 use crate::task_commands::{
     ExecutionApproval, ProjectedRun, TaskRunMode, checked_execution_approval,
     continuous::{self, Pass},
-    evidence_redactions, read_queue, redact_bounded, require_current_verification_scopes,
-    require_green, run_reporting, task_role, verification_interrupted,
+    contract_gate, evidence_redactions, read_queue, redact_bounded,
+    require_current_verification_scopes, require_green, run_reporting, task_role,
+    verification_interrupted,
     verification_pause::Pause,
     verification_source_scopes, verify_task_controlled,
 };
@@ -110,7 +111,7 @@ pub(in crate::task_commands) fn run(
                 &queue,
                 &groups[item],
                 &committed,
-                &pass,
+                (&pass, None),
             ) {
                 Ok(false) => {}
                 Ok(true) => continue 'dispatch,
@@ -208,11 +209,38 @@ pub(in crate::task_commands) fn run(
             if !dispatch::released_dependencies(item, task, &queue, &committed)? {
                 continue;
             }
+            let correction = contract_gate::detached_correction(
+                context,
+                task,
+                || Ok(secret.to_vec()),
+                || super::replay::committed_contract_suite(context, &target.base),
+            )?;
+            if correction.is_some() && pass.item.is_none() {
+                pass.deferred.extend([task.id.clone()]);
+                eprintln!("{}", contract_gate::detached_guidance(context, task));
+                continue;
+            }
             if let Some(record) = records.get(item.as_str()) {
-                match admit_replay(&store, record, &current, &queue, phases, &committed, &pass) {
+                match admit_replay(
+                    &store,
+                    record,
+                    &current,
+                    &queue,
+                    phases,
+                    &committed,
+                    (&pass, correction.as_ref().map(|_| task.id.as_str())),
+                ) {
                     Ok(false) => {}
                     Ok(true) => continue 'dispatch,
                     Err(error @ KvistError::TaskRunCancelled { .. }) => return Err(error),
+                    Err(error) if correction.is_some() => {
+                        pass.deferred.extend([task.id.clone()]);
+                        eprintln!(
+                            "Contract fixture retry for `{}` could not reconcile the retained work: {error}",
+                            task.public_id()
+                        );
+                        continue;
+                    }
                     Err(error) => {
                         discard_for_pass(&store, phases, &mut discarded, pass.deferred, error)?;
                         continue 'dispatch;
@@ -238,7 +266,7 @@ pub(in crate::task_commands) fn run(
                     &current,
                     task,
                     &queue,
-                    (pass.stream, pass.allow_control),
+                    (pass.stream, pass.allow_control, correction.as_ref()),
                     &mut baseline_cache,
                 )
                 .map_err(|error| stopped_operation(task.public_id(), error))?;
@@ -390,7 +418,7 @@ fn admit_replay(
     queue: &TaskQueue,
     phases: &[String],
     committed: &TaskQueue,
-    pass: &Pass<'_>,
+    (pass, fixture_task): (&Pass<'_>, Option<&str>),
 ) -> Result<bool> {
     store
         .require_completions(record, phases, queue, committed)
@@ -401,7 +429,7 @@ fn admit_replay(
                 config,
                 queue,
                 phases,
-                (pass.stream, pass.allow_control),
+                (pass.stream, pass.allow_control, fixture_task),
             )
         })
 }
@@ -412,7 +440,7 @@ fn ensure_base(
     config: &ProjectConfig,
     queue: &TaskQueue,
     phases: &[String],
-    controls: (bool, bool),
+    (stream, allow_control, fixture_task): (bool, bool, Option<&str>),
 ) -> Result<bool> {
     if matches!(record.state, State::Fresh) {
         return store.require_fresh_binding(record).map(|()| false);
@@ -435,7 +463,7 @@ fn ensure_base(
         store.require_controlled_inputs(&config, queue, &baseline)?;
         Ok(config)
     };
-    store.replay(&required, |source| {
+    store.replay(&required, fixture_task, |source| {
         let boundaries = completed
             .iter()
             .map(|(task, attempt)| {
@@ -453,7 +481,7 @@ fn ensure_base(
             config,
             &completed,
             source,
-            controls,
+            (stream, allow_control),
             review_target,
             &require_current_inputs,
         )?;
@@ -579,6 +607,7 @@ fn verify_replay(
                 expected_policy: &store.binding.policy,
                 attempt: None,
                 reverified: &[],
+                contract_correction: None,
             }),
         };
         let review_digest = task

@@ -9,7 +9,7 @@ use crate::{KvistError, Result};
 
 const DIRECTORY: &str = "tests";
 const TARGET: &str = "kvist-contract";
-const ENTRY: &str = "contract.rs";
+pub(crate) const ENTRY: &str = "contract.rs";
 
 pub(crate) fn relative(component: &Path) -> Result<Option<PathBuf>> {
     let mut root = PathBuf::from(DIRECTORY);

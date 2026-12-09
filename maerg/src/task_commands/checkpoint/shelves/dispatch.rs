@@ -1,8 +1,8 @@
 use crate::config::ProjectConfig;
 use crate::task_commands::{
     ProjectedRun, RunResources, TaskRunMode, checked_execution_approval, continuous,
-    ensure_component_attempts_recovered_except, next_attempt_id, read_queue, run_task_under_lock,
-    task_by_id, task_is_ready, verification_pause::Pause,
+    contract_gate::DetachedCorrection, ensure_component_attempts_recovered_except, next_attempt_id,
+    read_queue, run_task_under_lock, task_by_id, task_is_ready, verification_pause::Pause,
 };
 use crate::task_queue::{Task, TaskQueue, TaskStatus};
 
@@ -97,7 +97,7 @@ impl Store<'_> {
         config: &ProjectConfig,
         task: &Task,
         queue: &TaskQueue,
-        (stream, allow_control): (bool, bool),
+        (stream, allow_control, contract_correction): (bool, bool, Option<&DetachedCorrection>),
         baseline_cache: &mut crate::sandbox::RustBaselineCache,
     ) -> Result<PhaseDisposition> {
         let lock = self.lock()?;
@@ -168,6 +168,7 @@ impl Store<'_> {
                     expected_policy: &self.binding.policy,
                     attempt: Some((&phase.attempt, pause.is_some())),
                     reverified,
+                    contract_correction,
                 }),
             },
             Some(lock),

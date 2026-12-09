@@ -200,6 +200,13 @@ all capitals.
   authoring. A new assertion failure holds the task again. An unchanged
   suite still requires a linked implementation correction. This command
   cannot reconcile a detached shelf.
+  For detached runs, correct the fixture independently without weakening the
+  published assertions, commit it to the publishing branch, and use
+  `kvist task run COMPONENT TASK_ID`. Selecting that item consents to fresh
+  verification of the committed correction; there is no second fixture
+  approval. Bulk runs hold the test and report the selected-run command.
+  The correction does not authorize model edits, waive checks, or accept
+  work. The usual execution-policy and task-state requirements still apply.
 - **`kvist toolchain [PROJECT_DIR]`**: Explicit host provisioning for the
   selected Rust installation and its quality components. Refreshes the local
   Cargo identity record; does not update an installed channel implicitly.

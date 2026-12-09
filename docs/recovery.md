@@ -47,9 +47,13 @@ queue changes. Kvist does not guess which work and evidence belong together or
 silently switch checkpoint policies.
 
 If a public contract test is held, component status explains what must happen
-before retrying it. A shared-checkout run can continue independent work and
-recheck the hold after a correction completes. It never rewrites or waives
-the retained assertions.
+before retrying it. For a behavior bug, keep the assertions and complete a
+linked development correction. For a test bug in a detached run, have the
+independent test writer correct the fixture without weakening the contract
+and commit it to the publishing branch. Then run
+`kvist task run COMPONENT TASK_ID` explicitly. That request is enough to
+reverify the committed suite and named cases without a fixture approval
+command or model edits. A bulk run does not authorize the replacement.
 
 Check the exact failing case in the journal; it may belong to a different
 task that shares the suite. For Galla, a nested request correctly returns

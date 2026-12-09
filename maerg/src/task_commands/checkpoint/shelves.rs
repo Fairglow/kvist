@@ -28,6 +28,7 @@ mod tree;
 
 pub(in crate::task_commands) use automatic::{DISCARDED, maintain_for_shared, needs_attention};
 pub(in crate::task_commands) use cleanliness::require_clean_checkout;
+pub(in crate::task_commands) use replay::publishing_contract_suite;
 
 const RECEIPT: &str = "receipt.json";
 const LOCK_REASON: &str = "Kvist detached task shelf";

@@ -112,7 +112,7 @@ pub fn transition(
             ensure_component_attempts_recovered(&context.component_dir)?;
             let source = context.source();
             let retained_suite =
-                contract_gate::ready_for_reverification(&context, source, task, &queue)?;
+                contract_gate::ready_for_reverification(&context, source, task, &queue, None)?;
             let config = crate::config::load(&context.project_dir)?;
             let (approval, _) =
                 load_authenticated_execution_approval(&context.project_dir, &config)?;
@@ -434,24 +434,25 @@ pub(crate) fn inspect_run(
     let mut handoff_holds = BTreeMap::new();
     let checkpoint = crate::config::load(&context.project_dir).and_then(|config| {
         handoff_holds = shared_handoff_holds(context, queue, &config);
-        if config.task_run.uses_detached() {
-            if dispatch
-                && config.task_run.checks_publishing_checkout()
+        if dispatch {
+            let hold = if config.task_run.uses_detached() {
+                contract_gate::detached_hold
+            } else {
+                contract_gate::shared_hold
+            };
+            for task in crate::task_queue::current_phases(&queue.tasks) {
+                if task_is_ready(task, &queue.tasks)
+                    && let Some(reason) = hold(context, task, queue)
+                {
+                    contract_holds.insert(task.public_id().to_owned(), reason);
+                }
+            }
+            if config.task_run.checks_publishing_checkout()
                 && let Err(error) = checkpoint::shelves::require_clean_checkout(context)
             {
                 return Ok(Some(CheckpointBlocker::DirtyPublishingCheckout {
                     reason: error.to_string(),
                 }));
-            }
-            return continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch);
-        }
-        if dispatch {
-            for task in crate::task_queue::current_phases(&queue.tasks) {
-                if task_is_ready(task, &queue.tasks)
-                    && let Some(reason) = contract_gate::shared_hold(context, task, queue)
-                {
-                    contract_holds.insert(task.public_id().to_owned(), reason);
-                }
             }
         }
         continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch)
@@ -2383,7 +2384,7 @@ fn assess_attempt_journal(
                 attempt.lifecycle_advanced = true;
             }
             checkpoint::shelves::DISCARDED => attempt.lifecycle_advanced = true,
-            "verification-blocked" => {}
+            "verification-blocked" | "contract-fixture-retry" => {}
             "execution-finished"
             | "verification-finished"
             | verification_pause::PHASE
@@ -5237,10 +5238,7 @@ fn digest_scope_with_budget(
                 }
                 Ok(metadata) if metadata.file_type().is_file() => {
                     let bytes = read_bounded_scope_file(&current, &metadata, &mut budget)?;
-                    let mut material = Vec::with_capacity(8 + bytes.len());
-                    material.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
-                    material.extend_from_slice(&bytes);
-                    hashes.insert(current, scoped_digest(b"file", &material));
+                    hashes.insert(current, scope_file_digest(&bytes));
                 }
                 Ok(metadata) if metadata.file_type().is_dir() => {
                     if depth > MAX_SCOPE_DEPTH {
@@ -5289,10 +5287,7 @@ fn digest_scope_with_budget(
                             "approved write scope changed while child hashes were collected",
                         )
                     })?;
-                    material.extend_from_slice(&(name.len() as u64).to_be_bytes());
-                    material.extend_from_slice(name.as_bytes());
-                    material.extend_from_slice(&(child_digest.len() as u64).to_be_bytes());
-                    material.extend_from_slice(child_digest.as_bytes());
+                    append_scope_child(&mut material, &name, child_digest);
                 }
                 budget.charge(&current, material.len())?;
                 hashes.insert(current, scoped_digest(b"directory", &material));
@@ -5490,6 +5485,20 @@ fn scoped_digest(kind: &[u8], material: &[u8]) -> String {
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
+fn scope_file_digest(bytes: &[u8]) -> String {
+    let mut material = Vec::with_capacity(8 + bytes.len());
+    material.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+    material.extend_from_slice(bytes);
+    scoped_digest(b"file", &material)
+}
+
+fn append_scope_child(material: &mut Vec<u8>, name: &str, digest: &str) {
+    material.extend_from_slice(&(name.len() as u64).to_be_bytes());
+    material.extend_from_slice(name.as_bytes());
+    material.extend_from_slice(&(digest.len() as u64).to_be_bytes());
+    material.extend_from_slice(digest.as_bytes());
+}
+
 fn scope_hash_error(path: &Path, reason: &str) -> KvistError {
     KvistError::TaskQueueUnavailable {
         path: path.to_path_buf(),
@@ -5540,6 +5549,7 @@ struct ProjectedRun<'a> {
     expected_policy: &'a str,
     attempt: Option<(&'a str, bool)>,
     reverified: &'a [checkpoint::shelves::ReplayVerification],
+    contract_correction: Option<&'a contract_gate::DetachedCorrection>,
 }
 
 impl<'a> TaskRunMode<'a> {
@@ -5813,8 +5823,14 @@ fn execute_task_under_lock(
             source,
             suite: suite.as_deref(),
         };
+        let correction = match mode {
+            TaskRunMode::Continuous {
+                projected: Some(run),
+            } => run.contract_correction,
+            _ => None,
+        };
         let retained_suite =
-            contract_gate::ready_for_reverification(&context, source, task, &queue)?;
+            contract_gate::ready_for_reverification(&context, source, task, &queue, correction)?;
         let reverification = retained_suite.is_some();
         let needs_finalization = !continuous && task.kind == TaskKind::Implementation;
         if let Some(verification_pause::Resume {
@@ -6260,6 +6276,13 @@ fn execute_task_under_lock(
             ));
         }
         if let Some(scopes) = reverification_scopes {
+            if let Some(correction) = correction {
+                eprintln!(
+                    "Reverifying the committed contract fixture correction for `{}` without model execution.",
+                    task.public_id()
+                );
+                correction.record(&journal, task, &attempt_id)?;
+            }
             let result = require_current_verification_scopes(source, &scopes).and_then(|()| {
                 verify_task_controlled(
                     component_path,
@@ -7196,14 +7219,19 @@ fn execute_task_under_lock(
                             } else {
                                 format!("{verification_label} failed{timed_out_msg}.")
                             };
+                            let guidance = if failed_contract && mode.projected().is_some() {
+                                format!(
+                                    "Keep the assertions for a behavior discrepancy and schedule a linked development correction. {}\n",
+                                    contract_gate::detached_guidance(&context, task),
+                                )
+                            } else if failed_contract {
+                                "Retain the contract tests and schedule a separate development task to resolve the behavior discrepancy before retrying.\n".into()
+                            } else {
+                                String::new()
+                            };
                             let blocker_reason = attempt.cause(Some(&history.cause()), &redact_bounded(
                                 format!(
-                                    "{summary}\n{}Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
-                                    if failed_contract {
-                                        "Retain the contract tests and schedule a separate development task to resolve the behavior discrepancy before retrying.\n"
-                                    } else {
-                                        ""
-                                    },
+                                    "{summary}\n{guidance}Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
                                     verify_res.command,
                                     verify_res.exit_code,
                                     verify_res.stdout,

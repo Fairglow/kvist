@@ -130,7 +130,7 @@ pub(super) fn validate_inventory(tree: &Tree) -> Result<()> {
     Ok(())
 }
 
-fn visit(
+pub(super) fn visit(
     context: &TaskContext,
     tree: &Tree,
     mut visitor: impl FnMut(&str, &TreeEntry, &[u8]) -> Result<()>,

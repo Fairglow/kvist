@@ -11,6 +11,74 @@ struct Hold {
     existing_tasks: BTreeSet<String>,
 }
 
+pub(super) struct DetachedCorrection {
+    failed_attempt: String,
+    held_suite: String,
+    corrected_suite: String,
+}
+
+impl DetachedCorrection {
+    pub(super) fn record(&self, path: &Path, task: &Task, attempt: &str) -> Result<()> {
+        append_json_attempt(
+            path,
+            &serde_json::json!({
+                "schema_version": ATTEMPT_SCHEMA_VERSION,
+                "task_id": task.id,
+                "attempt_id": attempt,
+                "phase": "contract-fixture-retry",
+                "failed_attempt": self.failed_attempt,
+                "retained_suite": self.held_suite,
+                "corrected_suite": self.corrected_suite,
+                "consent": "selected-task-run",
+            }),
+            "record the exact committed contract fixture correction",
+        )
+    }
+}
+
+pub(super) fn detached_correction(
+    context: &TaskContext,
+    task: &Task,
+    secret: impl FnOnce() -> Result<Vec<u8>>,
+    committed_suite: impl FnOnce() -> Result<String>,
+) -> Result<Option<DetachedCorrection>> {
+    if task.kind != TaskKind::ContractTest || task.regression_tests.is_empty() {
+        return Ok(None);
+    }
+    let path = existing_attempt_path(&context.component_dir, &task.id);
+    let journal = read_attempt_journal(&path)?;
+    let Some((hold, event)) = latest_hold(&path, &journal, task)? else {
+        return Ok(None);
+    };
+    let failed_attempt = event["attempt_id"]
+        .as_str()
+        .ok_or_else(|| journal_error(&path, "contract hold is missing its attempt ID"))?
+        .to_owned();
+    let assessed = assess_attempt_journal(&path, journal, &task.id, &secret()?)?;
+    let scope = assessed
+        .attempts
+        .get(&failed_attempt)
+        .and_then(|attempt| attempt.prepared.as_ref())
+        .filter(|prepared| prepared.private_projection && !prepared.authentication_tag.is_empty())
+        .and_then(|prepared| match prepared.approved_write_scope.as_slice() {
+            [scope] => Some(scope),
+            _ => None,
+        });
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    let corrected_suite = committed_suite()?;
+    Ok(
+        (corrected_suite != hold.suite_digest && corrected_suite != scope.pre_digest).then_some(
+            DetachedCorrection {
+                failed_attempt,
+                held_suite: hold.suite_digest,
+                corrected_suite,
+            },
+        ),
+    )
+}
+
 pub(super) fn retain(
     source: TaskSource<'_>,
     journal: &Path,
@@ -88,8 +156,16 @@ pub(super) fn ready_for_reverification(
     source: TaskSource<'_>,
     task: &Task,
     queue: &TaskQueue,
+    correction: Option<&DetachedCorrection>,
 ) -> Result<Option<String>> {
-    ready_with_secret(context, source, task, queue, load_existing_recovery_secret)
+    ready_with_secret(
+        context,
+        source,
+        task,
+        queue,
+        correction,
+        load_existing_recovery_secret,
+    )
 }
 
 fn ready_with_secret(
@@ -97,6 +173,7 @@ fn ready_with_secret(
     source: TaskSource<'_>,
     task: &Task,
     queue: &TaskQueue,
+    correction: Option<&DetachedCorrection>,
     secret: impl FnOnce() -> Result<Vec<u8>>,
 ) -> Result<Option<String>> {
     if task.kind != TaskKind::ContractTest {
@@ -129,21 +206,45 @@ fn ready_with_secret(
             .iter()
             .any(|event| event["phase"] == HELD)
         {
-            return Err(journal_error(
-                &path,
-                &format!(
-                    "resolve failed public-contract task `{}` before editing its retained suite",
-                    other.public_id()
-                ),
-            ));
+            let reason = format!(
+                "resolve failed public-contract task `{}` before editing its retained suite",
+                other.public_id()
+            );
+            return Err(if private_phases.is_some() {
+                KvistError::TaskDeferred {
+                    task_id: task.public_id().to_owned(),
+                    reason,
+                }
+            } else {
+                journal_error(&path, &reason)
+            });
         }
     }
     let path = existing_attempt_path(&context.component_dir, &task.id);
     let journal = read_attempt_journal(&path)?;
     let Some((hold, event)) = latest_hold(&path, &journal, task)? else {
+        if correction.is_some() {
+            return Err(journal_error(
+                &path,
+                "the admitted contract fixture hold disappeared",
+            ));
+        }
         return Ok(None);
     };
     let current = contract_suite_digest(source)?;
+    if let Some(correction) = correction {
+        if private_phases.is_some()
+            && current == correction.corrected_suite
+            && hold.suite_digest == correction.held_suite
+            && event["attempt_id"] == correction.failed_attempt
+        {
+            return Ok(Some(current));
+        }
+        return Err(KvistError::TaskDeferred {
+            task_id: task.public_id().to_owned(),
+            reason: "The projected tests no longer match the committed fixture correction; no verification ran.".into(),
+        });
+    }
     if current != hold.suite_digest {
         if private_phases.is_none() {
             let binding = recovery::Binding::new(context, queue, task, event, &hold, &current)?;
@@ -158,11 +259,28 @@ fn ready_with_secret(
                 ),
             ));
         }
-        return Err(journal_error(
-            &path,
-            "restore the exact retained public-contract tests before retrying",
-        ));
+        return Err(KvistError::TaskDeferred {
+            task_id: task.public_id().to_owned(),
+            reason: format!(
+                "The projected tests differ from the retained failed suite. {}",
+                detached_guidance(context, task)
+            ),
+        });
     }
+    if let Some(reason) = linked_development_hold(task, queue, &hold) {
+        return Err(if private_phases.is_some() {
+            KvistError::TaskDeferred {
+                task_id: task.public_id().to_owned(),
+                reason: format!("{reason}. {}", detached_guidance(context, task)),
+            }
+        } else {
+            journal_error(&path, &reason)
+        });
+    }
+    Ok(Some(current))
+}
+
+fn linked_development_hold(task: &Task, queue: &TaskQueue, hold: &Hold) -> Option<String> {
     let mut corrections = queue
         .tasks
         .iter()
@@ -176,21 +294,20 @@ fn ready_with_secret(
         })
         .peekable();
     let queued = corrections.peek().map(|task| task.public_id());
-    if !corrections.any(|development| development.status == TaskStatus::Completed) {
-        let reason = queued.map_or_else(
+    (!corrections.any(|development| development.status == TaskStatus::Completed)).then(|| {
+        queued.map_or_else(
             || "schedule and complete a separate implementation task linked to the failed contract requirement before retrying".to_owned(),
             |id| format!("waiting for a linked implementation correction to complete; queued task `{id}` can satisfy this hold"),
-        );
-        return Err(if private_phases.is_some() {
-            KvistError::TaskDeferred {
-                task_id: task.public_id().to_owned(),
-                reason,
-            }
-        } else {
-            journal_error(&path, &reason)
-        });
-    }
-    Ok(Some(current))
+        )
+    })
+}
+
+pub(super) fn detached_guidance(context: &TaskContext, task: &Task) -> String {
+    format!(
+        "For a fixture defect, have the independent test writer correct it, commit the corrected suite, and run `kvist task run {} {}`.",
+        decisions::component_argument(&context.component_path),
+        decisions::shell_token(task.public_id())
+    )
 }
 
 pub(super) fn require_suite(scopes: &Value, suite: Option<&str>) -> Result<()> {
@@ -205,9 +322,45 @@ pub(super) fn require_suite(scopes: &Value, suite: Option<&str>) -> Result<()> {
 }
 
 pub(super) fn shared_hold(context: &TaskContext, task: &Task, queue: &TaskQueue) -> Option<String> {
-    ready_for_reverification(context, context.source(), task, queue)
+    ready_for_reverification(context, context.source(), task, queue, None)
         .err()
         .map(|error| error.to_string())
+}
+
+pub(super) fn detached_hold(
+    context: &TaskContext,
+    task: &Task,
+    queue: &TaskQueue,
+) -> Option<String> {
+    let inspect = || -> Result<Option<String>> {
+        if task.kind != TaskKind::ContractTest {
+            return Ok(None);
+        }
+        let path = existing_attempt_path(&context.component_dir, &task.id);
+        let journal = read_attempt_journal(&path)?;
+        let Some((hold, _)) = latest_hold(&path, &journal, task)? else {
+            return Ok(None);
+        };
+        let reason = linked_development_hold(task, queue, &hold);
+        if reason.is_some()
+            && detached_correction(context, task, load_existing_recovery_secret, || {
+                checkpoint::shelves::publishing_contract_suite(context)
+            })?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        Ok(reason.map(|reason| {
+            format!(
+                "Retained public-contract assertions failed; {reason}. {}",
+                detached_guidance(context, task)
+            )
+        }))
+    };
+    match inspect() {
+        Ok(reason) => reason,
+        Err(error) => Some(error.to_string()),
+    }
 }
 
 pub(super) fn has_hold(context: &TaskContext, task: &Task) -> Result<bool> {
@@ -287,6 +440,82 @@ mod tests {
     }
 
     #[test]
+    fn selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite() {
+        let project = tempfile::tempdir().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: project.path().join("src"),
+            component_path: PathBuf::from("src"),
+        };
+        let projected = tempfile::tempdir().unwrap();
+        let component = projected.path().join("src");
+        let source = TaskSource {
+            project_dir: projected.path(),
+            component_dir: &component,
+        };
+        let suite = projected.path().join("tests/src");
+        fs::create_dir_all(&suite).unwrap();
+        let file = suite.join("contract.rs");
+        fs::write(&file, "pre-authoring fixture").unwrap();
+        let original = contract_suite_digest(source).unwrap();
+        let mut queue = read_queue(&context.component_dir).unwrap();
+        let mut phase = task(
+            "public-contract",
+            TaskKind::ContractTest,
+            TaskStatus::Pending,
+        );
+        phase.item = Some("delivery".into());
+        queue.tasks.push(phase.clone());
+        let path = attempt_path(&context.component_dir, &phase.id).unwrap();
+        let attempt = "attempt-0001";
+        let secret = b"detached fixture test";
+        let mut prepared = PreparedAttempt {
+            schema_version: ATTEMPT_SCHEMA_VERSION,
+            attempt_id: attempt.into(),
+            task_id: phase.id.clone(),
+            phase: "prepared".into(),
+            pre_status: "pending".into(),
+            pre_queue_digest: digest(b"queue"),
+            intended_post_queue_digest: digest(b"queue"),
+            policy_identity: digest(b"policy"),
+            runner_identity: digest(b"runner"),
+            approved_write_scope: vec![contract_write_scope(projected.path(), &suite).unwrap()],
+            timestamp: Timestamp::now().unwrap(),
+            operation_lock_digest: digest(b"lock"),
+            private_projection: true,
+            authentication_tag: String::new(),
+        };
+        prepared.authentication_tag = prepared_attempt_tag(secret, &prepared).unwrap();
+        append_json_attempt(&path, &prepared, "test prepared evidence").unwrap();
+        fs::write(&file, "failed private assertion").unwrap();
+        retain(source, &path, &phase, attempt, &queue).unwrap();
+        let evidence = fs::read(&path).unwrap();
+        let admit =
+            |suite| detached_correction(&context, &phase, || Ok(secret.to_vec()), || Ok(suite));
+        assert!(admit(original).unwrap().is_none());
+        assert!(
+            admit(contract_suite_digest(source).unwrap())
+                .unwrap()
+                .is_none()
+        );
+
+        fs::write(&file, "corrected assertion").unwrap();
+        let corrected = contract_suite_digest(source).unwrap();
+        let approval = admit(corrected.clone()).unwrap().unwrap();
+        assert!(ready_for_reverification(&context, source, &phase, &queue, None).is_err());
+        assert_eq!(
+            ready_for_reverification(&context, source, &phase, &queue, Some(&approval)).unwrap(),
+            Some(corrected)
+        );
+        fs::write(&file, "late edit").unwrap();
+        assert!(
+            ready_for_reverification(&context, source, &phase, &queue, Some(&approval)).is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), evidence);
+    }
+
+    #[test]
     fn failed_contract_needs_new_linked_development_and_the_same_assertions() {
         let project = tempfile::tempdir().unwrap();
         crate::init::initialize(project.path()).unwrap();
@@ -325,7 +554,7 @@ mod tests {
         retain(source, &path, &contract, "attempt-0001", &queue).unwrap();
         let journal = read_attempt_journal(&path).unwrap();
         assess_attempt_journal(&path, journal, &contract.id, b"unused").unwrap();
-        assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
+        assert!(ready_for_reverification(&context, source, &contract, &queue, None).is_err());
         let report = inspect_run(&context, &queue, true);
         assert!(report.checkpoint.is_none());
         assert!(report.contract_holds[&contract.id].contains("separate implementation task"));
@@ -336,13 +565,13 @@ mod tests {
             TaskStatus::Pending,
         );
         queue.tasks.push(development.clone());
-        assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
+        assert!(ready_for_reverification(&context, source, &contract, &queue, None).is_err());
         let report = inspect_run(&context, &queue, true);
         assert!(report.contract_holds[&contract.id].contains("`new-development`"));
         development.status = TaskStatus::Completed;
         *queue.tasks.last_mut().unwrap() = development;
         assert!(
-            ready_for_reverification(&context, source, &contract, &queue)
+            ready_for_reverification(&context, source, &contract, &queue, None)
                 .unwrap()
                 .is_some()
         );
@@ -355,21 +584,21 @@ mod tests {
         fs::create_dir(tests.join("child")).unwrap();
         fs::write(tests.join("child/contract.rs"), b"child assertions").unwrap();
         assert!(
-            ready_for_reverification(&context, source, &contract, &queue)
+            ready_for_reverification(&context, source, &contract, &queue, None)
                 .unwrap()
                 .is_some()
         );
 
         fs::write(&entry, b"weakened assertions").unwrap();
         assert!(
-            ready_for_reverification(&context, source, &contract, &queue)
+            ready_for_reverification(&context, source, &contract, &queue, None)
                 .unwrap_err()
                 .to_string()
                 .contains("restore the exact retained")
         );
         fs::write(&entry, b"retained assertions").unwrap();
         retain(source, &path, &contract, "attempt-0002", &queue).unwrap();
-        assert!(ready_for_reverification(&context, source, &contract, &queue).is_err());
+        assert!(ready_for_reverification(&context, source, &contract, &queue, None).is_err());
     }
 
     #[test]
@@ -393,7 +622,10 @@ mod tests {
         queue.tasks.extend([held.clone(), corrective.clone()]);
         let path = attempt_path(&context.component_dir, &held.id).unwrap();
         retain(context.source(), &path, &held, "attempt-0001", &queue).unwrap();
-        assert!(ready_for_reverification(&context, context.source(), &corrective, &queue).is_err());
+        assert!(
+            ready_for_reverification(&context, context.source(), &corrective, &queue, None)
+                .is_err()
+        );
 
         let project = tempfile::tempdir().unwrap();
         let component = project.path().join("src");
@@ -402,10 +634,10 @@ mod tests {
             component_dir: &component,
         };
         assert!(
-            ready_for_reverification(&context, detached, &corrective, &queue)
+            ready_for_reverification(&context, detached, &corrective, &queue, None)
                 .unwrap()
                 .is_none()
         );
-        assert!(ready_for_reverification(&context, detached, &held, &queue).is_err());
+        assert!(ready_for_reverification(&context, detached, &held, &queue, None).is_err());
     }
 }

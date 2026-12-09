@@ -1,9 +1,47 @@
 use super::*;
 use crate::task_commands::{
+    append_scope_child,
     continuous::{REVIEW_PATH, review_artifact_key},
-    contract_gate,
+    contract_gate, scope_file_digest, scoped_digest,
 };
 use tree::{Tree, TreeEntry};
+
+pub(in crate::task_commands) fn publishing_contract_suite(context: &TaskContext) -> Result<String> {
+    committed_contract_suite(context, &head_branch(context)?.0)
+}
+
+pub(super) fn committed_contract_suite(context: &TaskContext, revision: &str) -> Result<String> {
+    let suite = crate::contract_tests::relative(&context.component_path)?
+        .ok_or_else(|| fail("the component has no external contract suite"))?;
+    let mut files = tree::entries(context, revision)?;
+    files.retain(|path, _| crate::contract_tests::immediate_file(&suite, Path::new(path)));
+    reject(
+        !suite
+            .join(crate::contract_tests::ENTRY)
+            .to_str()
+            .is_some_and(|entry| files.contains_key(entry)),
+        "the publishing branch does not contain the contract suite entry",
+    )?;
+    let mut material = Vec::new();
+    material.extend_from_slice(&(files.len() as u64).to_be_bytes());
+    let mut budget = ScopeHashBudget::default();
+    tree::visit(context, &files, |path, _, bytes| {
+        let name = path
+            .rsplit('/')
+            .next()
+            .ok_or_else(|| fail("missing contract fixture name"))?;
+        reject(
+            bytes.len() as u64 > MAX_SCOPE_FILE_BYTES,
+            "committed contract fixture exceeds the file limit",
+        )?;
+        budget.charge_entry(Path::new(path), name.len())?;
+        budget.charge(Path::new(path), bytes.len())?;
+        append_scope_child(&mut material, name, &scope_file_digest(bytes));
+        Ok(())
+    })?;
+    budget.charge(&suite, material.len())?;
+    Ok(scoped_digest(b"directory", &material))
+}
 
 /// A candidate for a new private worktree, not authority to execute it.
 #[derive(Debug)]
@@ -55,10 +93,11 @@ impl Store<'_> {
     pub(super) fn replay(
         &self,
         required_paths: &BTreeSet<String>,
+        fixture_task: Option<&str>,
         verify: impl FnOnce(TaskSource<'_>) -> Result<Vec<ReplayVerification>>,
     ) -> Result<()> {
         self.lock()?;
-        let plan = self.plan_replay(required_paths)?;
+        let plan = self.plan_replay(required_paths, fixture_task)?;
         let old = self
             .read()?
             .ok_or_else(|| fail("replay receipt disappeared"))?;
@@ -120,7 +159,11 @@ impl Store<'_> {
         )
     }
 
-    pub(super) fn plan_replay(&self, required_paths: &BTreeSet<String>) -> Result<ReplayPlan> {
+    pub(super) fn plan_replay(
+        &self,
+        required_paths: &BTreeSet<String>,
+        fixture_task: Option<&str>,
+    ) -> Result<ReplayPlan> {
         self.require_anchor()?;
         reject(
             required_paths.len() > MAX_SCOPE_ENTRIES
@@ -160,6 +203,16 @@ impl Store<'_> {
         let target = tree::entries(self.context, &new_base)?;
         self.check_projection(registration, &current.base, &base, &parked)?;
         let held_contract = self.held_contract(&record)?;
+        let replace_failed_suite = fixture_task.is_some() && fixture_task == held_contract;
+        if replace_failed_suite {
+            require_reconciliation(
+                record
+                    .completed
+                    .values()
+                    .any(|phase| phase.phase.kind == TaskKind::ContractTest),
+                "a completed private phase owns the retained contract suite",
+            )?;
+        }
         let queue_path = self.queue_path();
         let queue_changed = base.get(&queue_path) != target.get(&queue_path);
         require_reconciliation(
@@ -177,7 +230,14 @@ impl Store<'_> {
                 "target changed task definitions, component state, or a non-independent queue disposition",
             )?;
         }
-        let delta = changes(&base, &parked);
+        let mut delta = changes(&base, &parked);
+        if replace_failed_suite {
+            let suite = crate::contract_tests::relative(Path::new(&self.binding.component))?
+                .ok_or_else(|| fail("the component has no external contract suite"))?;
+            delta.retain(|(path, _)| {
+                !crate::contract_tests::immediate_file(&suite, Path::new(path))
+            });
+        }
         let owned = delta.iter().map(|(path, _)| *path).collect::<BTreeSet<_>>();
         let required = required_paths
             .iter()
@@ -189,7 +249,9 @@ impl Store<'_> {
                 format!("target overlaps a shelved path at {path:?}"),
             )?;
             require_reconciliation(
-                held_contract.is_some() && self.allowed_path(TaskKind::ContractTest, path)?,
+                held_contract.is_some()
+                    && !replace_failed_suite
+                    && self.allowed_path(TaskKind::ContractTest, path)?,
                 format!("target changed the retained public-contract suite at {path:?}"),
             )?;
             require_reconciliation(
