@@ -153,6 +153,17 @@ impl TaskContext {
         self.message_bytes = check_message_size(&self.system, repair.prompt)?;
         Ok(())
     }
+
+    pub(super) fn allow_existing_verification(&mut self, prompt: &str) -> Result<()> {
+        self.system.push_str(
+            "\nIf focused inspection shows the named regressions and expected work already exist, \
+             call `report_result` alone with `evidence: []` and a summary of what you found, \
+             without making an edit. Kvist, not the developer, runs the approved checks. \
+             Do not request a decision or make a cosmetic edit just to trigger verification.",
+        );
+        self.message_bytes = check_message_size(&self.system, prompt)?;
+        Ok(())
+    }
 }
 
 #[derive(serde::Serialize)]

@@ -13,7 +13,8 @@ const FOCUS_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const REFOCUS_INTERVAL: Duration = Duration::from_secs(8 * 60);
 const TURNS_PER_INTERVENTION: u8 = 64;
 const MAX_RECURRENCES: u8 = 16;
-pub(super) const MAX_REFOCUS_RESTARTS: u8 = 3;
+const MAX_STALE_INSPECTIONS: u8 = 8;
+const MAX_REFOCUS_RESTARTS: u8 = 3;
 const MAX_RECENT_READS: usize = 6;
 
 #[derive(serde::Serialize)]
@@ -28,6 +29,8 @@ pub(super) struct Focus {
     last_intervention: Instant,
     warned: bool,
     recurrences: u8,
+    stale_inspections: u8,
+    new_inspection: bool,
     turns: u8,
     restarts: u8,
     recent_reads: VecDeque<ReadLocator>,
@@ -49,6 +52,8 @@ impl Focus {
             last_intervention: now,
             warned: false,
             recurrences: 0,
+            stale_inspections: 0,
+            new_inspection: false,
             turns: 0,
             restarts: 0,
             recent_reads: VecDeque::new(),
@@ -76,6 +81,19 @@ impl Focus {
 
     pub(super) fn note_turn(&mut self) {
         self.turns = self.turns.saturating_add(1);
+    }
+
+    pub(super) fn note_inspection(&mut self, new: bool) {
+        if new {
+            self.new_inspection = true;
+            self.stale_inspections = 0;
+        } else {
+            self.stale_inspections = self.stale_inspections.saturating_add(1);
+        }
+    }
+
+    pub(super) fn restarts(&self) -> u8 {
+        self.restarts
     }
 
     pub(super) fn note_read(
@@ -120,7 +138,8 @@ impl Focus {
         } else {
             FOCUS_INTERVAL
         };
-        let action = if self.recurrences >= MAX_RECURRENCES {
+        let stale_reads = self.stale_inspections >= MAX_STALE_INSPECTIONS;
+        let action = if stale_reads || self.recurrences >= MAX_RECURRENCES {
             Refocus::RepeatedTools
         } else if now.saturating_duration_since(self.last_intervention) >= interval {
             Refocus::Elapsed
@@ -132,12 +151,16 @@ impl Focus {
         self.last_intervention = now;
         self.turns = 0;
         self.recurrences = 0;
+        self.stale_inspections = 0;
+        let saw_new_inspection = std::mem::take(&mut self.new_inspection);
         if !self.warned && action != Refocus::RepeatedTools {
             self.warned = true;
             return Some(Refocus::Nudge);
         }
         self.warned = true;
-        if self.restarts == MAX_REFOCUS_RESTARTS {
+        if self.restarts == MAX_REFOCUS_RESTARTS
+            || stale_reads && self.restarts > 0 && !saw_new_inspection
+        {
             return Some(Refocus::Exhausted);
         }
         self.restarts += 1;
@@ -223,8 +246,7 @@ impl Refocus {
              justified edit. If one fact is still missing, inspect the relevant file with a \
              narrow `search` or a `start_line`/`end_line` range. \
              If the fact or artifact is unavailable, call `request_information` alone with what you \
-             checked and why it matters. When the change is ready, cite a changed file in \
-             `report_result`.",
+             checked and why it matters. Cite any confirmed change in `report_result`.",
         );
         Ok(())
     }
@@ -434,6 +456,24 @@ mod tests {
             focus.note_recurrence();
         }
         assert_eq!(focus.at_boundary(now), Some(Refocus::RepeatedTools));
+    }
+
+    #[test]
+    fn identical_successful_reads_stop_early_if_refocus_finds_nothing_new() {
+        let now = Instant::now();
+        let mut focus = Focus::new(now);
+        let repeat_reads = |focus: &mut Focus| {
+            for _ in 0..MAX_STALE_INSPECTIONS {
+                focus.note_inspection(false);
+            }
+            focus.at_boundary(now)
+        };
+        focus.note_inspection(true);
+        assert_eq!(repeat_reads(&mut focus), Some(Refocus::RepeatedTools));
+        focus.note_inspection(true);
+        assert_eq!(repeat_reads(&mut focus), Some(Refocus::RepeatedTools));
+        assert_eq!(repeat_reads(&mut focus), Some(Refocus::Exhausted));
+        assert_eq!(focus.restarts(), 2);
     }
 
     #[test]

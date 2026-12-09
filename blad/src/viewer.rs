@@ -426,7 +426,7 @@ fn paint(document: &Document, y: usize, x: usize, viewport: Viewport, buf: &mut 
     }
 }
 
-fn terminal_style(sequence: &str) -> Style {
+pub(crate) fn terminal_style(sequence: &str) -> Style {
     sequence
         .split_terminator('m')
         .fold(Style::default(), apply_sgr)

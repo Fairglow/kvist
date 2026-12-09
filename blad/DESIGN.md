@@ -29,7 +29,7 @@ When embedded in Krona, the host application owns the Ratatui event loop and all
 
 I/O errors, parser warnings, or encoding issues emit non-fatal diagnostic notices in the status line. Malformed files render as unstyled plain text rather than aborting.
 
-The standalone configuration loader parses each existing layer before merging it. Keep per-file parsing diagnostics separate from the merged settings so the CLI can report them once on stderr without affecting rendering or explicit theme validation.
+The standalone configuration loader reads and parses each layer before merging it. Distinguish an absent file from other read failures. Keep per-file read and parse diagnostics separate from the merged settings so the CLI can report them once on stderr without affecting rendering or explicit theme validation.
 
 Resolve the built-in appearance independently of the custom palette. Load only
 applicable named themes, trying a named `[ui].theme` before `[ui].custom_theme`.

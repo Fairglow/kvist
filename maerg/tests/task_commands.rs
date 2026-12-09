@@ -5901,6 +5901,162 @@ fn rust_quality_project(endpoint: &str) -> TempDir {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn unchanged_authoring_verifies_named_rust_cases_and_surfaces_the_real_failure() {
+    use maerg::task_queue::TaskStatus;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    for (mode, expected_status) in [
+        ("pass", TaskStatus::Completed),
+        ("missing", TaskStatus::Blocked),
+        ("drift", TaskStatus::Blocked),
+        ("fail", TaskStatus::Pending),
+    ] {
+        let source = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+        let drift_source = Arc::clone(&source);
+        let saw_failure = Arc::new(AtomicBool::new(false));
+        let architect = Arc::clone(&saw_failure);
+        let gateway = MockGateway::serve(
+            move |body| {
+                let body = String::from_utf8_lossy(body);
+                let tool_call = |id, name, args: serde_json::Value| {
+                    serde_json::json!({"model":"fixture","choices":[{
+                        "index":0,"finish_reason":"tool_calls","message":{
+                            "role":"assistant","content":"","tool_calls":[{
+                                "id":id,"type":"function",
+                                "function":{"name":name,"arguments":args.to_string()}
+                            }]
+                        }
+                    }]})
+                    .to_string()
+                };
+                if body.contains("decision-task-refinement") {
+                    assert_eq!(mode, "fail");
+                    assert!(body.contains("RETAINED_VERIFICATION_FAILURE.txt"));
+                    assert!(body.contains("exact fixture assertion failed"), "{body}");
+                    let request: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert!(request["tools"].as_array().is_none_or(Vec::is_empty));
+                    architect.store(true, Ordering::SeqCst);
+                    return gateway_review_body(
+                        r#"{"outcome":"needs_input","reason":"The fixture value needs confirmation."}"#,
+                        false,
+                    );
+                }
+                if body.contains("## Verification Failure (Repair Round") {
+                    if body.contains("read-failure") {
+                        assert!(body.contains("exact fixture assertion failed"), "{body}");
+                        return tool_call(
+                            "need-input",
+                            "request_information",
+                            serde_json::json!({
+                                "need":"Confirm the expected fixture value.",
+                                "checked":"Read the exact assertion.",
+                                "unblocks":"Repair of the named regression."
+                            }),
+                        );
+                    }
+                    return tool_call(
+                        "read-failure",
+                        "read_file",
+                        serde_json::json!({"path":"VERIFICATION_DIAGNOSTICS.txt"}),
+                    );
+                }
+                if body.contains("inspect-existing") {
+                    assert!(body.contains("fn existing_case"), "{body}");
+                    if mode == "drift" {
+                        let source = drift_source.lock().unwrap();
+                        fs::write(source.as_ref().unwrap(), "// changed by operator\n").unwrap();
+                    }
+                    return tool_call(
+                        "verify-existing",
+                        "report_result",
+                        serde_json::json!({
+                            "summary":"The named test is already implemented.", "evidence":[]
+                        }),
+                    );
+                }
+                tool_call(
+                    "inspect-existing",
+                    "read_file",
+                    serde_json::json!({"path":"src/lib.rs"}),
+                )
+            },
+            std::time::Duration::ZERO,
+        );
+        let project = rust_quality_project(&gateway.endpoint);
+        let component = project.path().join("src");
+        let code = component.join("src/lib.rs");
+        let initial_code = "#[test]\nfn existing_case() {}\n";
+        fs::write(&code, initial_code).unwrap();
+        *source.lock().unwrap() = Some(code.clone());
+        let queue_path = component.join("TODOS.yaml");
+        let read_queue =
+            || maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+        let mut queue = read_queue();
+        queue.tasks[0].regression_tests = vec!["existing_case".into()];
+        fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+        let runner = fake_galla_path(&project);
+        let cases = match mode {
+            "fail" => "\
+printf 'running 1 test\\ntest existing_case ... FAILED\\n\\nfailures:\\n\\n---- existing_case stdout ----\\nthread panicked at src/src/lib.rs:2:1:\\nexact fixture assertion failed\\n\\nfailures:\\n    existing_case\\n\\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\\n'
+exit 101",
+            "missing" => "printf 'running 0 tests\\n\\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\\n'",
+            _ => "printf 'running 1 test\\ntest existing_case ... ok\\n\\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\\n'",
+        };
+        let script = fs::read_to_string(&runner).unwrap();
+        fs::write(
+            &runner,
+            script.replace(
+                r#"  *'"clippy","--offline","--locked"'*)"#,
+                &format!(
+                    "  *'\"test\",\"--offline\",\"--locked\"'*)\n    {cases}\n    exit 0\n    ;;\n  *'\"clippy\",\"--offline\",\"--locked\"'*)"
+                ),
+            ),
+        )
+        .unwrap();
+        let approval = run_kvist(&project, &["task", "approve-policy"]);
+        assert!(approval.status.success(), "{approval:?}");
+        let output = if mode == "fail" {
+            let baseline = Command::new("git")
+                .args(["commit", "--quiet", "-am", "Prepare named regression"])
+                .current_dir(project.path())
+                .output()
+                .unwrap();
+            assert!(baseline.status.success(), "{baseline:?}");
+            run_kvist(&project, &["task", "run", "."])
+        } else {
+            run_kvist(&project, &["task", "run", ".", "one-write-tests"])
+        };
+        let after = read_queue();
+        assert_eq!(after.tasks[0].status, expected_status, "{mode}: {output:?}");
+        assert_eq!(after.tasks[1].status, TaskStatus::Pending);
+        assert!(after.tasks[0].acceptance_id.is_none());
+        assert!(!project.path().join("agent-sandbox-request.json").exists());
+        let journal = fs::read_to_string(component.join(".kvist-attempts/one-write-tests.jsonl"))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{mode}: {error}\n{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        assert!(journal.contains("Requested host verification"), "{journal}");
+        assert_eq!(saw_failure.load(Ordering::SeqCst), mode == "fail");
+        if mode == "drift" {
+            assert!(journal.contains("cannot verify the inspected snapshot"));
+            assert!(!journal.contains(r#""phase":"verification""#));
+        } else {
+            assert_eq!(fs::read_to_string(&code).unwrap(), initial_code);
+            assert!(journal.contains(r#""phase":"verification""#), "{journal}");
+        }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     use maerg::task_queue::TaskStatus;
     use std::sync::{

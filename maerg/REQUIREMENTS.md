@@ -316,6 +316,12 @@ strict structural templates:
    that guidance when usable; unavailable guidance MUST NOT block independent
    tasks or cause a tight retry loop. Verify handoff, retry, and failure without
    completing the original task or bypassing verification, review, or fences.
+   When protected Rust implementation or white-box work already exists, allow
+   the developer to request fresh host verification of the unchanged snapshot
+   without a cosmetic edit. Require the exact named regressions and normal
+   quality checks; keep independent review and acceptance unchanged. Provide
+   the actual failing check to focused repair and any clean architect handoff.
+   End repeated inspection sooner if renewed context yields no new evidence.
 9. **Workable authoring budgets and paths**: Bound execution and evidence
    without rejecting ordinary repair prompts or complete named test evidence.
    Accept absolute component paths as alternate spellings in the authoring

@@ -87,6 +87,8 @@ pub struct AgentRunResult {
     pub surfaced_decision: bool,
     /// The run stopped for a requested or missing read prerequisite.
     pub(crate) information_blocked: bool,
+    /// Advisory request to verify the inspected snapshot without authoring edits.
+    pub(crate) verify_existing: bool,
     /// An explicit safety fence prevents the scheduler from continuing.
     pub(crate) halt_scheduling: bool,
 }
@@ -1730,6 +1732,7 @@ pub fn execute_agent_controlled(
 pub(crate) struct VerificationRepair<'a> {
     pub(crate) prompt: &'a str,
     pub(crate) diagnostics: &'a str,
+    pub(crate) allow_clean_referral: bool,
 }
 
 /// Continues the original protected authoring allowance during verification repair.
@@ -1912,6 +1915,8 @@ fn execute_agent_inner(
     let mut current_turn: Option<RunTurn> = None;
     let mut information_blocked = false;
     let mut stalled_authoring = false;
+    let mut verify_existing = false;
+    let allow_existing = repair.is_none() && sequence.allow_existing_verification;
     let AuthoringSequence {
         model_wall: budget,
         tokens,
@@ -1957,6 +1962,9 @@ fn execute_agent_inner(
             task_context.add_verification_diagnostics(repair)?;
         } else if let Some(guidance) = refinement_guidance.as_deref() {
             task_context.add_refinement(guidance, execution_prompt)?;
+        }
+        if allow_existing {
+            task_context.allow_existing_verification(execution_prompt)?;
         }
         if let Some(reason) =
             task_context.missing_required_read(authoring_root, &broker_policy, dependency_sources)
@@ -2045,6 +2053,7 @@ fn execute_agent_inner(
         let mut no_edit_corrected = false;
         let mut result_corrections = 0;
         let mut information_corrections = 0;
+        let mut inspected_file = false;
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let correct_generation = |report: sav::loop_detection::RepetitionReport,
                                   recovery: &mut sav::loop_detection::RecoveryBudget,
@@ -2139,7 +2148,7 @@ fn execute_agent_inner(
                     return Ok(Some(TurnFailure {
                         reason: format!(
                             "no confirmed file change after {} refocus restarts; observed this run: {} successful inspections, {} other read or revision results, {} applied effects; last action: {last_action_label}. Last write rejection: {}.",
-                            progress::MAX_REFOCUS_RESTARTS,
+                            focus.restarts(),
                             history.inspections,
                             history.reads - history.inspections,
                             history.edits,
@@ -2159,6 +2168,13 @@ fn execute_agent_inner(
                     context.clear_history();
                     model_attempts = 0;
                     progress_since_rollover = false;
+                }
+                if allow_existing && history.edits == 0 {
+                    conversation.push_user(
+                        "If focused inspection shows the named work already exists, call \
+                         `report_result` alone with `evidence: []` for host verification. \
+                         Do not edit just to trigger the checks.",
+                    );
                 }
                 last_action_label = "task refocus".into();
             }
@@ -2722,21 +2738,26 @@ fn execute_agent_inner(
             if plan.result_call.is_some() {
                 let intent = &turn.tool_intents[0];
                 let report = if turn.tool_intents.len() == 1 {
-                    authoring::report::ResultReport::parse(intent)
-                        .and_then(|report| report.changed_markdown(&report_evidence))
+                    authoring::report::ResultReport::parse(intent).and_then(|report| {
+                        report.markdown(
+                            &report_evidence,
+                            allow_existing && inspected_file && history.edits == 0,
+                        )
+                    })
                 } else {
                     Err("Call `report_result` alone after your changes have completed.".into())
                 };
                 match report {
-                    Ok(answer) => {
+                    Ok((answer, existing)) => {
                         if !controls.finish_if_idle()? {
                             progress::interrupt_batch(current, &steering, &mut conversation)?;
                             continue;
                         }
                         live.record(&serde_json::json!({"type":"result_report","data":{
                             "call_id":intent.id,"report":redact_bounded(&answer, &redactions, 32768),
-                            "verification":"host_required",
+                            "verification":"host_required", "verify_existing":existing,
                         }}), true)?;
+                        verify_existing = existing;
                         current.result_report = Some((intent.id.clone(), answer));
                         break;
                     }
@@ -3061,10 +3082,13 @@ fn execute_agent_inner(
                     raw.name.as_str(),
                     "read_file" | "list_files" | "search_files"
                 );
-                if repeatable && !outcome.failed() && tool_tracker.is_new_observation(raw, &outcome)
-                {
-                    progress_since_rollover = true;
-                    *accepted_generation = sav::loop_detection::StreamLoopDetector::default();
+                if repeatable && !outcome.failed() {
+                    let new = tool_tracker.is_new_observation(raw, &outcome);
+                    focus.note_inspection(new);
+                    if new {
+                        progress_since_rollover = true;
+                        *accepted_generation = sav::loop_detection::StreamLoopDetector::default();
+                    }
                 }
                 let mut redacted_content = if malformed && outcome.failed() {
                     "Not executed: the arguments were incomplete or invalid. Submit a smaller, \
@@ -3074,6 +3098,8 @@ fn execute_agent_inner(
                     redact_bounded(&read.content, &redactions, 65536)
                 };
                 if read.tool == "read_file" && is_real_file_read {
+                    inspected_file |=
+                        read.path.starts_with("src/") || read.path.starts_with("tests/");
                     if raw.arguments.get("search").is_none() {
                         redacted_content =
                             tool_budget::read_preview(redacted_content, read_page_bytes);
@@ -3211,11 +3237,16 @@ fn execute_agent_inner(
                             }}),
                             true,
                         )?;
-                        conversation.push_user(
+                        conversation.push_user(if allow_existing && history.edits == 0 {
+                            "After inspecting the relevant file, if the named work already exists, \
+                             call `report_result` alone with `evidence: []` for host verification. \
+                             Otherwise cite a confirmed change or use `request_information` for a \
+                             concrete missing prerequisite."
+                        } else {
                             "Verification needs a confirmed file change. Make the smallest edit \
                              for the next unmet requirement, then cite it in `report_result`. If \
-                             a necessary fact or artifact is missing, call `request_information` alone.",
-                        );
+                             a necessary fact or artifact is missing, call `request_information` alone."
+                        });
                         continue;
                     }
                     stalled_authoring = true;
@@ -3430,6 +3461,7 @@ fn execute_agent_inner(
         .and_then(|()| history.finish(&log_path, &mut log_file, failure.as_ref(), tokens))
         .map(|mut run| {
             run.information_blocked = information_blocked;
+            run.verify_existing = verify_existing;
             run
         });
     let outcome = match outcome {
@@ -3448,7 +3480,9 @@ fn execute_agent_inner(
     sequence.information_blocked = outcome
         .as_ref()
         .is_ok_and(|run| run.information_blocked && !run.halt_scheduling);
-    sequence.needs_refinement = repair.is_none()
+    sequence.needs_refinement = repair
+        .as_ref()
+        .is_none_or(|repair| repair.allow_clean_referral)
         && stalled_authoring
         && !had_effects
         && outcome.as_ref().is_ok_and(|run| {

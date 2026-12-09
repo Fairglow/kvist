@@ -375,6 +375,7 @@ impl<'a> RunHistory<'a> {
                 || failure.is_some_and(|failure| failure.output_limit_exceeded),
             surfaced_decision: self.surfaced_decision,
             information_blocked: false,
+            verify_existing: false,
             halt_scheduling: failure.is_some_and(|failure| failure.halt_scheduling)
                 || self.unapplied
                 || self.cancelled,

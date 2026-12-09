@@ -562,7 +562,15 @@ impl<'a> ReviewSession<'a> {
             }
             "decision-task-refinement" => {
                 "Help a stalled developer resume the selected phase. Inspect STALLED_TASK.json \
-                 and relevant approved clauses. If PREVIOUS_HANDOFF.json is available, do not \
+                 and relevant approved clauses. If RETAINED_VERIFICATION_FAILURE.txt is supplied, \
+                 use the actual failed command and assertion there, not a guessed failure. It is \
+                 historical evidence; it does not prove that the current snapshot still fails. \
+                 The developer can inspect, propose file edits, report results or request missing \
+                 information through the broker, but cannot run commands or tests. Kvist runs \
+                 approved checks after a report. For initial Rust work with named regressions, \
+                 if the existing implementation appears sufficient, direct the developer to \
+                 inspect it and request host verification without edits. Do not prescribe an \
+                 unavailable tool or invent an approval. If PREVIOUS_HANDOFF.json is available, do not \
                  repeat those unsuccessful steps. Diagnose missing information, excessive scope, \
                  or both. If the phase is complex, decompose it into small ordered pieces with \
                  the first useful action first. Return either {\"outcome\":\"plan\",\"steps\":[\

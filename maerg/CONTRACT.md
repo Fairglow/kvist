@@ -148,6 +148,13 @@ all capitals.
   A declared authoring input that cannot be read leaves the phase pending
   before it creates an attempt. The diagnostic names the input to provide
   or the task declaration to correct.
+  For protected Rust implementation and white-box tasks with named regressions,
+  a developer may submit `report_result` with an empty `evidence` array after
+  inspecting existing source or tests without making any writes. Kvist
+  verifies the unchanged inputs with the approved checks and exact named cases; the report
+  is not proof of success and does not skip independent phases. A failing
+  check supplies bounded actual diagnostics to repair; a clean stalled repair
+  can refer that failure to the architect without granting it execution tools.
   When guided authoring repeatedly makes no confirmed change, or requests
   missing information before writing, a safely reconciled attempt returns to
   `pending`. Kvist automatically asks the configured architect for a scoped

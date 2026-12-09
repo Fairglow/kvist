@@ -105,7 +105,7 @@ None. Blad operates as an independent, self-contained terminal rendering library
 
 Malformed documents or unrecognized syntax tags fall back gracefully to unstyled plain text without aborting or corrupting the terminal buffer. File I/O errors are reported as structured `std::io::Error` values.
 
-Standalone configuration merges valid system and user files in that order. A malformed configuration file, including a file containing unknown `[ui]` keys, is ignored in full; Blad emits one stderr diagnostic naming the file and the parse error. Other valid layers still apply, and diagnostics do not alter rendered stdout. A missing configuration file is silent.
+Standalone configuration merges valid system and user files in that order. A malformed configuration file, including a file containing unknown `[ui]` keys, or a layer that cannot be read as a bounded regular file is ignored in full. Blad emits one stderr diagnostic naming the file and the reason. Other valid layers still apply, and diagnostics do not alter rendered stdout. A missing configuration file is silent.
 
 If Blad attempts to use a configured theme that is missing, unreadable, or invalid (including invalid palette values), it emits one actionable stderr warning and renders with the remaining valid settings. A valid CLI override does not warn about a configured theme it supersedes. Invalid explicit `--theme` or `--theme-file` requests fail.
 

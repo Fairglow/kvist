@@ -26,15 +26,20 @@ pub(super) struct Handoff {
 }
 
 impl Handoff {
-    pub(super) fn token(&self, attempt: &str, reason: &str) -> String {
-        self.sign(attempt, reason, self.guidance.as_deref())
+    pub(super) fn token(&self, phase: &str, attempt: &str, reason: &str) -> String {
+        self.sign(phase, attempt, reason, self.guidance.as_deref())
     }
 
-    fn sign(&self, attempt: &str, reason: &str, previous: Option<&str>) -> String {
+    fn sign(&self, phase: &str, attempt: &str, reason: &str, previous: Option<&str>) -> String {
+        let domain = if phase == "verification-repair" {
+            "verification-repair\n"
+        } else {
+            ""
+        };
         hmac_sha256(
             self.key.as_bytes(),
             format!(
-                "{attempt}\n{}\n{reason}",
+                "{domain}{attempt}\n{}\n{reason}",
                 previous.map_or_else(String::new, |guidance| digest(guidance.as_bytes()))
             )
             .as_bytes(),
@@ -92,6 +97,7 @@ struct Referral<'a> {
     attempt: &'a str,
     reason: &'a str,
     previous: Option<&'a str>,
+    verification_failure: bool,
 }
 
 fn referral<'a>(handoff: &Handoff, events: &'a [Value]) -> Option<Referral<'a>> {
@@ -104,18 +110,23 @@ fn referral<'a>(handoff: &Handoff, events: &'a [Value]) -> Option<Referral<'a>> 
     }
     let attempt = transition["deferred_attempt"].as_str()?;
     let execution = events.iter().rev().find(|event| {
-        event["phase"] == "agent-execution" && event["attempt_id"].as_str() == Some(attempt)
+        matches!(
+            event["phase"].as_str(),
+            Some("agent-execution" | "verification-repair")
+        ) && event["attempt_id"].as_str() == Some(attempt)
+            && event["refinement_token"].is_string()
     })?;
+    let phase = execution["phase"].as_str()?;
     let token = execution["refinement_token"].as_str()?;
     let reason = execution["stderr"].as_str()?;
     let previous = execution["architect_guidance"].as_str();
-    (execution["deferred"] == true && handoff.sign(attempt, reason, previous) == token).then_some(
-        Referral {
+    (execution["deferred"] == true && handoff.sign(phase, attempt, reason, previous) == token)
+        .then_some(Referral {
             attempt,
             reason,
             previous,
-        },
-    )
+            verification_failure: phase == "verification-repair",
+        })
 }
 
 pub(super) fn prepare(
@@ -170,6 +181,12 @@ pub(super) fn prepare(
     );
     let config = crate::config::load(&context.project_dir)?;
     let redactions = evidence_redactions(&config);
+    if referral.verification_failure {
+        documents.insert(
+            "RETAINED_VERIFICATION_FAILURE.txt".to_owned(),
+            redact_bounded(referral.reason.to_owned(), &redactions, 12 * 1024),
+        );
+    }
     let result = decisions::ask(
         context,
         &task.id,
@@ -178,6 +195,7 @@ pub(super) fn prepare(
             "task_id":task.id,
             "attempt_id":referral.attempt,
             "stall":redact_bounded(referral.reason.to_owned(), &redactions, 4096),
+            "verification_failure":referral.verification_failure,
             "max_steps":MAX_STEPS,
         }),
         documents,
@@ -302,7 +320,8 @@ mod tests {
         let reason = "No confirmed change after refocus.";
         let execution = json!({
             "phase":"agent-execution", "attempt_id":attempt, "stderr":reason, "deferred":true,
-            "architect_guidance":handoff.guidance, "refinement_token":handoff.token(attempt, reason),
+            "architect_guidance":handoff.guidance,
+            "refinement_token":handoff.token("agent-execution", attempt, reason),
         });
         let transition = json!({
             "phase":"committed", "from_status":"in-progress", "to_status":"pending",
@@ -317,6 +336,11 @@ mod tests {
             guidance: None,
         };
         assert!(referral(&changed, &events).is_none());
+        events[0]["phase"] = json!("verification-repair");
+        assert!(referral(&handoff, &events).is_none());
+        events[0]["refinement_token"] =
+            json!(handoff.token("verification-repair", attempt, reason));
+        assert!(referral(&handoff, &events).unwrap().verification_failure);
         events[0]["architect_guidance"] = json!("replacement example");
         assert!(referral(&handoff, &events).is_none());
     }

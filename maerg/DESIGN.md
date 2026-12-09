@@ -1078,9 +1078,15 @@ The continuous loop revalidates the attempt journal before continuing; it
 never publishes an unfinished item's effects as another item's checkpoint.
 Completed and durably disposed task failures continue by default; unsafe
 effects, shared execution failures and recording errors remain fences.
-`report_result` refers only to paths observed changing through confirmed
-authoring effects. Its bounded summary is retained as advisory attempt
-evidence before host verification. Bind independent reviews to a
+`report_result` normally refers only to paths observed changing through
+confirmed authoring effects. An explicit empty evidence array is an advisory
+request for host verification only on eligible initial Rust authoring with no
+applied effect and a successful file inspection. Pin the pre-authoring
+verification scopes before dispatch; compare them again before running the
+normal verifier. Missing or failed named cases never count as green. A failing
+check enters the normal repair path. If its first scoped repair stalls without
+writes and the initial scopes still match, authenticate the referral with the
+real check failure for the architect. Bind independent reviews to a
 host-timestamped report; the reviewer remains tool-free. Pass a bounded task
 brief as data in audit and comparison requests, including during synthesis.
 Budget it separately from the evidence frame. Source-only compliance
@@ -1088,9 +1094,9 @@ observation remains unchanged in scope. Log provisional structured
 proposals separately from escalation; a request for more evidence has no
 decision authority. Accept at most the final review's single
 proposal, with a matching requirement locator, and distinguish missing
-evidence from choices the contract has not settled. For initial
-authoring of a task with named regressions, use the same baseline-relative confirmed file revisions to
-reject tool-free completion without a net edit. Give one correction before
+evidence from choices the contract has not settled. For initial authoring of
+a task with named regressions, use baseline-relative confirmed file revisions
+to reject tool-free completion without a net edit. Give one correction before
 referring a clean attempt to the architect; this does not change decision,
 review or verification-repair authority. The refocus tracker counts its
 fresh contexts until a confirmed file change or new operator guidance.
@@ -1101,8 +1107,11 @@ resource limits, cancellation, and safety fences still take precedence. Carry
 at most six distinct recently read file locators across a refocus restart.
 Preserve bounded redacted excerpts from focused ranges, the selected task's
 starting guidance, and exact requirement locators/excerpts, including numbered
-requirement labels. Retained excerpts are observations, not authority or edit
-preconditions. In the initial handoff name the selected work, concrete
+requirement labels. Count repeated identical read results independently of
+tool-loop interventions. After a fresh context, repeated reads without a new
+observation end the attempt rather than restarting it again. Retained excerpts
+are observations, not authority or edit preconditions. In the initial handoff
+name the selected work, concrete
 starting evidence, writable roots, and how to submit the result. Leave
 phase-specific test locations and checks to the brief. If a lookup is refused
 at the scope boundary, retain the exact redacted reason in the operator

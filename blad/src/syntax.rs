@@ -621,7 +621,7 @@ mod tests {
 
         // Unified diffs and patches keep their dedicated renderer instead of
         // the generic syntect path (R-003), for a named file and for a stream.
-        let patch = "--- a/sample.rs\n+++ b/sample.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let patch = "diff --git a/f b/f\nindex 123..456 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n-old\n+new\n context\n";
         for path in ["changes.diff", "changes.patch"] {
             assert!(
                 matches!(
@@ -632,19 +632,25 @@ mod tests {
             );
         }
         let diff = render_file("changes.diff", patch);
-        // Deleted and added lines carry their own color at their own marker,
-        // rather than one uniform color for the whole document.
-        let styled_line = |needle: &str| {
-            let line = rendered_line(&diff, needle);
-            assert!(
-                line.contains("\x1b["),
-                "{needle:?} must be styled: {line:?}"
-            );
-            line
+        let style_at_marker = |needle| {
+            let line = crate::terminal_text::TerminalLine::new(rendered_line(&diff, needle));
+            let (_, sgr) = line.styled_cells().next().unwrap();
+            crate::viewer::terminal_style(&sgr)
         };
-        let deletion = styled_line("-old");
-        let addition = styled_line("+new");
-        assert_ne!(deletion, addition, "added and deleted lines differ");
+        let context = style_at_marker(" context");
+        let mut seen = vec![context];
+        for marker in ["diff --git", "index ", "--- a/f", "@@", "-old", "+new"] {
+            let style = style_at_marker(marker);
+            assert!(
+                style
+                    .fg
+                    .is_some_and(|fg| fg != ratatui::style::Color::Reset),
+                "{marker:?} must have a foreground color"
+            );
+            assert!(!seen.contains(&style), "{marker:?} repeats style {style:?}");
+            seen.push(style);
+        }
+        assert_eq!(style_at_marker("+++ b/f"), style_at_marker("--- a/f"));
         assert_eq!(strip_ansi(&diff), patch);
 
         // Multiline constructs stay one document: an unterminated block

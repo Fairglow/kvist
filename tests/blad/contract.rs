@@ -940,6 +940,10 @@ fn test_standalone_xdg_configuration_loading() {
 ///   heading color (R-022 selects the theme, R-023 resolves its palette).
 /// - Blad emits exactly one actionable stderr diagnostic naming the malformed
 ///   file and the parse error, and diagnostics never alter rendered stdout.
+/// - A directory at either optional config path is ignored in full with one
+///   stderr diagnostic identifying its path and why it cannot be read as a
+///   regular file. Stdout matches the run with only the valid peer present.
+/// - When both layers are valid, the user setting overrides the system setting.
 /// - Missing configuration files are silent.
 /// - An explicitly requested invalid theme still fails the run.
 ///
@@ -993,6 +997,7 @@ fn test_standalone_xdg_malformed_layers_preserve_valid_settings() {
     struct Run {
         success: bool,
         stdout: StyledOutput,
+        raw_stdout: String,
         stderr: String,
     }
 
@@ -1006,11 +1011,11 @@ fn test_standalone_xdg_malformed_layers_preserve_valid_settings() {
             .env_remove("NO_COLOR")
             .output()
             .expect("run Blad with isolated configuration");
+        let raw_stdout = String::from_utf8(output.stdout).expect("Blad stdout is UTF-8");
         Run {
             success: output.status.success(),
-            stdout: StyledOutput::parse(
-                &String::from_utf8(output.stdout).expect("Blad stdout is UTF-8"),
-            ),
+            stdout: StyledOutput::parse(&raw_stdout),
+            raw_stdout,
             stderr: String::from_utf8(output.stderr).expect("Blad stderr is UTF-8"),
         }
     }
@@ -1175,6 +1180,77 @@ fn test_standalone_xdg_malformed_layers_preserve_valid_settings() {
         !explicit_invalid.success,
         "an explicitly requested invalid theme must not be treated as success"
     );
+
+    let system_contents = "[ui]\ncustom_theme = \"system-fixture\"\n";
+    let user_contents = "[ui]\ncustom_theme = \"user-fixture\"\n";
+    write_config(&system_root, system_contents);
+    let both_valid = run(&env, &work, &[]);
+    assert!(
+        both_valid.success && both_valid.stderr.is_empty(),
+        "two valid layers must render successfully and silently: {:?}",
+        both_valid.stderr
+    );
+    assert_eq!(
+        both_valid.raw_stdout, user_valid.raw_stdout,
+        "the valid user setting must override the valid system setting"
+    );
+
+    for (root, contents, valid_peer) in [
+        (&system_root, system_contents, &user_valid),
+        (&config_home, user_contents, &system_valid),
+    ] {
+        let path = root.join("kvist/config.toml");
+        fs::remove_file(&path).expect("remove optional config");
+        let missing = run(&env, &work, &[]);
+        assert!(
+            missing.success && missing.stderr.is_empty(),
+            "a missing layer at {path:?} must be silent: {:?}",
+            missing.stderr
+        );
+        assert_eq!(
+            missing.raw_stdout, valid_peer.raw_stdout,
+            "the valid peer must still apply with {path:?} absent"
+        );
+
+        fs::create_dir(&path).expect("create a directory at the optional config path");
+        let unreadable = run(&env, &work, &[]);
+        assert!(
+            unreadable.success,
+            "an unreadable optional layer at {path:?} must not fail the run: {}",
+            unreadable.stderr
+        );
+        assert_eq!(
+            unreadable.raw_stdout, missing.raw_stdout,
+            "an unreadable optional layer at {path:?} must not affect stdout"
+        );
+        let lines: Vec<_> = unreadable
+            .stderr
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "exactly one diagnostic is expected for {path:?}: {:?}",
+            unreadable.stderr
+        );
+        let display_path = path.to_string_lossy();
+        let diagnostic = lines[0];
+        assert!(
+            diagnostic.contains(display_path.as_ref()),
+            "the diagnostic must name the unreadable path {path:?}: {diagnostic:?}"
+        );
+        let reason = diagnostic
+            .replace(display_path.as_ref(), "")
+            .to_ascii_lowercase();
+        assert!(
+            reason.contains("directory") || reason.contains("regular file"),
+            "the diagnostic must explain why {path:?} could not be read: {diagnostic:?}"
+        );
+
+        fs::remove_dir(&path).expect("remove directory at the optional config path");
+        fs::write(&path, contents).expect("restore valid optional config");
+    }
 }
 
 #[test]

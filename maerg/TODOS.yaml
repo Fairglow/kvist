@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:6ba25bc28064415f27da6f8b74be1e1107933fac6ce72315488d6a76a685dcad"
-  contract_revision: "sha256:008461d4f48576c36e38933543f30f355f23c7947064c911ec3848f058c66c99"
-  design_revision: "sha256:8c3a6465de0f570909118f41035a4160c06ebf3f17ab735a5c3639d361c391dc"
+  requirements_revision: "sha256:11ceb6ea16b3bb54717b8fd574be87f49d60886e114edd86ec2f34341ec810eb"
+  contract_revision: "sha256:b4ffc3ea165c5bbb962ef014d955689f39641b52f7c8eaa5cff929750544ce27"
+  design_revision: "sha256:e28915e9a150fba67bef917502f0e80fab75b3f213eabc25e00e948bb4fd1fba"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-09T13:28:57Z"
+    checked_at: "2026-12-09T16:44:27Z"
     stale_since: null
     causes: []
 tasks:
@@ -14,7 +14,7 @@ tasks:
     item: "contract-fixture-recovery"
     title: "Reconcile exact shared public-contract fixture corrections"
     description: "Record operator approval for a reviewed replacement suite and reverify it without authoring. Keep original attempt evidence and leave detached shelf recovery unchanged."
-    context: "Start at src/task_commands/contract_gate/recovery.rs and the named regression; the exact shared recovery already exists. Check for a concrete uncovered recovery branch before editing. The earlier failure was in dogfood host fixtures (native Rust, checkout layout and SSH signing), not the named recovery assertion. During repair read VERIFICATION_DIAGNOSTICS.txt by exact read_file alias; it is not on disk. Never waive a named case or repeat a verified implementation merely to produce an edit."
+    context: "Start at src/task_commands/contract_gate/recovery.rs and the named regression; the exact shared recovery already exists. Verify it as retained work if no gap is found. A synthetic test fixture exercises the recovery mechanism; it is not approval for any incident. Applying real recovery requires the exact reviewed replacement suite and explicit operator approval. If either is missing, leave that incident held; do not infer an approval or look for a repair-only artifact during initial authoring."
     purpose: "Unblock corrected fixtures without rewriting attempt history."
     expected_outcome: "Only the approved suite reaches fresh verification; failed retries and stale or untrusted evidence remain held."
     kind: implementation
@@ -23,10 +23,12 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
-      - "reviewed_suite_is_exact_and_does_not_release_siblings"
+      - "task_commands::contract_gate::recovery::tests::reviewed_suite_is_exact_and_does_not_release_siblings"
+    required_read_paths:
+      - "src/task_commands/contract_gate/recovery.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-08T15:36:52Z"
+      updated_at: "2026-12-09T14:14:45Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -116,7 +118,7 @@ tasks:
     item: "early-task-admission"
     title: "Surface and resolve task verification holds before dispatch"
     description: "Classify authenticated shared handoffs before dispatch. Reverify current inputs without separate handoff consent when the retained changes and definition allow it. Preflight required reads and the fixed Rust verification lane, align task next with status, and refresh named public-contract evidence before comparison."
-    context: "Advisory review exception for this operator-directed correction to the existing workflow; no intent acceptance or review receipt is recorded."
+    context: "Advisory review exception for this operator-directed correction to the existing workflow; no intent acceptance or review receipt is recorded. Inspect task admission and the named regressions first. For existing work, request fresh host verification without an edit; on a failure use the actual verifier diagnostics, not attempt-journal logic as a substitute for admission evidence."
     purpose: "Keep known blockers out of ready work without delaying independent tasks."
     expected_outcome: "A run under approved authority reverifies eligible handoffs without inference; missing inputs or evidence hold only the affected work."
     kind: implementation
@@ -129,7 +131,7 @@ tasks:
       - "inherited_rust_failures_defer_or_resume_verification_without_inference"
     timestamps:
       created_at: "2026-12-05T18:39:48Z"
-      updated_at: "2026-12-08T15:06:15Z"
+      updated_at: "2026-12-09T14:49:42Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

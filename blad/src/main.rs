@@ -152,9 +152,7 @@ fn render_options_in(
     config_paths: &[PathBuf],
     theme_paths: &dyn Fn(&str) -> Vec<PathBuf>,
 ) -> std::io::Result<(RenderOptions, bool)> {
-    // Each layer parses independently: a malformed layer is reported once on
-    // stderr and skipped, while every valid layer still applies (R-022).
-    let loaded = xdg_config::load_from(config_paths.iter().cloned())?;
+    let loaded = xdg_config::load_from(config_paths.iter().cloned());
     for issue in &loaded.issues {
         eprintln!("{issue}");
     }
@@ -546,7 +544,7 @@ mod tests {
         .unwrap();
 
         // Absent user configuration preserves the system layer.
-        let config = xdg_config::load_from(paths()).unwrap().config;
+        let config = xdg_config::load_from(paths()).config;
         assert_eq!(config.ui.line_numbers, Some(true));
         assert_eq!(config.ui.custom_theme.as_deref(), Some("systemic"));
         assert_eq!(config.ui.theme, None);
@@ -558,7 +556,7 @@ mod tests {
             "[ui]\ntheme = \"light\"\nline_numbers = false\n",
         )
         .unwrap();
-        let config = xdg_config::load_from(paths()).unwrap().config;
+        let config = xdg_config::load_from(paths()).config;
         assert_eq!(config.ui.theme.as_deref(), Some("light"));
         assert_eq!(config.ui.line_numbers, Some(false));
         assert_eq!(config.ui.custom_theme.as_deref(), Some("systemic"));

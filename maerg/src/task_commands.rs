@@ -6190,6 +6190,12 @@ fn execute_task_under_lock(
         let handoff = (!review && !reverification)
             .then(|| refinement::prepare(&context, &queue, task, &policy_identity, &secret, lock))
             .transpose()?;
+        let existing_verification_scopes = (rust_verification
+            && !reverification
+            && !task.regression_tests.is_empty()
+            && matches!(task.kind, TaskKind::Implementation | TaskKind::Test))
+        .then(|| verification_source_scopes(source))
+        .transpose()?;
         let reverification_scopes = retained_suite
             .as_deref()
             .map(|suite| {
@@ -6394,6 +6400,7 @@ fn execute_task_under_lock(
         agent_request.prompt = &prompt;
         let execution = if let Some(sequence) = sequence.as_mut() {
             sequence.dependency_sources = Some(dependency_sources);
+            sequence.allow_existing_verification = existing_verification_scopes.is_some();
             sequence.refinement_guidance = handoff
                 .as_ref()
                 .and_then(|handoff| handoff.guidance.clone());
@@ -6480,6 +6487,7 @@ fn execute_task_under_lock(
                 let mut parallelism = crate::sandbox::CargoParallelism::Normal;
                 let mut resource_recovery_started = false;
                 let mut environment_recovery_started = false;
+                let mut initial_verify_existing = run_result.verify_existing;
                 use crate::sandbox::quality::QualityFix;
                 let mut tried_fixes = BTreeSet::new();
                 let go_format = !rust_verification
@@ -6526,6 +6534,27 @@ fn execute_task_under_lock(
                     );
                     eprintln!("Running {verification_label}...");
                     let mut scopes_before = verification_source_scopes(source);
+                    let existing_scopes = if std::mem::take(&mut initial_verify_existing) {
+                        let Some(expected) = &existing_verification_scopes else {
+                            break Err(KvistError::AgentEvidenceFailed {
+                                reason: "verification of existing work was not admitted".into(),
+                            });
+                        };
+                        scopes_before = scopes_before.and_then(|current| {
+                            require_matching_verification_scopes(&current, expected)?;
+                            Ok(current)
+                        });
+                        if let Err(error) = &scopes_before {
+                            break Err(KvistError::AgentEvidenceFailed {
+                                reason: format!(
+                                    "cannot verify the inspected snapshot without edits: {error}"
+                                ),
+                            });
+                        }
+                        Some(expected)
+                    } else {
+                        None
+                    };
                     let go_failure = if go_format
                         && tried_fixes.insert(QualityFix::Gofmt)
                         && let Ok(scopes) = &scopes_before
@@ -6561,7 +6590,13 @@ fn execute_task_under_lock(
                             mode,
                             true,
                             rust_verification,
-                            || sequence.check(),
+                            || {
+                                sequence.check()?;
+                                if let Some(expected) = existing_scopes {
+                                    require_current_verification_scopes(source, expected)?;
+                                }
+                                Ok(())
+                            },
                         )
                     });
                     if sequence.cancellation().is_cancelled() || verification_interrupted(&res) {
@@ -6863,6 +6898,12 @@ fn execute_task_under_lock(
                         diagnostics.push_str("\n--- Automatic quality repair ---\n");
                         diagnostics.push_str(&diagnostic);
                     }
+                    let clean_referral = run_result.verify_existing
+                        && repair_round == 1
+                        && !resource_recovery_started
+                        && !environment_recovery_started
+                        && agent_outcome::reconciled_verification_failure(&verify_res)
+                        && existing_verification_scopes.as_ref() == Some(&scopes);
                     let repair_execution = crate::agent::execute_agent_in_sequence(
                         agent_profile,
                         sandbox_config,
@@ -6883,6 +6924,7 @@ fn execute_task_under_lock(
                         Some(crate::agent::VerificationRepair {
                             prompt: &repair_prompt,
                             diagnostics: &diagnostics,
+                            allow_clean_referral: clean_referral,
                         }),
                         Some(authoring_workspace),
                         allow_control,
@@ -6900,7 +6942,7 @@ fn execute_task_under_lock(
                         Some(&format!("{verification_cause}\n\n{}", history.cause())),
                         Some(sequence),
                         agent_outcome::reconciled_verification_failure(&verify_res),
-                        None,
+                        handoff.as_ref().filter(|_| clean_referral),
                     )?;
                     *explanation =
                         (!repair_run.stdout.trim().is_empty()).then(|| repair_run.stdout.clone());

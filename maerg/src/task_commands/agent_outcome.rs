@@ -105,7 +105,8 @@ impl AgentAttempt<'_> {
         } else {
             reason
         };
-        let refinement_token = referral.map(|handoff| handoff.token(self.attempt_id, &reason));
+        let refinement_token =
+            referral.map(|handoff| handoff.token(phase, self.attempt_id, &reason));
         let refinement = referral.map(|handoff| {
             if handoff.guidance.is_none() {
                 RefinementReferral::New

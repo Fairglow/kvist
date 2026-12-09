@@ -36,8 +36,8 @@ pub(crate) struct ConfigFile {
 }
 
 /// The merged configuration plus one actionable diagnostic per skipped
-/// malformed layer (R-022). Diagnostics name the layer's path and parse
-/// reason; a missing file is silent, not malformed.
+/// unreadable or malformed layer (R-022). Diagnostics name the layer's path
+/// and reason; a missing file is silent.
 pub(crate) struct LoadedConfig {
     pub config: ConfigFile,
     pub issues: Vec<String>,
@@ -46,14 +46,22 @@ pub(crate) struct LoadedConfig {
 /// Load the system configuration first, then the user configuration; the
 /// user layer overrides the system layer field by field. Absent files
 /// preserve defaults, so zero-setup execution never fails. Each layer is
-/// parsed independently: a malformed layer is ignored in full and reported
+/// read and parsed independently: an unusable layer is ignored in full and reported
 /// once in [`LoadedConfig::issues`], while every valid layer still applies.
-pub(crate) fn load_from(paths: impl IntoIterator<Item = PathBuf>) -> io::Result<LoadedConfig> {
+pub(crate) fn load_from(paths: impl IntoIterator<Item = PathBuf>) -> LoadedConfig {
     let mut merged = ConfigFile::default();
     let mut issues = Vec::new();
     for path in paths {
-        let Some(bytes) = read_optional(&path)? else {
-            continue;
+        let bytes = match read_optional(&path) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(error) => {
+                issues.push(format!(
+                    "Ignoring unreadable configuration {}: {error}",
+                    path.display().to_string().escape_debug(),
+                ));
+                continue;
+            }
         };
         match toml::from_slice::<ConfigFile>(&bytes) {
             Ok(file) => merged = merged.merge(file),
@@ -64,10 +72,10 @@ pub(crate) fn load_from(paths: impl IntoIterator<Item = PathBuf>) -> io::Result<
             )),
         }
     }
-    Ok(LoadedConfig {
+    LoadedConfig {
         config: merged,
         issues,
-    })
+    }
 }
 
 impl ConfigFile {
@@ -218,7 +226,7 @@ mod tests {
         std::fs::write(&system, "[ui]\nbogus = true\n").unwrap();
         std::fs::write(&user, "[ui]\ntheme = \"light\"\n").unwrap();
 
-        let loaded = load_from([system.clone(), user.clone()]).unwrap();
+        let loaded = load_from([system.clone(), user.clone()]);
         // The valid user layer stays effective despite the malformed system
         // layer, and exactly one diagnostic names the skipped layer.
         assert_eq!(loaded.config.ui.theme.as_deref(), Some("light"));
@@ -240,7 +248,7 @@ mod tests {
         // Unknown [ui] keys fail strict validation for this layer only.
         std::fs::write(&user, "[ui]\ntheme = \"dark\"\nbogus = true\n").unwrap();
 
-        let loaded = load_from([system.clone(), user.clone()]).unwrap();
+        let loaded = load_from([system.clone(), user.clone()]);
         assert_eq!(loaded.config.ui.line_numbers, Some(true));
         assert_eq!(loaded.issues.len(), 1, "{:?}", loaded.issues);
         assert!(
@@ -253,7 +261,7 @@ mod tests {
     #[test]
     fn absent_layers_report_no_diagnostics() {
         let temp = tempfile::tempdir().unwrap();
-        let loaded = load_from([temp.path().join("missing.toml")]).unwrap();
+        let loaded = load_from([temp.path().join("missing.toml")]);
         assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
         assert_eq!(loaded.config.ui.theme, None);
     }

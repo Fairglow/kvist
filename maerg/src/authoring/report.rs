@@ -28,13 +28,14 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         name: NAME.into(),
         description: "When the change is ready for Kvist to verify, call this tool alone. Cite \
-            confirmed file changes from this run and what each demonstrates."
+            confirmed file changes from this run and what each demonstrates. Use empty evidence \
+            only when the task instructions explicitly allow verification of existing work."
             .into(),
         parameters: json!({
             "type":"object","additionalProperties":false,"required":["summary","evidence"],
             "properties":{
                 "summary":{"type":"string","minLength":1,"maxLength":MAX_SUMMARY},
-                "evidence":{"type":"array","minItems":1,"maxItems":MAX_ENTRIES,"items":{
+                "evidence":{"type":"array","maxItems":MAX_ENTRIES,"items":{
                     "type":"object","additionalProperties":false,"required":["path","observation"],
                     "properties":{
                         "path":{"type":"string","minLength":1,"maxLength":MAX_PATH,
@@ -53,11 +54,9 @@ impl ResultReport {
             "Supply `summary` and an `evidence` array of objects with `path` and `observation`."
                 .to_owned()
         })?;
-        if !bounded(&report.summary, MAX_SUMMARY)
-            || !(1..=MAX_ENTRIES).contains(&report.evidence.len())
-        {
+        if !bounded(&report.summary, MAX_SUMMARY) || report.evidence.len() > MAX_ENTRIES {
             return Err(
-                "Supply a nonempty bounded summary and 1 to 16 file evidence entries.".into(),
+                "Supply a nonempty bounded summary and at most 16 file evidence entries.".into(),
             );
         }
         let mut paths = BTreeSet::new();
@@ -76,7 +75,23 @@ impl ResultReport {
         Ok(report)
     }
 
-    pub(crate) fn changed_markdown(&self, changed: &BTreeSet<String>) -> Result<String, String> {
+    pub(crate) fn markdown(
+        &self,
+        changed: &BTreeSet<String>,
+        allow_existing: bool,
+    ) -> Result<(String, bool), String> {
+        if self.evidence.is_empty() {
+            if !allow_existing || !changed.is_empty() {
+                return Err("Empty evidence needs eligible initial Rust authoring, an inspected source or test file, and no applied writes. Otherwise cite a confirmed change.".into());
+            }
+            return Ok((
+                format!(
+                    "{}\n\n**Requested host verification of existing work (advisory)**",
+                    self.summary.trim()
+                ),
+                true,
+            ));
+        }
         for file in &self.evidence {
             if !changed.contains(&file.path) {
                 return Err(format!(
@@ -98,7 +113,7 @@ impl ResultReport {
                 crate::presentation::literal(file.observation.trim()),
             );
         }
-        Ok(answer)
+        Ok((answer, false))
     }
 }
 
@@ -133,9 +148,10 @@ mod tests {
     fn valid_report_parses_and_renders_with_confirmed_change() {
         let report = ResultReport::parse(&intent(valid_args())).expect("valid report");
         let changed = BTreeSet::from(["src/lib.rs".to_owned()]);
-        let markdown = report
-            .changed_markdown(&changed)
+        let (markdown, existing) = report
+            .markdown(&changed, true)
             .expect("confirmed change present");
+        assert!(!existing);
         assert!(markdown.contains("Made the change."));
         assert!(markdown.contains("src/lib.rs"));
         assert!(markdown.contains("Added the helper."));
@@ -146,10 +162,26 @@ mod tests {
         let report = ResultReport::parse(&intent(valid_args())).expect("valid report");
         let changed = BTreeSet::new();
         let err = report
-            .changed_markdown(&changed)
+            .markdown(&changed, true)
             .expect_err("no confirmed change");
         assert!(err.contains("src/lib.rs"));
         assert!(err.contains("no confirmed change"));
+    }
+
+    #[test]
+    fn empty_evidence_requests_verification_only_when_authorized() {
+        let report = ResultReport::parse(&intent(json!({
+            "summary": "The named regression already covers this.", "evidence": []
+        })))
+        .unwrap();
+        let (_, existing) = report.markdown(&BTreeSet::new(), true).unwrap();
+        assert!(existing);
+        assert!(report.markdown(&BTreeSet::new(), false).is_err());
+        assert!(
+            report
+                .markdown(&BTreeSet::from(["src/lib.rs".into()]), true)
+                .is_err()
+        );
     }
 
     #[test]
@@ -160,7 +192,7 @@ mod tests {
         });
         assert!(ResultReport::parse(&intent(no_summary)).is_err());
 
-        let no_evidence = serde_json::json!({"summary": "ok", "evidence": []});
+        let no_evidence = serde_json::json!({"summary": "ok"});
         assert!(ResultReport::parse(&intent(no_evidence)).is_err());
     }
 

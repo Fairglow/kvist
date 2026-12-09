@@ -58,7 +58,7 @@ Blad operates as both a standalone, zero-setup CLI utility and an embedded Rust 
 ### Configuration and Theming
 
 21. **R-021 Standalone zero-setup execution:** Blad executes standalone without requiring an initialized project, configuration files, or external network connectivity.
-22. **R-022 XDG configuration loading:** When available, Blad loads user configuration from `$XDG_CONFIG_HOME/kvist/config.toml` (and `/etc/kvist/config.toml`), applying theme selections and UI preferences. Malformed configuration must not suppress other valid layers or go unreported.
+22. **R-022 XDG configuration loading:** When available, Blad loads user configuration from `$XDG_CONFIG_HOME/kvist/config.toml` (and `/etc/kvist/config.toml`), applying theme selections and UI preferences. Malformed or unreadable configuration must not suppress other valid layers or go unreported.
 23. **R-023 Custom theme resolution:** Blad resolves custom theme definitions from `$XDG_CONFIG_HOME/kvist/themes/<theme>.toml` and `/etc/kvist/themes/<theme>.toml`.
     An unusable configured theme must not prevent rendering or go unreported.
 
