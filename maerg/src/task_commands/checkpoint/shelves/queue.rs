@@ -173,7 +173,7 @@ impl Store<'_> {
     }
 }
 
-fn parse_queue(bytes: &[u8]) -> Result<TaskQueue> {
+pub(super) fn parse_queue(bytes: &[u8]) -> Result<TaskQueue> {
     let text = std::str::from_utf8(bytes).map_err(|_| fail("task queue must be UTF-8"))?;
     crate::task_queue::parse(text)
         .map_err(|error| fail(format!("invalid task queue for shelves: {error}")))

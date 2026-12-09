@@ -16,22 +16,18 @@ use crate::task_commands::{
 };
 use crate::task_queue::valid_task_id;
 
+mod automatic;
 mod cleanliness;
 mod dispatch;
 mod landing;
 mod metadata;
 mod queue;
-mod recovery;
 mod replay;
-mod restart;
 pub(in crate::task_commands) mod schedule;
-mod status;
 mod tree;
 
+pub(in crate::task_commands) use automatic::{DISCARDED, maintain_for_shared, needs_attention};
 pub(in crate::task_commands) use cleanliness::require_clean_checkout;
-pub(crate) use recovery::{recover_all_shelves, recover_task_shelf};
-pub(crate) use status::ShelfStatus;
-pub(in crate::task_commands) use status::{inspect, needs_attention};
 
 const RECEIPT: &str = "receipt.json";
 const LOCK_REASON: &str = "Kvist detached task shelf";
@@ -138,9 +134,6 @@ enum State {
     Fresh,
     Materializing,
     Replaying,
-    Restarting {
-        plan: restart::RestartPlan,
-    },
     Running {
         registration: Registration,
         phase: Phase,
@@ -216,6 +209,15 @@ impl Target {
             base,
         })
     }
+
+    fn shared(context: &TaskContext) -> Result<Self> {
+        let (base, branch) = head_target(context)?;
+        Ok(Self {
+            scope: Scope::for_context(context)?,
+            branch,
+            base,
+        })
+    }
 }
 
 impl Scope {
@@ -228,65 +230,48 @@ impl Scope {
         open_dir(&git_dir)?;
         let component = component_name(context)?;
         let namespace = hash_key(&(&context.project_dir, &git_dir, &component))?;
+        let primary = context.project_dir.join(STORAGE);
+        let use_primary = || {
+            if path_metadata(parent_dir(&primary)?)?.is_some() {
+                open_dir(parent_dir(&primary)?)?;
+            }
+            for path in [&primary, &primary.join(&namespace)] {
+                if path_metadata(path)?.is_some() {
+                    let dir = private_dir(path)?;
+                    reject(
+                        io(dir.metadata())?.mode() & 0o300 != 0o300,
+                        "private storage is not writable",
+                    )?;
+                }
+            }
+            git(
+                context,
+                None,
+                &[
+                    "check-ignore",
+                    "--quiet",
+                    "--no-index",
+                    "--",
+                    &format!("{STORAGE}/"),
+                ],
+                &[],
+                8192,
+            )?;
+            Ok::<_, KvistError>(())
+        };
+        let storage = match use_primary() {
+            Ok(()) => primary,
+            Err(error) => {
+                tracing::debug!(%error, "using private Git storage for the task workspace");
+                git_dir.join("kvist-task-shelves")
+            }
+        };
         Ok(Self {
-            directory: context.project_dir.join(STORAGE).join(&namespace),
+            directory: storage.join(&namespace),
             namespace,
             git_dir,
             component,
         })
-    }
-
-    fn pins(&self, context: &TaskContext) -> Result<BTreeSet<String>> {
-        let namespace = format!("refs/kvist/task-shelves/{}/", self.namespace);
-        let output = git_text(
-            context,
-            None,
-            &["for-each-ref", "--format=%(refname)", &namespace],
-        )?;
-        output
-            .lines()
-            .map(|reference| {
-                let (key, _) = reference
-                    .strip_prefix(&namespace)
-                    .and_then(|path| path.split_once('/'))
-                    .ok_or_else(|| fail("invalid retained shelf pin namespace"))?;
-                reject(
-                    key.len() != 64 || !lower_hex(key),
-                    "invalid retained shelf key",
-                )?;
-                Ok(key.to_owned())
-            })
-            .collect()
-    }
-
-    fn records(
-        &self,
-        context: &TaskContext,
-        load_secret: impl FnOnce() -> Result<Vec<u8>>,
-    ) -> Result<BTreeMap<String, Record>> {
-        let mut pins = self.pins(context)?;
-        let mut records = BTreeMap::new();
-        if self.open(context)? {
-            let secret = load_secret()?;
-            for (index, entry) in io(fs::read_dir(&self.directory))?.enumerate() {
-                reject(index >= MAX_SCOPE_ENTRIES, "too many retained shelf slots")?;
-                let entry = io(entry)?;
-                let key = entry.file_name();
-                let key = key
-                    .to_str()
-                    .filter(|key| key.len() == 64 && lower_hex(key))
-                    .ok_or_else(|| fail("unknown shelf slot; preserve it for recovery"))?;
-                let record = read_record(&entry.path(), &secret)?;
-                self.require_owner(context, &record, key)?;
-                pins.remove(key);
-                records.insert(record.binding.item.clone(), record);
-            }
-        }
-        reject(
-            !pins.is_empty(),
-            "shelf pins remain without the authenticated receipt; preserve them for recovery",
-        )?;
-        Ok(records)
     }
 
     fn require_owner(&self, context: &TaskContext, record: &Record, key: &str) -> Result<()> {
@@ -302,12 +287,17 @@ impl Scope {
     }
 
     fn open(&self, context: &TaskContext) -> Result<bool> {
-        let root = context.project_dir.join(".kvist");
-        if path_metadata(&root)?.is_none() {
+        let storage = parent_dir(&self.directory)?;
+        let root = parent_dir(storage)?;
+        reject(
+            root != context.project_dir.join(".kvist") && root != self.git_dir,
+            "private storage is outside the project and Git directories",
+        )?;
+        if path_metadata(root)?.is_none() {
             return Ok(false);
         }
-        open_dir(&root)?;
-        for directory in [parent_dir(&self.directory)?, &self.directory] {
+        open_dir(root)?;
+        for directory in [storage, &self.directory] {
             if path_metadata(directory)?.is_none() {
                 return Ok(false);
             }
@@ -315,38 +305,6 @@ impl Scope {
         }
         Ok(true)
     }
-}
-
-fn retained(context: &TaskContext) -> Result<BTreeMap<String, Record>> {
-    let root = context.project_dir.join(".kvist");
-    if path_metadata(&context.project_dir.join(".git"))?.is_none() {
-        reject(
-            path_metadata(&root.join("task-shelves"))?.is_some(),
-            "shelves remain but the publishing Git worktree is missing",
-        )?;
-        return Ok(BTreeMap::new());
-    }
-    Scope::for_context(context)?
-        .records(context, crate::task_commands::load_existing_recovery_secret)
-}
-
-fn unpublished(records: &BTreeMap<String, Record>) -> BTreeSet<&str> {
-    records
-        .iter()
-        .filter_map(|(item, record)| {
-            (!matches!(record.state, State::Published { .. })).then_some(item.as_str())
-        })
-        .collect()
-}
-
-pub(in crate::task_commands) fn guard_shared(context: &TaskContext) -> Result<()> {
-    let records = retained(context)?;
-    if let Some(item) = unpublished(&records).first() {
-        return Err(fail(format!(
-            "delivery task {item:?} has an active shelf; continue under its approved detached policy or inspect shelf recovery"
-        )));
-    }
-    Ok(())
 }
 
 pub(super) struct Projection {
@@ -400,18 +358,14 @@ fn receipt_tag(secret: &[u8], record: &Record) -> Result<String> {
 
 fn read_record(slot: &Path, secret: &[u8]) -> Result<Record> {
     private_dir(slot)?;
-    let contents =
-        tree::read_exact_marker(&slot.join(RECEIPT), MAX_RECEIPT_BYTES).map_err(|error| {
-            fail(format!(
-                "shelf slot is fenced: {error}; preserve it for recovery"
-            ))
-        })?;
-    let receipt: Receipt = serde_json::from_str(&contents)
-        .map_err(|_| fail("invalid shelf receipt; preserve it for recovery"))?;
+    let contents = tree::read_exact_marker(&slot.join(RECEIPT), MAX_RECEIPT_BYTES)
+        .map_err(|error| fail(format!("cannot read the private snapshot receipt: {error}")))?;
+    let receipt: Receipt =
+        serde_json::from_str(&contents).map_err(|_| fail("invalid private snapshot receipt"))?;
     let record = receipt.record;
     reject(
         receipt.authentication_tag != receipt_tag(secret, &record)? || record.version != VERSION,
-        "shelf receipt does not authenticate; preserve it for recovery",
+        "private snapshot receipt does not authenticate",
     )?;
     Ok(record)
 }
@@ -518,24 +472,18 @@ impl<'a> Store<'a> {
         self.checkout_at(&self.binding.base)
     }
 
-    fn checkout_at(&self, base: &str) -> PathBuf {
-        checkout_path(&self.slot, self.generation, base)
+    fn with_fresh_generation(mut self) -> Result<Self> {
+        // A discarded receipt may have left an unrecognized Git registration.
+        self.generation = getrandom::u64().map_err(|error| {
+            fail(format!(
+                "cannot generate a private checkout identity: {error}"
+            ))
+        })?;
+        Ok(self)
     }
 
-    fn next_fresh_generation(&self) -> Result<u64> {
-        for offset in 1..=MAX_SCOPE_ENTRIES as u64 {
-            let generation = self
-                .generation
-                .checked_add(offset)
-                .ok_or_else(|| fail("shelf generation limit reached"))?;
-            if path_metadata(&checkout_path(&self.slot, generation, &self.binding.base))?.is_none()
-            {
-                return Ok(generation);
-            }
-        }
-        Err(fail(
-            "no unused shelf generation; inspect the retained checkouts",
-        ))
+    fn checkout_at(&self, base: &str) -> PathBuf {
+        checkout_path(&self.slot, self.generation, base)
     }
 
     fn projected_context(&self) -> TaskContext {
@@ -552,17 +500,9 @@ impl<'a> Store<'a> {
     }
 
     fn read(&self) -> Result<Option<Record>> {
-        let scope = Scope {
-            directory: parent_dir(&self.slot)?.to_owned(),
-            namespace: self.scope.clone(),
-            git_dir: self.binding.git_dir.clone(),
-            component: self.binding.component.clone(),
-        };
-        if !scope.open(self.context)? || path_metadata(&self.slot)?.is_none() {
+        let Some(record) = self.discover()? else {
             return Ok(None);
-        }
-        let record = read_record(&self.slot, self.secret)?;
-        scope.require_owner(self.context, &record, &self.key)?;
+        };
         reject(
             record.generation != self.generation,
             "active shelf generation changed during the operation",
@@ -618,33 +558,37 @@ impl<'a> Store<'a> {
 
     fn reserve_with(&self, before_install: impl FnOnce(&Path) -> Result<()>) -> Result<Record> {
         self.lock()?;
-        reject(
-            self.has_pins()?,
-            "shelf slot is missing but Git pins remain; preserve them for recovery",
-        )?;
-        git(
-            self.context,
-            None,
-            &["check-ignore", "--quiet", "--no-index", "--", &format!("{STORAGE}/")],
-            &[],
-            8192,
-        ).map_err(|error| {
-            fail(format!("cannot prove shelf storage is ignored by Git; ignore {STORAGE}/ before using it: {error}"))
-        })?;
-        let root = self.context.project_dir.join(".kvist");
         let scope = parent_dir(&self.slot)?;
         let storage = parent_dir(scope)?;
-        match fs::create_dir(&root) {
-            Ok(()) => sync_directory(&self.context.project_dir)?,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(fail(format!(
-                    "cannot create project state directory: {error}"
-                )));
+        let root = parent_dir(storage)?;
+        if root == self.context.project_dir.join(".kvist") {
+            match fs::create_dir(root) {
+                Ok(()) => sync_directory(&self.context.project_dir)?,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(fail(format!(
+                        "cannot create project state directory: {error}"
+                    )));
+                }
             }
+            git(
+                self.context,
+                None,
+                &[
+                    "check-ignore",
+                    "--quiet",
+                    "--no-index",
+                    "--",
+                    &format!("{STORAGE}/"),
+                ],
+                &[],
+                8192,
+            )?;
+        } else {
+            reject(root != self.binding.git_dir, "invalid Git storage root")?;
         }
-        open_dir(&root)?;
-        for (parent, directory) in [(&root as &Path, storage), (storage, scope)] {
+        open_dir(root)?;
+        for (parent, directory) in [(root, storage), (storage, scope)] {
             match create_private(directory) {
                 Ok(()) => sync_directory(parent)?,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -739,7 +683,7 @@ impl<'a> Store<'a> {
             back_pointer.strip_suffix('\n').map(Path::new) != Some(checkout.join(".git").as_path())
                 || head.strip_suffix('\n') != Some(base)
                 || lock.trim_end_matches('\n') != LOCK_REASON,
-            "detached worktree registration or base changed; preserve it for recovery",
+            "detached worktree registration or base changed",
         )?;
         Ok(directory)
     }
@@ -763,29 +707,11 @@ impl<'a> Store<'a> {
         )
     }
 
-    fn pin_namespace(&self) -> String {
-        format!("refs/kvist/task-shelves/{}/{}/", self.scope, self.key)
-    }
-
-    fn has_pins(&self) -> Result<bool> {
-        Ok(!git_text(
-            self.context,
-            None,
-            &[
-                "for-each-ref",
-                "--count=1",
-                "--format=%(refname)",
-                &self.pin_namespace(),
-            ],
-        )?
-        .is_empty())
-    }
-
-    fn require_object(&self, oid: &str, kind: &str, recovery: &str) -> Result<()> {
+    fn require_object(&self, oid: &str, kind: &str) -> Result<()> {
         reject(!valid_oid(oid), "invalid authenticated shelf object ID")?;
         let actual = git_text(self.context, None, &["cat-file", "-t", oid]).map_err(|error| {
             fail(format!(
-                "saved shelf {kind} object is unavailable (it may have been garbage-collected); {recovery}: {error}"
+                "saved shelf {kind} object is unavailable (it may have been garbage-collected): {error}"
             ))
         })?;
         reject(
@@ -805,11 +731,7 @@ impl<'a> Store<'a> {
     fn saved_tree(&self, record: &Record) -> Result<String> {
         self.saved_lineage(record)?;
         if let Some(saved) = &record.saved {
-            self.require_object(
-                &saved.tree,
-                "tree",
-                "inspect the private projection and preview an explicit shelf restart",
-            )?;
+            self.require_object(&saved.tree, "tree")?;
             Ok(saved.tree.clone())
         } else {
             Ok(record.binding.base.clone())
@@ -826,7 +748,7 @@ impl<'a> Store<'a> {
 
     fn require_anchor(&self) -> Result<()> {
         reject(
-            head_branch(self.context)? != (self.binding.base.clone(), self.binding.branch.clone()),
+            head_target(self.context)? != (self.binding.base.clone(), self.binding.branch.clone()),
             "shelf target changed during admission",
         )
     }
@@ -889,7 +811,7 @@ impl<'a> Store<'a> {
             .ok_or_else(|| fail("private projection path must be UTF-8"))?;
         reject(
             path_metadata(&projected.project_dir)?.is_some(),
-            "private projection already exists; preserve it for recovery",
+            "private projection already exists",
         )?;
         git(
             self.context,

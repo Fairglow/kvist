@@ -462,6 +462,15 @@ fn git_text(context: &TaskContext, index: Option<&Path>, args: &[&str]) -> Resul
 }
 
 pub(super) fn head_branch(context: &TaskContext) -> Result<(String, String)> {
+    let target = head_target(context)?;
+    reject(
+        target.1 == "HEAD",
+        "attached branch required; switch to a branch if detached",
+    )?;
+    Ok(target)
+}
+
+fn head_target(context: &TaskContext) -> Result<(String, String)> {
     let project = open_dir(&context.project_dir)?;
     let marker = open_child(&project, ".git")?.ok_or_else(|| fail("Git metadata is missing"))?;
     let metadata = io(marker.metadata())?;
@@ -490,12 +499,14 @@ pub(super) fn head_branch(context: &TaskContext) -> Result<(String, String)> {
         !valid_oid(head),
         "invalid HEAD; create an initial commit first",
     )?;
-    let branch = git_text(context, None, &["symbolic-ref", "-q", "HEAD"]).map_err(|error| {
-        fail(format!(
-            "attached branch required; switch to a branch if detached: {error}"
-        ))
-    })?;
-    validate_branch(&branch)?;
+    let branch = git_text(
+        context,
+        None,
+        &["rev-parse", "--symbolic-full-name", "HEAD"],
+    )?;
+    if branch != "HEAD" {
+        validate_branch(&branch)?;
+    }
     Ok((head.to_owned(), branch))
 }
 

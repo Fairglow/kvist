@@ -75,9 +75,6 @@ impl Workspace {
             Constraint::Length(3),
         ])
         .split(area);
-        let commit = self
-            .commit_frequency
-            .map_or("unavailable", |mode| mode.as_str());
         let task_progress = self
             .task_progress
             .as_ref()
@@ -92,13 +89,10 @@ impl Workspace {
                     format!("{}/{} complete ({percent}%)", state.completed, state.total)
                 },
             );
-            format!(
-                " Kvist | {} | {completion} | Auto-commit: {commit}",
-                progress.component
-            )
+            format!(" Kvist | {} | {completion}", progress.component)
         } else {
             format!(
-                " Kvist | Auto-commit: {commit} | {} | {} | {}",
+                " Kvist | {} | {} | {}",
                 self.focus().as_deref().unwrap_or("(project)"),
                 self.state_label,
                 self.progress

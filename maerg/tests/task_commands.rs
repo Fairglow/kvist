@@ -4197,7 +4197,7 @@ fn assert_workspace_run_isolates_verification_failure(
     assert!(status.status.success(), "{status:?}");
     let details = String::from_utf8_lossy(&status.stdout);
     assert!(
-        details.contains("Auto-commit deferred until component completion"),
+        details.contains("Checkpoint deferred until component completion"),
         "{details}"
     );
 
@@ -7845,7 +7845,7 @@ fn assert_retry_and_keep_work(outcome: KeepWorkOutcome) {
     );
     if mixed {
         assert!(
-            details.contains("Auto-commit deferred until component completion"),
+            details.contains("Checkpoint deferred until component completion"),
             "{details}"
         );
     }

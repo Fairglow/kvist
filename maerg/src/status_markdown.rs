@@ -114,14 +114,6 @@ fn render_context(
             );
         }
     }
-    if let Ok(config) = crate::config::load(&inspection.project_dir) {
-        let shelving = if config.task_run.detached_shelves {
-            "enabled in project policy (requires current approval and no retained shared-checkout run)"
-        } else {
-            "off in project policy"
-        };
-        let _ = writeln!(output, "\n**Detached task shelves:** {shelving}");
-    }
     output
 }
 
@@ -551,19 +543,6 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
         }
         CheckpointBlocker::PendingCheckpoint { commit } => {
             let _ = writeln!(output, "**Prepared commit:** {}", literal(commit));
-        }
-        CheckpointBlocker::Detached { shelves, .. } => {
-            for shelf in shelves {
-                let _ = writeln!(
-                    output,
-                    "- **{}**: {}",
-                    literal(&shelf.label()),
-                    literal(&shelf.reason)
-                );
-                if let Some(command) = &shelf.recovery {
-                    let _ = writeln!(output, "\n  Preview: {}", literal(command));
-                }
-            }
         }
         CheckpointBlocker::Deferred => {}
     }

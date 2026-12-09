@@ -186,10 +186,10 @@ worktree.
 ## Detached task shelves
 
 Set `kind = "git"` in `[vcs]`, and set `detached_shelves = true` and
-`commit = "item"` in `[task_run]`. Keep `.kvist/task-shelves/` ignored.
+`commit = "item"` in `[task_run]`.
 Finish any retained shared-checkout run under its original policy before
 switching, then review and reapprove the execution policy. The option is off
-by default; turning it off does not clear retained shelves.
+by default; other commit frequencies use the shared checkout.
 
 For projects that also require a clean publishing checkout, set
 `require_clean_checkout = true` in `[task_run]` before reapproving. Only
@@ -203,56 +203,20 @@ After the publishing checkout is clean, preview
 `kvist recover COMPONENT run --archive` to close a reconciled legacy run
 without moving its ignored review evidence or changing its queue.
 
-`kvist status COMPONENT` shows parked, reconciliation, and fenced states.
 Commit the approved intent and required source and test inputs before
 dispatch. Independent items use committed source without seeing drafts in
-other private worktrees. A matching shelf can resume; a disjoint target
-advance is verified again before reuse. Completed reviews run again against
-that candidate; their original reports stay in the attempt history.
-Replay checks the entire private candidate's owner and permissions before
-selecting it. If those don't match, or verification fails, the original
-shelf and publishing checkout are unchanged. Preview `restart` rather than
-trying to adopt an abandoned candidate. A verification-only handoff can
-resume on its original baseline but is not transferred to a different one.
-After a public-contract assertion fails, a new, independently completed
-corrective item can be appended and published without invalidating the
-shelf, provided earlier definitions and the retained flat suite are
-unchanged. If the suite changed, reconcile it against the retained assertions
-before retrying. Restart does not waive a failed assertion.
+other private worktrees. Kvist automatically resumes compatible snapshots
+and re-verifies them after disjoint changes to the target. If a snapshot is
+missing, unsafe, or incompatible, Kvist discards it and reruns unpublished
+phases as needed. Shelves have no recovery commands and do not appear in
+status. Failed contract assertions and unresolved decisions still apply.
 Detached compliance reviews leave the checkout's `IMPL.md` untouched. Find
 the proposed implementation record alongside the attempt's review reports.
 
-- `kvist recover COMPONENT shelf ITEM finish` previews finishing a prepared
-  landing. An exact approval can complete an interrupted placement only if
-  the target, queue, index and both copies of every touched path match
-  authorized states, including file permissions. Do not remove stale Git
-  locks by hand or edit receipts.
-- `kvist recover COMPONENT shelf ITEM abort` previews returning a prepared
-  landing to parked state if no path has moved and its commit was not
-  published. The original preparation is retained.
-- `kvist recover COMPONENT shelf ITEM restart` identifies the phases to rerun
-  from the current approved committed baseline when the shelf cannot safely
-  replay. Restart keeps the old projection and attempt evidence. Git may
-  garbage-collect the unreferenced snapshot; if it does, Kvist will not
-  resume the missing work automatically. Restart keeps unchanged published
-  phases. It refuses to invalidate published work or completed dependants, and
-  does not resolve outstanding decisions.
-
-Apply the exact `--approve SHA256` from the preview, or approve that preview
-in the workspace. Recovery starts no task and never accepts or pushes work.
-After a successful `finish`, the next task run can finalize any missing
-component report without rerunning completed phases. If publication was already
-recorded when cleanup was interrupted, the next approved task run can also
-finish retiring the exact owned registration.
-
-For project-wide recovery, start with `kvist status` and `kvist repair --dry-run`
-to check artifact validity, then preview `kvist recover --all`. Shelves read
-both the live and committed queues. If recovery still reports an invalid queue
-after a working-tree repair, commit the reviewed definition correction without
-including any unpublished phase dispositions. Stale intent still needs separate
-review and acceptance. A publication conflict is not a stale approval: compare
-the commit that recorded the phase with the shelf and attempt evidence. Do not
-reset the phase or delete its shelf to force it through bulk recovery.
+Kvist checkpoints verified work according to the approved commit frequency,
+whether the work was resumed or fresh. It can finish an interrupted
+publication when the exact ref, index, and worktree images agree. It does not
+overwrite changed files or include unrelated staged work.
 
 ## Attempt journals for removed tasks
 

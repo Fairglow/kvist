@@ -20,11 +20,8 @@ pub(in crate::task_commands) fn run(
 ) -> Result<String> {
     let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
     let mut reported_deferrals = BTreeSet::new();
+    let mut discarded = BTreeSet::new();
     let definition = continuous::definition_digest(&read_queue(&context.component_dir)?)?;
-    eprintln!(
-        "Execution mode for `{}`: detached task shelves (committed inputs, local item checkpoints).",
-        context.component_path.display()
-    );
     'dispatch: loop {
         lock.revalidate()?;
         if sav::take_interrupted() {
@@ -36,13 +33,10 @@ pub(in crate::task_commands) fn run(
         let current = crate::config::load(&context.project_dir)?;
         let (current_approval, _) = checked_execution_approval(&context.project_dir, &current)?;
         reject(
-            !current.task_run.detached_shelves
+            !current.task_run.uses_detached()
                 || current_approval.approval_digest != approval.approval_digest,
             "execution approval changed while scheduling private tasks",
         )?;
-        if current.task_run.require_clean_checkout {
-            require_clean_checkout(context)?;
-        }
         let queue = read_queue(&context.component_dir)?;
         reject(
             continuous::definition_digest(&queue)? != definition,
@@ -50,65 +44,45 @@ pub(in crate::task_commands) fn run(
         )?;
         let groups = continuous::item_groups(&queue.tasks)?;
         let target = Target::attached(context)?;
-        let records = target.scope.records(context, || Ok(secret.to_vec()))?;
-        let unpublished = unpublished(&records);
-        let store = |item: &str| {
+        let new_store = |item: &str, generation| {
             Store::at_target(
                 context,
                 Some(lock),
                 secret,
                 (item, &definition, &approval.approval_digest),
                 &target,
+                generation,
+            )
+        };
+        let mut records = BTreeMap::new();
+        for (item, phases) in &groups {
+            let store = new_store(item, 0)?;
+            let (record, changed) = automatic::active(&store, phases, true, &queue)?;
+            if let Some(record) = record {
+                records.insert(item.as_str(), record);
+            }
+            if changed
+                && (head_branch(context)? != (target.base.clone(), target.branch.clone())
+                    || read_queue(&context.component_dir)? != queue)
+            {
+                continue 'dispatch;
+            }
+        }
+        crate::task_commands::guard_known_attempt_journals(&context.component_dir, &queue)?;
+        crate::task_commands::ensure_component_attempts_recovered_except(
+            &context.component_dir,
+            &queue,
+            None,
+        )?;
+        if current.task_run.require_clean_checkout {
+            require_clean_checkout(context)?;
+        }
+        let store = |item: &str| {
+            new_store(
+                item,
                 records.get(item).map_or(0, |record| record.generation),
             )
         };
-        let mut land = Vec::new();
-        for (item, record) in &records {
-            match &record.state {
-                State::Landing { .. } => {
-                    return Err(fail(format!(
-                        "delivery task {item:?} has a retained landing; inspect and recover it before dispatch"
-                    )));
-                }
-                State::Published {
-                    commit,
-                    registration,
-                } => {
-                    if let Some(phases) = groups.get(item) {
-                        store(item)?.require_publication(commit, &target.base)?;
-                        reject(
-                            !completed(&queue, phases),
-                            "published work cannot be reopened by detached scheduling",
-                        )?;
-                    }
-                    if record.binding.branch == target.branch {
-                        let store = store(item)?;
-                        if path_metadata(&store.checkout_at(&record.binding.base))?.is_some()
-                            || path_metadata(&registration.admin)?.is_some()
-                        {
-                            store.retire_published()?;
-                        }
-                    }
-                }
-                State::Parked { .. } | State::Fresh => {
-                    let phases = groups.get(item).ok_or_else(|| fail(format!(
-                        "delivery task {item:?} was removed from the queue with a retained shelf"
-                    )))?;
-                    if matches!(record.state, State::Parked { .. })
-                        && record.saved.is_some()
-                        && pass.item.is_none_or(|selected| selected == item)
-                        && completed(&queue, phases)
-                    {
-                        land.push(item.as_str());
-                    }
-                }
-                _ => {
-                    return Err(fail(format!(
-                        "delivery task {item:?} has an unfinished private operation; recover it before dispatch"
-                    )));
-                }
-            }
-        }
         if let Some(item) = groups.keys().next() {
             let store = store(item)?;
             if let Some(metadata) = store.metadata_checkpoint(&current, &queue)? {
@@ -119,24 +93,39 @@ pub(in crate::task_commands) fn run(
                 continue 'dispatch;
             }
         }
-        let mut needs_reconciliation = BTreeSet::new();
-        for item in land {
+        for (&item, record) in &records {
+            if !matches!(record.state, State::Parked { .. })
+                || !completed(&queue, &groups[item])
+                || pass.item.is_some_and(|selected| selected != item)
+                || groups[item].iter().any(|id| pass.deferred.contains(id))
+            {
+                continue;
+            }
             let store = store(item)?;
             let committed = store.require_inputs(&current, &queue)?;
             match admit_replay(
                 &store,
-                &records[item],
+                record,
                 &current,
                 &queue,
                 &groups[item],
                 &committed,
                 &pass,
-            )? {
-                Admission::Ready => {}
-                Admission::Replayed => continue 'dispatch,
-                Admission::Held => {
-                    needs_reconciliation.insert(item);
-                    continue;
+            ) {
+                Ok(false) => {}
+                Ok(true) => continue 'dispatch,
+                Err(error @ KvistError::TaskRunCancelled { .. }) => return Err(error),
+                Err(error) => {
+                    if head_branch(context)? == (target.base.clone(), target.branch.clone()) {
+                        discard_for_pass(
+                            &store,
+                            &groups[item],
+                            &mut discarded,
+                            pass.deferred,
+                            error,
+                        )?;
+                    }
+                    continue 'dispatch;
                 }
             }
             let queue_path = context.project_dir.join(store.queue_path());
@@ -146,34 +135,50 @@ pub(in crate::task_commands) fn run(
                     != queue,
                 "canonical queue changed before detached publication",
             )?;
-            store
-                .prepare_landing(super::landing::QueueUpdate {
+            let commit = (|| {
+                store.prepare_landing(super::landing::QueueUpdate {
                     before: before.as_bytes(),
                     live_after: before.as_bytes(),
-                })
-                .map_err(|error| stopped_operation(item, error))?;
-            let baseline = tree::entries(context, &store.binding.base)?;
-            let commit = store
-                .publish_landing(|| {
+                })?;
+                let baseline = tree::entries(context, &store.binding.base)?;
+                store.publish_landing(|| {
                     let config = store.require_current_policy()?;
                     store.require_controlled_inputs(&config, &queue, &baseline)
                 })
-                .map_err(|error| stopped_operation(item, error))?;
-            store
-                .retire_published()
-                .map_err(|error| stopped_operation(item, error))?;
-            eprintln!("Local unaccepted detached checkpoint for `{item}`: {commit}");
+            })();
+            match commit {
+                Ok(commit) => eprintln!("Local unaccepted checkpoint for `{item}`: {commit}"),
+                Err(error) => {
+                    if let Ok(Some(record)) = store.discover()
+                        && matches!(record.state, State::Landing { .. })
+                        && store.reconcile_landing(&record, true, &queue)?
+                    {
+                        store.retire_landing(&record)?;
+                        continue 'dispatch;
+                    }
+                    if head_branch(context)? == (target.base.clone(), target.branch.clone()) {
+                        discard_for_pass(
+                            &store,
+                            &groups[item],
+                            &mut discarded,
+                            pass.deferred,
+                            error,
+                        )?;
+                    }
+                    continue 'dispatch;
+                }
+            }
             if current.task_run.require_clean_checkout {
                 pass.deferred.baseline_moved();
                 reported_deferrals.clear();
             }
             continue 'dispatch;
         }
-        if unpublished.is_empty()
-            && queue
-                .tasks
-                .iter()
-                .all(|task| task.status == TaskStatus::Completed)
+        if queue
+            .tasks
+            .iter()
+            .all(|task| task.status == TaskStatus::Completed)
+            && !automatic::unpublished_completion(context, &queue, None)?
         {
             super::super::super::continuous::record_final_state(context, &queue, &current)?;
             return Ok(format!(
@@ -198,29 +203,36 @@ pub(in crate::task_commands) fn run(
             {
                 continue;
             }
-            if needs_reconciliation.contains(item.as_str()) {
-                continue;
-            }
             let store = store(item)?;
             let committed = store.require_inputs(&current, &queue)?;
-            if !dispatch::released_dependencies(item, task, &queue, &committed, &unpublished)? {
+            if !dispatch::released_dependencies(item, task, &queue, &committed)? {
                 continue;
             }
             if let Some(record) = records.get(item.as_str()) {
-                match admit_replay(&store, record, &current, &queue, phases, &committed, &pass)? {
-                    Admission::Ready => {}
-                    Admission::Replayed => continue 'dispatch,
-                    Admission::Held => continue,
+                match admit_replay(&store, record, &current, &queue, phases, &committed, &pass) {
+                    Ok(false) => {}
+                    Ok(true) => continue 'dispatch,
+                    Err(error @ KvistError::TaskRunCancelled { .. }) => return Err(error),
+                    Err(error) => {
+                        discard_for_pass(&store, phases, &mut discarded, pass.deferred, error)?;
+                        continue 'dispatch;
+                    }
                 }
             } else {
                 reject(
                     phases.iter().any(|id| {
-                        crate::task_commands::task_by_id(&queue.tasks, id)
-                            != crate::task_commands::task_by_id(&committed.tasks, id)
+                        let live = crate::task_commands::task_by_id(&queue.tasks, id);
+                        live.is_some_and(|task| task.status == TaskStatus::Completed)
+                            && live != crate::task_commands::task_by_id(&committed.tasks, id)
                     }),
                     "detached scheduling does not adopt retained shared-worktree phases",
                 )?;
             }
+            let store = if records.contains_key(item.as_str()) {
+                store
+            } else {
+                store.with_fresh_generation()?
+            };
             let outcome = store
                 .execute_phase(
                     &current,
@@ -242,16 +254,16 @@ pub(in crate::task_commands) fn run(
                         context,
                         task,
                         "phase completed",
-                        "Saved privately; not yet published.",
+                        "Awaiting completion of the delivery task.",
                     );
                 }
                 PhaseDisposition::Decision(output) => {
                     eprintln!("{output}");
-                    run_reporting::phase(context, task, "awaiting decision (parked)", next);
+                    run_reporting::phase(context, task, "awaiting decision", next);
                 }
                 PhaseDisposition::LocallyBlocked(error) => {
                     eprintln!("{error}");
-                    run_reporting::phase(context, task, "blocked (parked)", next);
+                    run_reporting::phase(context, task, "blocked", next);
                 }
                 PhaseDisposition::PreflightDeferred(error) => {
                     pass.deferred.after_outcome(task.id.clone(), &error);
@@ -273,7 +285,10 @@ pub(in crate::task_commands) fn run(
                         next
                     };
                     eprintln!("{error}");
-                    run_reporting::phase(context, task, "pending (attempt parked)", next);
+                    run_reporting::phase(context, task, "pending (attempt deferred)", next);
+                }
+                PhaseDisposition::ProjectionLost(error) => {
+                    discard_for_pass(&store, phases, &mut discarded, pass.deferred, error)?;
                 }
             }
             continue 'dispatch;
@@ -294,13 +309,27 @@ pub(in crate::task_commands) fn run(
                     task,
                     crate::task_commands::status_name(task.status),
                 );
-                if task.status == TaskStatus::Completed && !unpublished.contains(item) {
+                if task.status == TaskStatus::Completed
+                    && !automatic::unpublished_completion(context, &queue, Some(item))?
+                {
                     return Ok(format!(
                         "Delivery task `{item}` completed; no work was accepted automatically."
                     ));
                 }
+                if task.status == TaskStatus::Completed {
+                    return Err(stopped_operation(
+                        item,
+                        fail("completed phases were not checkpointed"),
+                    ));
+                }
                 return Ok(format!(
                     "Delivery task `{item}` is {state}; no eligible phase remains in this run. Inspect `kvist status {component}`."
+                ));
+            }
+            if automatic::unpublished_completion(context, &queue, None)? {
+                return Err(stopped_operation(
+                    "component",
+                    fail("completed phases were not checkpointed"),
                 ));
             }
             return Ok(format!(
@@ -308,7 +337,7 @@ pub(in crate::task_commands) fn run(
             ));
         }
         return Ok(format!(
-            "Component `{}` has no more eligible detached work; inspect `kvist status` for remaining tasks.",
+            "Component `{}` has no more eligible work; inspect `kvist status` for remaining tasks.",
             context.component_path.display()
         ));
     }
@@ -319,9 +348,7 @@ fn stopped_operation(task_id: &str, error: KvistError) -> KvistError {
         KvistError::TaskRunCancelled { .. } | KvistError::TaskRunFailed { .. } => error,
         _ => KvistError::TaskRunFailed {
             task_id: task_id.to_owned(),
-            reason: format!(
-                "{error}\nDetached operation did not finish. Inspect retained state before retrying."
-            ),
+            reason: error.to_string(),
         },
     }
 }
@@ -333,10 +360,27 @@ pub(super) fn completed(queue: &TaskQueue, phases: &[String]) -> bool {
     })
 }
 
-enum Admission {
-    Ready,
-    Replayed,
-    Held,
+fn discard_for_pass(
+    store: &Store<'_>,
+    phases: &[String],
+    discarded: &mut BTreeSet<String>,
+    deferred: &mut continuous::DeferredTasks,
+    error: KvistError,
+) -> Result<()> {
+    tracing::debug!(%error, task = %store.binding.item, "discarding unusable private work");
+    let record = store.discover().unwrap_or_else(|error| {
+        tracing::debug!(%error, "ignoring an invalid private snapshot");
+        None
+    });
+    store.discard(record.as_ref(), phases)?;
+    if !discarded.insert(store.binding.item.clone()) {
+        eprintln!(
+            "Could not finish `{}` in this pass: {error}",
+            store.binding.item
+        );
+        deferred.extend(phases.iter().cloned());
+    }
+    Ok(())
 }
 
 fn admit_replay(
@@ -347,8 +391,8 @@ fn admit_replay(
     phases: &[String],
     committed: &TaskQueue,
     pass: &Pass<'_>,
-) -> Result<Admission> {
-    match store
+) -> Result<bool> {
+    store
         .require_completions(record, phases, queue, committed)
         .and_then(|()| {
             ensure_base(
@@ -359,18 +403,7 @@ fn admit_replay(
                 phases,
                 (pass.stream, pass.allow_control),
             )
-        }) {
-        Ok(false) => Ok(Admission::Ready),
-        Ok(true) => Ok(Admission::Replayed),
-        Err(
-            error @ (KvistError::DetachedShelfNeedsReconciliation { .. }
-            | KvistError::DetachedShelfPublicationConflict { .. }),
-        ) if pass.item.is_none() => {
-            eprintln!("{}: {error}", store.binding.item);
-            Ok(Admission::Held)
-        }
-        Err(error) => Err(error),
-    }
+        })
 }
 
 fn ensure_base(
@@ -384,19 +417,14 @@ fn ensure_base(
     if matches!(record.state, State::Fresh) {
         return store.require_fresh_binding(record).map(|()| false);
     }
-    let rebind = store.approved_reconciliation(record)?;
-    if record.binding.base == store.binding.base && !rebind {
+    if record.binding.base == store.binding.base {
         return store.require_binding(record).map(|()| false);
     }
     require_movable_handoff(store, record, queue)?;
     let (completed, required) = replay_inputs(store, queue, phases)?;
     let completed = replay_attempts(store, record, completed)?;
     let baseline = tree::entries(store.context, &store.binding.base)?;
-    let review_target = if rebind {
-        hash_key(&("shelf-reconciliation", record, &store.binding))?
-    } else {
-        store.binding.base.clone()
-    };
+    let review_target = &store.binding.base;
     let require_current_inputs = || {
         store.require_anchor()?;
         let config = store.require_current_policy()?;
@@ -426,7 +454,7 @@ fn ensure_base(
             &completed,
             source,
             controls,
-            &review_target,
+            review_target,
             &require_current_inputs,
         )?;
         require_current_inputs()?;
@@ -452,7 +480,7 @@ pub(super) fn require_movable_handoff(
     {
         require_reconciliation(
             Pause::outstanding(store.context, task)?,
-            "a retained verification handoff cannot move to another baseline; preview a shelf restart",
+            "a retained verification handoff cannot move to another baseline",
         )?;
     }
     Ok(())
@@ -633,7 +661,7 @@ fn refresh_review(
     reject(
         !result?.success,
         &format!(
-            "review {:?} did not finish cleanly on the replay candidate; inspect its retained evidence before restarting",
+            "review {:?} did not finish cleanly on the replay candidate",
             task.id
         ),
     )?;
@@ -647,6 +675,6 @@ fn refresh_review(
 fn cancelled_replay(store: &Store<'_>) -> KvistError {
     KvistError::TaskRunCancelled {
         task_id: store.binding.item.clone(),
-        reason: "Private replay verification was interrupted; the original shelf and candidate were retained.".into(),
+        reason: "Interrupted during verification; no later phase was started.".into(),
     }
 }

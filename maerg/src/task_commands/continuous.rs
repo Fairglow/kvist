@@ -161,9 +161,9 @@ pub(super) fn inspect_checkpoint(
     if let Some(mut ledger) = ledger {
         let definition = definition_digest(queue)?;
         if !ledger.starts_new_run(&definition, queue) {
-            if policy.detached_shelves {
+            if policy.uses_detached() {
                 return Ok(Some(CheckpointBlocker::RetainedRecovery {
-                    reason: "Finish the retained shared-checkout run under its original policy before enabling detached shelves.".into(),
+                    reason: "Finish the retained shared-checkout run under its original policy before changing execution modes.".into(),
                 }));
             }
             if &ledger.policy != policy || ledger.component != context.component_path {
@@ -236,7 +236,7 @@ pub(super) fn inspect_checkpoint(
             );
         }
     }
-    if !dispatch || policy.detached_shelves || policy.commit == CommitFrequency::Manual {
+    if !dispatch || policy.uses_detached() || policy.commit == CommitFrequency::Manual {
         return Ok(None);
     }
     if policy.commit == CommitFrequency::Item {
@@ -285,9 +285,6 @@ fn run_inner(
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
-    if config.task_run.require_clean_checkout {
-        checkpoint::shelves::require_clean_checkout(&context)?;
-    }
     crate::rust_readiness::inspect(project_dir)?;
     task_verification_policy(&config)?;
     check_policy_approved(project_dir, &config)?;
@@ -436,18 +433,15 @@ fn run_locked(
             task_id: id.to_owned(),
         });
     }
-    guard_known_attempt_journals(&context.component_dir, &queue).map_err(component_fence)?;
-    ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
-        .map_err(component_fence)?;
     let definition = definition_digest(&queue)?;
     let retained = load(context, secret)
         .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
     let retained = retained.filter(|ledger| !ledger.starts_new_run(&definition, &queue));
-    if config.task_run.detached_shelves {
+    if config.task_run.uses_detached() {
         if retained.is_some() {
             return Err(component_fence(retained_run_error(
                 context,
-                "finish the retained shared-checkout run under its original policy before enabling detached shelves",
+                "finish the retained shared-checkout run under its original policy before changing execution modes",
             )));
         }
         return checkpoint::shelves::schedule::run(
@@ -475,7 +469,18 @@ fn run_locked(
             }
         });
     }
-    checkpoint::shelves::guard_shared(context).map_err(component_fence)?;
+    checkpoint::shelves::maintain_for_shared(
+        context,
+        &approval.approval_digest,
+        secret,
+        lock,
+        false,
+    )
+    .map_err(component_fence)?;
+    let queue = read_queue(&context.component_dir).map_err(component_fence)?;
+    guard_known_attempt_journals(&context.component_dir, &queue).map_err(component_fence)?;
+    ensure_component_attempts_recovered_except(&context.component_dir, &queue, None)
+        .map_err(component_fence)?;
     let groups =
         checkpoint_groups(&queue.tasks, config.task_run.commit).map_err(component_fence)?;
     let mut ledger = match retained {

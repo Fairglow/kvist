@@ -320,24 +320,13 @@ impl Workspace {
             && let cli::Command::Recover {
                 component_dir,
                 command,
-                all,
-                approve,
             } = &command
-            && (command
-                .as_ref()
-                .is_some_and(cli::RecoveryCommand::is_preview)
-                || (*all && approve.is_none()))
+            && command.is_preview()
         {
             let project = crate::context::ProjectContext::resolve(Some(&self.project))
                 .map_err(io::Error::other)?;
-            let report = cli::recover_request(
-                &project,
-                component_dir.as_deref(),
-                command.as_ref(),
-                *all,
-                approve.as_deref(),
-            )
-            .map_err(io::Error::other)?;
+            let report =
+                cli::recover_request(&project, component_dir, command).map_err(io::Error::other)?;
             if let Some(approval) = report.approval {
                 let end = arguments
                     .iter()

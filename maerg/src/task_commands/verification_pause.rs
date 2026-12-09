@@ -4,6 +4,23 @@ use super::*;
 
 pub(super) const PHASE: &str = "verification-paused";
 
+pub(super) fn private_attempt(context: &TaskContext, task: &Task) -> Result<bool> {
+    let path = existing_attempt_path(&context.component_dir, &task.id);
+    let journal = read_attempt_journal(&path)?;
+    let mut recent = journal
+        .events
+        .iter()
+        .rev()
+        .filter(|event| event.get("schema_version").is_some());
+    let Some(latest) = recent.next() else {
+        return Ok(false);
+    };
+    Ok(std::iter::once(latest)
+        .chain(recent)
+        .take_while(|event| event["attempt_id"] == latest["attempt_id"])
+        .any(|event| event["phase"] == "prepared" && event["private_projection"] == true))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pause {
@@ -156,6 +173,9 @@ impl Pause {
         };
         if latest["phase"] == PHASE {
             return Ok(Some(latest));
+        }
+        if latest["phase"] == checkpoint::shelves::DISCARDED {
+            return Ok(None);
         }
         let reset = latest["phase"] == "human-finalized"
             && latest["disposition"] == "reset"

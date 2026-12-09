@@ -133,3 +133,12 @@ safe shelf reconciliation as a project-wide operation. Preserve compatible
 work for fresh verification on the next run; list resets and leave
 publication conflicts for separate resolution. Batch recovery itself does
 not run or accept tasks.
+
+**Operator-approved follow-up (2026-12-09):** Supersedes the manual shelf
+recovery, restart, and status requirements above. Shelves are disposable
+private execution caches. Automatically reuse or reverify compatible work;
+otherwise ignore or discard it and rerun only unpublished work as necessary.
+Never require shelf commands or use shelf presence, health, or cleanup as a
+dispatch condition. Keep decisions, attempt history, approved verification,
+and guarded publication independent of shelf retention. Resume and fresh
+execution obey the same configured checkpoint policy.

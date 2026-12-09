@@ -219,25 +219,24 @@ pub(super) fn has_hold(context: &TaskContext, task: &Task) -> Result<bool> {
 }
 
 pub(super) fn record_verification(
-    context: &TaskContext,
+    path: &Path,
     task: &Task,
+    attempt: &str,
     queue: &TaskQueue,
     result: &VerificationResult,
     scopes: &Value,
-) -> Result<String> {
-    let path = attempt_path(&context.component_dir, &task.id)?;
-    let attempt = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
+) -> Result<()> {
     if result.tests_failed {
         let suite = scopes["contract_tests"]
             .as_str()
             .filter(|value| valid_digest(value))
             .ok_or_else(|| {
-                journal_error(&path, "missing verified public-contract suite identity")
+                journal_error(path, "missing verified public-contract suite identity")
             })?;
-        retain_digest(&path, task, &attempt, queue, suite.to_owned())?;
+        retain_digest(path, task, attempt, queue, suite.to_owned())?;
     }
     append_json_attempt(
-        &path,
+        path,
         &serde_json::json!({
             "schema_version": ATTEMPT_SCHEMA_VERSION,
             "phase": "verification-finished",
@@ -251,8 +250,7 @@ pub(super) fn record_verification(
             "source_scopes": scopes,
         }),
         "record public-contract verification without agent execution",
-    )?;
-    Ok(attempt)
+    )
 }
 
 #[cfg(test)]

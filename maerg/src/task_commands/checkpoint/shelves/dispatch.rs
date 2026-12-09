@@ -15,6 +15,7 @@ pub(super) enum PhaseDisposition {
     LocallyBlocked(KvistError),
     PreflightDeferred(KvistError),
     AttemptDeferred(KvistError),
+    ProjectionLost(KvistError),
 }
 
 impl Store<'_> {
@@ -36,8 +37,8 @@ impl Store<'_> {
         let current = crate::config::load(&self.binding.project)?;
         let (approval, _) = checked_execution_approval(&self.binding.project, &current)?;
         reject(
-            !current.task_run.detached_shelves || approval.approval_digest != self.binding.policy,
-            "detached execution approval changed; inspect the retained operation",
+            !current.task_run.uses_detached() || approval.approval_digest != self.binding.policy,
+            "detached execution approval changed",
         )?;
         Ok(current)
     }
@@ -105,31 +106,30 @@ impl Store<'_> {
             "canonical queue changed before detached phase admission",
         )?;
         let committed = self.require_inputs(config, queue)?;
-        let scope = Target::attached(self.context)?.scope;
-        let records = scope.records(self.context, || Ok(self.secret.to_vec()))?;
         reject(
-            !released_dependencies(
-                &self.binding.item,
-                task,
-                queue,
-                &committed,
-                &unpublished(&records),
-            )?,
+            !released_dependencies(&self.binding.item, task, queue, &committed)?,
             "task phase is not ready or a dependency has not published",
         )?;
         let projected = self.projected_context();
-        let shelf = self.read()?;
+        let shelf = match self.read() {
+            Ok(shelf) => shelf,
+            Err(error) => return Ok(PhaseDisposition::ProjectionLost(error)),
+        };
         let reverified = shelf
             .as_ref()
             .map_or(&[][..], |record| record.replay_verification.as_slice());
-        let pause = Pause::load(
+        let pause = match Pause::load(
             self.context,
             projected.source(),
             queue,
             task,
             &self.binding.policy,
             self.secret,
-        )?;
+        ) {
+            Ok(pause) => pause,
+            Err(error) if shelf.is_some() => return Ok(PhaseDisposition::ProjectionLost(error)),
+            Err(error) => return Err(error),
+        };
         let retained = if let Some(pause) = &pause {
             reject(
                 pause.pause.needs_finalization,
@@ -152,7 +152,10 @@ impl Store<'_> {
             },
         };
         let before = self.journal(&phase)?;
-        let projection = self.start_phase(phase.clone(), pause.is_some())?;
+        let projection = match self.start_phase(phase.clone(), pause.is_some()) {
+            Ok(projection) => projection,
+            Err(error) => return Ok(PhaseDisposition::ProjectionLost(error)),
+        };
         let mut revisions = BTreeMap::new();
         let outcome = run_task_under_lock(
             &self.context.project_dir,
@@ -197,6 +200,9 @@ impl Store<'_> {
                     && after == *queue
                     && self.journal(&phase)? == before
                 {
+                    if !matches!(error, KvistError::TaskRunCancelled { .. }) {
+                        return Ok(PhaseDisposition::ProjectionLost(error));
+                    }
                     let running = self
                         .read()?
                         .ok_or_else(|| fail("verification receipt disappeared"))?;
@@ -221,7 +227,7 @@ impl Store<'_> {
         if sav::take_interrupted() {
             return Err(KvistError::TaskRunCancelled {
                 task_id: task.public_id().to_owned(),
-                reason: "Interrupted before parking; the private projection and attempt were retained for recovery.".into(),
+                reason: "Interrupted after execution; no later phase was started.".into(),
             });
         }
         if matches!(disposition, PhaseDisposition::PreflightDeferred(_)) {
@@ -229,7 +235,9 @@ impl Store<'_> {
                 after != *queue || !revisions.is_empty(),
                 "deferred preflight reported effects or changed the canonical queue",
             )?;
-            self.defer_preflight(&phase, queue)?;
+            if let Err(error) = self.defer_preflight(&phase, queue) {
+                return Ok(PhaseDisposition::ProjectionLost(error));
+            }
             return Ok(disposition);
         }
         queue::compatible_queue(queue, &after, &self.binding.definition)?;
@@ -242,11 +250,13 @@ impl Store<'_> {
             "another task changed while the detached phase was running",
         )?;
         ensure_component_attempts_recovered_except(&self.context.component_dir, &after, None)?;
-        self.park_applied(
+        if let Err(error) = self.park_applied(
             &phase,
             &revisions,
             (executed.status == TaskStatus::Completed).then_some(executed),
-        )?;
+        ) {
+            return Ok(PhaseDisposition::ProjectionLost(error));
+        }
         Ok(disposition)
     }
 
@@ -306,7 +316,7 @@ impl Store<'_> {
             })?;
             reject(
                 completion.task_digest != digest(&encode(task)?),
-                "completed private phase disposition changed; inspect shelf recovery",
+                "completed private phase disposition changed",
             )?;
             completion
                 .journal
@@ -340,7 +350,6 @@ pub(super) fn released_dependencies(
     task: &Task,
     live: &TaskQueue,
     committed: &TaskQueue,
-    unpublished: &BTreeSet<&str>,
 ) -> Result<bool> {
     if !task_is_ready(task, &live.tasks) {
         return Ok(false);
@@ -365,12 +374,11 @@ pub(super) fn released_dependencies(
                     && task_by_id(&committed.tasks, id)
                         .is_some_and(|task| task.status == TaskStatus::Completed)
             };
-            let released = if let Some((group, phases)) = groups
+            let released = if let Some((_, phases)) = groups
                 .iter()
                 .find(|(_, ids)| ids.iter().any(|phase| phase == id))
             {
-                !unpublished.contains(group.as_str())
-                    && phases.iter().all(|member| completed(member))
+                phases.iter().all(|member| completed(member))
             } else {
                 completed(id)
             };

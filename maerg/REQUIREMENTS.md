@@ -331,45 +331,39 @@ strict structural templates:
    review evidence MUST remain under the original project's authority.
    Contract writers and source-blind reviewers MUST retain their existing
    context restrictions. Execution approval MUST bind the projection policy.
-3. **Best-effort parking**: Before continuing past a decision or a safely
-   reconciled blocker, the engine MUST save and authenticate the exact owned
-   effects and their provenance without creating durable Git refs for
-   unpublished work. Garbage-collected snapshots, cancellations, uncertain
-   effects, and incomplete parks MUST NOT authorize automatic resume or a
-   pristine start. Status MUST distinguish parked work, reconciliation needs,
-   and execution fences.
+3. **Best-effort parking**: The engine SHOULD save authenticated, task-owned
+   effects without creating durable Git refs for unpublished work. A missing,
+   interrupted, incompatible, or unreadable shelf MUST NOT block dispatch or
+   require operator interaction. Shelves MUST NOT appear in status.
 4. **Safe resume**: Automatic resume MUST require matching identity,
    definitions and policy. A disjoint advance of the same target MAY be
    replayed privately with fresh verification against the new base. A
    restore MUST preserve the saved file access metadata or leave the active
-   projection and publishing checkout unchanged. Overlap
-   or drift in a controlled input MUST require an exact, explicitly approved
-   resolution or restart. Restart MUST preserve prior evidence and MUST NOT
-   invalidate already published work or completed dependants.
+   projection and publishing checkout unchanged. On overlap, controlled-input drift, or
+   failure to reproduce or verify a shelf, the engine MUST discard it as an
+   input and automatically rerun the affected unpublished phases. Preserve
+   attempt history, unresolved human decisions, and published work.
 5. **Guarded publication**: Dependants MUST wait for successful local
    publication of the validated task delta. Publication MUST preserve
    unrelated files, staging, refs and stash entries. Landing and recovery MUST
    bind and recheck canonical access metadata, preserve it except for an
    authorized Git executable-bit change, and fence rather than downgrade
-   permissions it cannot safely reproduce. Any uncertainty MUST fence retries
-   without discarding either copy. The task workspace MUST NOT be removed
-   before publication and queue reconciliation are durable.
-6. **Low-friction recovery**: An approved detached run MUST checkpoint
-accepted queue metadata when the inputs are otherwise committed, without
-checkpointing live task dispositions or definitions. One project-wide
-preview and approval MUST cover rebinding proven-empty shelves,
-preserving compatible work for fresh verification, and explicit phase
-restarts where needed. Conflicting publication MUST remain intact and
-be distinguished from a stale approval. Recovery MUST NOT start tasks
-or stop unrelated eligible work solely because an item needs reconciliation.
+   permissions it cannot safely reproduce. An interrupted publication MUST
+   reconcile exact installed effects or abandon the unpublished result without
+   overwriting concurrent user changes. Fresh and resumed results MUST obey the
+   same checkpoint policy; cleanup after publication MUST NOT affect success.
+6. **Queue metadata**: An approved detached run MUST checkpoint accepted queue
+   metadata when inputs are otherwise committed, without checkpointing live
+   task dispositions or definitions. The project overview MUST NOT advertise
+   the configured auto-commit policy.
 
 Verification MUST cover same-component park/continue/resume, additions,
-deletions, executable modes, overlapping and disjoint drift, explicit restart
-with prior phases, stale approvals, tampering, cancellation, interrupted
+deletions, executable modes, overlapping and disjoint drift, automatic replay
+or discard, stale approvals, tampering, cancellation, interrupted
 parking and publication, garbage-collected snapshots, restricted file access,
 and concurrent landing edits including permission-only drift. Also verify
-that metadata checkpoints omit private dispositions and bulk recovery retains
-original effects and evidence.
+that metadata checkpoints omit private dispositions, attempt evidence survives
+discard, and resumed and fresh work checkpoint at the same frequency.
 
 ### REQ-SANDBOX-EXECUTION-BOUNDARY
 

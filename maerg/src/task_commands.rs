@@ -3,7 +3,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     fs::{self, OpenOptions},
     io::{self, BufRead, Read, Write},
     path::{Component, Path, PathBuf},
@@ -43,7 +42,6 @@ pub(crate) use checkpoint::baseline::{command as baseline_recovery_command, reco
 #[cfg(test)]
 pub(crate) use checkpoint::DirtyPath;
 pub(crate) use checkpoint::publish_accepted_index;
-pub(crate) use checkpoint::shelves::{recover_all_shelves, recover_task_shelf};
 mod completion;
 mod continuous;
 use continuous::DeferredTasks;
@@ -145,13 +143,17 @@ pub fn transition(
             )?;
             require_current_verification_scopes(source, &scopes)?;
             if task.kind == TaskKind::ContractTest {
-                observed_attempt = Some(contract_gate::record_verification(
-                    &context,
+                let journal = attempt_path(&context.component_dir, &task.id)?;
+                let attempt = next_attempt_id(&context.component_dir, task, &queue.tasks)?;
+                contract_gate::record_verification(
+                    &journal,
                     task,
+                    &attempt,
                     &queue,
                     &verification,
                     &scopes,
-                )?);
+                )?;
+                observed_attempt = Some(attempt);
             }
             if let Err(error) = require_green(&config, &verification) {
                 if let Some(attempt) = observed_attempt.as_deref() {
@@ -404,12 +406,6 @@ pub(crate) enum CheckpointBlocker {
     RetainedRecovery {
         reason: String,
     },
-    Detached {
-        shelves: Vec<checkpoint::shelves::ShelfStatus>,
-        blocks_run: bool,
-        #[serde(skip)]
-        blocked_tasks: BTreeSet<String>,
-    },
     Deferred,
     Unavailable {
         reason: String,
@@ -418,16 +414,7 @@ pub(crate) enum CheckpointBlocker {
 
 impl CheckpointBlocker {
     pub(crate) fn blocks_run(&self) -> bool {
-        match self {
-            Self::Detached { blocks_run, .. } => *blocks_run,
-            Self::Deferred => false,
-            _ => true,
-        }
-    }
-
-    pub(crate) fn blocks_task(&self, item: &str) -> bool {
-        self.blocks_run()
-            || matches!(self, Self::Detached { blocked_tasks, .. } if blocked_tasks.contains(item))
+        !matches!(self, Self::Deferred)
     }
 }
 
@@ -447,21 +434,16 @@ pub(crate) fn inspect_run(
     let mut handoff_holds = BTreeMap::new();
     let checkpoint = crate::config::load(&context.project_dir).and_then(|config| {
         handoff_holds = shared_handoff_holds(context, queue, &config);
-        if config.task_run.detached_shelves {
+        if config.task_run.uses_detached() {
             if dispatch
-                && config.task_run.require_clean_checkout
+                && config.task_run.checks_publishing_checkout()
                 && let Err(error) = checkpoint::shelves::require_clean_checkout(context)
             {
                 return Ok(Some(CheckpointBlocker::DirtyPublishingCheckout {
                     reason: error.to_string(),
                 }));
             }
-            if let Some(retained) =
-                continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch)?
-            {
-                return Ok(Some(retained));
-            }
-            return checkpoint::shelves::inspect(context, queue, &config, dispatch);
+            return continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch);
         }
         if dispatch {
             for task in crate::task_queue::current_phases(&queue.tasks) {
@@ -471,9 +453,6 @@ pub(crate) fn inspect_run(
                     contract_holds.insert(task.public_id().to_owned(), reason);
                 }
             }
-        }
-        if let Some(shelves) = checkpoint::shelves::inspect(context, queue, &config, dispatch)? {
-            return Ok(Some(shelves));
         }
         continuous::inspect_checkpoint(context, queue, &config.task_run, dispatch)
     });
@@ -2403,6 +2382,7 @@ fn assess_attempt_journal(
             "pending-human-disposition" | "human-finalized" => {
                 attempt.lifecycle_advanced = true;
             }
+            checkpoint::shelves::DISCARDED => attempt.lifecycle_advanced = true,
             "verification-blocked" => {}
             "execution-finished"
             | "verification-finished"
@@ -2720,9 +2700,6 @@ pub fn accept(
 
     let result = (|| -> Result<String> {
         let mut queue = read_queue(&context.component_dir)?;
-        if commit {
-            checkpoint::shelves::guard_shared(&context)?;
-        }
         ensure_component_attempts_recovered(&context.component_dir)?;
 
         let requirements = read_validated_document(
@@ -3907,7 +3884,6 @@ pub fn finalize(
                 is_json,
             );
         }
-        checkpoint::shelves::guard_shared(&context)?;
         let journal_path = existing_attempt_path(&context.component_dir, task_id);
         let journal = read_attempt_journal(&journal_path)?;
         validate_finalization_identity(&journal_path, &journal, task_id, attempt_id)?;
@@ -4749,6 +4725,8 @@ struct PreparedAttempt {
     timestamp: Timestamp,
     #[serde(default)]
     operation_lock_digest: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_projection: bool,
     #[serde(default)]
     authentication_tag: String,
 }
@@ -5041,6 +5019,7 @@ fn fence_pre_spawn_failure(
             approved_write_scope: write_scope.clone(),
             timestamp: timestamp.clone(),
             operation_lock_digest: lock.contents_digest(),
+            private_projection: false,
             authentication_tag: String::new(),
         };
         prepared.authentication_tag = prepared_attempt_tag(secret, &prepared)?;
@@ -5688,7 +5667,7 @@ fn execute_task_under_lock(
     };
     let context = validate(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
-    if !continuous && config.task_run.require_clean_checkout {
+    if !continuous && config.task_run.checks_publishing_checkout() {
         return Err(KvistError::TaskNotReady {
             task_id: task_id.to_owned(),
             reason: "clean-checkout policy refuses standalone shared-checkout execution; assign this phase to a delivery task in TODOS.yaml".to_owned(),
@@ -5763,7 +5742,13 @@ fn execute_task_under_lock(
     let result = (|| {
         let context = validate(project_dir, component_path)?;
         if !continuous {
-            checkpoint::shelves::guard_shared(&context)?;
+            checkpoint::shelves::maintain_for_shared(
+                &context,
+                &policy_identity,
+                &secret,
+                lock,
+                config.task_run.uses_detached(),
+            )?;
         }
         let source = context.select_source(mode.projected())?;
         let mut queue = read_queue(&context.component_dir)?;
@@ -6172,8 +6157,35 @@ fn execute_task_under_lock(
                 Ok::<_, KvistError>(scopes)
             })
             .transpose()?;
-        // 2. Transition task status to InProgress atomically (if not already InProgress)
         let pre_status = task.status;
+        let private = mode.projected().is_some();
+        let journal = attempt_path(&context.component_dir, task_id)?;
+        let write_scope = approved_write_scope(source, task.kind)?;
+        let prepare = || -> Result<()> {
+            let pre_queue_digest = current_queue_digest(&context.component_dir)?;
+            let mut event = PreparedAttempt {
+                schema_version: ATTEMPT_SCHEMA_VERSION,
+                attempt_id: attempt_id.clone(),
+                task_id: task_id.to_owned(),
+                phase: "prepared".to_owned(),
+                pre_status: status_name(pre_status).to_owned(),
+                intended_post_queue_digest: pre_queue_digest.clone(),
+                pre_queue_digest,
+                policy_identity: policy_identity.clone(),
+                runner_identity: approved_runner.digest.clone(),
+                approved_write_scope: write_scope.clone(),
+                timestamp: started_at.clone(),
+                operation_lock_digest: lock.contents_digest(),
+                private_projection: private,
+                authentication_tag: String::new(),
+            };
+            event.authentication_tag = prepared_attempt_tag(&secret, &event)?;
+            append_json_attempt(&journal, &event, "record prepared task attempt")
+        };
+        if private {
+            prepare()?;
+            active_attempt = Some((attempt_id.clone(), task.public_id().to_owned()));
+        }
         if task.status != TaskStatus::InProgress {
             let transition_at =
                 Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
@@ -6184,7 +6196,7 @@ fn execute_task_under_lock(
                 TaskStatus::InProgress,
                 None,
                 &transition_at,
-                None,
+                private.then_some(attempt_id.as_str()),
             )?;
             // Re-read queue to reflect transition
             queue = read_queue(&context.component_dir)?;
@@ -6238,9 +6250,15 @@ fn execute_task_under_lock(
             let mut assertions_failed = false;
             let verification = result.and_then(|result| {
                 require_current_verification_scopes(source, &scopes)?;
-                observed_attempt = Some(contract_gate::record_verification(
-                    &context, task, &queue, &result, &scopes,
-                )?);
+                contract_gate::record_verification(
+                    &journal,
+                    task,
+                    &attempt_id,
+                    &queue,
+                    &result,
+                    &scopes,
+                )?;
+                observed_attempt = Some(attempt_id.clone());
                 assertions_failed = result.tests_failed;
                 require_green(&config, &result)
             });
@@ -6254,7 +6272,9 @@ fn execute_task_under_lock(
                     TaskStatus::Blocked,
                     Some(&reason),
                     &at,
-                    observed_attempt.as_deref(),
+                    observed_attempt
+                        .as_deref()
+                        .or(private.then_some(attempt_id.as_str())),
                 )?;
                 if assertions_failed
                     && mode.projected().is_some()
@@ -6281,40 +6301,15 @@ fn execute_task_under_lock(
         }
 
         // 4. Sliced context files gathering
-        let agent_attempt_path = attempt_path(&context.component_dir, task_id)?;
         let suite_before = suite
             .as_deref()
             .map(|suite| completion::changes(source.project_dir, source.component_dir, Some(suite)))
             .transpose()?;
-        let write_scope = approved_write_scope(source, task.kind)?;
-        let pre_queue_digest = current_queue_digest(&context.component_dir)?;
-
-        // Build the PreparedAttempt struct with all required fields.
-        // This mirrors the pattern used in fence_pre_spawn_failure.
-        let mut prepared = PreparedAttempt {
-            schema_version: ATTEMPT_SCHEMA_VERSION,
-            attempt_id: attempt_id.clone(),
-            task_id: task_id.to_owned(),
-            phase: "prepared".to_owned(),
-            pre_status: status_name(pre_status).to_owned(),
-            pre_queue_digest: pre_queue_digest.clone(),
-            intended_post_queue_digest: pre_queue_digest.clone(),
-            policy_identity: policy_identity.clone(),
-            runner_identity: approved_runner.digest.clone(),
-            approved_write_scope: write_scope.clone(),
-            timestamp: started_at.clone(),
-            operation_lock_digest: lock.contents_digest(),
-            authentication_tag: String::new(),
-        };
-        prepared.authentication_tag = prepared_attempt_tag(&secret[..], &prepared)?;
-
-        // Append the prepared event to the attempt journal.
-        append_json_attempt(
-            &agent_attempt_path,
-            &prepared,
-            "append prepared run_task attempt",
-        )?;
-        active_attempt = Some((attempt_id.clone(), task.public_id().to_owned()));
+        if !private {
+            prepare()?;
+            active_attempt = Some((attempt_id.clone(), task.public_id().to_owned()));
+        }
+        let agent_attempt_path = journal;
 
         tracing::info!(
             task_id = %task_id,
@@ -7544,7 +7539,7 @@ pub(crate) fn run_selection(
     let mut deferred = BTreeMap::<PathBuf, DeferredTasks>::new();
     let mut reports = Vec::new();
     for hold in holds {
-        if policy.is_current() && hold.phase.is_some() && task_spec.is_some() {
+        if policy.is_current() && task_spec.is_some() {
             return Err(KvistError::TaskDeferred {
                 task_id: hold.item,
                 reason: hold.reason,
@@ -7553,10 +7548,11 @@ pub(crate) fn run_selection(
         let diagnostic = hold.diagnostic();
         eprintln!("{diagnostic}");
         reports.push(diagnostic);
-        if policy.is_current()
-            && let Some(phase) = hold.phase
-        {
-            deferred.entry(hold.component).or_default().insert(phase);
+        if policy.is_current() {
+            deferred
+                .entry(hold.component)
+                .or_default()
+                .insert(hold.phase);
         }
     }
     if component.is_some() || task_spec.is_some() {
@@ -7578,8 +7574,8 @@ pub(crate) fn run_selection(
     for (context, error) in fenced {
         report_workspace_skip(&context, &error, &mut skipped, &mut reports);
     }
-    let detached = config.task_run.detached_shelves;
-    let strict_checkout = config.task_run.require_clean_checkout;
+    let detached = config.task_run.uses_detached();
+    let strict_checkout = config.task_run.checks_publishing_checkout();
     let mut settled = BTreeSet::new();
     let (awaiting, blocked, pending, in_progress, dependency_ready, deferred_ready, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
@@ -7837,8 +7833,11 @@ fn shared_handoff_holds(
 ) -> BTreeMap<String, String> {
     let policy = HandoffPolicy::new(&context.project_dir, config);
     pending_handoffs(queue, None)
-        .filter(|task| !config.task_run.detached_shelves || task.item.is_none())
+        .filter(|task| !config.task_run.uses_detached() || task.item.is_none())
         .filter_map(|task| {
+            if verification_pause::private_attempt(context, task).is_ok_and(|private| private) {
+                return None;
+            }
             let reason = match verification_pause::Pause::inspect(context, queue, task, || {
                 policy.inputs()
             }) {
@@ -7854,7 +7853,7 @@ fn shared_handoff_holds(
 struct RunHandoff {
     component: PathBuf,
     item: String,
-    phase: Option<String>,
+    phase: String,
     reason: String,
 }
 
@@ -7866,14 +7865,6 @@ struct HandoffScan {
 
 impl RunHandoff {
     fn diagnostic(&self) -> String {
-        if self.phase.is_none() {
-            return format!(
-                "Detached task shelf in `{}` ({}): {}",
-                self.component.display(),
-                self.item,
-                self.reason,
-            );
-        }
         format!(
             "Deferred until a later run: verification handoff for `{}` in `{}`. {}",
             self.item,
@@ -7915,42 +7906,18 @@ fn inspect_run_handoffs<'a>(
                 })
             })
             .transpose()?;
-        if let Some(CheckpointBlocker::Detached { shelves, .. }) =
-            checkpoint::shelves::inspect(&context, &queue, config, false)?
-        {
-            scan.holds.extend(shelves.into_iter().filter_map(|shelf| {
-                if !matches!(
-                    shelf.state,
-                    "needs reconciliation" | "publication conflict" | "fenced"
-                ) || item
-                    .as_ref()
-                    .zip(shelf.item.as_ref())
-                    .is_some_and(|(selected, parked)| selected != parked)
-                {
-                    return None;
-                }
-                let mut reason = shelf.reason;
-                if let Some(command) = shelf.recovery {
-                    let _ = write!(reason, " Preview `{command}`.");
-                }
-                Some(RunHandoff {
-                    component: context.component_path.clone(),
-                    item: shelf.item.unwrap_or_else(|| "component".into()),
-                    phase: None,
-                    reason,
-                })
-            }));
-        }
         for task in pending_handoffs(&queue, item.as_deref()) {
             // Private projections have their own authenticated reconciliation path.
-            if config.task_run.detached_shelves && (task.item.is_some() || task_spec.is_none()) {
+            if (config.task_run.uses_detached() && (task.item.is_some() || task_spec.is_none()))
+                || verification_pause::private_attempt(&context, task).is_ok_and(|private| private)
+            {
                 continue;
             }
             match verification_pause::Pause::inspect(&context, &queue, task, &policy) {
                 Ok(Some(reason)) => scan.holds.push(RunHandoff {
                     component: context.component_path.clone(),
                     item: task.public_id().to_owned(),
-                    phase: Some(task.id.clone()),
+                    phase: task.id.clone(),
                     reason,
                 }),
                 Ok(None) => {}
@@ -8960,7 +8927,7 @@ fn recovery_prepared_event_digest(decision: &RecoveryPreparedAttempt) -> Result<
 }
 
 fn prepared_attempt_tag(secret: &[u8], evidence: &PreparedAttempt) -> Result<String> {
-    let payload = serde_json::to_vec(&(
+    let mut payload = serde_json::to_vec(&(
         evidence.schema_version,
         &evidence.attempt_id,
         &evidence.task_id,
@@ -8978,6 +8945,9 @@ fn prepared_attempt_tag(secret: &[u8], evidence: &PreparedAttempt) -> Result<Str
         path: PathBuf::from("."),
         reason: format!("cannot canonicalize prepared attempt evidence: {error}"),
     })?;
+    if evidence.private_projection {
+        payload.extend_from_slice(b"\0private-projection");
+    }
     Ok(format!("hmac-sha256:{}", hmac_sha256(secret, &payload)))
 }
 

@@ -68,6 +68,105 @@ enum RecoveryDisposition {
 }
 
 impl Store<'_> {
+    pub(super) fn reconcile_landing(
+        &self,
+        record: &Record,
+        reuse: bool,
+        queue: &crate::task_queue::TaskQueue,
+    ) -> Result<bool> {
+        let State::Landing { prepared, .. } = &record.state else {
+            return Ok(false);
+        };
+        if let Err(error) = self.clear_landing_lock(prepared) {
+            tracing::debug!(%error, "could not clear the checkpoint's retired index lock");
+        }
+        let (head, branch) = head_target(self.context)?;
+        if branch == record.binding.branch
+            && self.require_publication(&prepared.commit, &head).is_ok()
+        {
+            let mut installed = self.clone();
+            installed.binding.clone_from(&record.binding);
+            let finish = || {
+                let proof = installed.landing_proof(record, false)?;
+                reject(
+                    matches!(proof.disposition, RecoveryDisposition::Move { .. }),
+                    "installed checkpoint cannot move publication paths",
+                )?;
+                installed.recover_landing(&proof, || Ok(()))
+            };
+            if let Err(error) = finish() {
+                tracing::debug!(%error, "preserving user changes after the checkpoint was published");
+            }
+            return Ok(true);
+        }
+        if reuse {
+            let finish = || {
+                let baseline = tree::entries(self.context, &record.binding.base)?;
+                let proof = self.landing_proof(record, false)?;
+                self.recover_landing(&proof, || {
+                    let config = self.require_current_policy()?;
+                    self.require_controlled_inputs(&config, queue, &baseline)
+                })
+            };
+            match finish() {
+                Ok(commit) => {
+                    eprintln!(
+                        "Local unaccepted checkpoint for `{}`: {commit}",
+                        self.binding.item
+                    );
+                    return Ok(true);
+                }
+                Err(error) => tracing::debug!(%error, "could not resume a prepared checkpoint"),
+            }
+        }
+        if (head, branch) != (record.binding.base.clone(), record.binding.branch.clone()) {
+            return Ok(false);
+        }
+        let stage = match self
+            .landing_stage(prepared)
+            .and_then(|path| private_dir(&path))
+        {
+            Ok(stage) => stage,
+            Err(error) => {
+                tracing::debug!(%error, "could not read the abandoned checkpoint stage");
+                return Ok(false);
+            }
+        };
+        let root = open_dir(&self.binding.project)?;
+        for (i, (path, images)) in prepared.paths.iter().enumerate() {
+            if images.before == images.after {
+                continue;
+            }
+            let slot = i.to_string();
+            let undo = || {
+                if read_live(&root, path)?.map(|(image, _)| image) == images.after
+                    && read_image(&stage, &slot)? == images.before
+                {
+                    self.lock()?;
+                    if head_branch(self.context)?
+                        == (record.binding.base.clone(), record.binding.branch.clone())
+                    {
+                        move_image(
+                            &root,
+                            &stage,
+                            path,
+                            &slot,
+                            &Images {
+                                before: images.after.clone(),
+                                after: images.before.clone(),
+                            },
+                        )?;
+                    }
+                }
+                Ok::<_, KvistError>(())
+            };
+            if let Err(error) = undo() {
+                tracing::debug!(%error, "left a changed publishing path untouched");
+            }
+        }
+        Ok(false)
+    }
+
     /// Prepare against a saved, verified projection. The queue's live image
     /// can include other items' private dispositions; its commit image cannot.
     pub(in crate::task_commands) fn prepare_landing(&self, queue: QueueUpdate<'_>) -> Result<()> {
@@ -335,7 +434,7 @@ impl Store<'_> {
                     ),
                     Position::Fenced => {
                         return Err(fail(
-                            "landing is fenced: ref, index, queue, worktree or backup diverged; preserve the private slot and preview shelf recovery",
+                            "checkpoint ref, index, queue, worktree or backup diverged",
                         ));
                     }
                 };
@@ -457,11 +556,7 @@ impl Store<'_> {
             "landing approval or recorded commit no longer matches",
         )?;
         if !abandon {
-            self.require_object(
-                &prepared.commit,
-                "commit",
-                "preview abort if no paths have moved, otherwise retain both copies for inspection",
-            )?;
+            self.require_object(&prepared.commit, "commit")?;
         }
         Ok(())
     }
@@ -585,6 +680,7 @@ impl Store<'_> {
     }
 
     fn clear_landing_lock(&self, prepared: &PreparedLanding) -> Result<()> {
+        reject(!valid_oid(&prepared.commit), "invalid checkpoint identity")?;
         let index = index_path(self.context)?;
         let owner = parent_dir(&index)?.join(format!("kvist-checkpoint-{}.owner", prepared.commit));
         let lock = PathBuf::from(format!("{}.lock", index.display()));

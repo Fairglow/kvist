@@ -2257,9 +2257,7 @@ history; per-submission tracking prevents reinsertion after deletion/undo.
 
 ### Detached task shelves
 
-RFC-0001 is bootstrap-approved; keep dispatch in the publishing worktree
-until storage and landing recovery are available. First split the source
-projection from canonical task authority:
+Split the source projection from canonical task authority:
 
 - The executor passes a pair of project-shaped source paths separately from
   the canonical task context. Use the projected component for tool reads and
@@ -2289,21 +2287,20 @@ target ref and base, delivery-task definition, policy, and exact attempt
 lineage. Before acknowledging a park, verify the bounded path, mode and blob
 inventory against authorized effects, save its unreferenced Git objects and
 persist an authenticated receipt. Reject links, ignored or unowned material,
-and uncertain writes. A retained in-flight record is a fence, not authority to
-create a fresh worktree. Never invoke checkout hooks or filters to materialize
-inputs. Retain the prior shelf on failed reconciliation.
+and uncertain writes. In-flight records do not authorize reuse. Never invoke
+checkout hooks or filters to materialize inputs.
 
 Use a private slot under the canonical project's `.kvist/task-shelves`.
 Exclude this runtime subtree from component discovery independently of how
 Git ignores it; the mirrored artifacts do not define additional components.
-Scope slots and refs by a hash of the project, Git administrative directory,
-and component, then by a hash of the item, so retired queue definitions cannot
-hide live shelves or missing receipts. Bind the opt-in to execution approval;
+Scope slots by a hash of the project, Git administrative directory, component,
+and item. Look up only known items independently under the component lock;
+unknown slots and orphaned refs are not admission inputs. Bind the opt-in to execution approval;
 omit the default false setting from serialized policy material to preserve
 existing non-shelving approvals.
-Require the runtime directory to be ignored by Git so an ordinary add cannot
-stage a shelf. Previously created shelf refs are not changed; an orphaned ref
-still fences the missing slot.
+Use the project runtime directory only when ignored by Git and suitable for
+private storage. Otherwise use the canonical Git administrative directory
+so cache placement does not require changes to project files.
 When `require_clean_checkout` is enabled, dispatch also checks the publishing
 worktree and index against the attached commit. Use bounded Git plumbing for
 staged paths, unignored new files, and the committed tree, then compare
@@ -2319,7 +2316,7 @@ For explicit shared-run archival under the strict policy, keep the existing
 attempt checks and exact revision-bound archive; use the same checkout gate
 to avoid treating ignored review evidence or unstaged queue edits as
 unpublished implementation.
-Stage the initial authenticated fence outside the active slot namespace and
+Stage the initial authenticated receipt outside the active slot namespace and
 install the populated slot atomically without replacing an existing entry.
 Only then register a locked detached worktree without checkout. Populate its
 index from the base tree and its files from raw Git blobs, not checkout
@@ -2331,9 +2328,8 @@ Before starting a phase, durably record its attempt binding and retain the
 prior snapshot on a best-effort basis. Parking compares the complete
 projection delta to exact reconciled effects, not merely to writable
 directories. Write the verified tree before replacing the in-flight receipt
-without making the objects reachable from a new ref. If Git has pruned them,
-fence reuse, but permit an explicit restart based on authenticated lineage.
-Neither orphaned objects nor a missing or invalid receipt authorize replay.
+without making the objects reachable from a new ref. If Git has pruned them
+or a receipt is missing or invalid, discard the cache as an input to dispatch.
 Track the last sandbox-confirmed content revision for each applied path
 across the initial authoring and repair turns. Convert paths using the
 selected component or flat suite root. Content-only replacements retain
@@ -2343,12 +2339,10 @@ success-shaped model report cannot supply it.
 Admission compares the canonical local intent, parent contract and global
 contract with the committed source baseline before handing out a projection.
 Cross-item prerequisites are eligible only if all their phases are completed
-both in the canonical queue and in the committed target queue, and no
-unpublished shelf remains for the prerequisite. Within an
+both in the canonical queue and in the committed target queue. Within an
 item, a completed phase can feed its successor after the exact effects park.
-Reconcile any pending landing before selecting another phase. In-flight
-materialization, replay or attempt receipts fence selection rather than
-permitting shared-worktree fallback.
+Reconcile a pending landing automatically before selecting another phase.
+Invalidate interrupted private work and retry only its unpublished phases.
 An explicit preflight deferral before an attempt starts may return to a
 parked receipt only after proving the queue, journal and private projection
 are unchanged. A pristine projection has no saved attempt and cannot land.
@@ -2358,14 +2352,12 @@ completion; only a true preflight deferral uses the unchanged-state check.
 
 Compare exact changed paths (including ancestor/descendant collisions) and
 controlled inputs before a same-target rebase. Reapply disjoint work only
-privately and invalidate superseded verification. Bind explicit reconciliation
-and restart to the exact shelf, target and input revisions, including the
-phases whose results are being archived. Gate dependent dispatch on durable
-publication, not just completion of a private phase.
+privately and invalidate superseded verification. Gate dependent dispatch on
+durable publication, not just completion of a private phase.
 
 Replay planning is read-only. Compare the pinned tree and new target with
 the recorded base, then construct the candidate inventory from the new
-target plus the shelf delta. Default to reconciliation for changes outside
+target plus the shelf delta. Discard the shelf for changes outside
 the owned source and test roots or to explicitly required inputs. In
 particular, distinguish an independent publication's queue-only status
 changes from changed intent before permitting that queue drift at dispatch.
@@ -2376,8 +2368,8 @@ projection, owner-only permissions derived from the Git executable bit,
 and no access ACLs or other extended attributes. Compare the candidate to
 that access policy rather than synthesizing unsupported metadata.
 Do not select the candidate until inventory and
-verification pass. Failure leaves the previous receipt and projection active;
-an existing abandoned candidate is not authority to resume from it.
+verification pass. Failure invalidates the snapshot without modifying the
+publishing checkout; an abandoned candidate does not authorize reuse.
 Canonical queue replacements stage the original access metadata and keep
 the displaced image until its identity and permissions have been checked.
 An unexpected concurrent edit is retained and reported, not overwritten
@@ -2388,13 +2380,11 @@ distinct from the original attempt's reports and bind its digest to the
 candidate receipt. Do not update the original attempt's journal or latest
 report while verifying a candidate. Check the bound reports before
 further dispatch or landing. An unsuccessful review or one that requests
-a decision prevents replay; it does not change completed dispositions or
-resolve a decision.
+a decision prevents replay without resolving human decisions.
 Use candidate-specific log identities, and check offline dependency
 readiness without invoking acquisition in the publishing checkout.
 A phase already completed in the original committed baseline is not a
-private attempt. Require its exact disposition when reusing the shelf and
-leave unchanged published phases out of restart.
+private attempt. Preserve published phases when a snapshot is discarded.
 Scope failed contract-suite holds to the projection that owns the suite.
 Park a confirmed assertion failure after checking its exact authored
 effects. With shelves enabled, a corrective item may verify its own suite
@@ -2404,13 +2394,11 @@ still need exact reverification. For an authenticated hold, admit a queue
 extension only when it appends completed independent items, includes new
 implementation linked to the failed requirement, and leaves prior
 definitions and component state unchanged. A change to the held flat suite
-or any unproven queue change requires reconciliation before materializing a
-replay candidate.
+or any unproven queue change prevents private replay.
 Store the new verification evidence with the candidate receipt, scoped to
 the verified inputs and original phase attempts. A verification-only handoff
-can resume on the original baseline. Require explicit reconciliation if the
-target advanced: do not rewrite a separate attempt journal to transfer the
-handoff before the candidate is selected.
+can resume on the original baseline. If the target advanced, rerun authoring
+instead of transferring a stale verification handoff.
 
 Extend checkpoint preparation with a landing record for the pre- and
 post-state of the exact paths, queue, index and ref. Validate them before
@@ -2423,18 +2411,14 @@ entry. New files and directories use owner-only permissions. Fence metadata
 that cannot safely be reproduced, including privilege-bearing modes or
 unsupported extended attributes. Use no-replace moves or atomic exchange
 so a file raced by an operator is retained, not unlinked. Validate the
-displaced images before moving the ref. Resume only a wholly unchanged
-pre-state or recognize a wholly installed post-state; a mixed state or
-changed displaced image fences the operation and preserves both copies.
+displaced images before moving the ref. Resume an interruption only from
+exact authorized before/after placements. If not yet committed, an abandoned
+publication may reverse only exact Kvist-owned moves; leave changed files and
+disputed backups intact.
 Recheck the installed paths and backups while Git holds the target ref lock.
-Only retire an owned worktree after publication and queue reconciliation are
-durable, and revalidate the worktree registration and saved projection
-before cleanup. Derive the cleanup inventory from the published commit with
-the base queue restored in that comparison; no unpublished snapshot needs
-to survive Git GC after publication. If only the registration remains after
-interrupted retirement, verify its exact Git markers and archive just that
-registration outside Git's active worktree list; do not touch the checkout
-path. The end-to-end fixture
+Verify the worktree registration before retiring it. Publication does not
+depend on removing a disposable checkout or retaining unpublished Git objects.
+The end-to-end fixture
 uses two independent items in one component and asserts that private state,
 unrelated checkout and index entries, and retained attempt history remain
 distinct.
@@ -2444,26 +2428,17 @@ generation without a landing receipt is not a publication authority and
 does not block a new preparation. Retain the old generation for inspection.
 Record exact completed phase dispositions and attempt journal prefixes at
 parking; a queue edit alone does not authorize publishing a shelf.
-Explicit landing recovery binds the receipt, approved policy, ref, index,
-and per-path placement. It may finish an interruption only when every path
-and its backup form an exact authorized pair; unknown images stay fenced.
-Abandoning a preparation leaves all copies intact and requires proof that
-no publication took place and every path is still in its pre-state.
-Restart validates current committed inputs and refuses changes to published
-phases, invalidation of completed dependants, and unresolved decisions.
-Authenticate the old receipt and exact queue and attempt boundaries before
-writing a restart record;
-finish only from its listed pre/post images. Append reset dispositions
-without deleting attempt events, then authorize a fresh private generation.
-Inspect shelf receipts without executing or changing state. Keep queue
-readiness separate from cross-item publication eligibility, and show a
-reconciliation requirement without blocking otherwise independent items.
+Durable attempt evidence authenticates projected work independently of the
+cache. On discard, append a private-attempt disposition before atomically
+resetting the appropriate unpublished phases. Preserve committed phases,
+actual task blockers, human decisions, and the original attempts. Do not consult
+shelf receipts for status. Fresh and resumed work use the same checkpoint path.
 
 The live queue may include dispositions for another parked item. Bind those
 bytes for landing recovery, but commit only the published item's queue
 changes relative to the committed queue; an unrelated private phase must
-not become a published prerequisite. Treat unresolved landing and unproven
-attempt effects as execution fences, not as clean park states.
+not become a published prerequisite. Unproven attempts cannot authorize reuse
+or publication.
 Build the committed queue image from the target's queue, after verifying the
 live queue has the same definitions and component revision state. An
 automatic replay can accept only queue drift from completed independent items,
@@ -2475,17 +2450,6 @@ Validate the accepted revisions against the controlled files and the target
 tree. Publish a child commit with only that queue blob, using the guarded
 index/ref transaction. Recheck inputs and the queue at publication and
 never change the live queue or use it as the commit image.
-
-Build bulk recovery from authenticated records in component and item order.
-Bind the project approval to all action proofs and skips; preflight it again
-before writing. Apply each action under its component lock and recheck the
-item's exact proof, including affected phases and attempt boundaries, so
-independent plans in one queue can coexist. Report per-item failures.
-Archive the old receipt before rebinding. A proven-empty generation can
-become fresh without resetting phases. A compatible parked receipt gets an
-authenticated replay authorization; the next run still proves disjointness,
-materializes a separate candidate, and refreshes verification before
-selecting it. Never use a bulk authorization to finish or abandon a landing.
 
 ### Continuous-run recovery
 

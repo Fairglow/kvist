@@ -179,10 +179,11 @@ all capitals.
 ### Detached task shelves (RFC-0001 delivery target)
 
 Set `detached_shelves = true` in `[task_run]` of `kvist.toml` to opt in on
-projects selecting `[vcs] kind = "git"` and `commit = "item"`. This defaults to false and enabling
-it requires a new execution-policy approval. Keep `.kvist/task-shelves/`
-ignored. Finish retained shared-checkout work under its original policy
-before switching; disabling the option does not discard an active shelf.
+projects selecting `[vcs] kind = "git"` and `commit = "item"`. This defaults
+to false and enabling it requires a new execution-policy approval. Finish
+retained shared-checkout work under its original policy before switching.
+Other commit frequencies use the shared checkout without requiring changes
+to the detached settings or any shelf cleanup.
 
 Automatic detached item checkpoints use committed inputs
 from the selected local target, not dirty files from the publishing checkout.
@@ -193,11 +194,10 @@ it never absorbs staged queue changes. If other required inputs are not
 committed, the run reports that limitation. This
 mode applies to continuous and explicitly selected delivery-task runs only,
 not standalone phases or retained runs started in the shared checkout.
-Standalone execution cannot bypass an active shelf in the same component.
 
 Set `require_clean_checkout = true` in `[task_run]` to require a clean
-publishing checkout before dispatch. This separately approval-bound setting
-requires `detached_shelves = true`. Staged changes, unignored new files, and
+publishing checkout before detached dispatch. This separately approval-bound
+setting is inactive for other execution modes. Staged changes, unignored new files, and
 modifications or deletions of tracked files block dispatch anywhere in the
 project. The only exception is an unstaged content edit to an existing
 component `TODOS.yaml`; it does not waive committed-input checks. Status
@@ -209,47 +209,20 @@ reconciled retained shared run against this clean baseline, leaving ignored
 review evidence and unstaged queue edits untouched.
 
 The canonical queue and decision actions remain in the original project.
-Status distinguishes **parked**, **needs reconciliation**, and **fenced** work
-by delivery-task identity and reason, without displaying saved file content.
-Queue dependency readiness alone does not grant eligibility to dispatch a
-retained shelf. A safe pause can allow other tasks to run; cancellation or
-uncertain effects stop dispatch and require explicit recovery.
+Private snapshots are not listed in status and have no operator commands.
+Only task prerequisites, current policy, and the actual publishing checkout
+can restrict dispatch or publication.
 Kvist reports whether a pending deferral stopped before model inference or
 followed a durably reconciled attempt. A reconciled deferred attempt retains
 its evidence without completing its phase.
 
-A matching shelf can resume without consuming the saved copy. Unpublished
-snapshots are best-effort and may expire under ordinary Git garbage collection;
-Kvist creates no durable refs for them. If a snapshot expires, Kvist reports
-that it cannot resume and retains the attempt evidence for explicit restart.
-If the exact saved file permissions cannot be reproduced, or a candidate fails
-verification, Kvist does not replace the active shelf or change the publishing
-checkout. Attempt diagnostics and private candidate artifacts may be retained.
-
-A proven disjoint advance of the same target requires fresh verification and
-refreshes completed review evidence without rerunning authoring; changes to
-owned paths or controlled inputs, or a different target, require a
-revision-bound reconciliation or restart action. Bark, Krona, and headless
-invocation enforce the same approval. Restart previews earlier phases to
-rerun and preserves the shelf and attempt chain. Neither action resolves
-decisions, waives checks, or changes execution-policy approval.
-
-`kvist recover COMPONENT shelf ITEM finish` previews a retained landing;
-pass `--approve SHA256` to finish that exact placement. `abort` abandons an
-uninstalled preparation without discarding it. Unknown or conflicting
-images remain fenced and are never overwritten by recovery.
-`kvist recover COMPONENT shelf ITEM restart` previews the earlier phases
-that will return to pending. It requires the exact approval from that
-preview, preserves the private copies and journal history, and starts no work.
-
-`kvist recover --all [--approve SHA256]` plans shelf recovery across the
-current project. It lists safe empty rebinds, compatible saved work to
-reverify on a subsequent run, and the phases that would restart. It reports
-skipped items, including publication conflicts or unresolved landings, without
-altering them. Apply the exact preview with one approval; if an individual
-operation changes or fails during application, the command reports it and
-retains earlier successful recoveries. No runner, model, or task starts during
-preview or application. Recovery does not accept or publish shelf changes.
+A matching snapshot can resume automatically. A proven disjoint advance of
+the same target can reuse it only after fresh verification and review.
+Unpublished snapshots may expire under ordinary Git garbage collection.
+Kvist creates no durable refs for them. If a snapshot cannot be restored
+or reverified, Kvist drops it and reruns the unpublished phases when eligible,
+without clearing real blockers or decisions, losing attempt evidence, or
+waiving verification or execution approval.
 
 An item releases its dependants only after its validated delta has been
 published and the queue reconciled. Publication is local: it does not push,
@@ -257,10 +230,10 @@ accept the work, use the stash stack, or include unrelated staged or unstaged
 work. For replaced files, including the live queue, publication and recovery
 preserve canonical ownership, permissions and POSIX access ACLs, except that
 an authorized Git executable-bit change affects the owner's execute bit.
-New files are owner-only. If access metadata changes or cannot be safely
-reproduced, landing fences rather than substituting permissions. An
-interrupted or conflicting landing retains the private copy and reports what
-requires recovery.
+New files are owner-only. An interrupted landing is reconciled automatically
+when its exact state can be proven. Conflicts do not authorize an overwrite
+or a commit of unverified files. Successfully published work is not affected
+by retirement of its private workspace.
 
 ### Sovra Decision Interface
 

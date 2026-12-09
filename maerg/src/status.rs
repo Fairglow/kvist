@@ -245,18 +245,6 @@ fn render_text(
                     output.push_str("\n    prepared commit: ");
                     output.push_str(&escape_text(commit));
                 }
-                CheckpointBlocker::Detached { shelves, .. } => {
-                    for shelf in shelves {
-                        output.push_str("\n    ");
-                        output.push_str(&escape_text(&shelf.label()));
-                        output.push_str(": ");
-                        output.push_str(&escape_text(&shelf.reason));
-                        if let Some(command) = &shelf.recovery {
-                            output.push_str("\n    Preview: ");
-                            output.push_str(&escape_text(command));
-                        }
-                    }
-                }
                 CheckpointBlocker::Deferred => {}
             }
             if blocker.blocks_run() {
@@ -409,7 +397,7 @@ pub(crate) fn next_dispatch_task<'a>(
             && !run
                 .checkpoint
                 .as_ref()
-                .is_some_and(|blocker| blocker.blocks_task(task.public_id()))
+                .is_some_and(CheckpointBlocker::blocks_run)
     })
 }
 
@@ -482,9 +470,8 @@ pub(super) fn checkpoint_label(blocker: &CheckpointBlocker) -> &'static str {
         }
         CheckpointBlocker::Unavailable { .. } => "Checkpoint inspection unavailable",
         CheckpointBlocker::PendingCheckpoint { .. } => "Checkpoint blocked: publication pending",
-        CheckpointBlocker::Detached { .. } => "Detached task shelves",
         CheckpointBlocker::RetainedRecovery { .. } => "Retained run needs checkpoint recovery",
-        CheckpointBlocker::Deferred => "Auto-commit deferred until component completion",
+        CheckpointBlocker::Deferred => "Checkpoint deferred until component completion",
     }
 }
 
@@ -492,17 +479,6 @@ pub(super) fn checkpoint_summary(blocker: &CheckpointBlocker) -> String {
     let label = checkpoint_label(blocker);
     match blocker {
         CheckpointBlocker::UnassignedItem { task_id } => format!("{label} ({task_id})"),
-        CheckpointBlocker::Detached { shelves, .. } => {
-            let highlights = shelves
-                .iter()
-                .find(|shelf| matches!(shelf.state, "fenced" | "committed inputs unavailable"))
-                .or_else(|| shelves.iter().find(|shelf| shelf.state != "parked"))
-                .or_else(|| shelves.first());
-            match highlights {
-                Some(shelf) => format!("{label} ({})", shelf.label()),
-                None => label.to_owned(),
-            }
-        }
         _ => label.to_owned(),
     }
 }
@@ -556,14 +532,6 @@ pub(super) fn checkpoint_guidance(blocker: &CheckpointBlocker, component: &Path)
             "Run `{}` to preview publishing the exact prepared checkpoint. It is not published until you approve, and no work starts.",
             task_commands::run_recovery_command(component)
         ),
-        CheckpointBlocker::Detached { shelves, .. }
-            if shelves.iter().any(|shelf| shelf.state == "committed inputs unavailable") =>
-        {
-            "Review the differences from the committed inputs. Commit only intended definitions or controlled inputs, not private phase dispositions. An approved detached run can checkpoint accepted queue metadata separately.".to_owned()
-        }
-        CheckpointBlocker::Detached { .. } => {
-            "Queue readiness is not publication eligibility. Preview `kvist recover --all` for safe shelf recovery; inspect any reported publication conflicts separately.".to_owned()
-        }
         CheckpointBlocker::RetainedRecovery { .. } => format!(
             "Preview `{}` to diagnose and reconcile the retained run without invoking the runner. Retry `kvist task run {}` to finalize without rerunning completed tasks. If reconciliation still fails, preview `{}` to retain the work in a replacement run.",
             task_commands::run_recovery_command(component),

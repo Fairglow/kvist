@@ -294,7 +294,8 @@ mod tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         let row = |y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>();
-        assert!(row(0).contains("running-component | 1/4 complete (25%) | Auto-commit: task"));
+        assert!(row(0).contains("running-component | 1/4 complete (25%)"));
+        assert!(!row(0).contains("Auto-commit"));
         assert!(!row(0).contains("transcript-focus"));
         assert!(row(1).contains("Tasks awaiting decisions: 1"));
         assert!(row(1).contains("Task 3/4: actual-active-task"));

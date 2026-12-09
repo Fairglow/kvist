@@ -10331,11 +10331,11 @@ tasks:
     recovery_state: null
   - id: "maerg-detached-task-shelves-landing"
     item: "detached-task-shelves"
-    title: "Prepare and recover exact shelf reconciliation and publication"
-    description: "Reapply provably disjoint deltas privately and reverify; make overlap and restart revision-bound. Journal the exact pre- and post-state of landing and publish only owned verified paths through the checkpoint transaction."
-    context: "Guard branch, tip, index, queue and worktree before publication. Bind canonical access metadata across landing and recovery; keep the shelf and any conflicting user edits on uncertainty."
+    title: "Prepare and reconcile exact item publication"
+    description: "Reapply provably disjoint deltas privately and reverify. Discard incompatible cache entries and retry unpublished phases. Journal exact landing states and publish only owned verified paths."
+    context: "Guard branch, tip, index, queue and worktree before publication. Bind canonical access metadata and preserve conflicting user edits."
     purpose: "Land isolated verified work without absorbing or discarding unrelated changes."
-    expected_outcome: "Tests cover disjoint and overlapping drift, preserved restart history, exact permissions, concurrent permission-only changes and interrupted landing."
+    expected_outcome: "Tests cover disjoint and overlapping drift, retained attempt history, exact permissions, concurrent permission-only changes and interrupted landing."
     kind: implementation
     status: pending
     depends_on:
@@ -10350,11 +10350,11 @@ tasks:
     recovery_state: null
   - id: "maerg-detached-task-shelves-implement-code"
     item: "detached-task-shelves"
-    title: "Integrate opt-in detached worktree scheduling and status"
-    description: "Bind detached execution to approved item-checkpoint policy. Reuse one workspace across serial phases; dispatch independent ready tasks only after known effects park and release dependants only after guarded publication."
-    context: "Expose parked, needs reconciliation and fenced separately. The approval-bound require_clean_checkout policy allows only unstaged edits to tracked component queues; it never falls back to standalone shared-tree execution. Preserve retained shared-worktree runs for explicit recovery."
+    title: "Integrate opt-in detached worktree scheduling"
+    description: "Bind detached execution to approved item-checkpoint policy. Reuse compatible work across serial phases; dispatch independent ready tasks without consulting other shelves and release dependants after guarded publication."
+    context: "Keep snapshots out of status. When active, the approved clean-checkout policy still allows only unstaged content edits to tracked component queues."
     purpose: "Let independent tasks verify without seeing unfinished task effects."
-    expected_outcome: "White-box tests verify opt-in scoping, park-and-continue scheduling, dependency release, cancellation fences, clean checkout admission, and recovery without overwrites."
+    expected_outcome: "White-box tests verify opt-in scoping, park-and-continue scheduling, dependency release, automatic discard, clean checkout admission, and publication without overwrites."
     kind: implementation
     status: pending
     depends_on:
@@ -10374,7 +10374,7 @@ tasks:
     description: "From public interfaces only, park one task after writing tracked and new source, checkpoint an independent task, then resume after disjoint and overlapping target changes."
     context: "Use a disposable repository with staged, unstaged, ignored and stash data unrelated to either task."
     purpose: "Verify task separation and preservation through the operator interfaces."
-    expected_outcome: "Independent tests cover unchanged, disjoint, conflicting and interrupted recovery without altering unrelated checkout or stash state. In strict mode test tracked and untracked dirt, staged queue changes, allowed unstaged queue edits, and refusal of standalone shared-tree execution before inference."
+    expected_outcome: "Independent tests cover compatible reuse, automatic discard and interruption without altering unrelated checkout or stash state. In strict mode test tracked and untracked dirt, staged queue changes, allowed unstaged queue edits, and refusal of standalone shared-tree execution before inference."
     kind: contract-test
     status: pending
     depends_on:
@@ -10394,7 +10394,7 @@ tasks:
     item: "detached-task-shelves"
     title: "Independently review shelf and landing state transitions"
     description: "Inspect shelf identities, state transitions and checkpoint recovery with the named tests."
-    context: "Worktrees are disposable only after publication and queue reconciliation are durable."
+    context: "Worktrees are disposable; durable journals and guarded Git publication remain authoritative."
     purpose: "Find defects in resumability, attribution or concurrent landing."
     expected_outcome: "Record actionable findings with source and test references."
     kind: source-review
@@ -10450,11 +10450,11 @@ tasks:
     recovery_state: null
   - id: "maerg-shelf-recovery-implementation"
     item: "shelf-recovery"
-    title: "Checkpoint accepted queue metadata and reconcile shelves in bulk"
-    description: "Add guarded metadata checkpointing and exact project-wide recovery. Cover empty binding, retained work, stale approvals, and publication conflicts with white-box tests."
+    title: "Checkpoint accepted queue metadata and reconcile private work automatically"
+    description: "Keep metadata checkpointing guarded and reconcile private work without any recovery command. Cover missing receipts, policy changes, and publication conflicts with white-box tests."
     context: "Use the detached shelf, replay, and guarded Git checkpoint paths."
     purpose: "Resume independent development without manually committing live queue state."
-    expected_outcome: "Metadata-only checkpoints and exact bulk approvals preserve unpublished work and evidence."
+    expected_outcome: "Metadata-only checkpoints omit unpublished phases. Unusable snapshots do not restrict execution or remove durable evidence."
     kind: implementation
     status: pending
     depends_on: []
@@ -10468,11 +10468,11 @@ tasks:
     recovery_state: null
   - id: "maerg-shelf-recovery-contract-tests"
     item: "shelf-recovery"
-    title: "Independently verify the bulk recovery interface"
-    description: "Exercise preview and approval in disposable projects without reading implementation source; check that recovery starts no work and preserves unrelated Git and queue state."
+    title: "Independently verify automatic resume, discard, and checkpointing"
+    description: "Exercise the public interfaces in disposable projects; verify ordinary dispatch needs no shelf commands and preserves unrelated Git and queue state."
     context: "Use the public detached-shelf fixture and record runner calls and Git state."
     purpose: "Verify the operator workflow independently of implementation internals."
-    expected_outcome: "Recovery reuses compatible work after fresh verification and checkpoints only accepted metadata."
+    expected_outcome: "Dispatch reuses compatible work or retries it automatically, honors commit frequency, and checkpoints accepted metadata separately."
     kind: contract-test
     status: pending
     depends_on:
@@ -10481,7 +10481,8 @@ tasks:
       - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
     regression_tests:
       - "contract_detached_checkpoint_commits_accepted_metadata_without_live_phase_state"
-      - "contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval"
+      - "contract_detached_discards_incompatible_work_after_policy_reapproval"
+      - "contract_detached_work_does_not_override_manual_commit_policy"
     timestamps:
       created_at: "2026-12-08T15:51:29Z"
       updated_at: "2026-12-08T15:51:29Z"
@@ -10491,7 +10492,7 @@ tasks:
   - id: "maerg-shelf-recovery-source-review"
     item: "shelf-recovery"
     title: "Review metadata checkpoint and shelf recovery implementation"
-    description: "Inspect the exact Git delta, stale plan handling, and batch effect boundaries."
+    description: "Inspect the exact Git delta, automatic discard, and publication effect boundaries."
     context: "Review the implementation diff and named verification evidence."
     purpose: "Detect incorrect effects or recovery state transitions before acceptance."
     expected_outcome: "Record findings and disposition any required follow-up independently."
@@ -10509,8 +10510,8 @@ tasks:
     recovery_state: null
   - id: "maerg-shelf-recovery-security-audit"
     item: "shelf-recovery"
-    title: "Audit shelf recovery authorization"
-    description: "Check receipt authenticity, policy refresh, attempt fences, and preservation under concurrent Git and queue edits."
+    title: "Audit automatic snapshot and publication authority"
+    description: "Check receipt authenticity, policy refresh, private attempt provenance, and preservation under concurrent Git and queue edits."
     context: "Review the authority boundaries and evidence for failed or stale recoveries."
     purpose: "Ensure recovery cannot grant approval or overwrite uncertain state."
     expected_outcome: "Record concrete audit findings and supporting evidence."

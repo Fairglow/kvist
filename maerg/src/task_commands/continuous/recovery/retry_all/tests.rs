@@ -32,6 +32,7 @@ fn interrupted_bulk_retry_requires_exact_approval_and_never_duplicates_reset_evi
             task_id: task.id.clone(),
             phase: "prepared".into(),
             pre_status: "pending".into(),
+            private_projection: false,
             pre_queue_digest: dummy_digest.clone(),
             intended_post_queue_digest: digest(before.as_bytes()),
             policy_identity: dummy_digest.clone(),

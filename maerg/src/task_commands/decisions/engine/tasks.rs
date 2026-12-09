@@ -119,7 +119,7 @@ pub(super) fn outputs(
                 && contract_gate::has_hold(context, paused)?
                 && !crate::config::load(&context.project_dir)?
                     .task_run
-                    .detached_shelves
+                    .uses_detached()
             {
                 // The pinned suite must be reverified before a new test author
                 // can edit it. Only the corrective implementation precedes it.

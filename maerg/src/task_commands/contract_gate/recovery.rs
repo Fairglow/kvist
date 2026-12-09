@@ -172,13 +172,12 @@ pub(crate) fn recover_contract_suite(
     );
     continuous::recovery::with_recovery_lock(&context, operation, &preview, approval, |apply| {
         let config = crate::config::load(&context.project_dir)?;
-        if config.task_run.detached_shelves {
+        if config.task_run.uses_detached() {
             return Err(journal_error(
                 &context.component_dir,
                 "contract fixture recovery is only supported for shared-checkout runs",
             ));
         }
-        checkpoint::shelves::guard_shared(&context)?;
         let (queue, queue_digest) = read_queue_snapshot(&context.component_dir)?;
         let task = public_phase(&context, &queue, task_id)?;
         if task.kind != TaskKind::ContractTest
@@ -434,7 +433,9 @@ mod tests {
             stdout: String::new(),
             stderr: String::new(),
         };
-        record_verification(&context, &held, &queue, &failed, &scopes).unwrap();
+        let journal = attempt_path(&context.component_dir, &held.id).unwrap();
+        let attempt = next_attempt_id(&context.component_dir, &held, &queue.tasks).unwrap();
+        record_verification(&journal, &held, &attempt, &queue, &failed, &scopes).unwrap();
         assert!(fs::read(&journal).unwrap().starts_with(&original));
         assert!(
             ready(&held)

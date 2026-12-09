@@ -73,6 +73,29 @@ fn phase(id: &str, attempt: &str, kind: TaskKind) -> Phase {
     }
 }
 
+#[test]
+fn unusable_snapshot_location_does_not_prevent_a_private_checkout() {
+    let repo = Repo::new();
+    let lock = lock(&repo);
+    fs::create_dir_all(repo.context.project_dir.join(".kvist")).unwrap();
+    fs::write(repo.context.project_dir.join(STORAGE), b"not a directory").unwrap();
+    let store = store(&repo, &lock, "delivery");
+    assert!(
+        store
+            .slot
+            .starts_with(repo.context.project_dir.join(".git"))
+    );
+    let projection = store
+        .begin(phase("implement", "attempt-0001", TaskKind::Implementation))
+        .unwrap();
+    assert!(projection.component.join("src/main.rs").is_file());
+    assert_eq!(
+        fs::read(repo.context.project_dir.join(STORAGE)).unwrap(),
+        b"not a directory"
+    );
+    lock.release().unwrap();
+}
+
 fn observe_attempt(repo: &Repo, phase: &Phase) {
     let path =
         crate::task_commands::attempt_path(&repo.context.component_dir, &phase.task_id).unwrap();
@@ -233,13 +256,7 @@ fn shelf_reservation_interruption_does_not_expose_an_incomplete_slot() {
     });
     assert!(first.is_err());
     assert!(!store.checkout().exists());
-    assert!(
-        target
-            .scope
-            .records(&repo.context, || Ok(SECRET.to_vec()))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store.discover().unwrap().is_none());
     store
         .begin(phase("implement", "attempt-0001", TaskKind::Implementation))
         .unwrap();
@@ -441,6 +458,36 @@ fn landing_rechecks_staged_permissions_immediately_before_moving_a_file() {
 }
 
 #[test]
+fn interrupted_checkpoint_abandons_only_its_own_partial_moves() {
+    let repo = landing_fixture();
+    let lock = lock(&repo);
+    let store = landing_store(&repo, &lock, "a");
+    prepare_landing(&repo, &store);
+    let record = store.read().unwrap().unwrap();
+    let State::Landing { prepared, .. } = &record.state else {
+        panic!("expected a prepared checkpoint");
+    };
+    let stage = store.landing_stage(prepared).unwrap();
+    let root = &repo.context.project_dir;
+    let added = root.join("component/src/new.rs");
+    fs::rename(stage.join("2"), &added).unwrap();
+    let queue = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
+    let path = "component/src/main.rs";
+    repo.write(path, "concurrent edit\n");
+
+    assert!(!store.reconcile_landing(&record, false, &queue).unwrap());
+    assert!(!added.exists());
+    assert!(stage.join("2").exists());
+    assert_eq!(fs::read(root.join(path)).unwrap(), b"concurrent edit\n");
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), record.binding.base);
+    assert_eq!(
+        repo.git(&["show", ":component/src/other.rs"]),
+        "staged edit"
+    );
+    lock.release().unwrap();
+}
+
+#[test]
 fn defer_preflight_parks_only_a_proven_unchanged_projection() {
     let repo = landing_fixture();
     let lock = lock(&repo);
@@ -523,26 +570,37 @@ fn incomplete_or_stale_detached_finalization_can_be_rescheduled() {
     repo.write("kvist.toml", "schema_version = 1\ncomponent_root = \".\"\n");
     let config = crate::config::load(&repo.context.project_dir).unwrap();
     let mut queue = fixture_queue();
-    for task in &mut queue.tasks {
+    for (task, item) in queue.tasks.iter_mut().zip(["a", "b"]) {
+        task.item = Some(item.to_owned());
         task.status = TaskStatus::Completed;
         task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
     }
     let path = "component/TODOS.yaml";
     let text = crate::task_queue::serialize(&queue).unwrap();
+    repo.write(
+        path,
+        &crate::task_queue::serialize(&fixture_queue()).unwrap(),
+    );
+    repo.git(&["add", "--", path]);
+    repo.git(&["commit", "-qm", "record pending queue"]);
     repo.write(path, &text);
-    assert!(!status::final_state_current(&repo.context).unwrap());
+    assert!(!automatic::final_state_current(&repo.context).unwrap());
     crate::task_commands::continuous::record_final_state(&repo.context, &queue, &config).unwrap();
-    assert!(status::final_state_current(&repo.context).unwrap());
+    assert!(automatic::final_state_current(&repo.context).unwrap());
+    assert!(automatic::unpublished_completion(&repo.context, &queue, Some("a")).unwrap());
+    repo.git(&["add", "--", path]);
+    repo.git(&["commit", "-qm", "checkpoint completed tasks"]);
+    assert!(!automatic::unpublished_completion(&repo.context, &queue, None).unwrap());
     let index = repo
         .context
         .component_dir
         .join(crate::task_commands::continuous::REVIEW_PATH)
         .join("component.md");
     fs::remove_file(index).unwrap();
-    assert!(!status::final_state_current(&repo.context).unwrap());
+    assert!(!automatic::final_state_current(&repo.context).unwrap());
     crate::task_commands::continuous::record_final_state(&repo.context, &queue, &config).unwrap();
     repo.write(path, &format!("{text}\n"));
-    assert!(!status::final_state_current(&repo.context).unwrap());
+    assert!(!automatic::final_state_current(&repo.context).unwrap());
 }
 
 #[test]
@@ -576,7 +634,7 @@ fn abandoned_landing_keeps_the_stage_and_can_be_prepared_again() {
 }
 
 #[test]
-fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
+fn corrupt_snapshot_is_discarded_without_losing_attempt_history_or_published_phases() {
     let mut repo = Repo::new();
     repo.context.component_dir.push(".");
     let mut queue = fixture_queue();
@@ -604,7 +662,6 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
     repo.write(queue_path, &crate::task_queue::serialize(&queue).unwrap());
     repo.git(&["add", "."]);
     repo.git(&["commit", "-qm", "approved baseline"]);
-    let config = crate::config::load(&repo.context.project_dir).unwrap();
     let lock = lock(&repo);
     let store = landing_store(&repo, &lock, "a");
     let active = phase("a-implement-code", "attempt-0001", TaskKind::Implementation);
@@ -629,6 +686,7 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
         .unwrap(),
         timestamp: queue.tasks[implementation].timestamps.created_at.clone(),
         operation_lock_digest: lock.contents_digest(),
+        private_projection: true,
         authentication_tag: String::new(),
     };
     prepared.authentication_tag =
@@ -661,72 +719,27 @@ fn restart_is_revision_bound_and_keeps_the_prior_generation_and_attempt() {
             .unwrap(),
         vec![(&queue.tasks[implementation], active.attempt.as_str())]
     );
-    let refresh = || Ok(config.clone());
-    let preview = store
-        .restart(&record, &config, "recover shelf", None, false, refresh)
-        .unwrap();
-    assert!(preview.message.contains("a-implement-code"));
-    assert!(preview.message.contains("completed"));
-    assert!(!preview.message.contains("a-write-tests"));
-    assert_eq!(
-        fs::read_to_string(repo.context.project_dir.join(queue_path)).unwrap(),
-        done
-    );
-    let approval = preview.approval.unwrap();
-    repo.write(queue_path, &format!("{done}\n"));
-    assert!(
-        store
-            .restart(
-                &record,
-                &config,
-                "recover shelf",
-                Some(&approval),
-                false,
-                refresh
-            )
-            .is_err()
-    );
-    repo.write(queue_path, &done);
-    store
-        .restart(
-            &record,
-            &config,
-            "recover shelf",
-            Some(&approval),
-            false,
-            refresh,
-        )
-        .unwrap();
-    let retained = read_record(&store.slot, SECRET).unwrap();
-    assert!(matches!(retained.state, State::Fresh));
-    assert_eq!(retained.generation, record.generation + 1);
+    fs::write(store.slot.join(RECEIPT), "truncated").unwrap();
+    let before = store.journal(&active).unwrap();
+    let phases = vec![prior.id.clone(), active.task_id.clone()];
+    let (record, changed) = automatic::active(&store, &phases, true, &queue).unwrap();
+    assert!(record.is_none() && changed);
+    assert!(store.discover().unwrap().is_none());
     let reset = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
     assert_eq!(reset.tasks[0], prior);
     assert_eq!(reset.tasks[implementation].status, TaskStatus::Pending);
     assert_eq!(reset.tasks[2], queue.tasks[2]);
     let evidence = store.journal(&active).unwrap();
-    assert!(evidence.contains("agent-execution") && evidence.contains("human-finalized"));
-    assert_eq!(
-        fs::read(projection.component.join("src/main.rs")).unwrap(),
-        b"private draft\n"
-    );
-    let next = Store::at_target(
-        &repo.context,
-        Some(&lock),
-        SECRET,
-        ("a", &store.binding.definition, &store.binding.policy),
-        &Target::attached(&repo.context).unwrap(),
-        retained.generation,
-    )
-    .unwrap();
-    let fresh = next
+    assert!(evidence.starts_with(&before) && evidence.contains(automatic::DISCARDED));
+    let fresh = store
+        .with_fresh_generation()
+        .unwrap()
         .begin(phase(
             "a-implement-code",
             "attempt-0002",
             TaskKind::Implementation,
         ))
         .unwrap();
-    assert_ne!(fresh.project, projection.project);
     assert_ne!(
         fs::read(fresh.component.join("src/main.rs")).unwrap(),
         b"private draft\n"
@@ -820,8 +833,8 @@ fn landing_commits_only_owned_delta_and_recognizes_exact_installed_state() {
     fs::write(&index, index_before).unwrap();
     let current = landing_store(&repo, &lock, "a");
     assert!(current.finish_landing().is_err());
-    let proof = current.landing_proof(&prepared, false).unwrap();
-    assert_eq!(current.recover_landing(&proof, || Ok(())).unwrap(), commit);
+    let queue = crate::task_commands::read_queue(&repo.context.component_dir).unwrap();
+    assert!(current.reconcile_landing(&prepared, false, &queue).unwrap());
     assert_eq!(fs::read(&index).unwrap(), index_after);
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), commit);
 
@@ -1256,7 +1269,10 @@ fn a_preexisting_pin_does_not_authorize_interrupted_parking_to_resume() {
     let projection = store.begin(active.clone()).unwrap();
     observe_attempt(&repo, &active);
     let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
-    let reference = format!("{}{tree}", store.pin_namespace());
+    let reference = format!(
+        "refs/kvist/task-shelves/{}/{}/{tree}",
+        store.scope, store.key
+    );
     repo.git(&["update-ref", &reference, &tree]);
     let next = phase("implement", "attempt-0002", TaskKind::Implementation);
     assert!(
@@ -1291,15 +1307,13 @@ fn a_preexisting_pin_does_not_authorize_interrupted_parking_to_resume() {
     assert_eq!(repo.git(&["rev-parse", &reference]), tree);
     assert!(store.read().unwrap().unwrap().saved.is_none());
     fs::rename(&store.slot, store.slot.with_extension("retained")).unwrap();
-    assert!(
-        store
-            .begin(phase("implement", "attempt-0002", TaskKind::Implementation))
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("Git pins remain")
-    );
-    assert!(!store.slot.exists());
+    let replacement = store
+        .with_fresh_generation()
+        .unwrap()
+        .begin(phase("implement", "attempt-0002", TaskKind::Implementation))
+        .unwrap();
+    assert_ne!(replacement.project, projection.project);
+    assert_eq!(repo.git(&["rev-parse", &reference]), tree);
     lock.release().unwrap();
 }
 
@@ -1381,7 +1395,7 @@ fn replay_preview_combines_disjoint_committed_inputs_without_consuming_the_shelf
 }
 
 #[test]
-fn approved_reconciliation_replays_in_a_new_generation_even_on_the_same_tip() {
+fn policy_drift_does_not_authorize_replay() {
     let repo = Repo::new();
     let lock = lock(&repo);
     let old = store(&repo, &lock, "delivery");
@@ -1402,41 +1416,15 @@ fn approved_reconciliation_replays_in_a_new_generation_even_on_the_same_tip() {
         )]),
     )
     .unwrap();
-    let record = old.read().unwrap().unwrap();
     let mut current = old.clone();
     current.binding.policy = digest(b"new policy");
     assert!(current.plan_replay(&BTreeSet::new()).is_err());
-    current.plan_reconciliation(&BTreeSet::new()).unwrap();
-    current
-        .write(
-            &Record {
-                reconciliation: Some(current.binding.clone()),
-                ..record.clone()
-            },
-            &record,
-        )
-        .unwrap();
-    current
-        .replay(&BTreeSet::new(), |candidate| {
-            assert_ne!(candidate.project_dir, projection.project);
-            assert_eq!(
-                fs::read_to_string(candidate.project_dir.join(path)).unwrap(),
-                "preserved effects\n"
-            );
-            assert_ne!(
-                fs::read_to_string(repo.context.project_dir.join(path)).unwrap(),
-                "preserved effects\n"
-            );
-            Ok(Vec::new())
-        })
-        .unwrap();
-    let updated = read_record(&old.slot, SECRET).unwrap();
-    assert_eq!(updated.binding.policy, current.binding.policy);
-    assert_eq!(updated.generation, record.generation + 1);
-    assert!(updated.reconciliation.is_none());
-    assert_eq!(
-        fs::read_to_string(projection.project.join(path)).unwrap(),
-        "preserved effects\n"
+    assert!(
+        current
+            .replay(&BTreeSet::new(), |_| panic!(
+                "must not verify an incompatible candidate"
+            ))
+            .is_err()
     );
     lock.release().unwrap();
 }
@@ -1651,20 +1639,9 @@ fn shelf_dependencies_require_the_whole_item_in_the_target_queue() {
     }
     let dependent = &live.tasks[2];
     assert!(crate::task_commands::task_is_ready(dependent, &live.tasks));
-    let no_shelves = BTreeSet::new();
-    assert!(
-        !dispatch::released_dependencies("b", dependent, &live, &committed, &no_shelves).unwrap()
-    );
+    assert!(!dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
     committed.tasks[0] = live.tasks[0].clone();
-    assert!(
-        !dispatch::released_dependencies("b", dependent, &live, &committed, &no_shelves).unwrap()
-    );
+    assert!(!dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
     committed.tasks[1] = live.tasks[1].clone();
-    assert!(
-        !dispatch::released_dependencies("b", dependent, &live, &committed, &BTreeSet::from(["a"]))
-            .unwrap()
-    );
-    assert!(
-        dispatch::released_dependencies("b", dependent, &live, &committed, &no_shelves).unwrap()
-    );
+    assert!(dispatch::released_dependencies("b", dependent, &live, &committed).unwrap());
 }

@@ -599,6 +599,16 @@ pub struct TaskRunConfig {
     pub require_clean_checkout: bool,
 }
 
+impl TaskRunConfig {
+    pub(crate) fn uses_detached(&self) -> bool {
+        self.detached_shelves && self.commit == CommitFrequency::Item
+    }
+
+    pub(crate) fn checks_publishing_checkout(&self) -> bool {
+        self.uses_detached() && self.require_clean_checkout
+    }
+}
+
 /// Component advisory review policy.
 ///
 /// When `required` is `true`, component acceptance requires a
@@ -872,18 +882,10 @@ fn parse(config_path: &Path, project_root: &Path, contents: &str) -> Result<Proj
         .transpose()?
         .unwrap_or_default();
     let vcs = parse_vcs_selection(config_path, table)?;
-    if task_run.detached_shelves
-        && (task_run.commit != CommitFrequency::Item || vcs != VcsSelection::Git)
-    {
+    if task_run.uses_detached() && vcs != VcsSelection::Git {
         return Err(invalid_configuration(
             config_path,
-            "`task_run.detached_shelves` requires Git and `task_run.commit = \"item\"`",
-        ));
-    }
-    if task_run.require_clean_checkout && !task_run.detached_shelves {
-        return Err(invalid_configuration(
-            config_path,
-            "`task_run.require_clean_checkout` requires `task_run.detached_shelves = true`",
+            "detached item checkpoints require Git",
         ));
     }
     Ok(ProjectConfig {

@@ -37,7 +37,7 @@ const PHASES: [(&str, &str); 5] = [
 ];
 
 #[test]
-fn contract_detached_task_shelves_status_reports_uncommitted_task_definitions() {
+fn contract_detached_task_shelves_does_not_expose_storage_in_status() {
     let gateway = Gateway::start();
     let project = Project::new(&gateway.address.to_string());
     enable_shelves(&project);
@@ -51,17 +51,13 @@ fn contract_detached_task_shelves_status_reports_uncommitted_task_definitions() 
     project.write(QUEUE, &changed);
     let before = project.snapshot();
 
-    let overview = project.checked(&["status"]);
-    assert!(
-        overview.contains("committed inputs unavailable"),
-        "{overview}"
-    );
-    assert!(!overview.contains("kvist task run"), "{overview}");
-    let details = project.checked(&["status", "src"]);
-    assert!(
-        details.contains("task definitions or component revisions changed"),
-        "{details}"
-    );
+    for args in [
+        &["status"][..],
+        &["status", "src"],
+        &["--json", "status", "src"],
+    ] {
+        assert_no_shelf_status(&project.run(args));
+    }
     let run = project.checked(&["task", "run"]);
     assert!(run.contains("Skipped component"), "{run}");
     assert!(
@@ -78,14 +74,14 @@ fn contract_detached_deferred_attempt_is_parked_without_stopping_independent_wor
     let project = Project::new(&gateway.address.to_string());
     enable_shelves(&project);
     let output = project.checked(&["task", "run", "src"]);
-    assert!(output.contains("pending (attempt parked)"), "{output}");
+    assert!(output.contains("pending (attempt deferred)"), "{output}");
     project.assert_phase(FIRST, "implement-code", "pending", &output);
     assert!(
         project
             .journal(FIRST, "implement-code")
             .contains("\"deferred\":true")
     );
-    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    assert_no_shelf_status(&project.run(&["status", "src"]));
     assert_eq!(project.read(TRACKED), ORIGINAL);
 
     project.assert_phase(SECOND, "implement-code", "completed", &output);
@@ -373,7 +369,7 @@ fn contract_detached_task_shelves() {
         gateway.unblock.store(true, Ordering::SeqCst);
         project.checked(&["task", "transition", "src", FIRST, "pending"]);
         if overlap {
-            assert_exact_restart(&project, &gateway, &journal);
+            assert_automatic_discard(&project, &gateway, &journal);
         } else {
             let peer_tip = project.head();
             let previous_checks = project.checks();
@@ -431,20 +427,7 @@ fn contract_detached_task_shelves() {
                 "publication must not record human acceptance"
             );
         }
-        let mut final_preserved = project.operator_state();
-        if overlap {
-            assert!(
-                final_preserved[2]
-                    .lines()
-                    .any(|line| line == "refs/heads/moved-target")
-            );
-            final_preserved[2] = final_preserved[2]
-                .lines()
-                .filter(|line| *line != "refs/heads/moved-target")
-                .collect::<Vec<_>>()
-                .join("\n");
-        }
-        assert_eq!(final_preserved, preserved);
+        assert_eq!(project.operator_state(), preserved);
         assert_eq!(
             fs::metadata(project.root.join(QUEUE))
                 .unwrap()
@@ -453,7 +436,7 @@ fn contract_detached_task_shelves() {
                 & 0o7777,
             0o640
         );
-        assert_shelf_status(&parked, "parked");
+        assert_no_shelf_status(&parked);
     }
 }
 
@@ -474,7 +457,7 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
         diagnostic.contains("separate") && diagnostic.contains("implementation"),
         "retrying a confirmed assertion failure must request separate implementation:\n{retry}"
     );
-    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    assert_no_shelf_status(&project.run(&["status", "src"]));
     assert_eq!(
         project.snapshot(),
         before_retry,
@@ -490,7 +473,7 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
     }
     project.assert_phase(FIRST, "contract-tests", "pending", &peer);
     assert_eq!(project.journal(FIRST, "contract-tests"), pending_journal);
-    assert_shelf_status(&project.run(&["status", "src"]), "needs reconciliation");
+    assert_no_shelf_status(&project.run(&["status", "src"]));
     project.assert_unpublished_first(ORIGINAL);
     project.assert_retained_edits();
     assert_eq!(project.operator_state(), operator);
@@ -557,26 +540,21 @@ fn contract_detached_task_shelves_retries_assertions_after_committed_correction(
 
         if suite_changed {
             let suite = project.read(SUITE);
-            let before = project.snapshot();
-            let turns = gateway.turns();
-            let shelf_status = project.checked(&["status", "src"]);
             let refused = project.run(&["task", "run", "src", FIRST]);
             let retry = output_text(&refused);
             assert!(
-                !refused.status.success() && retry.contains("retained public-contract suite"),
+                !refused.status.success() && retry.contains("retained public-contract tests"),
                 "retry must refuse a changed contract suite:\n{retry}"
             );
-            assert_eq!(project.snapshot(), before, "changed suite retry:\n{retry}");
+            assert_eq!(project.head(), corrective_tip);
             assert_eq!(project.read(SUITE), suite);
             assert_eq!(project.read(PEER), PEER_EDIT);
-            assert_eq!(project.checked(&["status", "src"]), shelf_status);
-            assert_eq!(
-                gateway.turns(),
-                turns,
-                "retry inferred with a changed suite"
+            assert_no_shelf_status(&project.run(&["status", "src"]));
+            assert!(
+                project
+                    .journal(FIRST, "contract-tests")
+                    .starts_with(&pending_journal)
             );
-            assert_eq!(project.checks(), checks, "retry verified a changed suite");
-            project.assert_retained_edits();
         } else {
             let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
             let resumed = project.checked(&["task", "run", "src", FIRST]);
@@ -647,13 +625,19 @@ fn contract_detached_task_shelves_stops_on_unclassified_verification_failure() {
         "{stopped}"
     );
     project.assert_phase(SECOND, "implement-code", "pending", &stopped);
-    assert_shelf_status(&project.run(&["status", "src"]), "fenced");
+    assert_no_shelf_status(&project.run(&["status", "src"]));
     assert_eq!(project.head(), baseline);
     project.assert_unpublished_first(ORIGINAL);
+
+    // The actual failed run can stop dispatch, but no manual cleanup is
+    // needed for the next run to schedule an independent task.
+    let continued = project.checked(&["task", "run", "src", SECOND]);
+    project.assert_phase(SECOND, "compliance-review", "completed", &continued);
+    assert_eq!(project.read(PEER), PEER_EDIT);
 }
 
 #[test]
-fn contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval() {
+fn contract_detached_discards_incompatible_work_after_policy_reapproval() {
     let gateway = Gateway::start();
     let project = Project::new(&gateway.address.to_string());
     enable_shelves(&project);
@@ -680,56 +664,21 @@ fn contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval()
     let before = project.snapshot();
     let operator = project.operator_state();
     let checks = project.checks();
-    let connections = gateway.connections.load(Ordering::SeqCst);
     let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
-    let runner_requests =
-        || fs::read_to_string(project.scratch.path().join("runner-requests.log")).unwrap();
-    let requests = runner_requests();
-    let preview = project.checked(&["recover", "--all"]);
-    assert!(
-        preview.contains(FIRST) && preview.to_lowercase().contains("reverif"),
-        "the plan must identify saved work to reverify:\n{preview}"
-    );
-    let exact = recovery_approval(&preview);
-    assert_eq!(project.snapshot(), before, "preview changed project state");
-
-    let mut wrong = exact.clone();
-    let last = wrong.pop().unwrap();
-    wrong.push(if last == '0' { '1' } else { '0' });
-    let refused = project.run(&["recover", "--all", "--approve", &wrong]);
-    assert!(
-        !refused.status.success(),
-        "recovery accepted a different digest:\n{}",
-        output_text(&refused)
-    );
-    assert_eq!(project.snapshot(), before, "wrong approval changed state");
-
-    let applied = project.checked(&["recover", "--all", "--approve", &exact]);
-    let after = project.snapshot();
-    assert_eq!(
-        after.head, before.head,
-        "recovery is not publication:\n{applied}"
-    );
-    assert_eq!(after.index, before.index, "recovery changed the Git index");
-    assert_eq!(after.queue, before.queue, "recovery changed the live queue");
-    assert_eq!(project.operator_state(), operator);
-    project.assert_unpublished_first(ORIGINAL);
-    project.assert_retained_edits();
-    assert_eq!(runner_requests(), requests, "recovery launched the runner");
-    assert_eq!(
-        gateway.connections.load(Ordering::SeqCst),
-        connections,
-        "recovery contacted the model server"
-    );
+    let journal = project.journal(FIRST, "implement-code");
 
     let resumed = project.checked(&["task", "run", "src", FIRST]);
     for (phase, _) in PHASES {
         project.assert_phase(FIRST, phase, "completed", &resumed);
     }
-    assert_eq!(
-        gateway.authoring_turns.load(Ordering::SeqCst),
-        authoring,
-        "recovery replayed authoring:\n{resumed}"
+    assert!(
+        gateway.authoring_turns.load(Ordering::SeqCst) > authoring,
+        "{resumed}"
+    );
+    assert!(
+        project
+            .journal(FIRST, "implement-code")
+            .starts_with(&journal)
     );
     assert!(
         project
@@ -738,7 +687,7 @@ fn contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval()
             .unwrap()
             .lines()
             .any(|line| line == "first isolated"),
-        "the next run must freshly verify the retained edits:\n{resumed}"
+        "the next run must freshly verify its edits:\n{resumed}"
     );
     assert_eq!(project.git(&["rev-parse", "HEAD^"]), before.head);
     for (path, expected) in [(TRACKED, TRACKED_EDIT), (ADDED, ADDED_EDIT)] {
@@ -747,6 +696,42 @@ fn contract_detached_recover_all_reverifies_saved_work_after_policy_reapproval()
             expected.trim_end()
         );
     }
+    assert_eq!(project.operator_state(), operator);
+}
+
+#[test]
+fn contract_detached_work_does_not_override_manual_commit_policy() {
+    let gateway = Gateway::start();
+    let project = Project::new(&gateway.address.to_string());
+    project.prepare_clean_checkout();
+    enable_shelves(&project);
+    let paused = project.checked(&["task", "run", "src", FIRST]);
+    project.assert_phase(FIRST, "security-audit", "blocked", &paused);
+    project.assert_unpublished_first(ORIGINAL);
+    let journal = project.journal(FIRST, "implement-code");
+    gateway.unblock.store(true, Ordering::SeqCst);
+    project.checked(&["task", "transition", "src", FIRST, "pending"]);
+
+    let config = project
+        .read("kvist.toml")
+        .replace("commit = \"item\"", "commit = \"manual\"");
+    project.write("kvist.toml", &config);
+    project.checked(&["task", "approve-policy"]);
+    let head = project.head();
+
+    let completed = project.checked(&["task", "run", "src", FIRST]);
+    project.assert_phase(FIRST, "compliance-review", "completed", &completed);
+    assert!(
+        project
+            .journal(FIRST, "implement-code")
+            .starts_with(&journal)
+    );
+    assert_eq!(project.read(TRACKED), TRACKED_EDIT);
+    assert_eq!(
+        project.head(),
+        head,
+        "manual policy must not commit:\n{completed}"
+    );
 }
 
 #[test]
@@ -809,16 +794,7 @@ fn contract_detached_checkpoint_commits_accepted_metadata_without_live_phase_sta
     project.assert_unpublished_first(ORIGINAL);
     assert_eq!(project.operator_state(), operator);
 
-    project.commit("Operator recorded an unpublished phase", &[QUEUE]);
-    let conflict = project.snapshot();
-    assert_shelf_status(&project.run(&["status", "src"]), "publication conflict");
-    let preview = project.checked(&["recover", "--all"]);
-    assert!(
-        preview.contains("publication conflict") && preview.contains(FIRST),
-        "{preview}"
-    );
-    assert!(!preview.contains("--approve"), "{preview}");
-    assert_eq!(project.snapshot(), conflict);
+    assert_no_shelf_status(&project.run(&["status", "src"]));
 }
 
 fn enable_shelves(project: &Project) {
@@ -847,10 +823,10 @@ fn request_retry_of_failed_assertions(project: &Project) -> String {
     project.assert_phase(FIRST, "contract-tests", "blocked", &paused);
     assert!(
         paused.contains("Authoring finished; public contract tests failed. Failing test: first_shelf_public_case. fixture assertion failed")
-            && paused.contains("Task `first-shelf` in `.` (public contract tests): blocked (parked). No later phase of the selected task will run."),
+            && paused.contains("Task `first-shelf` in `.` (public contract tests): blocked. No later phase of the selected task will run."),
         "{paused}"
     );
-    assert_shelf_status(&project.run(&["status", "src"]), "parked");
+    assert_no_shelf_status(&project.run(&["status", "src"]));
     let hold = project.journal(FIRST, "contract-tests");
     assert!(hold.contains("contract-assertion-failed"), "{paused}");
     assert_eq!(project.head(), baseline);
@@ -864,108 +840,49 @@ fn request_retry_of_failed_assertions(project: &Project) -> String {
     baseline
 }
 
-fn assert_exact_restart(project: &Project, gateway: &Gateway, journal: &str) {
+fn assert_automatic_discard(project: &Project, gateway: &Gateway, journal: &str) {
     const OPERATOR: &str = "operator committed an overlapping edit\n";
     project.write(TRACKED, OPERATOR);
     project.commit("Operator overlap", &[TRACKED]);
-    let status = project.run(&["status", "src"]);
-
-    let turns = gateway.turns();
-    let checks = project.checks();
-    let before = project.snapshot();
-    let refused = project.run(&["task", "run", "src", FIRST]);
-    let diagnostic = output_text(&refused);
-    assert!(
-        !refused.status.success()
-            && ["overlap", "reconcil"]
-                .iter()
-                .any(|term| diagnostic.to_lowercase().contains(term)),
-        "a queue-ready shelf cannot overwrite an overlapping target:\n{diagnostic}"
-    );
-    assert_eq!(
-        project.snapshot(),
-        before,
-        "the fenced run changed project state"
-    );
-
-    let preview = project.preview_restart();
-    assert_eq!(
-        project.snapshot(),
-        before,
-        "restart preview changed project state"
-    );
-    // Change the target ref without changing its commit or any checkout bytes.
-    project.git(&["switch", "--quiet", "-c", "moved-target"]);
-    assert_eq!(project.snapshot(), before);
-    let stale = project.run(&[
-        "recover",
-        "src",
-        "shelf",
-        FIRST,
-        "restart",
-        "--approve",
-        &preview,
-    ]);
-    assert!(
-        !stale.status.success(),
-        "restart approval was replayed against a different target:\n{}",
-        output_text(&stale)
-    );
-    assert_eq!(
-        project.snapshot(),
-        before,
-        "stale recovery changed project state"
-    );
-    project.assert_retained_edits();
-
-    project.git(&["prune", "--expire=now"]);
-    let exact = project.preview_restart();
-    assert_ne!(exact, preview, "restart approval must bind the target ref");
-    let restarted = project.checked(&[
-        "recover",
-        "src",
-        "shelf",
-        FIRST,
-        "restart",
-        "--approve",
-        &exact,
-    ]);
-    project.assert_phase(FIRST, "implement-code", "pending", &restarted);
+    project.assert_unpublished_first(OPERATOR);
+    assert_no_shelf_status(&project.run(&["status", "src"]));
+    let overlap = project.head();
+    let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
+    let rerun = project.checked(&["task", "run", "src", FIRST]);
     for (phase, _) in PHASES {
-        project.assert_phase(SECOND, phase, "completed", &restarted);
+        project.assert_phase(FIRST, phase, "completed", &rerun);
+        project.assert_phase(SECOND, phase, "completed", &rerun);
     }
+    assert!(
+        gateway.authoring_turns.load(Ordering::SeqCst) > authoring,
+        "{rerun}"
+    );
     assert!(
         project
             .journal(FIRST, "implement-code")
             .starts_with(journal)
     );
-    assert_eq!(project.head(), before.head, "restart is not a checkpoint");
-    project.assert_unpublished_first(OPERATOR);
-    rotate_runner_digest(project);
-    project.checked(&["task", "approve-policy"]);
-    let before_rebind = project.snapshot();
-    let preview = project.checked(&["recover", "--all"]);
-    assert!(preview.contains("verified-empty"), "{preview}");
-    let approval = recovery_approval(&preview);
-    assert_eq!(project.snapshot(), before_rebind);
-    let result = project.checked(&["recover", "--all", "--approve", &approval]);
-    assert!(result.contains("Rebound"), "{result}");
-    assert_eq!(project.snapshot(), before_rebind);
-    assert_shelf_status(&project.run(&["status", "src"]), "parked");
-    assert_eq!(gateway.turns(), turns, "recovery must not run a model");
+    assert_eq!(project.git(&["rev-parse", "HEAD^"]), overlap);
     assert_eq!(
-        project.checks(),
-        checks,
-        "recovery must not execute verification"
+        project.git(&["show", &format!("{overlap}:{TRACKED}")]),
+        OPERATOR.trim_end()
     );
-    assert_shelf_status(&status, "needs reconciliation");
+    assert_eq!(
+        project.git(&["show", &format!("HEAD:{TRACKED}")]),
+        TRACKED_EDIT.trim_end()
+    );
 }
 
-fn assert_shelf_status(output: &Output, state: &str) {
+fn assert_no_shelf_status(output: &Output) {
     let status = output_text(output);
     assert!(
-        output.status.success() && status.contains(FIRST) && status.to_lowercase().contains(state),
-        "status must identify {FIRST} as {state}:\n{status}"
+        output.status.success()
+            && !status.contains("Detached task shelves")
+            && !status.contains("recover --all")
+            && !status.contains("needs reconciliation")
+            && !status.contains("Auto-commit:")
+            && !status.contains("\"kind\":\"detached\""),
+        "status exposed execution cache internals:\n{status}"
     );
     for content in [TRACKED_EDIT, ADDED_EDIT] {
         assert!(
@@ -1420,15 +1337,6 @@ context_limit = 131072
             );
         }
     }
-
-    fn preview_restart(&self) -> String {
-        let preview = self.checked(&["recover", "src", "shelf", FIRST, "restart"]);
-        assert!(
-            preview.contains("first-shelf-implement-code"),
-            "restart must preview which earlier phase will rerun:\n{preview}"
-        );
-        recovery_approval(&preview)
-    }
 }
 
 fn assert_queue_phase(queue: &str, item: &str, phase: &str, expected: &str, diagnostic: &str) {
@@ -1442,19 +1350,6 @@ fn assert_queue_phase(queue: &str, item: &str, phase: &str, expected: &str, diag
         })?
     });
     assert_eq!(status, Some(expected), "{id} in the queue:\n{diagnostic}");
-}
-
-fn recovery_approval(preview: &str) -> String {
-    let digests: std::collections::BTreeSet<_> = preview
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != ':')
-        .filter(|token| {
-            token
-                .strip_prefix("sha256:")
-                .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
-        })
-        .collect();
-    assert_eq!(digests.len(), 1, "expected one exact approval:\n{preview}");
-    digests.into_iter().next().unwrap().to_owned()
 }
 
 fn output_text(output: &Output) -> String {
@@ -1635,7 +1530,6 @@ struct Gateway {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
     unblock: Arc<AtomicBool>,
-    connections: Arc<AtomicUsize>,
     inferences: Arc<AtomicUsize>,
     authoring_turns: Arc<AtomicUsize>,
     worker: Option<JoinHandle<()>>,
@@ -1651,12 +1545,10 @@ impl Gateway {
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let unblock = Arc::new(AtomicBool::new(false));
-        let connections = Arc::new(AtomicUsize::new(0));
         let inferences = Arc::new(AtomicUsize::new(0));
         let authoring_turns = Arc::new(AtomicUsize::new(0));
         let shutdown = Arc::clone(&stop);
         let released = Arc::clone(&unblock);
-        let traffic = Arc::clone(&connections);
         let requests = Arc::clone(&inferences);
         let authoring = Arc::clone(&authoring_turns);
         let worker = thread::spawn(move || {
@@ -1664,7 +1556,6 @@ impl Gateway {
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
-                traffic.fetch_add(1, Ordering::SeqCst);
                 answer(stream.unwrap(), &released, &requests, &authoring, &first);
             }
         });
@@ -1672,7 +1563,6 @@ impl Gateway {
             address,
             stop,
             unblock,
-            connections,
             inferences,
             authoring_turns,
             worker: Some(worker),
