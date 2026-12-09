@@ -101,15 +101,21 @@ pub(crate) fn registered(
     component: &Path,
     manifest: &toml::Value,
 ) -> Result<Option<PathBuf>> {
-    let target = manifest
+    let mut targets = manifest
         .get("test")
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
-        .find(|target| target.get("name").and_then(toml::Value::as_str) == Some(TARGET));
-    let Some(target) = target else {
+        .filter(|target| target.get("name").and_then(toml::Value::as_str) == Some(TARGET));
+    let Some(target) = targets.next() else {
         return Ok(None);
     };
+    if targets.next().is_some() {
+        return Err(invalid(
+            component,
+            format!("multiple Cargo test targets named `{TARGET}`"),
+        ));
+    }
     let root = root(project, component)?.ok_or_else(|| {
         invalid(component, "external suites require a component below the project root and outside its reserved tests/ directory")
     })?;
@@ -169,8 +175,62 @@ pub(crate) fn registered(
 
 pub(crate) fn required(project: &Path, component: &Path) -> Result<PathBuf> {
     let manifest = read_manifest(&component.join("Cargo.toml"))?;
-    registered(project, component, &manifest)?
+    require_registration(project, component, &manifest)
+}
+
+fn require_registration(
+    project: &Path,
+    component: &Path,
+    manifest: &toml::Value,
+) -> Result<PathBuf> {
+    registered(project, component, manifest)?
         .ok_or_else(|| invalid(component, format!("missing Cargo test target `{TARGET}`")))
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct TargetAttribution {
+    package: String,
+    manifest: String,
+    target: &'static str,
+    entry: String,
+}
+
+pub(crate) fn attributed_target(
+    project: &Path,
+    component: &Path,
+) -> Result<(PathBuf, TargetAttribution)> {
+    let manifest = component.join("Cargo.toml");
+    let relative = |path: &Path| {
+        path.strip_prefix(project)
+            .ok()
+            .map(|relative| relative.components().collect::<PathBuf>())
+            .and_then(|relative| relative.into_os_string().into_string().ok())
+            .ok_or_else(|| invalid(path, "attribution path must be project-relative UTF-8"))
+    };
+    let contents = read_manifest(&manifest)?;
+    let suite = require_registration(project, component, &contents)?;
+    let package = contents
+        .get("package")
+        .and_then(|package| package.get("name"))
+        .and_then(toml::Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| {
+            invalid(
+                &manifest,
+                "the registered test target has no Cargo package name",
+            )
+        })?;
+    let entry = relative(&suite.join(ENTRY))?;
+    let manifest = relative(&manifest)?;
+    Ok((
+        suite,
+        TargetAttribution {
+            package: package.into(),
+            manifest,
+            target: TARGET,
+            entry,
+        },
+    ))
 }
 
 pub(crate) fn harness_brief(project: &Path, component: &Path) -> Result<String> {
@@ -364,5 +424,25 @@ source = "git+https://example.test/private.git"
                 .to_string()
                 .contains("reserve tests/")
         );
+    }
+
+    #[test]
+    fn ambiguous_target_cannot_produce_attribution() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let component = root.join("demo");
+        fs::create_dir_all(&component).unwrap();
+        fs::create_dir_all(root.join("tests/demo")).unwrap();
+        fs::write(root.join("tests/demo/contract.rs"), "").unwrap();
+        let target = "\n[[test]]\nname='kvist-contract'\npath='../tests/demo/contract.rs'\n";
+        fs::write(
+            component.join("Cargo.toml"),
+            format!("[package]\nname='demo'\n{target}{target}"),
+        )
+        .unwrap();
+        let Err(error) = attributed_target(root, &component) else {
+            panic!("duplicate target must not produce attribution");
+        };
+        assert!(error.to_string().contains("multiple Cargo test targets"));
     }
 }

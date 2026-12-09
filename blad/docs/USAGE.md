@@ -270,6 +270,11 @@ Appearance and color policy resolve independently:
 
 ### Theme files
 
+If a theme selected by the standalone XDG configuration is missing or invalid,
+Blad warns on stderr and renders with the remaining valid settings. A theme
+superseded by a CLI override is not loaded. An invalid explicit `--theme` or
+`--theme-file` fails instead.
+
 ```bash
 blad --theme-file blad/docs/theme.example.json README.md
 ```

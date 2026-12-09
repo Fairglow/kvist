@@ -440,7 +440,14 @@ impl<'a> ReviewSession<'a> {
                     "type":"review_evidence_lookup","phase":phase,"available_rounds":0,
                     "requested":report.evidence_requests.len(), "new_entries":0,
                 }))?;
-                if self.decision_support || brief.is_some_and(|brief| brief.delivery) {
+                if brief.is_some_and(|brief| brief.delivery) {
+                    return Err(KvistError::ReviewVerificationHold {
+                        reason: format!(
+                            "{phase} exhausted the bounded evidence lookups without a final report; inspect the requested paths and retry the review"
+                        ),
+                    });
+                }
+                if self.decision_support {
                     return Err(KvistError::AgentEvidenceFailed {
                         reason: format!(
                             "{phase} requested more evidence after the lookup limit instead of returning a final report"
@@ -503,7 +510,12 @@ impl<'a> ReviewSession<'a> {
             "Use the selected task to prioritize one observable question and start with its named \
              check, file, or fixture when supplied. Cite the file, symbol, or fixture supporting \
              each concrete finding. Consolidate duplicate findings and keep out-of-task findings \
-             advisory."
+             advisory. A named_contract_verification entry is a verifier receipt for the exact \
+             case and snapshot shown. Its cargo package, manifest and entry identify the target; \
+             the command display alone is not its identity. A historical result, even one with \
+             changed input scopes, cannot invalidate a current receipt. Use the bounded evidence \
+             requests for missing excerpts. Do not propose a human choice to retrieve evidence \
+             or rerun a test; ask only about a real policy choice or a concrete material defect."
         } else {
             ""
         };

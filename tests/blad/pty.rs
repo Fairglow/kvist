@@ -10,6 +10,8 @@ use nix::pty::{Winsize, openpty};
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Parser, Perform};
 
+use super::Style;
+
 pub(super) struct Viewer {
     child: Child,
     master: File,
@@ -38,6 +40,7 @@ impl Viewer {
             .env("TERM", "xterm-256color")
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home)
+            .env("KVIST_SYSTEM_CONFIG_DIR", home)
             .env("XDG_CACHE_HOME", home)
             .current_dir(home)
             .stdin(Stdio::from(pty.slave.try_clone().expect("clone PTY stdin")))
@@ -53,6 +56,8 @@ impl Viewer {
             parser: Parser::new(),
             screen: Screen {
                 cells: vec![vec![' '; usize::from(width)]; usize::from(height)],
+                styles: vec![vec![Style::default(); usize::from(width)]; usize::from(height)],
+                style: Style::default(),
                 x: 0,
                 y: 0,
                 frame_done: false,
@@ -82,6 +87,10 @@ impl Viewer {
             .map(|row| row.iter().collect())
             .collect()
     }
+
+    pub(super) fn style_at(&self, x: usize, y: usize) -> Style {
+        self.screen.styles[y][x]
+    }
 }
 
 impl Drop for Viewer {
@@ -93,6 +102,8 @@ impl Drop for Viewer {
 
 struct Screen {
     cells: Vec<Vec<char>>,
+    styles: Vec<Vec<Style>>,
+    style: Style,
     x: usize,
     y: usize,
     frame_done: bool,
@@ -102,6 +113,7 @@ impl Perform for Screen {
     fn print(&mut self, c: char) {
         if let Some(cell) = self.cells[self.y].get_mut(self.x) {
             *cell = c;
+            self.styles[self.y][self.x] = self.style;
             self.x += c.width().unwrap_or(1);
         }
     }
@@ -126,7 +138,14 @@ impl Perform for Screen {
                 self.y = param(0).saturating_sub(1).min(self.cells.len() - 1);
                 self.x = param(1).saturating_sub(1).min(self.cells[0].len() - 1);
             }
-            (b"", 'J') if param(0) == 2 => self.cells.iter_mut().for_each(|row| row.fill(' ')),
+            (b"", 'J') if param(0) == 2 => {
+                self.cells.iter_mut().for_each(|row| row.fill(' '));
+                self.styles
+                    .iter_mut()
+                    .for_each(|row| row.fill(Style::default()));
+            }
+            (b"", 'm') if params.iter().next().is_none() => self.style = Style::default(),
+            (b"", 'm') => self.style.apply_sgr_codes(params.iter().flatten().copied()),
             (b"?", 'l') if param(0) == 2026 => self.frame_done = true,
             _ => {}
         }

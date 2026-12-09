@@ -1515,6 +1515,7 @@ fn disjoint_replay_requires_fresh_verification_and_retains_original() {
                     attempt_id: review_attempt.into(),
                     command: "fixture check".into(),
                     source_scopes: serde_json::Value::Null,
+                    named_contract_log: None,
                     review_digest: Some(digest(b"{}")),
                     review_target: None,
                 }])

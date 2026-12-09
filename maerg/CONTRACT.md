@@ -150,9 +150,13 @@ all capitals.
   sessions do not receive the view. A successful inspection replenishes the
   consecutive malformed-read allowance; rejected batches still execute no
   sibling writes.
-  Compliance comparison requires current passing evidence and complete named
-  public-contract cases from the registered test suite. If the evidence cannot
-  be collected, the phase is held for verification, not queued for arbitration.
+  Independent Rust reviews receive the complete named public-contract cases and
+  current passing verifier receipts. A receipt identifies the package,
+  manifest, test target and entry file, exact case, reviewed snapshot, command,
+  and component-relative verification log. Historical results identify any
+  differing tracked input scopes and cannot override a current receipt. If
+  required evidence cannot be collected, the phase is held for verification,
+  not queued for arbitration. Compliance comparison remains source-blind.
   Protected Rust verification runs portable checks inside Galla with a fixed
   test `PATH`. Missing required runtime utilities are reported before model
   dispatch. Checks that launch real Galla run separately on an outer Linux

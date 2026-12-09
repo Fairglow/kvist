@@ -7371,8 +7371,16 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
             ] {
                 if body.contains(phase) {
                     if matches!(phase, "source-only-quality" | "source-only-security") {
-                        assert!(body.contains("named_contract_verification"), "{body}");
-                        assert!(body.contains("assert_eq!(actual"), "{body}");
+                        for part in [
+                            "named_contract_verification",
+                            "assert_eq!(actual",
+                            "review-fixture",
+                            "tests/src/contract.rs",
+                            "historical-stale",
+                            "changed_input_scopes",
+                        ] {
+                            assert!(body.contains(part), "missing {part}: {body}");
+                        }
                     }
                     requests.lock().unwrap().push(phase);
                     return gateway_review_body("No material findings.", false);
@@ -7387,6 +7395,19 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
         &project,
         "#[test]\nfn fixture_public_contract() {\n    let actual = String::from(\"complete assertion\");\n\n\n\n\n\n\n\n    assert_eq!(actual, \"complete assertion\");\n}\n",
     );
+    let attempts = project.path().join("src/.kvist-attempts");
+    fs::create_dir_all(&attempts).unwrap();
+    let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
+    let prior_result = serde_json::json!({
+        "phase":"verification-finished", "attempt_id":"attempt-0001", "result":"success",
+        "command":"cargo test --offline --locked",
+        "source_scopes":{"contract_tests":"older digest"},
+    });
+    fs::write(
+        attempts.join(format!("{}.jsonl", queue.tasks[0].id)),
+        format!("{prior_result}\n"),
+    )
+    .unwrap();
     let denied = run_kvist(&project, &["task", "run", ".", "one-source-review"]);
     assert!(!denied.status.success(), "{denied:?}");
     assert!(observed.lock().unwrap().is_empty());
@@ -7431,11 +7452,34 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
     .unwrap();
     let case = &evidence["named_contract_verification"][0];
     assert_eq!(case["result"], "passed");
+    assert_eq!(case["case"], "fixture_public_contract");
+    assert_eq!(case["verified_snapshot"], evidence["source_digest"]);
+    assert_eq!(
+        case["cargo"],
+        serde_json::json!({
+            "package":"review-fixture",
+            "manifest":"src/Cargo.toml",
+            "target":"kvist-contract",
+            "entry":"tests/src/contract.rs",
+        })
+    );
+    let log = case["verification_log"].as_str().unwrap();
+    assert!(log.starts_with(".kvist/logs/"), "{log}");
+    let log = fs::read_to_string(project.path().join("src").join(log)).unwrap();
+    assert!(log.contains("test fixture_public_contract ... ok"), "{log}");
     assert!(
         case["assertions"]
             .as_str()
             .unwrap()
             .contains("assert_eq!(actual, \"complete assertion\");")
+    );
+    let history = &evidence["prerequisite_verification"][0];
+    assert_eq!(history["scope_status"], "historical-stale");
+    assert!(
+        history["changed_input_scopes"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("contract_tests"))
     );
     fs::remove_file(fake_galla_path(&project)).unwrap();
 }

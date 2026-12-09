@@ -113,6 +113,8 @@ pub(in crate::task_commands) struct ReplayVerification {
     pub command: String,
     pub source_scopes: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_contract_log: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     review_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_target: Option<String>,

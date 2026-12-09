@@ -17,9 +17,9 @@ pub(super) struct Scope {
 impl Scope {
     pub(super) fn load(
         context: &TaskContext,
-        source: TaskSource<'_>,
         task: &Task,
         reverified: &[ReplayVerification],
+        current_scopes: &Value,
     ) -> Result<Self> {
         let queue = read_queue(&context.component_dir)?;
         let mut visited = BTreeSet::new();
@@ -27,7 +27,6 @@ impl Scope {
         let mut hints = task_hints(task);
         let mut verification = Vec::new();
         let mut changed_paths = BTreeSet::new();
-        let current_scopes = verification_source_scopes(source)?;
         let suite_prefix = crate::contract_tests::relative_to_project(
             &context.project_dir,
             &context.component_dir,
@@ -102,18 +101,27 @@ impl Scope {
                         let fresh = reverified.iter().find(|fresh| {
                             fresh.task_id == prior.id
                                 && fresh.attempt_id == id
-                                && fresh.source_scopes == current_scopes
+                                && &fresh.source_scopes == current_scopes
                         });
+                        let changes =
+                            changed_verification_inputs(&event["source_scopes"], current_scopes);
                         let mut evidence = serde_json::json!({
-                            "task_id":prior.id, "attempt_id":id, "result":event["result"],
-                            "command":fresh.map_or_else(|| event["command"].clone(), |fresh| serde_json::json!(fresh.command)),
+                            "task_id":prior.id, "attempt_id":id,
+                            "result":event["result"],
+                            "command":event["command"],
                             "expected_test_result":event["expected_test_result"],
                             "regression_tests":event["regression_tests"],
-                            "source_scopes":fresh.map_or_else(|| &event["source_scopes"], |fresh| &fresh.source_scopes),
-                            "matches_current_source_scopes":if fresh.is_some() { Some(true) } else { event.get("source_scopes").map(|scopes| scopes == &current_scopes) },
+                            "scope_status":match &changes {
+                                None => "historical-unrecorded",
+                                Some(changes) if changes.is_empty() => "historical-matched",
+                                Some(_) => "historical-stale",
+                            },
+                            "changed_input_scopes": changes,
                         });
-                        if fresh.is_some() {
-                            evidence["reverified_after_replay"] = Value::Bool(true);
+                        if let Some(fresh) = fresh {
+                            evidence["reverified_after_replay"] = serde_json::json!({
+                                "result": "success", "command": &fresh.command,
+                            });
                         }
                         verification.push(evidence);
                         has_verification = true;
@@ -242,6 +250,10 @@ impl Scope {
 
     pub(super) fn named_cases(&self) -> &[Value] {
         &self.named_cases
+    }
+
+    pub(super) fn prerequisite_verification(&self) -> &[Value] {
+        &self.verification
     }
 }
 

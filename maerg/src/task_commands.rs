@@ -5173,11 +5173,27 @@ fn require_current_verification_scopes(source: TaskSource<'_>, verified: &Value)
 
 fn require_matching_verification_scopes(current: &Value, verified: &Value) -> Result<()> {
     if current != verified {
+        let changed = changed_verification_inputs(verified, current)
+            .filter(|changed| !changed.is_empty())
+            .map_or_else(String::new, |changed| format!(" ({})", changed.join(", ")));
         return Err(KvistError::AgentEvidenceFailed {
-            reason: "component source, build inputs, or tests changed since verification; rerun verification before completing the task".to_owned(),
+            reason: format!(
+                "component source, build inputs, or tests changed since verification{changed}; rerun verification before completing the task"
+            ),
         });
     }
     Ok(())
+}
+
+fn changed_verification_inputs<'a>(prior: &'a Value, current: &'a Value) -> Option<Vec<&'a str>> {
+    let (prior, current) = (prior.as_object()?, current.as_object()?);
+    let changed: BTreeSet<_> = prior
+        .keys()
+        .chain(current.keys())
+        .filter(|key| prior.get(*key) != current.get(*key))
+        .map(String::as_str)
+        .collect();
+    Some(changed.into_iter().collect())
 }
 
 fn digest_path_tree(path: &Path) -> Result<String> {

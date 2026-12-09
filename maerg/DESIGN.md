@@ -34,15 +34,18 @@ verified reconciliation; never grant a dependency or apply other proposed
 effects from the refused turn. Existing read-only readiness and contract-suite
 preflights still own their respective checks.
 
-Before compliance review, resolve named cases from completed public-contract
+Before independent Rust review, resolve named cases from completed public-contract
 prerequisites against the same external suite snapshot the observer sees.
 Expose only complete bounded named cases, not implementation, to comparison.
-Reuse a passing result from the same private replay candidate. Otherwise run
-the existing approved verifier without rewriting the prerequisite's attempt
-journal: historical component scope hashes do not pin all workspace
-dependencies. Compare scopes after verification and before publishing the review.
-Hold a phase with a concrete verification diagnostic when the necessary
-evidence cannot be obtained; the operator can fix the cause and retry.
+Derive target attribution from the component manifest validated by the
+verifier, not from the command display or the reviewer's interpretation. Reuse
+a passing result with a retained log from the same private replay candidate.
+Otherwise run the existing approved verifier and keep its redacted named-test
+log without rewriting the prerequisite's attempt journal. Compare scopes before
+and after verification and before publishing the review. Label historical
+records separately from current receipts, with the names of differing tracked
+scopes. Hold the phase with a concrete verification diagnostic when attribution
+or current evidence cannot be obtained.
 
 ## Native resolver admission
 

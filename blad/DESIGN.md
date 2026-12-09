@@ -31,6 +31,13 @@ I/O errors, parser warnings, or encoding issues emit non-fatal diagnostic notice
 
 The standalone configuration loader parses each existing layer before merging it. Keep per-file parsing diagnostics separate from the merged settings so the CLI can report them once on stderr without affecting rendering or explicit theme validation.
 
+Resolve the built-in appearance independently of the custom palette. Load only
+applicable named themes, trying a named `[ui].theme` before `[ui].custom_theme`.
+Parse and validate a theme before applying its appearance or palette. If
+configured candidates fail, collect their lookup and validation errors into a
+single line; never apply part of an invalid theme. Explicit theme requests use
+the same validation but bypass configured fallback.
+
 ## Security and resource design
 
 Blad enforces memory limits: documents are memory-mapped or streamed in bounded chunks to avoid allocation spikes on large files. Standalone execution never touches disk outside `$XDG_CACHE_HOME/kvist/syntax_cache/`.

@@ -624,11 +624,21 @@ fn verify_replay(
         let result = result?;
         require_green(config, &result)?;
         require_current_verification_scopes(source, &scopes)?;
+        let named_contract_log = (task.kind == TaskKind::ContractTest)
+            .then(|| {
+                crate::task_commands::verification_log::retain_named_contract(
+                    store.context,
+                    &task.id,
+                    &result,
+                )
+            })
+            .transpose()?;
         verified.push(ReplayVerification {
             task_id: task.id.clone(),
             attempt_id: (*attempt_id).to_owned(),
             command: redact_bounded(result.command, &redactions, 4096),
             source_scopes: scopes,
+            named_contract_log,
             review_digest,
             review_target: (review_target != store.binding.base).then(|| review_target.to_owned()),
         });

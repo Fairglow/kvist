@@ -11,21 +11,23 @@ impl Scope {
         config: &crate::config::ProjectConfig,
         task: &Task,
         options: &ReviewOptions<'_>,
-        scopes: &Value,
+        snapshot: (&str, &Value),
         log: &Path,
     ) -> Result<()> {
+        let (source_digest, scopes) = snapshot;
         let queue = read_queue(&context.component_dir)?;
         let prerequisites = contract_prerequisites(&queue, task)?;
         if prerequisites.is_empty() {
             return Ok(());
         }
         let redactions = evidence_redactions(config);
-        let suite = crate::contract_tests::required(source.project_dir, source.component_dir)
-            .map_err(|error| {
-                hold(format!(
-                    "make the registered public-contract suite available: {error}"
-                ))
-            })?;
+        let (suite, target) =
+            crate::contract_tests::attributed_target(source.project_dir, source.component_dir)
+                .map_err(|error| {
+                    hold(format!(
+                        "make the registered public-contract suite available: {error}"
+                    ))
+                })?;
         let names = prerequisites
             .iter()
             .flat_map(|prior| prior.regression_tests.iter().cloned())
@@ -37,7 +39,13 @@ impl Scope {
             found: BTreeMap::new(),
             budget: ScopeHashBudget::default(),
         };
-        cases.module(&suite.join("contract.rs"), "", 0)?;
+        cases
+            .module(&suite.join("contract.rs"), "", 0)
+            .map_err(|error| {
+                hold(format!(
+                    "could not read the named public-contract cases: {error}"
+                ))
+            })?;
         for name in &names {
             if !cases.found.contains_key(name) {
                 return Err(hold(format!(
@@ -55,12 +63,15 @@ impl Scope {
         require_snapshot()?;
         let mut budget = ReviewEvidence::new(BTreeMap::new());
         for prior in prerequisites {
-            let command = if let Some(fresh) = options
+            let replay = options
                 .reverified
                 .iter()
                 .find(|entry| entry.task_id == prior.id && &entry.source_scopes == scopes)
+                .and_then(|entry| entry.named_contract_log.as_ref().map(|log| (entry, log)));
+            let (command, verification_log) = if let Some((fresh, log)) = replay
+                && verification_log::is_retained(context, log)?
             {
-                fresh.command.clone()
+                (fresh.command.clone(), log.clone())
             } else {
                 eprintln!(
                     "Refreshing current public-contract evidence for `{}` before review...",
@@ -91,10 +102,9 @@ impl Scope {
                     prior.public_id()
                 )))?;
                 require_snapshot()?;
-                result.command
+                let log = verification_log::retain_named_contract(context, &prior.id, &result)?;
+                (result.command, log)
             };
-            self.verification
-                .retain(|entry| entry["task_id"] != prior.id);
             for name in &prior.regression_tests {
                 let case = cases.found.get(name).ok_or_else(|| {
                     hold(format!("no complete external assertion body for `{name}`"))
@@ -107,6 +117,10 @@ impl Scope {
                     "assertions": crate::presentation::redact(&case.code, &redactions),
                     "result": "passed",
                     "command": redact_bounded(command.clone(), &redactions, 1024),
+                    "cargo": &target,
+                    "verified_snapshot": source_digest,
+                    "verification_input_scopes": scopes,
+                    "verification_log": verification_log,
                 });
                 if !budget.add_if_fits("named_contract_verification", evidence.clone()) {
                     return Err(hold(

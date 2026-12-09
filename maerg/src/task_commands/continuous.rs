@@ -1577,25 +1577,24 @@ pub(super) fn execute_review(
     )?;
     let mut retained_observation = None;
     let outcome = (|| {
-        let mut scope = evidence::Scope::load(context, source_tree, task, options.reverified)?;
+        let scopes = verification_source_scopes(source_tree)?;
+        let mut scope = evidence::Scope::load(context, task, options.reverified, &scopes)?;
         let refresh_verification = task.kind == TaskKind::ComplianceReview
             || (matches!(task.kind, TaskKind::SourceReview | TaskKind::SecurityAudit)
                 && is_rust_verification(source_tree.project_dir));
-        let verification_scopes = refresh_verification
-            .then(|| verification_source_scopes(source_tree))
-            .transpose()?;
+        let verification_scopes = refresh_verification.then_some(&scopes);
         let SourceSnapshot {
             digest: source_digest,
             files,
         } = source_snapshot(source_tree)?;
-        if let Some(scopes) = &verification_scopes {
+        if let Some(scopes) = verification_scopes {
             scope.refresh_named_cases(
                 context,
                 source_tree,
                 config,
                 task,
                 &options,
-                scopes,
+                (&source_digest, scopes),
                 &session.log_path(),
             )?;
         }
@@ -1710,7 +1709,7 @@ pub(super) fn execute_review(
             }
             let mut evidence = scope.comparison(intent, task, &observed.report);
             evidence.add("component_path", serde_json::json!(context.component_path));
-            if let Some(scopes) = &verification_scopes {
+            if let Some(scopes) = verification_scopes {
                 require_current_verification_scopes(source_tree, scopes).map_err(|error| {
                     KvistError::ReviewVerificationHold {
                         reason: format!("review inputs changed before comparison: {error}"),
@@ -1723,7 +1722,7 @@ pub(super) fn execute_review(
         };
         let phase = source_phase.unwrap_or("independent-comparison");
         report.redact_for_evidence(phase, &redactions)?;
-        if let Some(scopes) = &verification_scopes {
+        if let Some(scopes) = verification_scopes {
             require_current_verification_scopes(source_tree, scopes).map_err(|error| {
                 KvistError::ReviewVerificationHold {
                     reason: format!(
@@ -1752,6 +1751,10 @@ pub(super) fn execute_review(
         });
         if !scope.named_cases().is_empty() {
             evidence["named_contract_verification"] = serde_json::json!(scope.named_cases());
+        }
+        if !scope.prerequisite_verification().is_empty() {
+            evidence["prerequisite_verification"] =
+                serde_json::json!(scope.prerequisite_verification());
         }
         if let Some(target) = options.replay_target {
             evidence["replay_target"] = serde_json::json!(target);

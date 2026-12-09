@@ -25,8 +25,12 @@ impl ThemeFile {
         match std::str::from_utf8(bytes) {
             Ok(text) if text.trim_start().starts_with('{') => serde_json::from_slice(bytes)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
-            _ => toml::from_slice(bytes)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            _ => toml::from_slice(bytes).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid theme TOML: {}", error.message()),
+                )
+            }),
         }
     }
 

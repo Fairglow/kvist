@@ -8,7 +8,7 @@ use blad::{
 };
 use clap::{CommandFactory, Parser, ValueEnum};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod file_input;
 mod theme_file;
@@ -106,6 +106,28 @@ impl std::str::FromStr for ThemeChoice {
     }
 }
 
+impl ThemeChoice {
+    fn resolve(self, file_theme: Option<Theme>) -> Theme {
+        match self {
+            Self::Auto => file_theme.unwrap_or_else(|| {
+                let colorfgbg = std::env::var("COLORFGBG").unwrap_or_default();
+                match colorfgbg.split(';').next_back() {
+                    Some("7" | "15") => Theme::Light,
+                    _ => Theme::Dark,
+                }
+            }),
+            Self::Dark => Theme::Dark,
+            Self::Light => Theme::Light,
+            Self::Terminal => Theme::Terminal,
+        }
+    }
+
+    fn apply(self, file: theme_file::ThemeFile) -> io::Result<(Theme, blad::Palette)> {
+        let theme = self.resolve(file.theme);
+        Ok((theme, file.palette(blad::Palette::for_theme(theme))?))
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum ColorChoice {
     Auto,
@@ -130,67 +152,14 @@ fn render_options_in(
     config_paths: &[PathBuf],
     theme_paths: &dyn Fn(&str) -> Vec<PathBuf>,
 ) -> std::io::Result<(RenderOptions, bool)> {
-    // The explicit CLI theme name outranks any configured selection, while
-    // the `--theme-file` palette always wins over custom theme palettes.
-    let explicit_theme = cli.theme.as_deref();
-    let mut theme_name = explicit_theme.map(str::to_string);
-    let mut custom = None;
-    let mut line_numbers = cli.line_numbers;
     // Each layer parses independently: a malformed layer is reported once on
     // stderr and skipped, while every valid layer still applies (R-022).
     let loaded = xdg_config::load_from(config_paths.iter().cloned())?;
     for issue in &loaded.issues {
         eprintln!("{issue}");
     }
-    let config = loaded.config;
-    if theme_name.is_none() {
-        theme_name = config.ui.theme;
-    }
-    // A configured custom theme is advisory: an unreadable one falls back to
-    // defaults instead of breaking zero-setup execution.
-    if let Some(name) = config.ui.custom_theme.as_deref() {
-        custom = load_custom_theme(name, theme_paths).ok().flatten();
-    }
-    if config.ui.line_numbers == Some(true) {
-        line_numbers = true;
-    }
-    let mut theme_choice = ThemeChoice::Auto;
-    let mut explicit_builtin = false;
-    if let Some(name) = theme_name.as_deref() {
-        match name.parse() {
-            Ok(choice) => {
-                theme_choice = choice;
-                // An explicit built-in selection discards any configured
-                // custom theme, palette included.
-                explicit_builtin = explicit_theme.is_some();
-            }
-            // Custom theme names must resolve: an explicitly named theme is
-            // an error, while a configured one falls back to defaults.
-            Err(_) => match load_custom_theme(name, theme_paths) {
-                Ok(file) => custom = file,
-                Err(error) if explicit_theme.is_some() => return Err(error),
-                Err(_) => {}
-            },
-        }
-    }
-    let file = match cli.theme_file.as_deref() {
-        Some(path) => Some(theme_file::ThemeFile::load(path)?),
-        None if explicit_builtin => None,
-        None => custom,
-    };
-    let colorfgbg = std::env::var("COLORFGBG").unwrap_or_default();
-    let theme = match theme_choice {
-        ThemeChoice::Auto => file
-            .as_ref()
-            .and_then(|file| file.theme)
-            .unwrap_or_else(|| match colorfgbg.split(';').next_back() {
-                Some("7" | "15") => Theme::Light,
-                _ => Theme::Dark,
-            }),
-        ThemeChoice::Dark => Theme::Dark,
-        ThemeChoice::Light => Theme::Light,
-        ThemeChoice::Terminal => Theme::Terminal,
-    };
+    let (theme, palette) = resolve_appearance(cli, &loaded.config.ui, theme_paths)?;
+    let line_numbers = cli.line_numbers || loaded.config.ui.line_numbers == Some(true);
     let term = std::env::var("TERM").unwrap_or_default();
     let colorterm = std::env::var("COLORTERM")
         .unwrap_or_default()
@@ -205,9 +174,6 @@ fn render_options_in(
         _ if term.contains("256color") => ColorDepth::Ansi256,
         _ => ColorDepth::Ansi16,
     };
-    let palette = file
-        .map(|file| file.palette(blad::Palette::for_theme(theme)))
-        .transpose()?;
     let options = RenderOptions {
         theme,
         color_depth,
@@ -223,15 +189,65 @@ fn render_options_in(
     Ok((options, line_numbers))
 }
 
+fn resolve_appearance(
+    cli: &Cli,
+    ui: &xdg_config::UiConfig,
+    theme_paths: &dyn Fn(&str) -> Vec<PathBuf>,
+) -> io::Result<(Theme, Option<blad::Palette>)> {
+    let name = cli.theme.as_deref().or(ui.theme.as_deref());
+    let builtin = name.and_then(|name| name.parse::<ThemeChoice>().ok());
+    let named = name.filter(|_| builtin.is_none());
+    let choice = builtin.unwrap_or(ThemeChoice::Auto);
+    let explicit = cli
+        .theme
+        .as_ref()
+        .and(named)
+        .map(|name| load_custom_theme(name, choice, theme_paths))
+        .transpose()?;
+    if let Some(path) = &cli.theme_file {
+        let (theme, palette) = theme_file::ThemeFile::load(path)
+            .and_then(|file| choice.apply(file))
+            .map_err(|error| theme_error_at(path, error))?;
+        return Ok((theme, Some(palette)));
+    }
+    if let Some((theme, palette)) = explicit {
+        return Ok((theme, Some(palette)));
+    }
+    if cli.theme.is_none() {
+        let fallback = ui
+            .custom_theme
+            .as_deref()
+            .filter(|name| Some(*name) != named);
+        let mut failures = Vec::new();
+        for name in named.into_iter().chain(fallback) {
+            match load_custom_theme(name, choice, theme_paths) {
+                Ok((theme, palette)) => {
+                    warn_configured_theme_failures(&failures);
+                    return Ok((theme, Some(palette)));
+                }
+                Err(error) => failures.push(error.to_string()),
+            }
+        }
+        warn_configured_theme_failures(&failures);
+    }
+    Ok((choice.resolve(None), None))
+}
+
+fn warn_configured_theme_failures(failures: &[String]) {
+    if !failures.is_empty() {
+        eprintln!("Ignoring invalid configured theme: {}", failures.join("; "));
+    }
+}
+
 /// Load a named custom theme using `theme_paths` (user XDG themes directory
 /// first, then the system themes directory; R-023). Names that are not
 /// single path components and themes missing from both directories are
-/// errors; callers decide whether a configured theme may fall back to
-/// defaults.
+/// errors. Validate the palette before applying any aspect of the theme.
 fn load_custom_theme(
     name: &str,
+    choice: ThemeChoice,
     theme_paths: &dyn Fn(&str) -> Vec<PathBuf>,
-) -> std::io::Result<Option<theme_file::ThemeFile>> {
+) -> io::Result<(Theme, blad::Palette)> {
     let paths = theme_paths(name);
     if paths.is_empty() {
         return Err(io::Error::new(
@@ -244,23 +260,37 @@ fn load_custom_theme(
     }
     for path in &paths {
         match theme_file::ThemeFile::load(path) {
-            Ok(file) => return Ok(Some(file)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            result => {
+                return result
+                    .and_then(|file| choice.apply(file))
+                    .map_err(|error| theme_error_at(path, error));
+            }
         }
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
         format!(
-            "unknown theme '{}'; searched {}",
+            "theme '{}' not found; searched {}",
             name.escape_debug(),
             paths
                 .iter()
-                .map(|path| path.display().to_string())
+                .map(|path| path.display().to_string().escape_debug().to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
     ))
+}
+
+fn theme_error_at(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "{}: {}",
+            path.display().to_string().escape_debug(),
+            error.to_string().escape_debug()
+        ),
+    )
 }
 
 #[cfg(feature = "sessions")]
@@ -532,5 +562,43 @@ mod tests {
         assert_eq!(config.ui.theme.as_deref(), Some("light"));
         assert_eq!(config.ui.line_numbers, Some(false));
         assert_eq!(config.ui.custom_theme.as_deref(), Some("systemic"));
+    }
+
+    #[test]
+    fn xdg_theme_falls_back_after_a_selected_theme_fails_validation() {
+        use blad::{Color, Theme};
+        use std::cell::RefCell;
+
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(
+            &config,
+            "[ui]\ntheme = \"primary\"\ncustom_theme = \"fallback\"\n",
+        )
+        .unwrap();
+        let primary = root.path().join("primary.toml");
+        let fallback = root.path().join("fallback.toml");
+        std::fs::write(&primary, "theme = \"light\"\n[palette]\nheading = \"bad\"").unwrap();
+        std::fs::write(
+            &fallback,
+            "theme = \"terminal\"\n[palette]\nheading = \"#ff00aa\"",
+        )
+        .unwrap();
+        let looked_up = RefCell::new(Vec::new());
+        let paths = |name: &str| {
+            looked_up.borrow_mut().push(name.to_owned());
+            vec![root.path().join(format!("{name}.toml"))]
+        };
+        let cli = cli_from(&["blad"]);
+        let (options, _) = render_options_in(&cli, std::slice::from_ref(&config), &paths).unwrap();
+        assert_eq!(*looked_up.borrow(), ["primary", "fallback"]);
+        assert_eq!(options.theme, Theme::Terminal);
+        assert_eq!(options.palette.unwrap().heading, Color::Rgb(255, 0, 170));
+
+        looked_up.borrow_mut().clear();
+        std::fs::write(&primary, "theme = \"light\"").unwrap();
+        let (options, _) = render_options_in(&cli, &[config], &paths).unwrap();
+        assert_eq!(*looked_up.borrow(), ["primary"]);
+        assert_eq!(options.theme, Theme::Light);
     }
 }

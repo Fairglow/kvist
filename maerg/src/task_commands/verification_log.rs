@@ -2,6 +2,8 @@
 
 use super::*;
 
+const LOG_DIRECTORY: &str = ".kvist/logs";
+
 pub(super) fn retain(
     context: &TaskContext,
     task_id: &str,
@@ -12,7 +14,7 @@ pub(super) fn retain(
     if stdout.is_empty() && stderr.is_empty() {
         return Ok(None);
     }
-    let relative = Path::new(".kvist/logs");
+    let relative = Path::new(LOG_DIRECTORY);
     let directory = context.component_dir.join(relative);
     continuous::checked_directory(&context.component_dir.join(".kvist"))?;
     continuous::checked_directory(&directory)?;
@@ -38,4 +40,56 @@ pub(super) fn retain(
         .file_name()
         .ok_or_else(|| journal_error(&path, "verification log has no file name"))?;
     Ok(Some(relative.join(name)))
+}
+
+pub(super) fn retain_named_contract(
+    context: &TaskContext,
+    task_id: &str,
+    result: &VerificationResult,
+) -> Result<PathBuf> {
+    let command = format!(
+        "cargo {}",
+        galla::protocol::CARGO_CONTRACT_TEST_ARGS.join(" ")
+    );
+    if !result.success || result.command != command {
+        return Err(KvistError::ReviewVerificationHold {
+            reason: format!(
+                "no passing named-test result from the registered Cargo target for `{task_id}`"
+            ),
+        });
+    }
+    retain(
+        context,
+        task_id,
+        &result.command,
+        &result.stdout,
+        &result.stderr,
+    )?
+    .ok_or_else(|| KvistError::ReviewVerificationHold {
+        reason: format!("no verifier log was produced for `{task_id}`; retry verification"),
+    })
+}
+
+pub(super) fn is_retained(context: &TaskContext, relative: &Path) -> Result<bool> {
+    let directory = Path::new(LOG_DIRECTORY);
+    if !crate::contract_tests::immediate_file(directory, relative) {
+        return Ok(false);
+    }
+    let path = context.component_dir.join(relative);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {
+            crate::authoring::apply::verify_no_follow_ancestors(
+                &context.component_dir,
+                Some(context.component_dir.join(directory)),
+            )?;
+            Ok(true)
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(KvistError::Io {
+            operation: "inspect retained verification log",
+            path,
+            source,
+        }),
+    }
 }

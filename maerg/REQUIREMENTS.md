@@ -436,9 +436,12 @@ discard, and resumed and fresh work checkpoint at the same frequency.
 11. **Current review evidence**: Before independent comparison, collect the
     complete assertions and current passing results for named public-contract
     prerequisite cases. Reuse matching evidence or rerun approved verification
-    against the review snapshot. Missing, ambiguous, failed, or over-budget
-    evidence MUST produce an actionable verification hold, not a human decision
-    or a successful compliance review. Preserve the source-blind boundary.
+    against the review snapshot. Attribute each Rust case to the Cargo package,
+    registered test target and entry file, reviewed snapshot, and retained
+    verifier log. Identify the changed verification inputs on stale historical
+    results. Missing, ambiguous, failed, or over-budget evidence MUST produce
+    an actionable verification hold, not a human decision or a successful
+    compliance review. Preserve the source-blind boundary.
 12. **Authoring inputs**: Check declared readable inputs before queue
     transitions, attempt creation or model calls. Missing inputs MUST identify
     the path and leave the phase pending while independent work can proceed.

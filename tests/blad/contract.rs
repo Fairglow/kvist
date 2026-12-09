@@ -89,13 +89,16 @@ struct Style {
 
 impl Style {
     fn apply_sgr(&mut self, sgr: &str) {
-        let mut values = sgr.split(';').map(|value| {
+        self.apply_sgr_codes(sgr.split(';').map(|value| {
             if value.is_empty() {
                 0
             } else {
                 value.parse::<u16>().expect("numeric SGR parameter")
             }
-        });
+        }));
+    }
+
+    fn apply_sgr_codes(&mut self, mut values: impl Iterator<Item = u16>) {
         while let Some(code) = values.next() {
             match code {
                 0 => *self = Self::default(),
@@ -1171,6 +1174,211 @@ fn test_standalone_xdg_malformed_layers_preserve_valid_settings() {
     assert!(
         !explicit_invalid.success,
         "an explicitly requested invalid theme must not be treated as success"
+    );
+}
+
+#[test]
+fn test_standalone_xdg_unusable_configured_theme_fallback() {
+    let root = tempfile::tempdir().expect("create isolated XDG sandbox");
+    let work = root.path().join("work");
+    let config_home = root.path().join("xdg-config");
+    let system_root = root.path().join("system-config");
+    let themes = config_home.join("kvist/themes");
+    let system_themes = system_root.join("kvist/themes");
+    for dir in [&work, &themes, &system_themes] {
+        fs::create_dir_all(dir).expect("create isolated fixture directory");
+    }
+    let heading = "# Fixture heading";
+    fs::write(work.join("document.md"), format!("{heading}\n")).expect("write document");
+    fs::write(
+        system_root.join("kvist/config.toml"),
+        "[ui]\ncustom_theme = \"system-fixture\"\n",
+    )
+    .expect("configure system theme");
+    fs::write(
+        system_themes.join("system-fixture.toml"),
+        "[palette]\nheading = \"#ff00aa\"\n",
+    )
+    .expect("write system palette");
+    fs::write(
+        work.join("theme.json"),
+        r##"{"palette":{"heading":"#00aaff"}}"##,
+    )
+    .expect("write explicit theme file");
+    fs::write(
+        work.join("invalid-theme.json"),
+        r#"{"palette":{"heading":256}}"#,
+    )
+    .expect("write invalid explicit theme file");
+
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_blad"))
+            .current_dir(&work)
+            .env_clear()
+            .env("HOME", root.path())
+            .env("TMPDIR", root.path())
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env("KVIST_SYSTEM_CONFIG_DIR", &system_root)
+            .env("XDG_CACHE_HOME", root.path().join("cache"))
+            .env("XDG_DATA_HOME", root.path().join("data"))
+            .env("XDG_STATE_HOME", root.path().join("state"))
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
+            .args(["--color", "always"])
+            .args(extra)
+            .arg("document.md")
+            .output()
+            .expect("run Blad with isolated configuration")
+    };
+    let render = |extra: &[&str]| {
+        let output = run(extra);
+        let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+        assert!(output.status.success(), "Blad {extra:?} failed: {stderr}");
+        (output.stdout, stderr)
+    };
+    let silent = |extra: &[&str]| {
+        let (stdout, stderr) = render(extra);
+        assert!(stderr.is_empty(), "Blad {extra:?} must not warn: {stderr}");
+        stdout
+    };
+
+    let named_override = ["--theme", "dark"];
+    let file_override = ["--theme-file", "theme.json"];
+    let baseline = silent(&[]);
+    let parsed = StyledOutput::parse(std::str::from_utf8(&baseline).expect("UTF-8 stdout"));
+    assert_eq!(parsed.text.trim_end(), heading);
+    assert!(
+        parsed
+            .styles_for(heading)
+            .iter()
+            .any(|style| style.foreground == Some(Color::Rgb(255, 0, 170))),
+        "the system palette must be active"
+    );
+    let dark = silent(&named_override);
+    assert_ne!(
+        baseline, dark,
+        "the configured appearance must affect output"
+    );
+    let custom = silent(&file_override);
+    let parsed = StyledOutput::parse(std::str::from_utf8(&custom).expect("UTF-8 stdout"));
+    assert_eq!(parsed.text.trim_end(), heading);
+    assert!(
+        parsed
+            .styles_for(heading)
+            .iter()
+            .any(|style| style.foreground == Some(Color::Rgb(0, 170, 255))),
+        "the explicit theme file must apply its heading palette"
+    );
+
+    let selected = "contract-fixture";
+    fs::write(
+        config_home.join("kvist/config.toml"),
+        format!("[ui]\ntheme = \"{selected}\"\n"),
+    )
+    .expect("select XDG theme");
+    let theme_path = themes.join(format!("{selected}.toml"));
+    for (case, contents, reasons) in [
+        (
+            "missing",
+            None,
+            [
+                "not found",
+                "missing",
+                "no such file",
+                "does not exist",
+                "find",
+            ],
+        ),
+        (
+            "malformed TOML",
+            Some("[palette\n"),
+            ["parse", "malformed", "syntax", "expected", "invalid toml"],
+        ),
+        (
+            "invalid palette",
+            Some("[palette]\nheading = \"#zzzzzz\"\n"),
+            ["palette", "heading", "color", "rgb", "hex"],
+        ),
+    ] {
+        if let Some(contents) = contents {
+            fs::write(&theme_path, contents).expect("write XDG theme");
+        }
+        let (stdout, stderr) = render(&[]);
+        assert_eq!(
+            stdout, baseline,
+            "{case}: a configured theme failure must not alter the document or surviving appearance"
+        );
+        assert_eq!(
+            stderr.lines().count(),
+            1,
+            "{case}: expected one warning: {stderr:?}"
+        );
+        let reason = stderr.to_ascii_lowercase();
+        assert!(
+            stderr.contains(selected) && reasons.iter().any(|&hint| reason.contains(hint)),
+            "{case}: the warning must identify the selected theme and the problem: {stderr:?}"
+        );
+        assert_eq!(silent(&named_override), dark, "{case}: named override");
+        assert_eq!(silent(&file_override), custom, "{case}: file override");
+    }
+
+    for args in [
+        ["--theme", selected],
+        ["--theme-file", "invalid-theme.json"],
+    ] {
+        assert!(
+            !run(&args).status.success(),
+            "invalid explicit request {args:?} must fail instead of falling back"
+        );
+    }
+}
+
+#[test]
+fn test_polyglot_interactive_routes_preserve_token_styles() {
+    let fixtures = Fixtures::new("polyglot-interactive");
+    let path = fixtures.0.join("tokens.rs");
+    let text = "fn main() {}";
+    fs::write(&path, format!("{text}\n")).expect("write source fixture");
+    let path = path.canonicalize().expect("resolve PTY source path");
+
+    let mut terminal = pty::Viewer::start(&path, "rust", 80, 8);
+    let row = terminal
+        .frame_after(b"")
+        .iter()
+        .position(|line| line.trim_end() == text)
+        .expect("the pager displays the source line verbatim");
+    assert_ne!(
+        terminal.style_at(0, row),
+        terminal.style_at(3, row),
+        "the pager distinguishes a Rust keyword from an identifier"
+    );
+
+    let mut viewer = DocumentViewer::from_file(
+        &path,
+        ViewerOptions {
+            syntax: None,
+            show_line_numbers: false,
+            theme: "default".into(),
+            wrap: false,
+        },
+    )
+    .expect("create embedded source viewer");
+    let viewport = Viewport {
+        top: 0,
+        left: 0,
+        width: 40,
+        height: 4,
+    };
+    let mut buffer = Buffer::empty(Rect::new(0, 0, viewport.width, viewport.height));
+    viewer.render(viewport, &mut buffer);
+    let line: String = (0..viewport.width)
+        .map(|x| buffer[(x, 0)].symbol())
+        .collect();
+    assert_eq!(line.trim_end(), text);
+    assert_ne!(
+        buffer[(0, 0)].style(),
+        buffer[(3, 0)].style(),
+        "the embedded viewer distinguishes a Rust keyword from an identifier"
     );
 }
 
