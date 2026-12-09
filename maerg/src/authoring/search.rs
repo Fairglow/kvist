@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read},
@@ -121,7 +122,7 @@ pub(super) fn authorize(
     let relative = resolved
         .strip_prefix(root)
         .map_err(|error| error.to_string())?;
-    observe(path, intent, obj, budget, |scan, path| {
+    observe(path, intent, obj, budget, &[], |scan, path| {
         scan.walk_scope(root, relative, path, flat)
     })
 }
@@ -132,8 +133,9 @@ pub(super) fn in_node(
     intent: &ToolIntent,
     obj: &Map<String, Value>,
     budget: &mut Budget,
+    redactions: &[String],
 ) -> Result<ReadRecord, String> {
-    observe(path, intent, obj, budget, |scan, path| {
+    observe(path, intent, obj, budget, redactions, |scan, path| {
         scan.walk(node, path, 0, false)
     })
 }
@@ -143,6 +145,7 @@ fn observe(
     intent: &ToolIntent,
     obj: &Map<String, Value>,
     budget: &mut Budget,
+    redactions: &[String],
     scan_scope: impl FnOnce(&mut Search<'_>, &str) -> Result<(), Stop>,
 ) -> Result<ReadRecord, String> {
     budget.started.get_or_insert_with(Instant::now);
@@ -153,6 +156,7 @@ fn observe(
             .and_then(Value::as_str)
             .ok_or("missing search query")?,
         filter: obj.get("file_pattern").and_then(Value::as_str),
+        redactions,
         matches: Vec::new(),
         skipped: 0,
     };
@@ -198,6 +202,7 @@ struct Search<'a> {
     budget: &'a mut Budget,
     query: &'a str,
     filter: Option<&'a str>,
+    redactions: &'a [String],
     matches: Vec<String>,
     skipped: usize,
 }
@@ -320,6 +325,11 @@ impl Search<'_> {
             && bytes.len() <= MAX_CONTENT_BYTES
             && !bytes.contains(&0)
         {
+            let text = if self.redactions.is_empty() {
+                Cow::Borrowed(text)
+            } else {
+                Cow::Owned(crate::presentation::redact(text, self.redactions))
+            };
             for (index, line) in text.lines().enumerate() {
                 self.budget.check()?;
                 if let Some(index_in_line) = line.find(self.query) {

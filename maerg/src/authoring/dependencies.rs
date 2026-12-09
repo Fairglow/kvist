@@ -73,12 +73,54 @@ impl DependencySources {
         !self.0.is_empty() && Path::new(raw).starts_with(ROOT)
     }
 
+    pub(crate) fn review_inspection(
+        &self,
+        operation: &str,
+        path: &str,
+        args: Map<String, Value>,
+        redactions: &[String],
+    ) -> Result<String, String> {
+        if operation == "search_files"
+            && let Some(error) = search::argument_error(&args)
+        {
+            return Err(error);
+        }
+        let intent = ToolIntent {
+            id: "review-read".into(),
+            provider_id: None,
+            name: operation.into(),
+            arguments: Value::Null,
+        };
+        let record = self.inspect_with_redactions(
+            &intent,
+            &args,
+            path,
+            &mut search::Budget::default(),
+            redactions,
+        )?;
+        match record.outcome {
+            ReadOutcome::Inspection => Ok(record.content),
+            _ => Err(record.content),
+        }
+    }
+
     pub(super) fn inspect(
         &self,
         intent: &ToolIntent,
         args: &Map<String, Value>,
         raw: &str,
         budget: &mut search::Budget,
+    ) -> Result<ReadRecord, String> {
+        self.inspect_with_redactions(intent, args, raw, budget, &[])
+    }
+
+    fn inspect_with_redactions(
+        &self,
+        intent: &ToolIntent,
+        args: &Map<String, Value>,
+        raw: &str,
+        budget: &mut search::Budget,
+        redactions: &[String],
     ) -> Result<ReadRecord, String> {
         if raw.len() > 4096 {
             return Err("dependency path exceeds the 4096-byte path bound".into());
@@ -206,7 +248,7 @@ impl DependencySources {
                         .get("max_bytes")
                         .and_then(Value::as_u64)
                         .unwrap_or(MAX_SOURCE_PAGE_BYTES);
-                    return Ok(match read_source_page(&node, offset, limit) {
+                    return Ok(match read_source_page(&node, offset, limit, redactions) {
                         Ok(text) => record(label, ReadOutcome::Inspection, text),
                         Err(error) => record(label, ReadOutcome::Failed, error),
                     });
@@ -220,7 +262,7 @@ impl DependencySources {
                 let (outcome, content) = list_sources(&node, &label, prefix);
                 Ok(record(label, outcome, content))
             }
-            "search_files" => search::in_node(&node, label, intent, args, budget),
+            "search_files" => search::in_node(&node, label, intent, args, budget, redactions),
             _ => Err("dependency sources support only read, list and search".into()),
         }
     }
@@ -290,19 +332,37 @@ fn read_source(node: &File) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Dependency file is not UTF-8 text.".into())
 }
 
-fn read_source_page(node: &File, start: u64, limit: u64) -> Result<String, String> {
+fn read_source_page(
+    node: &File,
+    start: u64,
+    limit: u64,
+    redactions: &[String],
+) -> Result<String, String> {
     let (mut file, len) = regular_source(node)?;
     if start > len {
         return Err(format!(
             "Dependency byte offset exceeds the file size ({len})."
         ));
     }
-    file.seek(SeekFrom::Start(start)).map_err(read_error)?;
-    let mut bytes = Vec::new();
-    file.take(limit)
-        .read_to_end(&mut bytes)
+    let overlap = redactions
+        .iter()
+        .map(|secret| secret.len().saturating_sub(1))
+        .max()
+        .unwrap_or(0) as u64;
+    let window_start = start.saturating_sub(overlap);
+    let window_end = len.min(start.saturating_add(limit).saturating_add(overlap));
+    file.seek(SeekFrom::Start(window_start))
         .map_err(read_error)?;
-    let text = match std::str::from_utf8(&bytes) {
+    let mut window = Vec::new();
+    file.take(window_end - window_start)
+        .read_to_end(&mut window)
+        .map_err(read_error)?;
+    let page_start = (start - window_start) as usize;
+    let bytes = window
+        .get(page_start..)
+        .ok_or("Dependency file changed while it was read; retry the inspection.")?;
+    let bytes = &bytes[..bytes.len().min(limit as usize)];
+    let mut text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(error)
             if error.error_len().is_none()
@@ -318,6 +378,26 @@ fn read_source_page(node: &File, start: u64, limit: u64) -> Result<String, Strin
         }
     };
     let next = start + text.len() as u64;
+    let masked;
+    if !redactions.is_empty() {
+        // Mask before slicing, including values that straddle a page boundary.
+        // Keep byte offsets relative to the underlying UTF-8 file.
+        let mut page = text.as_bytes().to_vec();
+        let page_end = page_start + page.len();
+        for secret in redactions.iter().filter(|secret| !secret.is_empty()) {
+            for (index, bytes) in window.windows(secret.len()).enumerate() {
+                if bytes == secret.as_bytes() {
+                    let begin = index.max(page_start);
+                    let end = (index + secret.len()).min(page_end);
+                    if begin < end {
+                        page[begin - page_start..end - page_start].fill(b'*');
+                    }
+                }
+            }
+        }
+        masked = String::from_utf8(page).map_err(|error| error.utf8_error().to_string())?;
+        text = &masked;
+    }
     let continuation = if next < len {
         format!(" — continue with `start_byte: {next}`")
     } else {
@@ -556,6 +636,32 @@ mod tests {
         assert!(!allowed.reads[1].content.contains("demo-2.0.0"));
         assert!(allowed.reads[2].content.contains("pub fn exact_api() {}"));
         assert!(allowed.reads[3].content.contains("lib.rs:1:"));
+        fs::write(
+            locked.join("page.rs"),
+            format!(
+                "{}left-right tail",
+                "a".repeat(MAX_SOURCE_PAGE_BYTES as usize - 4)
+            ),
+        )
+        .unwrap();
+        let page_path = format!("{base}/demo-1.0.0/page.rs");
+        let redactions = ["left-right".into()];
+        let inspect = |operation, args: Value| {
+            deps.review_inspection(
+                operation,
+                &page_path,
+                args.as_object().unwrap().clone(),
+                &redactions,
+            )
+            .unwrap()
+        };
+        let page = inspect("read_file", json!({"start_byte":0}));
+        assert!(page.ends_with("****"));
+        let next = inspect("read_file", json!({"start_byte":MAX_SOURCE_PAGE_BYTES}));
+        assert!(next.ends_with("\n****** tail"), "{next}");
+        let search = inspect("search_files", json!({"query":"tail"}));
+        assert!(!search.contains("left-right"), "{search}");
+        assert!(search.contains("******") || search.contains("[REDACTED]"));
         let invalid = authorizes(vec![tool("list_files", json!({"path":base,"prefix":123}))]);
         assert!(
             invalid

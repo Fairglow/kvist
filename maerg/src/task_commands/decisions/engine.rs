@@ -30,9 +30,14 @@ pub(super) fn capture_queue(project_dir: &Path, component: &Path) -> Result<Capt
     capture::capture_queue(project_dir, component)
 }
 
-pub(super) use tasks::queue_changes;
+pub(super) use tasks::{outputs as candidate_outputs, queue_changes};
 pub(super) use transaction::prepare_changes;
 
+pub(super) fn verify_input(context: &TaskContext, input: &Capture) -> Result<()> {
+    capture::verify(context, input, &BTreeMap::new(), false)
+}
+
+#[cfg(test)]
 pub(super) fn prepare(
     project_dir: &Path,
     input: Capture,

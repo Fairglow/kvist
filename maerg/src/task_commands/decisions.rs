@@ -74,6 +74,7 @@ struct Catalog {
     schema_version: u32,
     capture: String,
     task_id: String,
+    discussion: String,
     alternatives: Alternatives,
 }
 
@@ -104,7 +105,7 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
     let action = match action.unwrap_or(Action::Show { task_id: None }) {
         Action::Do { number } => {
             let (command, response) = engine::shortcuts::resolve(&context, number)?;
-            eprintln!("Response {number}: {}", response.command);
+            eprintln!("Decision response {number}: {}", response.description);
             match command {
                 engine::shortcuts::Command::OptionPlan {
                     task,
@@ -139,7 +140,14 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
     match action {
         Action::Actions => {
             let actions = engine::shortcuts::discover(&context)?;
-            let mut output = response(engine::shortcuts::markdown(component, &actions), None);
+            let mut output = response(
+                format!(
+                    "# Decisions: {}{}",
+                    component_argument(component),
+                    engine::shortcuts::markdown(component, &actions)
+                ),
+                None,
+            );
             output.actions = actions;
             Ok(output)
         }
@@ -248,27 +256,30 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             )
         })
         .collect::<Vec<_>>();
+    if task_id.is_none() && paused.is_empty() {
+        return Ok(response(
+            "# Decisions and blockers\n\nNo tasks are paused.".into(),
+            None,
+        ));
+    }
     if task_id.is_none() && paused.len() != 1 {
         let list = paused
             .iter()
             .map(|task| {
                 format!(
-                    "- `{}` ({}): {}",
+                    "- `{}` — {} ({})",
                     task.public_id(),
+                    task.title,
                     crate::task_queue::visible_status(task, status_name(task.status)),
-                    task.blocked_reason
-                        .as_deref()
-                        .unwrap_or("No reason recorded.")
                 )
             })
             .collect::<Vec<_>>()
             .join("\n");
         return Ok(response(
             format!(
-                "# Decisions and blockers\n\n{list}\n\n{} paused task(s). Inspect one with `kvist decision {} show TASK_ID`.\nDecision history and any interrupted transaction: `{}`.",
+                "# Decisions and blockers\n\n**Paused tasks:** {}\n\n{list}\n\nInspect a task: `kvist decision {} show TASK_ID`.",
                 paused.len(),
                 component_argument(component),
-                context.component_dir.join(DIRECTORY).display(),
             ),
             None,
         ));
@@ -276,141 +287,49 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     let task = match task_id {
         Some(id) => crate::task_queue::current_phase(&queue.tasks, id),
         None => paused.first().copied(),
-    }.ok_or_else(|| decision_error("the requested task does not exist; inspect retained decision history for withdrawn work"))?;
-    let evidence = context
-        .component_dir
-        .join(".kvist/attention")
-        .join(format!("{}.md", task.id));
-    let mut message = format!(
-        "# Decision: {}\n\n{}\n\nState: `{}`.\n\n{}\n\n{}",
-        task.title,
-        task.description,
-        crate::task_queue::visible_status(task, status_name(task.status)),
-        task.blocked_reason
-            .as_deref()
-            .unwrap_or("No current pause reason."),
-        instructions(component, task.public_id()),
-    );
-    let evidence = match fs::symlink_metadata(&evidence) {
-        Ok(_) => {
-            // Display the retained human guidance inline instead of referring
-            // to the external attention document.
-            let guidance = bounded_read(&evidence)?;
-            message.push_str(&format!("\n\n## Retained human guidance\n\n{guidance}"));
-            Some(evidence)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => {
-            return Err(KvistError::Io {
-                operation: "inspect decision guidance",
-                path: evidence,
-                source,
-            });
-        }
-    };
-    let mut actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
-    if task.status == TaskStatus::AwaitingDecision && actions.is_empty() {
-        if let Err(error) = options(project_dir, component, Some(task.public_id())) {
-            tracing::warn!(
-                task_id = %task.id,
-                %error,
-                "could not auto-generate decision options during decision show; falling back to existing state"
-            );
-        } else {
-            actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
-        }
     }
-    message.push_str(&support_index(&context, &task.id)?);
+    .ok_or_else(|| decision_error("the requested task is not in the current queue"))?;
+    let status = crate::task_queue::visible_status(task, status_name(task.status));
+    if !matches!(
+        task.status,
+        TaskStatus::Blocked | TaskStatus::AwaitingDecision
+    ) {
+        return Ok(response(
+            format!(
+                "# {}\n\n**State:** {status}\n\nNo current decision.",
+                task.title
+            ),
+            None,
+        ));
+    }
+    let reason = task
+        .blocked_reason
+        .as_deref()
+        .unwrap_or("No reason recorded.");
+    let reason = reason
+        .split_once(". Human-readable summary: ")
+        .map_or(reason, |(text, _)| text);
+    let mut message = format!(
+        "# {}\n\n**Task:** `{}`  \n**Phase:** {}  \n**State:** `{status}`\n\n## Why execution paused\n\n{reason}\n\n{}",
+        task.title,
+        task.public_id(),
+        task.phase_label(),
+        task.description
+    );
+    let actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
     message.push_str(&engine::shortcuts::markdown(component, &actions));
-    let mut output = response(message, evidence);
+    message.push_str("\n\n");
+    message.push_str(&instructions(component, task.public_id()));
+    let mut output = response(message, None);
     output.actions = actions;
     Ok(output)
-}
-
-fn support_index(context: &TaskContext, task: &str) -> Result<String> {
-    let directory = context.component_dir.join(DIRECTORY);
-    match fs::symlink_metadata(&directory) {
-        Ok(metadata) if metadata.is_dir() && !is_link_like(&metadata) => {}
-        Ok(_) => {
-            return Err(decision_error(
-                "decision workspace must be a real non-link directory",
-            ));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(source) => {
-            return Err(KvistError::Io {
-                operation: "inspect decision workspace",
-                path: directory,
-                source,
-            });
-        }
-    }
-    let mut links = Vec::new();
-    let mut total = 0;
-    for (index, entry) in fs::read_dir(&directory)
-        .map_err(|source| KvistError::Io {
-            operation: "list decision workspace",
-            path: directory.clone(),
-            source,
-        })?
-        .enumerate()
-    {
-        if index >= 4096 {
-            return Err(decision_error("decision workspace exceeds 4096 entries"));
-        }
-        let entry = entry.map_err(|source| KvistError::Io {
-            operation: "read decision workspace entry",
-            path: directory.clone(),
-            source,
-        })?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_catalog = name.ends_with(".options.json");
-        if !is_catalog && !name.ends_with(".discussion.json") {
-            continue;
-        }
-        let text = bounded_read(&entry.path())?;
-        total += text.len();
-        if total > MAX_TOTAL {
-            return Err(decision_error(
-                "decision workspace inspection exceeds 8 MiB",
-            ));
-        }
-        let belongs = if is_catalog {
-            let catalog: Catalog = strict_parse(&text)?;
-            if catalog.schema_version != 1 {
-                return Err(decision_error("unsupported option catalog version"));
-            }
-            catalog.task_id == task
-        } else {
-            let conversation: Conversation = strict_parse(&text)?;
-            if conversation.schema_version != 1 {
-                return Err(decision_error("unsupported discussion version"));
-            }
-            conversation.task_id == task
-        };
-        if belongs {
-            links.push(entry.path().with_extension("md"));
-        }
-    }
-    links.sort();
-    if links.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(format!(
-        "\n\n## Retained options and discussion\n\nThese are captured historical revisions; planning validates the current revision.\n\n{}",
-        links
-            .iter()
-            .map(|path| format!("- `{}`", path.display()))
-            .collect::<Vec<_>>()
-            .join("\n")
-    ))
 }
 
 fn instructions(component: &Path, task: &str) -> String {
     let component = component_argument(component);
     let task = shell_token(task);
     format!(
-        "## Discuss, choose, redirect or withdraw\n\n\
+        "## Next steps\n\n\
          - Ask/clarify: `kvist decision {component} discuss 'Your question' --task {task}`.\n\
          - Get stable options: `kvist decision {component} options --task {task}`.\n\
          - Stage a choice: `kvist decision {component} plan --task {task} --option OPTION_ID [--guidance 'Additional direction']`.\n\
@@ -437,18 +356,29 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
             .join(DIRECTORY)
             .join(format!("{name}.json")),
     )?;
-    let (mut brief, files) = intent_evidence(&context, &input)?;
-    brief["human_request"] =
-        serde_json::json!("Prepare substantive options for this decision; do not apply them.");
     let task = input.paused()?;
-    let report = ask(&context, &task.id, "decision-options", brief, files)?;
-    let alternatives: Alternatives = strict_parse(&report)?;
-    validate_alternatives(&alternatives)?;
-    let catalog = Catalog {
-        schema_version: 1,
-        capture: identity.clone(),
-        task_id: task.id.clone(),
-        alternatives,
+    let current = previous
+        .as_deref()
+        .map(|text| current_catalog(&input, text))
+        .transpose()?
+        .flatten();
+    let reuse = current.is_some();
+    let catalog = if let Some(catalog) = current {
+        catalog
+    } else {
+        let (mut brief, files) = intent_evidence(&context, &input)?;
+        brief["human_request"] =
+            serde_json::json!("Prepare substantive options for this decision; do not apply them.");
+        let alternatives =
+            strict_parse(&ask(&context, &task.id, "decision-options", brief, files)?)?;
+        validate_alternatives(&alternatives)?;
+        Catalog {
+            schema_version: 1,
+            capture: identity.clone(),
+            task_id: task.id.clone(),
+            discussion: input.bindings["decision-discussion"].clone(),
+            alternatives,
+        }
     };
     let mut markdown = format!(
         "# Decision alternatives\n\n{}\n\n",
@@ -461,17 +391,43 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
         ));
     }
     markdown.push_str(&instructions(component, task.public_id()));
-    let path = save_support(&context, &name, &catalog, &markdown, previous.as_deref())?;
-    let actions = engine::shortcuts::options(&context, &catalog, &encode(&catalog)?, task)?;
+    let text = match previous.as_deref() {
+        Some(text) if reuse => text.to_owned(),
+        before => {
+            save_support(&context, &name, &catalog, &markdown, before, || {
+                engine::verify_input(&context, &input)
+            })?;
+            encode(&catalog)?
+        }
+    };
+    let path = context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{name}.md"));
+    let actions = engine::shortcuts::options(&context, &catalog, &text, task)?;
     let mut output = response(
         format!(
-            "{markdown}\n\n{}",
+            "{markdown}{}",
             engine::shortcuts::markdown(component, &actions)
         ),
         Some(path),
     );
     output.actions = actions;
     Ok(output)
+}
+
+fn current_catalog(input: &Capture, text: &str) -> Result<Option<Catalog>> {
+    let catalog: Catalog = strict_parse(text)?;
+    if catalog.schema_version != 1
+        || catalog.capture != capture_id(input)?
+        || catalog.task_id != input.paused()?.id
+    {
+        return Err(decision_error(
+            "option catalog does not match the current decision revision",
+        ));
+    }
+    validate_alternatives(&catalog.alternatives)?;
+    Ok((input.bindings.get("decision-discussion") == Some(&catalog.discussion)).then_some(catalog))
 }
 
 fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) -> Result<Output> {
@@ -540,6 +496,7 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
         &conversation,
         &markdown,
         previous.as_deref(),
+        || engine::verify_input(&context, &input),
     )?;
     // Display the decision inline: show the full discussion document rather
     // than only the latest answer plus a referral to an external file.
@@ -590,16 +547,9 @@ fn prepare(
                 "pinned option response is stale; request current options; its number was not reassigned",
             ));
         }
-        let catalog: Catalog = strict_parse(&text)?;
-        if catalog.schema_version != 1
-            || catalog.capture != capture_id(&input)?
-            || catalog.task_id != task.id
-        {
-            return Err(decision_error(
-                "option catalog is stale or has an unsupported version",
-            ));
-        }
-        validate_alternatives(&catalog.alternatives)?;
+        let catalog = current_catalog(&input, &text)?.ok_or_else(|| {
+            decision_error("discussion changed; request current options before selecting a choice")
+        })?;
         let option = catalog
             .alternatives
             .options
@@ -650,6 +600,11 @@ fn prepare(
             files.clone(),
         )?)?
     };
+    let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+    let disposition = draft.disposition;
+    progress("Validating the draft");
+    let changes = engine::candidate_outputs(&context, &input, draft, &at)?;
+    engine::verify_input(&context, &input)?;
     let review = match review_exception {
         Some(reason) => {
             meaningful(&reason, "intent-review exception", 8192)?;
@@ -663,50 +618,116 @@ fn prepare(
                 .as_object_mut()
                 .ok_or_else(|| decision_error("invalid intent evidence"))?
                 .remove("draft_schema");
-            let mut view = serde_json::to_value(&draft).map_err(json_error)?;
-            view["documents"] = serde_json::to_value(
-                draft
-                    .documents
-                    .keys()
-                    .map(|name| format!("candidate/{name}"))
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(json_error)?;
-            files.insert(
-                "PROPOSED_DRAFT.json".into(),
-                serde_json::to_string_pretty(&view).map_err(json_error)?,
-            );
-            for (name, text) in &draft.documents {
-                if matches!(
-                    name.as_str(),
-                    "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md"
-                ) {
-                    files.insert(format!("candidate/{name}"), text.clone());
+            for name in ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"] {
+                if let Some(text) = changes.outputs.get(name) {
+                    files.insert(name.to_owned(), text.clone());
                 }
             }
+            let queue = parse(&changes.outputs["TODOS.yaml"])
+                .map_err(|error| decision_error(&error.to_string()))?;
+            files.remove("TASK_GRAPH.json");
+            files.insert(
+                "TASK_PROJECTION".into(),
+                super::review::readable_task_projection(&queue)?,
+            );
+            files.insert("PROPOSED_RATIONALE.md".into(), changes.rationale.clone());
+            brief["candidate_disposition"] =
+                serde_json::to_value(disposition).map_err(json_error)?;
+            brief["note"] = serde_json::json!(
+                "The local intent and task projection are the validated, materialized candidate."
+            );
             IntentReview {
                 report: ask(&context, &task.id, "decision-intent-review", brief, files)?,
                 exception: false,
             }
         }
     };
-    let plan = engine::prepare(project, input, draft, selection, review)?;
+    let plan =
+        engine::prepare_changes(project, input, changes, selection, review, disposition, at)?;
     let path = plan_markdown(project, component, &plan.id)?;
-    let actions = engine::shortcuts::plan(&context, &plan).map_err(|error| decision_error(
-        &format!("Plan retained at `{}` but numbered response publication failed: {error}. Use the exact command: kvist decision {} apply {} --approve {}",
-            path.display(), component_argument(component), quote(&plan.id), quote(&plan.approval))))?;
-    // Display the decision inline: read the retained plan Markdown back so the
-    // shell shows the exact staged effects, not a referral to an external file.
-    let decision_text = bounded_read(&path)?;
+    let actions = engine::shortcuts::plan(&context, &plan)?;
+    let decision_text = staged_summary(&plan, &path)?;
     Ok(Output {
         message: format!(
-            "Staged a decision plan; no controlled files changed.\n\n{decision_text}\n\nUse a numbered approval response below; no hash copying is needed. Approval acknowledges the recorded intent-review findings/exception, not implementation compliance.",
-        ) + &engine::shortcuts::markdown(component, &actions),
+            "{decision_text}{}",
+            engine::shortcuts::markdown(component, &actions)
+        ),
         markdown_path: Some(path),
         plan_id: Some(plan.id),
         approval: Some(plan.approval),
         actions,
     })
+}
+
+fn staged_summary(plan: &Plan, path: &Path) -> Result<String> {
+    use crate::presentation::{fence, literal};
+    use std::fmt::Write as _;
+
+    let task = plan.input.paused()?;
+    let after =
+        parse(&plan.outputs["TODOS.yaml"]).map_err(|error| decision_error(&error.to_string()))?;
+    let before = plan
+        .input
+        .queue
+        .tasks
+        .iter()
+        .map(|task| (&task.id, task))
+        .collect::<BTreeMap<_, _>>();
+    let mut detail = String::new();
+    for candidate in &after.tasks {
+        match before.get(&candidate.id) {
+            None => writeln!(
+                detail,
+                "- **Add** `{}` ({}): {}",
+                candidate.id,
+                candidate.phase_label(),
+                literal(&candidate.title)
+            ),
+            Some(prior) if prior.status != candidate.status => writeln!(
+                detail,
+                "- **Change state** `{}`: {} to {}.",
+                candidate.id,
+                status_name(prior.status),
+                status_name(candidate.status)
+            ),
+            Some(prior) if *prior != candidate => writeln!(
+                detail,
+                "- **Update** `{}`: {}.",
+                candidate.id,
+                literal(&candidate.title)
+            ),
+            _ => continue,
+        }
+        .map_err(|error| decision_error(&error.to_string()))?;
+    }
+    for retired in &plan.retired {
+        writeln!(
+            detail,
+            "- **Retire** `{}`: {}.",
+            retired.id,
+            literal(&plan.retirement_reasons[&retired.id])
+        )
+        .map_err(|error| decision_error(&error.to_string()))?;
+    }
+    for name in plan.outputs.keys().filter(|name| *name != "TODOS.yaml") {
+        writeln!(detail, "- **Edit** `{name}`.")
+            .map_err(|error| decision_error(&error.to_string()))?;
+    }
+    Ok(format!(
+        "# Decision staged: {}\n\n**Phase:** {}  \n**State:** pending approval; no controlled files changed.\n\n\
+         ## Proposed effects\n\n{detail}\n**Rationale:** {}\n\n## {}\n\n{}\n\n\
+         **Exact before/after preview:** `{}`\n\nInspect the complete preview before approving. Approval authorizes only these intent or scheduling changes, not execution results or compliance.",
+        task.public_id(),
+        task.phase_label(),
+        literal(&plan.rationale),
+        if plan.review.exception {
+            "Review exception"
+        } else {
+            "Advisory review"
+        },
+        fence(&plan.review.report, "text"),
+        path.display(),
+    ))
 }
 
 fn intent_evidence(
@@ -846,6 +867,14 @@ pub(super) fn ask(
     brief: serde_json::Value,
     files: BTreeMap<String, String>,
 ) -> Result<String> {
+    progress(match phase {
+        "decision-options" => "Preparing current alternatives",
+        "decision-discussion" => "Preparing an advisory answer",
+        "decision-plan" | "decision-queue-plan" => "Drafting the proposed changes",
+        "decision-intent-review" => "Reviewing the validated candidate",
+        "decision-task-refinement" => "Preparing recovery guidance",
+        _ => "Preparing decision support",
+    });
     let configuration = crate::config::load(&context.project_dir)?;
     let redactions = evidence_redactions(&configuration);
     let profile = configuration
@@ -867,6 +896,12 @@ pub(super) fn ask(
         outcome.as_ref().err(),
     )?;
     outcome.map(|report| report.report)
+}
+
+fn progress(stage: &str) {
+    crate::workspace_feed::boundary(serde_json::json!({
+        "type":"workspace_decision_stage", "data":stage,
+    }));
 }
 
 fn capture_id(input: &Capture) -> Result<String> {
@@ -1072,6 +1107,7 @@ fn save_support<T: Serialize>(
     record: &T,
     markdown: &str,
     previous: Option<&str>,
+    check_current: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
     let bytes = encode(record)?;
     if bytes.len() > MAX_FILE as usize || markdown.len() > MAX_FILE as usize {
@@ -1082,6 +1118,7 @@ fn save_support<T: Serialize>(
     let now = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let lock = TaskLock::for_context(context, "decision-support", &now)?;
     ensure_no_pending(&context.component_dir)?;
+    check_current()?;
     continuous::checked_directory(&context.component_dir.join(".kvist"))?;
     let directory = context.component_dir.join(DIRECTORY);
     continuous::checked_directory(&directory)?;

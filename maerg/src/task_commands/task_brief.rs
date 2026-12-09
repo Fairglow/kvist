@@ -71,11 +71,7 @@ impl<'a> LocatorIndex<'a> {
                         insert(&mut headings, slug(heading), index + 1);
                     } else if !line.code
                         && !line.comment
-                        && let Some(id) = Self::clause_id(line.text)
-                        && id.contains('-')
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+                        && let Some(id) = Self::stable_clause(line.text)
                     {
                         insert(&mut clauses, slug(id), index + 1);
                     }
@@ -98,11 +94,21 @@ impl<'a> LocatorIndex<'a> {
         {
             return label.strip_suffix(':')?.split_ascii_whitespace().next();
         }
+
         let (id, _) = text
             .trim_start_matches("- ")
             .trim_start_matches('*')
             .split_once(':')?;
         Some(id.trim().trim_matches(['*', '`']))
+    }
+
+    fn stable_clause(text: &str) -> Option<&str> {
+        Self::clause_id(text).filter(|id| {
+            id.contains('-')
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        })
     }
 
     pub(crate) fn resolve(&self, reference: &str) -> Option<usize> {
@@ -115,6 +121,27 @@ impl<'a> LocatorIndex<'a> {
             return None;
         }
         self.sources.get(document)?.get(&locator).copied().flatten()
+    }
+
+    pub(crate) fn clause(&self, reference: &str, text: &str) -> Option<(usize, String)> {
+        let start = self.resolve(reference)?;
+        let lines = crate::markdown_structure::scan(text);
+        let first = lines.get(start - 1)?;
+        let mut clause = vec![first.text];
+        for line in &lines[start..] {
+            let next = match first.heading {
+                Some(level) => line.heading.is_some_and(|heading| heading <= level),
+                None => {
+                    line.heading.is_some()
+                        || (!line.code && !line.comment && Self::stable_clause(line.text).is_some())
+                }
+            };
+            if next {
+                break;
+            }
+            clause.push(line.text);
+        }
+        Some((start, clause.join("\n").trim_end().to_owned()))
     }
 }
 
@@ -168,6 +195,18 @@ mod tests {
         assert_eq!(index.resolve("REQUIREMENTS.md#R-007"), Some(1));
         assert_eq!(index.resolve("REQUIREMENTS.md#R-008"), Some(2));
         assert_eq!(index.resolve("REQUIREMENTS.md#R-009"), None);
+    }
+
+    #[test]
+    fn clause_text_includes_continuation_and_stops_at_the_next_clause() {
+        let text = "## Requirements\n\n1. **R-001 Readable:** First line.\n   Second line.\n\n2. **R-002 Other:** Other behavior.\n";
+        let index = LocatorIndex::new([("REQUIREMENTS.md", text)]);
+        let (start, clause) = index.clause("REQUIREMENTS.md#R-001", text).unwrap();
+        assert_eq!(start, 3);
+        assert_eq!(
+            clause,
+            "1. **R-001 Readable:** First line.\n   Second line."
+        );
     }
 
     #[test]

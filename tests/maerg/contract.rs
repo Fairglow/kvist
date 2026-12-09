@@ -59,3 +59,240 @@ tasks:
             .contains("must depend on a preceding implementation task")
     );
 }
+
+#[test]
+fn decision_responses_only_offer_current_approvals() {
+    use serde_json::{Value, json};
+    use std::{collections::BTreeSet, fs, process::Command};
+
+    const TASK: &str = "paused-phase";
+    const TITLE: &str = "Confirm the selected behavior";
+    const REASON: &str = "Fixture operator direction is needed";
+    const OBSOLETE_TITLE: &str = "Obsolete selected behavior";
+    const CURRENT_TITLE: &str = "Current selected behavior";
+
+    let scratch = tempfile::tempdir_in(".").unwrap();
+    let home = scratch.path().canonicalize().unwrap();
+    let project = home.join("project");
+    fs::create_dir(&project).unwrap();
+    let run = |program: &str, args: &[&str]| {
+        Command::new(program)
+            .args(args)
+            .current_dir(&project)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    let checked = |program: &str, args: &[&str]| {
+        let output = run(program, args);
+        assert!(output.status.success(), "{program} {args:?}: {output:?}");
+        output
+    };
+    let kvist = env!("CARGO_BIN_EXE_kvist");
+    checked("git", &["init", "--quiet"]);
+    checked(kvist, &["init"]);
+    fs::write(project.join("providers.toml"), "schema_version = 1\n").unwrap();
+    let config = project.join("kvist.toml");
+    fs::write(
+        &config,
+        format!(
+            "{}\n[agent.registry]\npath = \"providers.toml\"\n\
+             \n[agent.roles.architect]\nprofile = \"offline-fixture\"\n",
+            fs::read_to_string(&config).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let queue = project.join("src/TODOS.yaml");
+    let template = fs::read_to_string(&queue).unwrap();
+    let (header, _) = template.split_once("tasks: []").unwrap();
+    fs::write(
+        &queue,
+        format!(
+            r#"{header}tasks:
+  - id: {TASK}
+    title: {TITLE}
+    description: Exercise the documented decision workflow.
+    context: This is an independent integration fixture.
+    purpose: Protect queue consumers from stale approvals.
+    expected_outcome: An obsolete approval cannot amend the queue.
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: [REQUIREMENTS.md#Purpose-and-scope]
+    timestamps:
+      created_at: 2026-11-29T12:00:00Z
+      updated_at: 2026-11-29T12:00:00Z
+      completed_at: null
+    blocked_reason: null
+"#
+        ),
+    )
+    .unwrap();
+    let source = project.join("src/src/behavior.rs");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "pub const BEHAVIOR: &str = \"before\";\n").unwrap();
+    checked("git", &["add", "."]);
+    checked(
+        "git",
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "Baseline decision inputs",
+        ],
+    );
+    checked(kvist, &["task", "transition", "src", TASK, "in-progress"]);
+    checked(
+        kvist,
+        &[
+            "task",
+            "transition",
+            "src",
+            TASK,
+            "awaiting-decision",
+            "--reason",
+            REASON,
+        ],
+    );
+    let read_queue = || fs::read_to_string(&queue).unwrap();
+    let paused_queue = read_queue();
+
+    let decision = |args: &[&str]| {
+        let mut command = vec!["decision", "src"];
+        command.extend_from_slice(args);
+        command.push("--json");
+        let output = checked(kvist, &command);
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        response["result"].clone()
+    };
+    let stage = |title: &str| {
+        let draft = json!({
+            "schema_version": 1,
+            "rationale": "Use the selected title for this phase.",
+            "documents": {},
+            "tasks": [{"action": "update", "task": {
+                "id": TASK,
+                "title": title,
+                "description": "Exercise the documented decision workflow.",
+                "context": "This is an independent integration fixture.",
+                "purpose": "Protect queue consumers from stale approvals.",
+                "expected_outcome": "An obsolete approval cannot amend the queue.",
+                "kind": "implementation",
+                "depends_on": [],
+                "requirements": ["REQUIREMENTS.md#Purpose-and-scope"]
+            }}],
+            "disposition": "resolve"
+        });
+        fs::write(
+            project.join("draft.json"),
+            serde_json::to_vec(&draft).unwrap(),
+        )
+        .unwrap();
+        let plan = decision(&[
+            "plan",
+            "--task",
+            TASK,
+            "--import",
+            "draft.json",
+            "--review-exception",
+            "This disposable contract test runs without an advisory model.",
+        ]);
+        assert_eq!(
+            read_queue(),
+            paused_queue,
+            "staging must not edit the queue"
+        );
+        plan
+    };
+    let numbers = |response: &Value| {
+        response["actions"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing decision actions: {response}"))
+            .iter()
+            .map(|action| action["number"].as_u64().unwrap())
+            .collect::<BTreeSet<_>>()
+    };
+    let apply_number = |plan: &Value| {
+        let action = plan["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| {
+                action["command"].as_str().is_some_and(|command| {
+                    command.contains(" apply ") && !command.contains("--continue")
+                })
+            })
+            .unwrap_or_else(|| panic!("missing approval without continuation: {plan}"));
+        action["number"].as_u64().unwrap().to_string()
+    };
+    let assert_paused = |show: &Value| {
+        let message = show["message"].as_str().unwrap();
+        assert!(
+            message.contains(TITLE)
+                && message.contains("awaiting-decision")
+                && message.contains(REASON),
+            "{message}"
+        );
+    };
+
+    assert_paused(&decision(&["show", TASK]));
+    let old_plan = stage(OBSOLETE_TITLE);
+    let old_numbers = numbers(&old_plan);
+    let old_number = apply_number(&old_plan);
+    assert!(old_numbers.is_subset(&numbers(&decision(&["actions"]))));
+    assert!(old_numbers.is_subset(&numbers(&decision(&["show", TASK]))));
+
+    fs::write(&source, "pub const BEHAVIOR: &str = \"after\";\n").unwrap();
+    let actions = decision(&["actions"]);
+    let show = decision(&["show", TASK]);
+    assert_paused(&show);
+    assert!(
+        old_numbers.is_disjoint(&numbers(&actions)),
+        "actions offered obsolete approvals: {actions}"
+    );
+    assert!(
+        old_numbers.is_disjoint(&numbers(&show)),
+        "show offered obsolete approvals: {show}"
+    );
+    assert_eq!(
+        read_queue(),
+        paused_queue,
+        "inspection must not edit the queue"
+    );
+
+    let current_plan = stage(CURRENT_TITLE);
+    let current_number = apply_number(&current_plan);
+    let actions = numbers(&decision(&["actions"]));
+    assert!(old_numbers.is_disjoint(&actions));
+    assert!(numbers(&current_plan).is_subset(&actions));
+
+    let denied = run(kvist, &["decision", "src", "do", &old_number, "--json"]);
+    assert!(
+        !denied.status.success(),
+        "obsolete approval ran: {denied:?}"
+    );
+    assert_eq!(
+        read_queue(),
+        paused_queue,
+        "a refused number edited the queue"
+    );
+
+    decision(&["do", &current_number]);
+    let applied = read_queue();
+    assert!(applied.contains(CURRENT_TITLE), "{applied}");
+    assert!(!applied.contains(OBSOLETE_TITLE), "{applied}");
+}

@@ -32,6 +32,7 @@ pub(super) struct TaskView {
     control: Option<PathBuf>,
     control_id: u64,
     stats: Option<TaskStats>,
+    decision_stage: Option<String>,
 }
 
 struct TaskStats {
@@ -110,13 +111,34 @@ impl Default for TaskView {
             control: None,
             control_id: 0,
             stats: None,
+            decision_stage: None,
         }
     }
 }
 
 impl TaskView {
+    pub(super) fn start_decision(&mut self) {
+        self.stats = Some(TaskStats::new("decision support".into()));
+        self.set_decision_stage("Checking decision inputs");
+    }
+
+    fn set_decision_stage(&mut self, stage: &str) {
+        self.decision_stage = Some(stage.to_owned());
+        self.app.running = true;
+        self.app.running_since = Some(Instant::now());
+        self.app.status = stage.to_owned();
+        self.app.push_event(Event::Note(stage.to_owned()));
+    }
+
     pub(super) fn turn_line(&self) -> Option<String> {
         let s = self.stats.as_ref()?;
+        if let Some(stage) = &self.decision_stage {
+            return Some(format!(
+                " {stage} | {:.0}s elapsed | {}",
+                s.started.elapsed().as_secs_f64(),
+                s.counts()
+            ));
+        }
         Some(format!(
             " Turn {} | {} | {:.1}s",
             s.turns,
@@ -151,14 +173,19 @@ impl TaskView {
     pub(super) fn finish(&mut self, elapsed: Option<f64>) -> Option<String> {
         self.control = None;
         let stats = self.stats.take()?;
+        let (label, stats_label) = if self.decision_stage.take().is_some() {
+            ("Decision command", "Decision statistics")
+        } else {
+            ("Task run", "Task statistics")
+        };
         self.app
-            .push_event(Event::Note("Task run ended. F7: free-form Skott.".into()));
+            .push_event(Event::Note(format!("{label} ended. F7: free-form Skott.")));
         self.app.running = false;
         self.app.running_since = None;
-        self.app.status = "task ended (F7: free-form)".into();
+        self.app.status = format!("{label} ended (F7: free-form)");
         let elapsed = elapsed.unwrap_or_else(|| stats.started.elapsed().as_secs_f64());
         Some(format!(
-            "\n\n**Task statistics — {}:** {} turns | {} | {:.1}s\n\n",
+            "\n\n**{stats_label} — {}:** {} turns | {} | {:.1}s\n\n",
             crate::presentation::literal(&stats.id),
             stats.turns,
             stats.counts(),
@@ -170,6 +197,15 @@ impl TaskView {
         let kind = event["type"].as_str()?;
         let data = &event["data"];
         match kind {
+            "workspace_decision_stage" => {
+                let stage = data.as_str()?;
+                if self.decision_stage.is_some() {
+                    self.set_decision_stage(stage);
+                } else {
+                    self.app.push_event(Event::Note(stage.to_owned()));
+                }
+                return None;
+            }
             "workspace_task_start" => {
                 let previous = self.finish(None);
                 let id = data.as_str()?.to_owned();
@@ -194,9 +230,13 @@ impl TaskView {
                 let status = data.as_str().unwrap_or("ended");
                 self.app
                     .push_event(Event::Note(format!("Model run: {status}")));
-                self.app.status = format!("model {status}; Kvist is finishing the task");
-                self.app.running = false;
-                self.app.running_since = None;
+                if self.decision_stage.is_some() {
+                    self.app.status = format!("model {status}; checking the result");
+                } else {
+                    self.app.status = format!("model {status}; Kvist is finishing the task");
+                    self.app.running = false;
+                    self.app.running_since = None;
+                }
                 if let Some(stats) = &mut self.stats {
                     stats.explicit_turns = false;
                 }
@@ -243,6 +283,9 @@ impl TaskView {
                 self.progress(None, None, data["output"].as_u64().unwrap_or(0));
             }
             "text" | "reasoning" => {
+                if self.decision_stage.is_some() {
+                    return None;
+                }
                 let text = data.as_str()?.to_owned();
                 if kind == "text" {
                     s.streamed = true;
@@ -252,7 +295,8 @@ impl TaskView {
                 }
             }
             "model_result" => {
-                if !s.streamed
+                if self.decision_stage.is_none()
+                    && !s.streamed
                     && let Some(text) = data["text"].as_str()
                     && !text.is_empty()
                 {
@@ -610,6 +654,24 @@ impl Workspace {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers};
+
+    #[test]
+    fn decision_activity_shows_stage_before_inference_and_not_raw_options() {
+        let mut view = TaskView::default();
+        view.start_decision();
+        view.observe(serde_json::json!({
+            "type":"workspace_decision_stage","data":"Reviewing the validated candidate"
+        }));
+        view.observe(serde_json::json!({
+            "type":"model_result","data":{"text":"Unvalidated option"}
+        }));
+        let line = view.turn_line().unwrap();
+        assert!(line.contains("Reviewing the validated candidate"));
+        assert!(line.contains("elapsed"));
+        assert_eq!(view.app.status, "Reviewing the validated candidate");
+        assert!(view.finish(None).unwrap().contains("Decision statistics"));
+        assert!(view.turn_line().is_none());
+    }
 
     #[test]
     fn task_prompt_sends_multiline_guidance_to_the_private_control() {

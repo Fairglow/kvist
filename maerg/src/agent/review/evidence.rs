@@ -3,6 +3,11 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::authoring::dependencies::DependencySources;
+
+mod inspection;
+use inspection::Inspection;
+
 const INITIAL_BYTES: usize = 64 * 1024;
 const EXCERPT_BYTES: usize = 2 * 1024;
 const EXCERPT_LINES: usize = 40;
@@ -14,6 +19,7 @@ pub(crate) struct ReviewEvidence {
     initial: BTreeMap<&'static str, Vec<Value>>,
     files: BTreeMap<String, String>,
     omitted: bool,
+    sources: Option<DependencySources>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -23,6 +29,10 @@ pub(crate) struct EvidenceRequest {
     start_line: Option<usize>,
     end_line: Option<usize>,
     query: Option<String>,
+    operation: Option<Inspection>,
+    start_byte: Option<usize>,
+    cursor: Option<usize>,
+    prefix: Option<String>,
 }
 
 impl ReviewEvidence {
@@ -31,6 +41,7 @@ impl ReviewEvidence {
             initial: BTreeMap::new(),
             files,
             omitted: false,
+            sources: None,
         }
     }
 
@@ -64,6 +75,34 @@ impl ReviewEvidence {
     pub(crate) fn with_files(mut self, files: BTreeMap<String, String>) -> Self {
         self.files = files;
         self
+    }
+
+    pub(crate) fn with_source_inspection(mut self, dependencies: DependencySources) -> Self {
+        self.sources = Some(dependencies);
+        self
+    }
+
+    pub(super) fn has_source_inspection(&self) -> bool {
+        self.sources.is_some()
+    }
+
+    pub(super) fn source_locations(&self) -> Option<String> {
+        let sources = self.sources.as_ref()?;
+        let root = crate::authoring::dependencies::ROOT;
+        let aliases = sources
+            .aliases()
+            .map(|alias| format!("{root}/{alias}"))
+            .collect::<Vec<_>>();
+        Some(format!(
+            "List `.` for the full read-only project source/test index (paged); use exact \
+             listed paths. List `{root}` to discover the locally provisioned locked dependency \
+             sources; current aliases: {}. Use local sources only, not an online registry.",
+            if aliases.is_empty() {
+                "none provisioned".into()
+            } else {
+                aliases.join(", ")
+            }
+        ))
     }
 
     pub(super) fn initial_text(&self) -> String {
@@ -109,11 +148,18 @@ impl ReviewEvidence {
     }
 
     pub(crate) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
+        if let Some(operation) = query.operation {
+            return match &self.sources {
+                Some(sources) => inspection::inspect(self, sources, operation, query, redactions),
+                None => json!({"error":"source inspection is not available in this phase"}),
+            };
+        }
         let EvidenceRequest {
             path,
             start_line,
             end_line,
             query,
+            ..
         } = query;
         if path.len() > 256 || path.chars().any(char::is_control) {
             return json!({"error":"invalid evidence path; use an exact path from the map"});
@@ -122,6 +168,7 @@ impl ReviewEvidence {
         let Some(file) = self.files.get(path) else {
             return json!({"path":display_path,"error":"not available in this review phase"});
         };
+        let file = super::redact(file, redactions);
         let (start_line, end_line) = match (*start_line, *end_line, query.as_deref()) {
             (Some(start), Some(end), None)
                 if start > 0 && end >= start && end - start < EXCERPT_LINES =>
@@ -157,7 +204,6 @@ impl ReviewEvidence {
                 truncated = true;
                 break;
             }
-            let line = super::redact(line, redactions);
             let cost = json!(line).to_string().len() + 1;
             if bytes + cost > EXCERPT_BYTES {
                 truncated = true;

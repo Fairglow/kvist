@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -53,6 +53,8 @@ pub struct ComponentScope {
 /// A best-effort snapshot of the dynamic value sets offered by completion.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DynamicState {
+    project_dir: Option<PathBuf>,
+    #[cfg(test)]
     pub(crate) decision_actions:
         BTreeMap<String, Vec<crate::task_commands::decisions::ResponseAction>>,
     /// Component paths relative to the component root; `.` is the root.
@@ -108,6 +110,8 @@ impl DynamicState {
             scopes,
             models,
             branch,
+            project_dir: None,
+            #[cfg(test)]
             decision_actions: BTreeMap::new(),
             // A hand-built snapshot is authoritative: its component set is
             // complete, so an empty projection is a genuinely empty inbox.
@@ -119,7 +123,10 @@ impl DynamicState {
     ///
     /// Never fails: an unreadable or absent source contributes nothing.
     pub fn load(project_dir: &Path) -> Self {
-        let mut state = Self::default();
+        let mut state = Self {
+            project_dir: Some(project_dir.to_path_buf()),
+            ..Self::default()
+        };
         state.load_components_and_scopes(project_dir);
         state.load_models(project_dir);
         state.branch = git_branch(project_dir);
@@ -291,24 +298,30 @@ impl DynamicState {
             let scope = read_component_scope(&component_dir);
             self.components.push(key.clone());
             self.scopes.insert(key, scope);
-            match fs::symlink_metadata(component_dir.join(".kvist/decisions/shortcuts.json")) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    tracing::warn!(component = %component.path.display(), %error,
-                        "decision shortcut completion state cannot be inspected");
-                    continue;
-                }
-                Ok(_) => {}
-            }
-            match crate::task_commands::decisions::response_actions(project_dir, &component.path) {
-                Ok(actions) => {
-                    self.decision_actions
-                        .insert(component_key(&component.path), actions);
-                }
-                Err(error) => tracing::warn!(component = %component.path.display(), %error,
-                    "decision shortcuts unavailable for completion; invocation will report the cause"),
-            }
         }
+    }
+
+    pub(crate) fn decision_responses(
+        &self,
+        component: &str,
+    ) -> Vec<crate::task_commands::decisions::ResponseAction> {
+        if let Some(project) = &self.project_dir {
+            return match crate::task_commands::decisions::response_actions(
+                project,
+                Path::new(component),
+            ) {
+                Ok(actions) => actions,
+                Err(error) => {
+                    tracing::debug!(component, %error, "no current decision responses for completion");
+                    Vec::new()
+                }
+            };
+        }
+        #[cfg(test)]
+        if let Some(actions) = self.decision_actions.get(component) {
+            return actions.clone();
+        }
+        Vec::new()
     }
 
     fn load_models(&mut self, project_dir: &Path) {

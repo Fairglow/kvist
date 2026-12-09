@@ -216,10 +216,17 @@ user-facing task in queue order. Execution, dependency validation, scoped
 prompts, attempt journals and review evidence retain the phase ID. Selected
 execution uses the continuous runner and its operation lock, but only admits
 the selected item's next incomplete phase. Checkpoint ownership remains
-separate from the selection. Source-quality review uses a fresh Developer
-session with read-only source/test evidence; the Security Reviewer then
-examines that evidence separately. A material finding uses the existing
-retained decision and approval path.
+separate from the selection. Source-aware sessions start with an evidence
+index and can request paged listing, literal searches and reads of the source
+snapshot, or inspect the same locked dependency aliases as protected
+authoring. Requests can only produce bounded read-only data; there is no
+execution or effect channel. Keep recent pages and the reviewer's notes
+within the model budget rather than limiting inspection to the initial index.
+The source-blind comparator receives complete linked clauses, an independent
+source observation, and attributed public-contract cases from the direct
+review chain and completed tests sharing exact clause locators. Verify
+selected cases on the same source snapshot before comparing. A material
+finding uses the existing retained decision and approval path.
 
 The host resolves the registered external target and entry file for the selected
 phase under the task lock before transitioning it. It wraps a registration
@@ -2581,11 +2588,14 @@ the catalog's embedded capture ID is validated against the current capture.
 Expose the digest as the native `plan --catalog` argument and include it in
 the expansion so full-command replay has the same guard as numbered dispatch;
 apply responses retain full plan ID, approval and continuation mode and use
-existing stale/tamper/recovery guards. Shortcut state is excluded from source
+existing stale/tamper/recovery guards. Filter discovery and completion by
+current phase, capture and catalog or plan identity, and hide ordinary actions
+during interrupted transactions. Compare again on selection and preserve exact
+recovery through `apply`. Shortcut state is excluded from source
 capture so publishing choices cannot invalidate their plans. Ordinary pending
-transaction fences also protect shortcut publication. Read-only completion
-snapshots validated entries outside the per-keystroke path; invalid state is
-logged and omitted from suggestions, never accepted as executable authority.
+transaction fences also protect shortcut publication. Read-only numbered
+completion checks the requested component on demand; invalid state is logged
+and omitted from suggestions, never accepted as executable authority.
 `actions` can index authenticated pre-existing plans without model calls.
 
 Separate `decisions` presentation/model orchestration from a deterministic
@@ -2638,10 +2648,13 @@ Decision artifacts are outside automatic checkpoint ownership. Follow-up reviews
 are scheduled; prior source-derived IMPL/reports remain historical observations.
 
 Model discussions have durable bounded question/answer history per captured
-decision revision. Option catalogs are versioned, with stable IDs and arbitrary
-bounded option counts. Planning uses the current catalog selection or human
-custom guidance and returns strict draft JSON. A separate tool-free advisory
-intent review sees proposed intent, not source; an explicit per-plan exception
+decision revision, not in the active choices listing. `show` returns the
+current queue brief without waiting for model work. `options` reuses the
+current catalog or generates and rechecks one before display. Planning uses
+the current catalog selection or human custom guidance and returns strict
+draft JSON. Validate and materialize it before the separate advisory intent
+review sees the candidate documents and canonical task projection, not source.
+An explicit per-plan exception
 permits local/manual operation. Approval acknowledges review opportunity, not
 agreement with findings. Model calls reuse native transport, redaction, budgets,
 diagnostics and cancellation but never reuse independent compliance contexts.
@@ -2654,6 +2667,10 @@ binds the complete canonical inputs, not merely the excerpts requested.
 Reject/new direction changes planning guidance; it does not dispose task history.
 Optional continuation happens only after successful apply and lock release, by
 the existing continuous scheduler under its existing execution policy.
+Send stages and model activity for decision commands to the workspace live
+feed, with an elapsed indicator even before the first model token. Render the
+task, state, next commands, and concise current response list separately from
+the retained plan or diagnostic detail.
 
 ### Standalone task planning
 

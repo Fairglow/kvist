@@ -1541,6 +1541,7 @@ pub(super) struct ReviewOptions<'a> {
     pub(super) mode: TaskRunMode<'a>,
     pub(super) probe: &'a crate::sandbox::SandboxProbe,
     pub(super) policy_identity: &'a str,
+    pub(super) cargo_admission: crate::vendor_command::ProtectedCargoAdmission<'a>,
 }
 
 pub(super) fn review_artifact_key(task_id: &str, attempt: &str, replay: Option<&str>) -> String {
@@ -1595,10 +1596,21 @@ pub(super) fn execute_review(
                 task,
                 &options,
                 (&source_digest, scopes),
-                &session.log_path(),
+                (&session.log_path(), session.cancellation()),
             )?;
         }
-        let mut source = scope.source(files);
+        let sandbox = config
+            .sandbox
+            .as_ref()
+            .ok_or_else(|| review_evidence_error("missing approved review execution policy"))?;
+        let dependencies = crate::authoring::dependencies::DependencySources::select(
+            &context.project_dir,
+            session.cancellation(),
+            Some((sandbox, options.cargo_admission)),
+        )?;
+        let mut source = scope
+            .source(files, &redactions)
+            .with_source_inspection(dependencies);
         let source_phase = match task.kind {
             TaskKind::SourceReview => Some("source-only-quality"),
             TaskKind::SecurityAudit => Some("source-only-security"),
@@ -1707,7 +1719,7 @@ pub(super) fn execute_review(
                     })?,
                 );
             }
-            let mut evidence = scope.comparison(intent, task, &observed.report);
+            let mut evidence = scope.comparison(intent, task, &observed.report, &redactions)?;
             evidence.add("component_path", serde_json::json!(context.component_path));
             if let Some(scopes) = verification_scopes {
                 require_current_verification_scopes(source_tree, scopes).map_err(|error| {
@@ -1908,19 +1920,20 @@ struct SourceSnapshot {
     files: BTreeMap<String, String>,
 }
 
+pub(super) fn review_source_digest(source: TaskSource<'_>) -> Result<String> {
+    Ok(source_snapshot(source)?.digest)
+}
+
 fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
     let mut budget = ScopeHashBudget::default();
-    let mut pending = vec![
-        (source.component_dir.join("src"), 0),
-        (source.component_dir.join("tests"), 0),
-    ];
+    let mut pending = vec![(source.component_dir.to_path_buf(), 0, false)];
     let suite = crate::contract_tests::root(source.project_dir, source.component_dir)?;
     if let Some(suite) = &suite {
-        pending.push((suite.clone(), 0));
+        pending.push((suite.clone(), 0, true));
     }
     let mut identities = BTreeMap::new();
     let mut files = BTreeMap::new();
-    while let Some((path, depth)) = pending.pop() {
+    while let Some((path, depth, external)) = pending.pop() {
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -1932,6 +1945,10 @@ fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
                 });
             }
         };
+        let local = path.strip_prefix(source.component_dir).ok();
+        if !external && !metadata.is_dir() && !local.is_some_and(review_source_file) {
+            continue;
+        }
         if is_link_like(&metadata) || depth > MAX_SCOPE_DEPTH {
             return Err(journal_error(
                 &path,
@@ -1939,17 +1956,28 @@ fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
             ));
         }
         if metadata.is_dir() {
-            let entries = scope_entries(&path, &mut budget, suite.as_ref() == Some(&path))?;
-            if entries.iter().any(|(name, _)| {
-                matches!(
-                    name.as_str(),
-                    "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md" | "TODOS.yaml" | "IMPL.md"
-                )
-            }) {
+            let entries = scope_entries(&path, &mut budget, external)?;
+            if depth > 0
+                && entries.iter().any(|(name, _)| {
+                    matches!(
+                        name.as_str(),
+                        "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md" | "TODOS.yaml" | "IMPL.md"
+                    )
+                })
+            {
                 continue;
             }
-            for (_, child) in entries {
-                pending.push((child, depth + 1));
+            for (name, child) in entries {
+                if name.starts_with('.')
+                    || matches!(
+                        name.as_str(),
+                        "target" | "node_modules" | "vendor" | "dist" | "__pycache__"
+                    )
+                    || (!external && suite.as_ref() == Some(&child))
+                {
+                    continue;
+                }
+                pending.push((child, depth + 1, external));
             }
         } else {
             let name = path
@@ -1971,10 +1999,7 @@ fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
                 continue;
             }
             let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
-            let root = if suite
-                .as_ref()
-                .is_some_and(|suite| crate::contract_tests::immediate_file(suite, &path))
-            {
+            let root = if external {
                 source.project_dir
             } else {
                 source.component_dir
@@ -1985,7 +2010,14 @@ fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
             let relative = relative
                 .to_str()
                 .ok_or_else(|| journal_error(&path, "review path is not UTF-8"))?;
-            identities.insert(relative.to_owned(), digest(&bytes));
+            if identities
+                .insert(relative.to_owned(), digest(&bytes))
+                .is_some()
+            {
+                return Err(review_evidence_error(format!(
+                    "component and external contract source have the same review path `{relative}`"
+                )));
+            }
             if let Ok(text) = String::from_utf8(bytes) {
                 files.insert(relative.to_owned(), text);
             }
@@ -1995,6 +2027,67 @@ fn source_snapshot(source: TaskSource<'_>) -> Result<SourceSnapshot> {
         digest: digest(serde_json::json!(identities).to_string().as_bytes()),
         files,
     })
+}
+
+fn review_source_file(relative: &Path) -> bool {
+    let scope = relative
+        .components()
+        .next()
+        .and_then(|part| part.as_os_str().to_str());
+    if matches!(
+        scope,
+        Some(
+            "src"
+                | "tests"
+                | "benches"
+                | "examples"
+                | "include"
+                | "lib"
+                | "app"
+                | "cmd"
+                | "internal"
+                | "pkg"
+                | "scripts"
+        )
+    ) {
+        return true;
+    }
+    let name = relative.file_name().and_then(|name| name.to_str());
+    matches!(
+        name,
+        Some(
+            "Cargo.toml"
+                | "CMakeLists.txt"
+                | "Makefile"
+                | "go.mod"
+                | "package.json"
+                | "pyproject.toml"
+        )
+    ) || matches!(
+        relative.extension().and_then(|ext| ext.to_str()),
+        Some(
+            "rs" | "go"
+                | "py"
+                | "pyi"
+                | "js"
+                | "jsx"
+                | "mjs"
+                | "cjs"
+                | "ts"
+                | "tsx"
+                | "mts"
+                | "cts"
+                | "c"
+                | "h"
+                | "cc"
+                | "cpp"
+                | "cxx"
+                | "hh"
+                | "hpp"
+                | "hxx"
+                | "cmake"
+        )
+    )
 }
 
 #[cfg(test)]

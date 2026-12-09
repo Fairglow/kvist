@@ -25,6 +25,7 @@ struct Receipt {
     authentication_tag: String,
 }
 
+#[cfg(test)]
 pub(super) fn prepare(
     project_dir: &Path,
     input: Capture,
@@ -33,17 +34,6 @@ pub(super) fn prepare(
     review: IntentReview,
 ) -> Result<Plan> {
     let context = context_for(project_dir, &input.component)?;
-    let fresh = capture(
-        project_dir,
-        &input.component,
-        Some(input.paused()?.public_id()),
-    )?;
-    if encode(&fresh)? != encode(&input)? {
-        return Err(fail(
-            &context.component_dir,
-            "captured inputs are stale or inconsistent; capture again",
-        ));
-    }
     let at = now()?;
     let disposition = draft.disposition;
     let changes = tasks::outputs(&context, &input, draft, &at)?;
@@ -240,7 +230,7 @@ pub(super) fn load_plan(project_dir: &Path, component: &Path, id: &str) -> Resul
     load(&context, id, &secret)
 }
 
-fn load(context: &TaskContext, id: &str, secret: &[u8]) -> Result<Plan> {
+pub(super) fn load(context: &TaskContext, id: &str, secret: &[u8]) -> Result<Plan> {
     if !valid_id(id) {
         return Err(fail(
             &context.component_dir,
@@ -283,6 +273,14 @@ fn journal(context: &TaskContext, secret: &[u8]) -> Result<Option<Journal>> {
     }
     validate_plan(&journal.plan, secret, context, &journal.plan.id)?;
     Ok(Some(journal))
+}
+
+pub(super) fn permits_retry(context: &TaskContext, id: &str, approval: &str) -> Result<bool> {
+    let secret = existing_secret()?;
+    let Some(pending) = journal(context, &secret)? else {
+        return Ok(false);
+    };
+    Ok(pending.plan.id == id && equal(&pending.plan.approval, approval))
 }
 
 fn save_journal(

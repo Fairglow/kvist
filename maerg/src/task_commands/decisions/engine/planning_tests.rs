@@ -123,6 +123,32 @@ fn standalone_preflight_rejects_unknown_references_and_model_owned_state() {
 }
 
 #[test]
+fn invalid_draft_never_reaches_advisory_review() {
+    let fixture = Fixture::new();
+    fs::write(fixture.project.path().join("Cargo.lock"), "version = 4\n").unwrap();
+    let mut body = draft("REQUIREMENTS.md#Functional-requirements");
+    body["items"][0]["requirements"] = json!([]);
+    let mut calls = Vec::new();
+    let result = super::super::super::planning::stage_with(
+        fixture.project.path(),
+        Path::new("."),
+        Some("Distinguish empty queues"),
+        None,
+        None,
+        |_, _, phase, _, _| {
+            calls.push(phase);
+            Ok(body.to_string())
+        },
+    );
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("needs a local REQUIREMENTS.md locator"),
+        "{error}"
+    );
+    assert_eq!(calls, ["decision-queue-plan"]);
+}
+
+#[test]
 fn standalone_apply_rejects_drift_and_preserves_a_paused_task() {
     let fixture = Fixture::new();
     let before = fixture.input().queue;

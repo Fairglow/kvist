@@ -3,19 +3,19 @@ use super::*;
 /// Required-component command surface for discussion and exact application.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Action {
-    /// List short response numbers and their exact command expansions.
+    /// List current numbered choices and exact approvals.
     Actions,
     /// Invoke a displayed response exactly; its number authorizes its labelled effect.
     Do {
         #[arg(value_name = "RESPONSE_NUMBER", value_parser = clap::value_parser!(u32).range(1..))]
         number: u32,
     },
-    /// Inspect the pause, retained evidence, and response instructions.
+    /// Inspect the current pause without invoking a model.
     Show {
         #[arg(value_name = "TASK_ID")]
         task_id: Option<String>,
     },
-    /// Ask a bounded agent to prepare structured advisory alternatives.
+    /// Show current alternatives or generate them for the current pause.
     Options {
         #[arg(long, value_name = "TASK_ID")]
         task: Option<String>,

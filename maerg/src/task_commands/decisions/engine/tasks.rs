@@ -8,7 +8,7 @@ pub(in crate::task_commands::decisions) struct Changes {
     pub rationale: String,
 }
 
-pub(super) fn outputs(
+pub(in crate::task_commands::decisions) fn outputs(
     context: &TaskContext,
     input: &Capture,
     draft: Draft,

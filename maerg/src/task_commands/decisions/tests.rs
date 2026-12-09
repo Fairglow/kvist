@@ -66,14 +66,23 @@ fn concurrent_support_does_not_drop_history_or_change_controlled_files() {
             answer: "Advisory reason.".into(),
         }],
     };
-    save_support(&context, "discussion", &conversation, "# Discussion", None).unwrap();
+    save_support(
+        &context,
+        "discussion",
+        &conversation,
+        "# Discussion",
+        None,
+        || Ok(()),
+    )
+    .unwrap();
     assert!(
         save_support(
             &context,
             "discussion",
             &conversation,
             "# Stale answer",
-            None
+            None,
+            || Ok(())
         )
         .is_err()
     );

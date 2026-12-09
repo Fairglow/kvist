@@ -128,8 +128,10 @@ pub(super) fn stage_with(
         ));
     }
     meaningful(&draft.rationale, "task rationale", 8192)?;
+    progress("Validating the draft");
     let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let changes = engine::queue_changes(&context, &input, draft, &at)?;
+    engine::verify_input(&context, &input)?;
     let review = if let Some(reason) = exception {
         IntentReview {
             report: reason.to_owned(),
@@ -179,15 +181,7 @@ pub(super) fn stage_with(
         at,
     )?;
     let plan_path = plan_markdown(project_dir, component, &plan.id)?;
-    let exact = format!(
-        "kvist task apply {} {} --approve {}",
-        shell_token(&component.to_string_lossy()),
-        plan.id,
-        plan.approval
-    );
-    let actions = engine::shortcuts::plan(&context, &plan).map_err(|error| {
-        decision_error(&format!("Plan retained at `{}` but numbered approval could not be published: {error}. After review, use `{exact}`.", plan_path.display()))
-    })?;
+    let actions = engine::shortcuts::plan(&context, &plan)?;
     Ok(Output {
         message: format!(
             "{}\n\nReview the schedule above or revise your idea and stage another plan. Staging changed no controlled files.{}",

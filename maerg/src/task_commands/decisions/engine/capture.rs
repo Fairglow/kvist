@@ -390,6 +390,16 @@ fn snapshot(context: &TaskContext, decision: bool) -> Result<Snapshot> {
             &mut bindings,
         )?;
     }
+    if decision {
+        bindings.insert(
+            "verification/scopes".into(),
+            digest(encode(&verification_source_scopes(context.source())?)?.as_bytes()),
+        );
+        bindings.insert(
+            "review/source".into(),
+            super::super::super::continuous::review_source_digest(context.source())?,
+        );
+    }
     Ok((queue, files, bindings, budget))
 }
 
@@ -500,6 +510,10 @@ pub(super) fn verify(
     // and documents have reached known post-state bytes.
     if input.task.is_some() {
         decision_context(context, &capture_id(input)?, &mut budget, &mut bindings)?;
+        if recovery && !input.bindings.contains_key("verification/scopes") {
+            // An interrupted transaction can only finish the exact prior capture.
+            bindings.remove("verification/scopes");
+        }
     }
     if bindings != input.bindings {
         return Err(fail(

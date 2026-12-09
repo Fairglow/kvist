@@ -3409,7 +3409,7 @@ tasks:
     purpose: "Make Blad a faithful, highlighted viewer for complete source and data files without changing their meaning or layout."
     expected_outcome: "With color enabled, JSON, TOML, YAML (.yaml and .yml), Rust, Go, C, C++, JavaScript and unified .diff/.patch samples are visibly styled. All other bundled syntect syntaxes remain selectable. A recognized file is treated as one document in its selected language, including multiline constructs; indentation, blank lines, comments, punctuation and Markdown-looking text stay literal. No parser-driven reserialization or indentation changes. Explicit syntax still wins, known extensions precede shebangs, unsupported input remains inert, and existing wrapping, line numbers, color-off behavior and Markdown stay intact."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "blad-diff-log-contract-tests"
       - "blad-polyglot-source-contract-tests"
@@ -3431,8 +3431,8 @@ tasks:
       - "src/viewer.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-09T18:45:51Z"
-      completed_at: null
+      updated_at: "2026-12-09T20:05:49Z"
+      completed_at: "2026-12-09T20:05:49Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3444,7 +3444,7 @@ tasks:
     purpose: "Catch regressions missed by selector-only and fenced-code fixtures."
     expected_outcome: "All named example formats have meaningful token styles, not just an ANSI reset or uniform color. Stripping SGR leaves original layout (apart from documented display policies such as wrapping), including on the Rust reproducer. Unknown/plain input and real Markdown retain their existing behavior."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "blad-polyglot-files-implement-code"
     requirements:
@@ -3461,8 +3461,8 @@ tasks:
       - "tests/pty.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-09T13:30:56Z"
-      completed_at: null
+      updated_at: "2026-12-09T20:09:33Z"
+      completed_at: "2026-12-09T20:09:33Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-polyglot-files-source-review"
@@ -3473,7 +3473,7 @@ tasks:
     purpose: "Find regressions or duplicated routing before acceptance."
     expected_outcome: "Source review reports concrete findings or evidence limits for each rendering route and any follow-up needed."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-polyglot-files-contract-tests"
     requirements:
@@ -3482,8 +3482,8 @@ tasks:
       - "REQUIREMENTS.md#R-006"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-09T12:45:57Z"
-      completed_at: null
+      updated_at: "2026-12-09T20:13:12Z"
+      completed_at: "2026-12-09T20:13:12Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-polyglot-files-security-audit"
@@ -3494,7 +3494,7 @@ tasks:
     purpose: "Keep polyglot viewing inert for untrusted files."
     expected_outcome: "Audit identifies verified boundaries, gaps and required follow-up with source and test evidence."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-polyglot-files-source-review"
     requirements:
@@ -3503,8 +3503,8 @@ tasks:
       - "REQUIREMENTS.md#R-021"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-09T07:56:08Z"
-      completed_at: null
+      updated_at: "2026-12-09T20:19:17Z"
+      completed_at: "2026-12-09T20:19:17Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3527,7 +3527,7 @@ tasks:
       - "REQUIREMENTS.md#R-019"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-06T22:13:41Z"
+      updated_at: "2026-12-09T21:08:11Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3981,7 +3981,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in standalone Blad preferences and themes."
     expected_outcome: "A source review records findings on configuration precedence, theme lookup, and initialization errors and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-contract-tests"
       - "blad-xdg-config-isolate-malformed-layers"
@@ -3995,8 +3995,8 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-09T18:45:51Z"
-      completed_at: null
+      updated_at: "2026-12-09T19:01:12Z"
+      completed_at: "2026-12-09T19:01:12Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -4008,7 +4008,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for standalone Blad preferences and themes."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for standalone Blad preferences and themes."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "blad-xdg-config-source-review"
     requirements:
@@ -4017,8 +4017,8 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-09T19:09:21Z"
+      completed_at: "2026-12-09T19:09:21Z"
     blocked_reason: null
     recovery_state: null
   - id: "blad-xdg-config-compliance-review"
@@ -4038,7 +4038,7 @@ tasks:
       - "REQUIREMENTS.md#R-023"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-09T21:08:11Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

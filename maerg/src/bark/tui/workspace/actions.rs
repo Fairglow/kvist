@@ -152,6 +152,31 @@ impl Workspace {
             }
             return self.start_task_run(arguments, progress);
         }
+        if matches!(
+            command,
+            Some(
+                cli::Command::Decision {
+                    command: Some(
+                        crate::task_commands::decisions::Action::Options { .. }
+                            | crate::task_commands::decisions::Action::Discuss { .. }
+                            | crate::task_commands::decisions::Action::Plan { .. }
+                            | crate::task_commands::decisions::Action::Do { .. }
+                            | crate::task_commands::decisions::Action::Apply { .. }
+                    ),
+                    ..
+                } | cli::Command::Task {
+                    command: cli::TaskCommand::Plan { .. }
+                }
+            )
+        ) {
+            let feed = crate::workspace_feed::Reader::new()?;
+            self.start_command(arguments, Some(feed.path()))?;
+            self.task_skott = super::TaskView::default();
+            self.task_skott.feed = Some(feed);
+            self.task_skott.shown = true;
+            self.task_skott.start_decision();
+            return Ok(());
+        }
         self.start(arguments)
     }
 

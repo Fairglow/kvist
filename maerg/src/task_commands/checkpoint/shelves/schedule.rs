@@ -590,13 +590,8 @@ fn verify_replay(
         .sandbox
         .as_ref()
         .ok_or_else(|| fail("sandbox is not configured for replay verification"))?;
-    let probe = crate::sandbox::ensure_available(
-        sandbox,
-        project,
-        config.vcs,
-        &runner,
-        &approval.backend(),
-    )?;
+    let backend = approval.backend();
+    let probe = crate::sandbox::ensure_available(sandbox, project, config.vcs, &runner, &backend)?;
     let mut verified = Vec::new();
     let redactions = evidence_redactions(config);
     for (task, attempt_id) in tasks {
@@ -629,6 +624,12 @@ fn verify_replay(
                         mode,
                         probe: &probe,
                         policy_identity: &store.binding.policy,
+                        cargo_admission: crate::vendor_command::ProtectedCargoAdmission {
+                            vcs: config.vcs,
+                            runner: &runner,
+                            backend: &backend,
+                            policy_identity: &store.binding.policy,
+                        },
                     },
                 )
             })

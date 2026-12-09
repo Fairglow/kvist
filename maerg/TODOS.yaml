@@ -10,6 +10,77 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "current-decisions-review-evidence-implementation"
+    item: "current-decisions-review-evidence"
+    title: "Keep decisions current and equip independent reviewers"
+    description: "Filter decision responses by live capture, validate drafts before review, expose read-only source and locked dependency inspection, collect current linked review evidence, and report decision progress in the workspace."
+    context: "Preserve exact approval and source-blind comparison; refresh evidence before considering follow-up work."
+    purpose: "Prevent obsolete offers and avoid blocking work due only to incomplete review input."
+    expected_outcome: "Stale response numbers are absent and cannot be reused, malformed plans never reach advisory review, and source-aware review can inspect files without authority to change them."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT", "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
+    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "current-decisions-review-evidence-contract-tests"
+    item: "current-decisions-review-evidence"
+    title: "Verify current decision responses at the public boundary"
+    description: "Stage a plan against a paused fixture, change its inputs, and exercise show, actions and numbered dispatch; verify no stale approval is offered or applied."
+    context: "Use the published commands and an isolated project, without live inference."
+    purpose: "Pin the operator-visible freshness and exact-approval guarantees."
+    expected_outcome: "Current responses are selectable, changed inputs remove them, and a saved brief is available without model access."
+    kind: contract-test
+    status: pending
+    depends_on: ["current-decisions-review-evidence-implementation"]
+    requirements: ["REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
+    regression_tests: ["decision_responses_only_offer_current_approvals"]
+    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "current-decisions-review-evidence-source-review"
+    item: "current-decisions-review-evidence"
+    title: "Review decision freshness and evidence collection"
+    description: "Inspect workflow guards, model dispatch order, evidence attribution and user-visible progress."
+    context: "Compare the implementation and verification evidence without changing either."
+    purpose: "Find material regressions before auditing the boundary."
+    expected_outcome: "Independent findings identify concrete issues or coverage limits."
+    kind: source-review
+    status: pending
+    depends_on: ["current-decisions-review-evidence-contract-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
+    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "current-decisions-review-evidence-security-audit"
+    item: "current-decisions-review-evidence"
+    title: "Audit decision authority and read-only review scope"
+    description: "Check exact approval binding, read-only dependency scope and source-blind separation."
+    context: "Use source and verification evidence without granting new authority."
+    purpose: "Preserve approval and information boundaries."
+    expected_outcome: "The audit records supported boundaries and any gaps."
+    kind: security-audit
+    status: pending
+    depends_on: ["current-decisions-review-evidence-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
+    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
+  - id: "current-decisions-review-evidence-compliance-review"
+    item: "current-decisions-review-evidence"
+    title: "Compare current decision and review behavior with intent"
+    description: "Compare independent observations and current test evidence with the linked guarantees."
+    context: "Use source-blind comparison and retain discrepancies."
+    purpose: "Establish independently supported behavior without self-certification."
+    expected_outcome: "The comparison traces verified behavior and records unresolved discrepancies."
+    kind: compliance-review
+    status: pending
+    depends_on: ["current-decisions-review-evidence-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT", "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
+    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    blocked_reason: null
+    recovery_state: null
   - id: "detached-contract-fixture-retry-implementation"
     item: "detached-contract-fixture-retry"
     title: "Reverify an independently corrected detached contract fixture"

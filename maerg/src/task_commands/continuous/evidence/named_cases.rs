@@ -12,7 +12,7 @@ impl Scope {
         task: &Task,
         options: &ReviewOptions<'_>,
         snapshot: (&str, &Value),
-        log: &Path,
+        (log, cancellation): (&Path, &sav::CancellationToken),
     ) -> Result<()> {
         let (source_digest, scopes) = snapshot;
         let queue = read_queue(&context.component_dir)?;
@@ -61,51 +61,75 @@ impl Scope {
             })
         };
         require_snapshot()?;
-        let mut budget = ReviewEvidence::new(BTreeMap::new());
-        for prior in prerequisites {
+        let mut logs = BTreeMap::new();
+        let mut missing = Vec::new();
+        for prior in &prerequisites {
             let replay = options
                 .reverified
                 .iter()
-                .find(|entry| entry.task_id == prior.id && &entry.source_scopes == scopes)
-                .and_then(|entry| entry.named_contract_log.as_ref().map(|log| (entry, log)));
-            let (command, verification_log) = if let Some((fresh, log)) = replay
+                .find(|entry| entry.task_id == prior.id && &entry.source_scopes == scopes);
+            if let Some((fresh, log)) =
+                replay.and_then(|entry| entry.named_contract_log.as_ref().map(|log| (entry, log)))
                 && verification_log::is_retained(context, log)?
             {
-                (fresh.command.clone(), log.clone())
+                logs.insert(prior.id.as_str(), (fresh.command.clone(), log.clone()));
             } else {
-                eprintln!(
-                    "Refreshing current public-contract evidence for `{}` before review...",
-                    prior.public_id()
-                );
-                let result = verify_task_controlled(
-                    &context.component_path,
-                    prior,
-                    &context.project_dir,
-                    config,
-                    options.probe,
-                    options.policy_identity,
-                    &mut crate::sandbox::CargoParallelism::Normal,
-                    None,
-                    options.mode,
-                    false,
-                    true,
-                    require_snapshot,
-                );
-                if verification_interrupted(&result) || sav::take_interrupted() {
-                    return Err(KvistError::ReviewCancelled {
-                        log: log.to_path_buf(),
-                    });
-                }
-                let result = result?;
-                require_green(config, &result).map_err(|error| hold(format!(
-                    "current public-contract verification for `{}` did not pass; fix the cause and retry: {error}",
-                    prior.public_id()
-                )))?;
-                require_snapshot()?;
-                let log = verification_log::retain_named_contract(context, &prior.id, &result)?;
-                (result.command, log)
-            };
+                missing.push(*prior);
+            }
+        }
+        if let Some(first) = missing.first() {
+            let mut combined = (*first).clone();
+            combined.regression_tests = missing
+                .iter()
+                .flat_map(|prior| prior.regression_tests.iter().cloned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            eprintln!(
+                "Refreshing current public-contract evidence: {} case(s) for `{}`.",
+                combined.regression_tests.len(),
+                task.public_id()
+            );
+            let result = verify_task_controlled(
+                &context.component_path,
+                &combined,
+                &context.project_dir,
+                config,
+                options.probe,
+                options.policy_identity,
+                &mut crate::sandbox::CargoParallelism::Normal,
+                Some(cancellation),
+                options.mode,
+                false,
+                true,
+                require_snapshot,
+            );
+            if verification_interrupted(&result) || sav::take_interrupted() {
+                return Err(KvistError::ReviewCancelled {
+                    log: log.to_path_buf(),
+                });
+            }
+            let result = result?;
+            require_green(config, &result).map_err(|error| hold(format!(
+                "current public-contract verification for `{}` did not pass; fix the cause and retry: {error}",
+                task.public_id()
+            )))?;
+            require_snapshot()?;
+            let log = verification_log::retain_named_contract(context, &task.id, &result)?;
+            for prior in missing {
+                logs.insert(prior.id.as_str(), (result.command.clone(), log.clone()));
+            }
+        }
+        let mut budget = ReviewEvidence::new(BTreeMap::new());
+        let mut recorded = BTreeSet::new();
+        for prior in prerequisites {
+            let (command, verification_log) = logs
+                .get(prior.id.as_str())
+                .ok_or_else(|| hold(format!("no current verifier receipt for `{}`", prior.id)))?;
             for name in &prior.regression_tests {
+                if !recorded.insert(name) {
+                    continue;
+                }
                 let case = cases.found.get(name).ok_or_else(|| {
                     hold(format!("no complete external assertion body for `{name}`"))
                 })?;
@@ -171,6 +195,17 @@ fn contract_prerequisites<'a>(queue: &'a TaskQueue, review: &Task) -> Result<Vec
             pending.extend(prior.depends_on.iter().map(String::as_str));
         }
     }
+    let direct: BTreeSet<_> = cases.iter().map(|task| task.id.as_str()).collect();
+    cases.extend(queue.tasks.iter().filter(|prior| {
+        prior.kind == TaskKind::ContractTest
+            && prior.status == TaskStatus::Completed
+            && !prior.regression_tests.is_empty()
+            && !direct.contains(prior.id.as_str())
+            && prior
+                .requirements
+                .iter()
+                .any(|locator| review.requirements.contains(locator))
+    }));
     Ok(cases)
 }
 

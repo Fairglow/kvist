@@ -569,7 +569,7 @@ fn dynamic_values(
         ValueDomain::DecisionResponse => scope
             .component
             .as_ref()
-            .and_then(|component| state.decision_actions.get(component))
+            .map(|component| state.decision_responses(component))
             .into_iter()
             .flatten()
             .map(|action| ValueCandidate {

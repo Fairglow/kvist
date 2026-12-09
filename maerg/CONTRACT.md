@@ -176,13 +176,18 @@ all capitals.
   sessions do not receive the view. A successful inspection replenishes the
   consecutive malformed-read allowance; rejected batches still execute no
   sibling writes.
-  Independent Rust reviews receive the complete named public-contract cases and
-  current passing verifier receipts. A receipt identifies the package,
+  Source-aware reviewers can list, read and search the complete in-scope
+  source and locally provisioned locked dependencies through read-only
+  inspections. They cannot edit or execute anything. Independent Rust reviews
+  receive the relevant named cases and current passing verifier receipts,
+  including cases from other completed deliveries that cover the same clauses.
+  A receipt identifies the package,
   manifest, test target and entry file, exact case, reviewed snapshot, command,
   and component-relative verification log. Historical results identify any
   differing tracked input scopes and cannot override a current receipt. If
   required evidence cannot be collected, the phase is held for verification,
-  not queued for arbitration. Compliance comparison remains source-blind.
+  not queued for arbitration. Compliance comparison receives the linked
+  clauses and remains source-blind.
   Protected Rust verification runs portable checks inside Galla with a fixed
   test `PATH`. Missing required runtime utilities are reported before model
   dispatch. Checks that launch real Galla run separately on an outer Linux
@@ -283,17 +288,19 @@ by retirement of its private workspace.
 ### Sovra Decision Interface
 
 - **`kvist decision <COMPONENT_DIR> show`**: Displays the active blocker or pause
-  state for tasks in `awaiting-decision`.
-- **`kvist decision <COMPONENT_DIR> options`**: Generates comparative, structured
-  solution options with trade-off analysis.
+  state and any current numbered responses without inference.
+- **`kvist decision <COMPONENT_DIR> options`**: Displays current comparative
+  options or generates them for the current pause when needed.
 - **`kvist decision <COMPONENT_DIR> discuss <MESSAGE>`**: Appends operator guidance
   and deliberation to the decision thread.
 - **`kvist decision <COMPONENT_DIR> plan [--option ID | --guidance TEXT]`**: Stages a
   frozen, hash-bound action plan modifying intent documents or queues.
-- **`kvist decision <COMPONENT_DIR> actions`**: Lists available staged action plans
-  with assigned stable decision numbers.
-- **`kvist decision <COMPONENT_DIR> do <NUMBER>`**: Executes the selected staged
-  plan by number, updating documents and transitioning task state.
+- **`kvist decision <COMPONENT_DIR> actions`**: Lists only current choices and
+  exact approvals with stable decision numbers. Retained history is not offered
+  for selection.
+- **`kvist decision <COMPONENT_DIR> do <NUMBER>`**: Invokes the exact current
+  choice or approval. If inputs changed since display, it refuses without
+  substituting a different action.
 - **`kvist decision <COMPONENT_DIR> apply <PLAN_ID> --approve <SHA256>`**: Explicit
   hash-verified plan application interface.
 

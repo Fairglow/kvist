@@ -155,7 +155,11 @@ impl Scope {
         })
     }
 
-    pub(super) fn source(&self, files: BTreeMap<String, String>) -> ReviewEvidence {
+    pub(super) fn source(
+        &self,
+        files: BTreeMap<String, String>,
+        redactions: &[String],
+    ) -> ReviewEvidence {
         let mut evidence = ReviewEvidence::new(files);
         self.add_named_cases(&mut evidence);
         let hints = self.hints.to_ascii_lowercase();
@@ -181,14 +185,18 @@ impl Scope {
             evidence.add(
                 "source_paths",
                 serde_json::json!({
-                    "path":path, "lines":evidence.files()[&path].lines().count(),
+                    "path":crate::presentation::redact(&path, redactions),
+                    "lines":evidence.files()[&path].lines().count(),
                 }),
             );
         }
-        evidence.add("coverage", serde_json::json!({
-            "source_files_in_snapshot":total,
-            "note":"Only a prioritized path map is shown. Request exact lines before drawing source conclusions.",
-        }));
+        evidence.add(
+            "coverage",
+            serde_json::json!({
+                "source_files_in_snapshot":total,
+                "note":"This is a starting map. List, search and read the full snapshot as needed.",
+            }),
+        );
         self.add_verification(&mut evidence);
         evidence
     }
@@ -198,28 +206,47 @@ impl Scope {
         mut files: BTreeMap<String, String>,
         task: &Task,
         observed: &str,
-    ) -> ReviewEvidence {
+        redactions: &[String],
+    ) -> Result<ReviewEvidence> {
         let index = LocatorIndex::new(
             files
                 .iter()
                 .map(|(name, text)| (name.as_str(), text.as_str())),
         );
         let mut evidence = ReviewEvidence::new(BTreeMap::new());
-        self.add_named_cases(&mut evidence);
-        for reference in task
-            .requirements
-            .iter()
-            .filter(|reference| reference.len() <= 256)
-            .take(8)
-        {
-            let resolved = index.resolve(reference);
-            let location = resolved.and_then(|start| {
-                let (name, _) = reference.split_once('#')?;
-                Some(serde_json::json!({"reference":reference,"path":name,"start_line":start}))
+        for reference in &task.requirements {
+            let clause = reference.split_once('#').and_then(|(name, _)| {
+                let (start, text) = index.clause(reference, files.get(name)?)?;
+                Some(serde_json::json!({
+                    "reference":reference, "path":name, "start_line":start,
+                    "text": crate::presentation::redact(&text, redactions),
+                }))
             });
-            evidence.add("linked_clauses", location.unwrap_or_else(|| {
-                serde_json::json!({"reference":reference,"error":"no unique intent locator found"})
-            }));
+            let clause = match clause {
+                Some(clause) => clause,
+                None if task.item.is_none() => {
+                    serde_json::json!({"reference":reference,"error":"no unique intent locator found"})
+                }
+                None => {
+                    return Err(KvistError::ReviewVerificationHold {
+                        reason: format!(
+                            "resolve the missing or ambiguous intent clause `{reference}` before comparison"
+                        ),
+                    });
+                }
+            };
+            if !evidence.add_if_fits("linked_clauses", clause) {
+                return Err(KvistError::ReviewVerificationHold {
+                    reason: "linked intent clauses exceed the review evidence budget; narrow the linked scope before comparison".into(),
+                });
+            }
+        }
+        for case in self.named_cases() {
+            if !evidence.add_if_fits("named_contract_verification", case.clone()) {
+                return Err(KvistError::ReviewVerificationHold {
+                    reason: "linked clauses and current public-contract cases exceed the review evidence budget".into(),
+                });
+            }
         }
         for (path, contents) in &files {
             evidence.add(
@@ -233,7 +260,7 @@ impl Scope {
         );
         files.insert("OBSERVATION.md".into(), observed.to_owned());
         self.add_verification(&mut evidence);
-        evidence.with_files(files)
+        Ok(evidence.with_files(files))
     }
 
     fn add_verification(&self, evidence: &mut ReviewEvidence) {

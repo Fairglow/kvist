@@ -124,9 +124,15 @@ paused tasks, options deliberation, and deterministic scheduling.
    documents, contracts, and queues.
 5. **Numbered Execution**: Sovra MUST expose stable, numbered action choices
    (`kvist decision <DIR> do <N>`) allowing the human operator to authorize and
-   apply staged plans without manually copying hash digests.
+   apply staged plans without manually copying hash digests. Active views and
+   completion MUST omit expired options and approvals. Recheck at selection
+   time without substituting a different option or approval.
 6. **Deterministic Scheduling**: Dependent tasks MUST remain blocked until the
    parent decision plan is explicitly approved and applied by the operator.
+7. **Responsive decision support**: Inspecting a blocker MUST return its saved
+   brief without inference. Validate a proposed draft before advisory review.
+   Model-backed commands MUST make their current stage and elapsed activity
+   visible in the workspace, separately from the result and diagnostics.
 
 ### REQ-FORMA-PROPOSAL-LIFECYCLE
 
@@ -457,8 +463,10 @@ discard, and resumed and fresh work checkpoint at the same frequency.
     Detached handoffs retain their stricter projection rules.
 11. **Current review evidence**: Before independent comparison, collect the
     complete assertions and current passing results for named public-contract
-    prerequisite cases. Reuse matching evidence or rerun approved verification
-    against the review snapshot. Attribute each Rust case to the Cargo package,
+    prerequisite cases and related completed deliveries with matching clauses.
+    Supply the text of every linked intent clause to the comparator. Reuse
+    matching evidence or rerun approved verification against the review
+    snapshot. Attribute each Rust case to the Cargo package,
     registered test target and entry file, reviewed snapshot, and retained
     verifier log. Identify the changed verification inputs on stale historical
     results. Missing, ambiguous, failed, or over-budget evidence MUST produce
@@ -497,8 +505,8 @@ discard, and resumed and fresh work checkpoint at the same frequency.
    report the required human action. If the task is safely reconciled as
    blocked, continue independent ready work without changing manifests,
    provisioning on the host, or overriding shared readiness failures.
-5. **Dependency source inspection**: Protected implementation and white-box
-   test agents MUST be able to list, read and search the source and API
+5. **Dependency source inspection**: Protected implementation, white-box
+   test and source-review agents MUST be able to list, read and search the source and API
    documentation shipped with the project's locally provisioned locked
    dependencies. This applies to every supported offline backend, not only
    Rust. If a distribution ships only compiled code, expose the headers and
@@ -508,6 +516,8 @@ discard, and resumed and fresh work checkpoint at the same frequency.
    Report missing material with a host provisioning action instead of fetching
    it during a task. Do not rely on task brief text or copy a third-party API
    into the consumer's contract. Source-blind phases MUST NOT receive the view.
+   Source-aware review MUST also be able to discover and page through the
+   complete in-scope implementation and tests, without write or execution authority.
 6. **Read argument recovery**: A successfully delivered broker inspection
    MUST restore the bounded allowance for successive malformed read batches.
    Missing files, failed reads, rejected batches and context restarts MUST NOT

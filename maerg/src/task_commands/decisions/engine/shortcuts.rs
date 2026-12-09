@@ -105,8 +105,8 @@ fn expansion(component_path: &Path, command: &Command) -> String {
         Command::Schedule { plan_id, approval } => format!(
             "kvist task apply {} {} --approve {}",
             shell_token(&component_path.to_string_lossy()),
-            quote(plan_id),
-            quote(approval),
+            shell_token(plan_id),
+            shell_token(approval),
         ),
     }
 }
@@ -117,16 +117,23 @@ fn response(context: &TaskContext, number: u32, command: &Command) -> ResponseAc
             format!("Prepare {title} ({task}); no controlled edits")
         }
         Command::ApplyPlan {
-            task, continue_run, ..
+            task,
+            plan_id,
+            continue_run,
+            ..
         } => format!(
-            "Approve exact plan for {task}{}",
+            "Approve plan {} for {task}{}",
+            plan_id.chars().take(12).collect::<String>(),
             if *continue_run {
                 " and continue ordinary execution"
             } else {
                 "; stop after application"
             },
         ),
-        Command::Schedule { .. } => "Approve exact schedule; do not run tasks".into(),
+        Command::Schedule { plan_id, .. } => format!(
+            "Approve schedule {}; do not run tasks",
+            plan_id.chars().take(12).collect::<String>(),
+        ),
     };
     ResponseAction {
         number,
@@ -135,42 +142,148 @@ fn response(context: &TaskContext, number: u32, command: &Command) -> ResponseAc
     }
 }
 
+struct Active<'a> {
+    context: &'a TaskContext,
+    directory: PathBuf,
+    phases: BTreeSet<String>,
+    captures: BTreeMap<Option<String>, Capture>,
+}
+
+impl<'a> Active<'a> {
+    fn open(context: &'a TaskContext) -> Result<Option<Self>> {
+        let directory = context.component_dir.join(DIRECTORY);
+        if exists(&directory.join("pending.json"))? || exists(&TaskLock::task_lock_path(context)?)?
+        {
+            return Ok(None);
+        }
+        let queue = read_queue(&context.component_dir)?;
+        let phases = crate::task_queue::current_phases(&queue.tasks)
+            .into_iter()
+            .filter(|task| {
+                matches!(
+                    task.status,
+                    TaskStatus::Blocked | TaskStatus::AwaitingDecision
+                )
+            })
+            .map(|task| task.public_id().to_owned())
+            .collect();
+        Ok(Some(Self {
+            context,
+            directory,
+            phases,
+            captures: BTreeMap::new(),
+        }))
+    }
+
+    fn capture(&mut self, scope: Option<&str>) -> Result<Option<&Capture>> {
+        if scope.is_some_and(|task| !self.phases.contains(task)) {
+            return Ok(None);
+        }
+        let key = scope.map(str::to_owned);
+        let context = self.context;
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.captures.entry(key.clone())
+        {
+            let input = if let Some(task) = scope {
+                capture(&context.project_dir, &context.component_path, Some(task))?
+            } else {
+                capture_queue(&context.project_dir, &context.component_path)?
+            };
+            entry.insert(input);
+        }
+        Ok(self.captures.get(&key))
+    }
+
+    fn plan_is_current(&mut self, plan: &Plan) -> Result<bool> {
+        if exists(&self.directory.join(format!("{}.applied.json", plan.id)))? {
+            return Ok(false);
+        }
+        let scope = plan.input.task.as_ref().map(Task::public_id);
+        Ok(match self.capture(scope)? {
+            Some(input) => encode(input)? == encode(&plan.input)?,
+            None => false,
+        })
+    }
+
+    fn command_is_current(&mut self, command: &Command) -> Result<bool> {
+        match command {
+            Command::OptionPlan {
+                task,
+                catalog_digest,
+                option,
+                title,
+            } => {
+                let directory = self.directory.clone();
+                let Some(input) = self.capture(Some(task))? else {
+                    return Ok(false);
+                };
+                if input.bindings.get("decision-options") != Some(catalog_digest) {
+                    return Ok(false);
+                }
+                let path = directory.join(format!("{}.options.json", capture_id(input)?));
+                let text = read_text(&path)?;
+                if digest(text.as_bytes()) != *catalog_digest {
+                    return Ok(false);
+                }
+                let Some(catalog) = current_catalog(input, &text)? else {
+                    return Ok(false);
+                };
+                Ok(catalog
+                    .alternatives
+                    .options
+                    .iter()
+                    .any(|entry| entry.id == *option && entry.title == *title))
+            }
+            Command::ApplyPlan {
+                plan_id, approval, ..
+            }
+            | Command::Schedule { plan_id, approval } => {
+                if matches!(command, Command::ApplyPlan { task, .. } if !self.phases.contains(task))
+                    || exists(&self.directory.join(format!("{plan_id}.applied.json")))?
+                {
+                    return Ok(false);
+                }
+                let plan = transaction::load(self.context, plan_id, &existing_secret()?)?;
+                Ok(equal(&plan.approval, approval)
+                    && plan_commands(&plan).contains(command)
+                    && self.plan_is_current(&plan)?)
+            }
+        }
+    }
+}
+
 pub(in crate::task_commands::decisions) fn list(
     context: &TaskContext,
 ) -> Result<Vec<ResponseAction>> {
-    Ok(read(context)?
-        .map(|(registry, _)| {
-            registry
-                .actions
-                .iter()
-                .map(|(number, command)| response(context, *number, command))
-                .collect()
-        })
-        .unwrap_or_default())
+    current_responses(context, None)
 }
 
 pub(in crate::task_commands::decisions) fn list_for_task(
     context: &TaskContext,
     task_id: &str,
 ) -> Result<Vec<ResponseAction>> {
-    let directory = context.component_dir.join(DIRECTORY);
-    Ok(read(context)?
-        .map(|(registry, _)| {
-            registry
-                .actions
-                .iter()
-                .filter(|(_, command)| match command {
-                    Command::OptionPlan { task, .. } => task == task_id,
-                    Command::ApplyPlan { task, plan_id, .. } => {
-                        task == task_id
-                            && !directory.join(format!("{plan_id}.applied.json")).exists()
-                    }
-                    Command::Schedule { .. } => false,
-                })
-                .map(|(number, command)| response(context, *number, command))
-                .collect()
-        })
-        .unwrap_or_default())
+    current_responses(context, Some(task_id))
+}
+
+fn current_responses(context: &TaskContext, task_id: Option<&str>) -> Result<Vec<ResponseAction>> {
+    let Some((registry, _)) = read(context)? else {
+        return Ok(Vec::new());
+    };
+    let Some(mut active) = Active::open(context)? else {
+        return Ok(Vec::new());
+    };
+    let mut responses = Vec::new();
+    for (number, command) in registry.actions {
+        if task_id.is_some_and(|id| {
+            !matches!(&command,
+            Command::OptionPlan { task, .. } | Command::ApplyPlan { task, .. } if task == id)
+        }) {
+            continue;
+        }
+        if active.command_is_current(&command)? {
+            responses.push(response(context, number, &command));
+        }
+    }
+    Ok(responses)
 }
 
 fn register(context: &TaskContext, commands: Vec<Command>) -> Result<Vec<ResponseAction>> {
@@ -247,7 +360,8 @@ pub(in crate::task_commands::decisions) fn options(
     text: &str,
     task: &Task,
 ) -> Result<Vec<ResponseAction>> {
-    register(
+    let catalog_digest = digest(text.as_bytes());
+    register_current(
         context,
         catalog
             .alternatives
@@ -255,7 +369,7 @@ pub(in crate::task_commands::decisions) fn options(
             .iter()
             .map(|option| Command::OptionPlan {
                 task: task.public_id().to_owned(),
-                catalog_digest: digest(text.as_bytes()),
+                catalog_digest: catalog_digest.clone(),
                 option: option.id.clone(),
                 title: option.title.clone(),
             })
@@ -267,7 +381,24 @@ pub(in crate::task_commands::decisions) fn plan(
     context: &TaskContext,
     plan: &Plan,
 ) -> Result<Vec<ResponseAction>> {
-    register(context, plan_commands(plan))
+    register_current(context, plan_commands(plan))
+}
+
+fn register_current(context: &TaskContext, commands: Vec<Command>) -> Result<Vec<ResponseAction>> {
+    let responses = register(context, commands.clone())?;
+    let changed = || {
+        fail(
+            &context.component_dir,
+            "decision inputs changed before display; request choices for the current inputs",
+        )
+    };
+    let mut active = Active::open(context)?.ok_or_else(changed)?;
+    for command in &commands {
+        if !active.command_is_current(command)? {
+            return Err(changed());
+        }
+    }
+    Ok(responses)
 }
 
 fn plan_commands(plan: &Plan) -> Vec<Command> {
@@ -296,10 +427,9 @@ pub(in crate::task_commands::decisions) fn discover(
     if !exists(&directory)? {
         return Ok(Vec::new());
     }
-    // Exact recovery uses already retained responses; discovery must not publish while fenced.
-    if exists(&directory.join("pending.json"))? {
-        return list(context);
-    }
+    let Some(mut active) = Active::open(context)? else {
+        return Ok(Vec::new());
+    };
     safe_path(&directory, false)?;
     let mut ids = Vec::new();
     for (index, entry) in fs::read_dir(&directory)
@@ -329,12 +459,17 @@ pub(in crate::task_commands::decisions) fn discover(
     let mut commands = Vec::new();
     let mut bytes = 0;
     for id in ids {
-        let plan = load_plan(&context.project_dir, &context.component_path, &id)?;
-        bytes += encode(&plan)?.len();
-        if bytes > MAX_TOTAL {
-            return Err(fail(&directory, "shortcut plan discovery exceeds 8 MiB"));
+        let plan = transaction::load(context, &id, &existing_secret()?)?;
+        if active.plan_is_current(&plan)? {
+            bytes += encode(&plan)?.len();
+            if bytes > MAX_TOTAL {
+                return Err(fail(
+                    &directory,
+                    "current shortcut plan discovery exceeds 8 MiB",
+                ));
+            }
+            commands.extend(plan_commands(&plan));
         }
-        commands.extend(plan_commands(&plan));
     }
     if !commands.is_empty() {
         register(context, commands)?;
@@ -346,14 +481,36 @@ pub(in crate::task_commands::decisions) fn resolve(
     context: &TaskContext,
     number: u32,
 ) -> Result<(Command, ResponseAction)> {
-    read(context)?    .and_then(|(registry, _)| registry.actions.get(&number).cloned())
-        .map(|command| {
-            let response = response(context, number, &command);
-            (command, response)
-        })
-        .ok_or_else(|| fail(&context.component_dir, format!(
-            "unknown response {number}; run `kvist decision {} actions`; no latest-plan fallback",
-            component_argument(&context.component_path))))
+    if let Some((registry, _)) = read(context)?
+        && let Some(command) = registry.actions.get(&number)
+    {
+        let current = if let Some(mut active) = Active::open(context)? {
+            active.command_is_current(command)?
+        } else if exists(&context.component_dir.join(DIRECTORY).join("pending.json"))? {
+            match command {
+                Command::ApplyPlan {
+                    plan_id, approval, ..
+                }
+                | Command::Schedule { plan_id, approval } => {
+                    transaction::permits_retry(context, plan_id, approval)?
+                }
+                Command::OptionPlan { .. } => false,
+            }
+        } else {
+            false
+        };
+        if current {
+            return Ok((command.clone(), response(context, number, command)));
+        }
+    }
+    ensure_no_pending(&context.component_dir)?;
+    Err(fail(
+        &context.component_dir,
+        format!(
+            "response {number} is not available for the current inputs; run `kvist decision {} actions` or request current options; no action was substituted",
+            component_argument(&context.component_path)
+        ),
+    ))
 }
 
 pub(in crate::task_commands::decisions) fn markdown(
@@ -361,17 +518,16 @@ pub(in crate::task_commands::decisions) fn markdown(
     actions: &[ResponseAction],
 ) -> String {
     if actions.is_empty() {
-        return "\n\nNo numbered responses yet. Request options or prepare a plan.\n".into();
+        return "\n\n## Responses\n\nNo current responses. Request options or prepare a plan.\n"
+            .into();
     }
-    let mut text = "\n\n## Numbered responses\n\nNumbers invoke exactly the commands below. Choice prepares only; approval accepts the full frozen plan and review/exception. Historical responses still validate their original inputs; no newer plan is substituted. Tab completes response numbers.\n\n".to_owned();
+    let mut text = "\n\n## Current responses\n\n".to_owned();
     for action in actions {
         text.push_str(&format!(
-            "- **{}**: {}. Run `kvist decision {} do {}`.\n\n  Exact command: `{}`\n\n",
-            action.number,
-            action.description,
+            "- `kvist decision {} do {}` — {}\n",
             component_argument(component),
             action.number,
-            action.command,
+            action.description,
         ));
     }
     text
@@ -423,7 +579,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [1, 2, 3]
         );
-        assert_eq!(resolve(&context, 1).unwrap().0, command("first"));
+        assert_eq!(
+            read(&context).unwrap().unwrap().0.actions[&1],
+            command("first")
+        );
         assert!(resolve(&context, 0).is_err());
         assert!(resolve(&context, 4).is_err());
         assert!(second[1].command.ends_with("--continue"));
@@ -483,10 +642,10 @@ mod tests {
         fs::write(&pending, "{}").unwrap();
         assert!(register(&context, vec![command("new")]).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
-        assert_eq!(discover(&context).unwrap().len(), 1);
+        assert!(discover(&context).unwrap().is_empty());
         assert!(
-            resolve(&context, 1).is_ok(),
-            "identical recovery may still resolve"
+            resolve(&context, 1).is_err(),
+            "untrusted recovery cannot resolve"
         );
         fs::remove_file(pending).unwrap();
         let lock = TaskLock::for_context(&context, "other-writer", &now().unwrap()).unwrap();

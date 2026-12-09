@@ -6454,6 +6454,7 @@ fn execute_task_under_lock(
                     mode,
                     probe: &sandbox_probe,
                     policy_identity: &policy_identity,
+                    cargo_admission,
                     stream,
                     allow_control,
                 },

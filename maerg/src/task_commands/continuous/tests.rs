@@ -6,9 +6,15 @@ fn projected_review_observes_private_source_and_contract_tests() {
     let component = projected.path().join("demo");
     let suite = projected.path().join("tests/demo");
     fs::create_dir_all(component.join("src")).unwrap();
+    fs::create_dir_all(component.join("lib/child")).unwrap();
+    fs::create_dir_all(component.join(".kvist")).unwrap();
     fs::create_dir_all(suite.join("child")).unwrap();
     fs::write(component.join("src/lib.rs"), "private implementation").unwrap();
     fs::write(component.join("DESIGN.md"), "do not observe intent").unwrap();
+    fs::write(component.join("lib/template.txt"), "source asset").unwrap();
+    fs::write(component.join("lib/child/CONTRACT.md"), "child intent").unwrap();
+    fs::write(component.join("lib/child/lib.rs"), "child implementation").unwrap();
+    fs::write(component.join(".kvist/report.rs"), "prior review").unwrap();
     fs::write(suite.join("contract.rs"), "private contract case").unwrap();
     fs::write(suite.join("child/contract.rs"), "child contract case").unwrap();
 
@@ -20,6 +26,7 @@ fn projected_review_observes_private_source_and_contract_tests() {
     assert_eq!(
         snapshot.files,
         BTreeMap::from([
+            ("lib/template.txt".into(), "source asset".into()),
             ("src/lib.rs".into(), "private implementation".into()),
             (
                 "tests/demo/contract.rs".into(),

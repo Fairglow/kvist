@@ -4938,8 +4938,20 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
     queue.tasks[0].blocked_reason = Some("Choose whether investigation is needed.".into());
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let before = fs::read(&queue_path).unwrap();
+    let choices = |command| {
+        let output = run_kvist(&project, &["--json", "decision", ".", command]);
+        assert!(output.status.success(), "{output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        value["result"]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|action| action["number"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let initial_choices = choices("options");
+    assert_eq!(initial_choices, choices("options"));
     for args in [
-        vec!["decision", ".", "options"],
         vec!["decision", ".", "discuss", "Explain option-4"],
         vec!["decision", ".", "discuss", "Why preserve the guarantee?"],
     ] {
@@ -4951,6 +4963,15 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
         );
         assert_eq!(fs::read(&queue_path).unwrap(), before);
     }
+    assert!(choices("actions").is_empty());
+    let stale = run_kvist(
+        &project,
+        &["decision", ".", "do", &initial_choices[0].to_string()],
+    );
+    assert!(!stale.status.success(), "{stale:?}");
+    let refreshed = choices("options");
+    assert_eq!(refreshed.len(), initial_choices.len());
+    assert!(refreshed.iter().all(|id| !initial_choices.contains(id)));
     let output = run_kvist(
         &project,
         &[
@@ -4994,6 +5015,14 @@ fn decision_agent_options_discussion_and_plan_never_apply_unseen_effects() {
         maerg::task_queue::TaskStatus::Pending
     );
     let requests = requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.contains("Phase `decision-options`"))
+            .count(),
+        2,
+        "options are reused until the discussion changes"
+    );
     let discussion = requests
         .iter()
         .filter(|request| request.contains("Phase `decision-discussion`"))
@@ -5335,17 +5364,19 @@ fn numbered_decision_responses_keep_exact_plans_without_hash_copying() {
         result["result"]["plan_id"], first["plan_id"],
         "never pick the latest plan"
     );
-    assert!(String::from_utf8_lossy(&applied.stderr).contains(first["approval"].as_str().unwrap()));
-    assert!(
-        run_kvist(&project, &["decision", ".", "do", "1"])
-            .status
-            .success()
-    );
+    assert_eq!(result["result"]["approval"], first["approval"]);
+    let after = fs::read(&queue_path).unwrap();
+    let listed = run_kvist(&project, &["decision", ".", "actions"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(!String::from_utf8_lossy(&listed.stdout).contains("do 1"));
+    let used = run_kvist(&project, &["decision", ".", "do", "1"]);
+    assert!(!used.status.success(), "{used:?}");
     let stale = run_kvist(&project, &["decision", ".", "do", "3"]);
     assert!(
         !stale.status.success(),
         "a later plan cannot inherit approval for changed inputs"
     );
+    assert_eq!(fs::read(&queue_path).unwrap(), after);
 }
 
 #[test]
@@ -5393,6 +5424,13 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
     let before = fs::read(&queue_path).unwrap();
     let mut first_command = String::new();
     for number in [1, 2] {
+        if number == 2 {
+            let discussion = run_kvist(
+                &project,
+                &["decision", ".", "discuss", "Explain the current choice"],
+            );
+            assert!(discussion.status.success(), "{discussion:?}");
+        }
         let output = run_kvist(&project, &["--json", "decision", ".", "options"]);
         assert!(
             output.status.success(),
@@ -5411,7 +5449,9 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
     let count = seen.lock().unwrap().len();
     let stale = run_kvist(&project, &["decision", ".", "do", "1"]);
     assert!(!stale.status.success());
-    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale"));
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains("not available for the current inputs")
+    );
     assert_eq!(
         seen.lock().unwrap().len(),
         count,
@@ -5431,15 +5471,6 @@ fn numbered_options_refuse_retargeting_and_prepare_the_exact_selected_choice() {
         seen.lock().unwrap().len(),
         count,
         "expanded pinned commands must fail before inference too"
-    );
-    let discussion = run_kvist(
-        &project,
-        &["decision", ".", "discuss", "Explain the current choice"],
-    );
-    assert!(
-        discussion.status.success(),
-        "{}",
-        String::from_utf8_lossy(&discussion.stderr)
     );
     let prepared = run_kvist(&project, &["--json", "decision", ".", "do", "2"]);
     assert!(
@@ -7437,10 +7468,19 @@ fn continuous_run_explicit_selection_is_single_and_prerequisite_checked() {
 #[cfg(target_os = "linux")]
 fn delivery_review_project(endpoint: &str) -> TempDir {
     use maerg::task_queue::{TaskKind, TaskStatus, parse, serialize};
+    use sha2::{Digest, Sha256};
 
     let project = continuous_project(endpoint, "manual");
     let path = project.path().join("src/TODOS.yaml");
     let mut queue = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    let requirements_path = project.path().join("src/REQUIREMENTS.md");
+    let requirements = format!(
+        "{}\n\n### Task selection and state updates\n\nSelect the first eligible task and persist its transition.\n",
+        fs::read_to_string(&requirements_path).unwrap()
+    );
+    fs::write(requirements_path, &requirements).unwrap();
+    queue.component.requirements_revision =
+        format!("sha256:{}", hex::encode(Sha256::digest(requirements)));
     let mut implementation = queue.tasks[1].clone();
     implementation.depends_on.clear();
     implementation.status = TaskStatus::Completed;
@@ -7498,7 +7538,7 @@ fn enable_delivery_review_verification(project: &TempDir, case: &str) {
         script.replace(
             r#"  *'"clippy","--offline","--locked"'*)"#,
             r#"  *'"kvist-contract"'*)
-    printf 'running 1 test\ntest fixture_public_contract ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+    printf 'running 2 tests\ntest fixture_public_contract ... ok\ntest related_public_contract ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
     exit 0
     ;;
   *'"clippy","--offline","--locked"'*)"#,
@@ -7511,7 +7551,7 @@ fn enable_delivery_review_verification(project: &TempDir, case: &str) {
 #[test]
 #[cfg(target_os = "linux")]
 fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
-    use maerg::task_queue::{TaskStatus, parse};
+    use maerg::task_queue::{TaskStatus, parse, serialize};
     use std::sync::{Arc, Mutex};
 
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -7534,9 +7574,33 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
                             "tests/src/contract.rs",
                             "historical-stale",
                             "changed_input_scopes",
+                            "related_public_contract",
                         ] {
                             assert!(body.contains(part), "missing {part}: {body}");
                         }
+                    }
+                    if phase == "source-only-quality" && !body.contains("requested_excerpts") {
+                        return gateway_text_body(
+                            &serde_json::json!({
+                                "report":"Read an implementation file outside the usual source tree.",
+                                "decision_required":false,
+                                "evidence_requests":[{"operation":"read_file","path":"lib/utility.rs"}],
+                            })
+                            .to_string(),
+                        );
+                    }
+                    if phase == "source-only-quality" {
+                        assert!(body.contains("outside_initial_source_tree"));
+                    }
+                    if phase == "independent-comparison" {
+                        assert!(body.contains(
+                            "Select the first eligible task and persist its transition."
+                        ));
+                        assert!(body.contains("related_public_contract"));
+                        assert!(!body.contains("outside_initial_source_tree"));
+                        assert!(
+                            !body.contains("list the full read-only project source/test index")
+                        );
                     }
                     requests.lock().unwrap().push(phase);
                     return gateway_review_body("No material findings.", false);
@@ -7549,11 +7613,25 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
     let project = delivery_review_project(&gateway.endpoint);
     enable_delivery_review_verification(
         &project,
-        "#[test]\nfn fixture_public_contract() {\n    let actual = String::from(\"complete assertion\");\n\n\n\n\n\n\n\n    assert_eq!(actual, \"complete assertion\");\n}\n",
+        "#[test]\nfn fixture_public_contract() {\n    let actual = String::from(\"complete assertion\");\n\n\n\n\n\n\n\n    assert_eq!(actual, \"complete assertion\");\n}\n\n#[test]\nfn related_public_contract() { assert_eq!(2 + 2, 4); }\n",
     );
+    let lib = project.path().join("src/lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        lib.join("utility.rs"),
+        "pub fn outside_initial_source_tree() {}\n",
+    )
+    .unwrap();
     let attempts = project.path().join("src/.kvist-attempts");
     fs::create_dir_all(&attempts).unwrap();
-    let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
+    let queue_path = project.path().join("src/TODOS.yaml");
+    let mut queue = parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
+    let mut related = queue.tasks[1].clone();
+    related.id = "related-contract-tests".into();
+    related.item = Some("related".into());
+    related.regression_tests = vec!["related_public_contract".into()];
+    queue.tasks.push(related);
+    fs::write(queue_path, serialize(&queue).unwrap()).unwrap();
     let prior_result = serde_json::json!({
         "phase":"verification-finished", "attempt_id":"attempt-0001", "result":"success",
         "command":"cargo test --offline --locked",
@@ -7577,7 +7655,7 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
     assert!(run.status.success(), "{run:?}");
     assert!(
         String::from_utf8_lossy(&run.stderr)
-            .contains("Refreshing current public-contract evidence"),
+            .contains("Refreshing current public-contract evidence: 2 case(s)"),
         "{run:?}"
     );
     assert!(String::from_utf8_lossy(&run.stdout).contains("Task `one` completed"));
@@ -7609,6 +7687,10 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
     let case = &evidence["named_contract_verification"][0];
     assert_eq!(case["result"], "passed");
     assert_eq!(case["case"], "fixture_public_contract");
+    assert_eq!(
+        evidence["named_contract_verification"][1]["case"],
+        "related_public_contract"
+    );
     assert_eq!(case["verified_snapshot"], evidence["source_digest"]);
     assert_eq!(
         case["cargo"],
