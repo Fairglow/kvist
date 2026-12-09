@@ -44,6 +44,8 @@ tasks:
       - "detached-contract-fixture-retry-implementation"
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "detached_contract_fixture_retry_requires_selected_run_and_fresh_verification"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
       updated_at: "2026-12-09T19:35:57Z"
