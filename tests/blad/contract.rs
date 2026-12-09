@@ -306,11 +306,26 @@ fn test_polyglot_files_preserve_source_and_highlight() {
     ] {
         dump(name, input, None).assert_distinct_roles(ordinary, &styled);
     }
+
+    let rust_dump = dump("repro.rs", rust, None);
+    assert_eq!(rust_dump.text, rust);
+    rust_dump.assert_distinct_roles("println", &["Doc", "main"]);
+
+    let yaml = "note: |\n  first\n    deeper\nkey: 42\n";
+    let block = dump("block.yaml", yaml, None);
+    assert_eq!(block.text, yaml);
+    block.assert_distinct_roles("key", &["first", "42"]);
+    assert_eq!(
+        block.styles_for("first"),
+        block.styles_for("deeper"),
+        "YAML block scalar styling must continue across indented lines"
+    );
+
     let python = "def classify(value):\n    \"\"\"Docstring first line\nstill inside the docstring\"\"\"\n    return value\n";
     let extensionless = dump("classifier", python, Some("python"));
     let overridden = dump("classifier.go", python, Some("python"));
     extensionless.assert_distinct_roles("value", &["def", "still inside the docstring"]);
-    for marker in ["def", "still inside the docstring"] {
+    for marker in ["def", "Docstring first line", "still inside the docstring"] {
         assert_eq!(
             extensionless.styles_for(marker),
             overridden.styles_for(marker)
