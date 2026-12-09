@@ -23,8 +23,8 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     regression_tests:
-      - "task_commands::contract_gate::tests::selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite"
       - "task_commands::checkpoint::shelves::tests::selected_fixture_replay_replaces_only_the_held_suite"
+      - "task_commands::contract_gate::tests::selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
       updated_at: "2026-12-09T19:35:57Z"
@@ -35,6 +35,7 @@ tasks:
     item: "detached-contract-fixture-retry"
     title: "Verify detached fixture retry from the public CLI"
     description: "Independently exercise a plain bulk run and a selected run after a committed fixture correction; observe the original hold, verification verdict and later phase eligibility."
+    context: "Use the published task-run and status commands in an isolated Git project with a named failing case. Use an approved local verifier and no live model."
     purpose: "Prove the retry requires neither a fixture approval command nor a source edit."
     expected_outcome: "Status and bulk runs explain the hold. The selected run reverifies the named cases before allowing a later phase."
     kind: contract-test
@@ -53,6 +54,7 @@ tasks:
     item: "detached-contract-fixture-retry"
     title: "Review detached fixture admission and replay"
     description: "Compare status, selected-run consent, parked suite replacement and fresh verification with the independent public results."
+    context: "Check that the operator sees useful guidance both before a fixture is corrected and when a bulk run encounters a committed correction."
     purpose: "Identify replay and task-state discrepancies before the specialist audit."
     expected_outcome: "The independent review records concrete findings or evidence limits."
     kind: source-review
@@ -71,6 +73,7 @@ tasks:
     item: "detached-contract-fixture-retry"
     title: "Audit detached fixture consent and replay boundaries"
     description: "Independently inspect the provenance of replacement bytes and verify that a bulk run or edited private checkout cannot authorize a correction."
+    context: "Keep the original failed evidence in scope. Execution-policy approval and acceptance are separate from selected-run consent."
     purpose: "Keep fixture recovery separate from execution approval and assertion waivers."
     expected_outcome: "The audit retains any gaps in evidence binding or scope enforcement."
     kind: security-audit
@@ -89,6 +92,7 @@ tasks:
     item: "detached-contract-fixture-retry"
     title: "Compare detached fixture retry evidence with intent"
     description: "Obtain clean-slate observations, then independently compare them and test evidence with the approved intent without reading source."
+    context: "Use the independent implementation record and fresh test evidence; do not infer acceptance from a passing retry."
     purpose: "Preserve independent verification and human arbitration."
     expected_outcome: "The review records correspondence and discrepancies without accepting the implementation."
     kind: compliance-review
