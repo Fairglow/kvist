@@ -3516,7 +3516,7 @@ tasks:
     purpose: "Keep the final compatibility and layout claims independently inspectable."
     expected_outcome: "The comparison records where format detection, whole-file literal layout, and visible highlighting are verified and retains discrepancies for human arbitration."
     kind: compliance-review
-    status: awaiting-decision
+    status: completed
     depends_on:
       - "blad-polyglot-files-security-audit"
     requirements:
@@ -3527,9 +3527,9 @@ tasks:
       - "REQUIREMENTS.md#R-019"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-09T21:58:08Z"
-      completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/blad/.kvist/attention/blad-polyglot-files-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./blad/.kvist/continuous-reviews."
+      updated_at: "2026-12-10T11:23:20Z"
+      completed_at: "2026-12-10T11:23:20Z"
+    blocked_reason: null
     recovery_state: null
   - id: "blad-clean-viewport-implement-code"
     item: "clean-viewport-location"
