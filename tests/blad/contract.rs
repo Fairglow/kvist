@@ -375,6 +375,82 @@ fn test_polyglot_files_preserve_source_and_highlight() {
             .collect();
         assert_eq!(line.trim_end(), expected);
     }
+
+    let library_styles = |syntax: &str| {
+        let mut viewer = DocumentViewer::from_text(
+            "fn main() {}",
+            ViewerOptions {
+                syntax: Some(syntax.into()),
+                ..ViewerOptions::default()
+            },
+        );
+        let mut buffer = Buffer::empty(Rect::new(0, 0, viewport.width, viewport.height));
+        viewer.render(viewport, &mut buffer);
+        (buffer[(0, 0)].fg, buffer[(3, 0)].fg)
+    };
+    let (keyword, ordinary) = library_styles("rust");
+    assert_ne!(keyword, ordinary, "explicit Rust styles the keyword");
+    let (keyword, ordinary) = library_styles("text");
+    assert_eq!(keyword, ordinary, "explicit text uses a single style");
+
+    // Explicit dump still bypasses terminal setup when stdout is a TTY and
+    // color is enabled. There is deliberately no controlling terminal.
+    let plain_path = fixtures.0.join("headless.txt");
+    fs::write(&plain_path, "dump without a terminal session").unwrap();
+    pty::assert_dump_without_terminal(&plain_path);
+
+    let viewport = Viewport {
+        width: 15,
+        height: 3,
+        ..viewport
+    };
+    for (name, input, wrapped) in [
+        (
+            "wrap.txt",
+            "alpha bravo charlie\nend\n",
+            ["alpha bravo", "charlie", "end"],
+        ),
+        (
+            "wrap.rs",
+            "// alpha bravo charlie\nfn end() {}\n",
+            ["// alpha", "bravo", "charlie"],
+        ),
+    ] {
+        let path = fixtures.0.join(name);
+        fs::write(&path, input).unwrap();
+        let rows = |wrap, show_line_numbers| {
+            let options = ViewerOptions {
+                wrap,
+                show_line_numbers,
+                ..ViewerOptions::default()
+            };
+            let mut viewer = DocumentViewer::from_file(&path, options).unwrap();
+            let mut buffer = Buffer::empty(Rect::new(0, 0, viewport.width, viewport.height));
+            viewer.render(viewport, &mut buffer);
+            (0..viewport.height)
+                .map(|y| {
+                    assert_eq!(buffer[(viewport.width - 1, y)].symbol(), " ");
+                    let row: String = (0..viewport.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect();
+                    row.trim_end().to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(true, true),
+            wrapped
+                .iter()
+                .enumerate()
+                .map(|(index, line)| format!("{} {line}", index + 1))
+                .collect::<Vec<_>>(),
+            "{name}"
+        );
+        let unwrapped = rows(false, false);
+        assert!(input.lines().next().unwrap().starts_with(&unwrapped[0]));
+        assert_eq!(unwrapped[1], input.lines().nth(1).unwrap(), "{name}");
+        assert!(unwrapped[2].is_empty(), "{name}");
+    }
 }
 
 /// Contract coverage:

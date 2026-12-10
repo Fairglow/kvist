@@ -155,7 +155,7 @@ tasks:
     purpose: "Verify ACP negotiation and the ordering and attribution of prompt observations."
     expected_outcome: "Negotiation uses the selected cwd and documented capabilities; the observed answer contains only the prompt text and its ordered progress events."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "acp-session-diagnostics-implement-code"
     requirements:
@@ -168,9 +168,9 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-12-08T15:06:16Z"
+      updated_at: "2026-12-09T22:36:17Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./sav/.kvist/logs/acp-session-write-tests_2026-12-09T22-35-42Z.log\nCause: Protected proposal correction allowance exhausted: 1 proposed intent(s) were not authorized and were not applied:\n- call bbF4N5ZYw3sLl4Zs2WvKaew4pLyw7Ni2 (tool `search_files`): this flat suite exposes only `tests/<file>` paths"
     recovery_state: null
     disposition: reset
   - id: "acp-session-limits-write-tests"
@@ -2250,7 +2250,7 @@ tasks:
     purpose: "Independently verify native runtime effect mediation through its public interface."
     expected_outcome: "The public fixture verifies native turn events and host-owned effect authorization."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "sa-10-implement-code"
     requirements:
@@ -2262,9 +2262,9 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-08T15:06:16Z"
+      updated_at: "2026-12-09T22:41:00Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.229\n   Compiling strsim v0.11.1\n    Checking cfg-if v1.0.5\n   Compiling ident_case v1.0.1\n   Compiling heck v0.5.0\n    Checking hashbrown v0.17.2\n   Compiling zmij v1.0.23\n   Compiling libc v0.2.191\n    Checking typenum v1.20.1\n    Checking equivalent v1.0.3\n   Compiling serde_json v1.0.157\n    Checking utf8parse v0.2.2\n   Compiling autocfg v1.5.1\n   Compiling unicode-segmentation v1.13.3\n    Checking once_cell v1.21.4\n    Checking bitflags v2.13.2\n   Compiling unicode-xid v0.2.6\n   Compiling cfg_aliases v0.2.2\n    Checking anstyle v1.0.15\n    Checking anstyle-parse v1.0.1\n    Checking memchr v2.8.4\n    Checking colorchoice v1.0.6\n    Checking itoa v1.0.19\n    Checking foldhash v0.2.0\n   Compiling serde v1.0.229\n    Checking is_terminal_polyfill v1.70.2\n   Compiling anyhow v1.0.105\n   Compiling getrandom v0.4.4\n    Checking anstyle-query v1.1.6\n   Compiling rustix v1.1.6\n    Checking tracing-core v0.1.36\n   Compiling nix v0.32.0\n    Checking linux-raw-sys v0.12.1\n    Checking anstream v1.0.1\n    Checking winnow v1.0.5\n   Compiling thiserror v2.0.21\n    Checking const-oid v0.10.3\n    Checking clap_lex v1.1.2\n    Checking toml_datetime v1.1.3+spec-1.1.0\n    Checking pin-project-lite v0.2.19\n   Compiling memoffset v0.9.1\n   Compiling convert_case v0.10.0\n    Checking clap_builder v4.6.10\n    Checking toml_writer v1.2.0+spec-1.1.0\n    Checking fastrand v2.5.0\n    Checking cpufeatures v0.3.1\n    Checking hex v0.4.3\n    Checking lazy_static v1.5.1\n    Checking thread_local v1.1.10\n    Checking sharded-slab v0.1.7\n    Checking hybrid-array v0.4.15\n   Compiling syn v3.0.10\n   Compiling syn v2.0.119\n    Checking tracing-subscriber v0.3.23\n    Checking crypto-common v0.2.2\n    Checking block-buffer v0.12.2\n    Checking toml_parser v1.1.7+spec-1.1.0\n    Checking digest v0.11.3\n    Checking tempfile v3.27.0\n    Checking sha2 v0.11.3\n    Checking indexmap v2.14.2\n    Checking toml_edit v0.25.21+spec-1.1.0\n   Compiling darling_core v0.24.1\n   Compiling serde_derive v1.0.229\n   Compiling clap_derive v4.6.9\n   Compiling thiserror-impl v2.0.21\n   Compiling derive_more-impl v2.1.1\n   Compiling strum_macros v0.28.0\n   Compiling tracing-attributes v0.1.31\n    Checking tracing v0.1.44\n    Checking clap v4.6.10\n    Checking strum v0.28.0\n    Checking derive_more v2.1.1\n   Compiling darling_macro v0.24.1\n   Compiling darling v0.24.1\n   Compiling serde_with_macros v3.25.0\n    Checking serde_with v3.25.0\n    Checking agent-client-protocol-schema v1.22.0\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\nerror[E0046]: not all trait items implemented, missing: `deadline`\n   --> sav/../tests/sav/contract.rs:839:5\n    |\n839 |     impl ModelTransport for ScriptedTransport {\n    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `deadline` in implementation\n    |\n    = help: implement the missing item: `fn deadline(&self) -> std::time::Duration { todo!() }`\n\nerror[E0308]: mismatched types\n   --> sav/../tests/sav/contract.rs:885:13\n    |\n883 |         ) -> sav::runtime::Result<ToolOutcome> {\n    |              --------------------------------- expected `std::result::Result<sav::runtime::ToolOutcome, sav::runtime::Error>` because of return type\n884 |             self.proposals.lock().unwrap().push(intent.name.clone());\n885 |             ToolOutcome::rejected()\n    |             ^^^^^^^^^^^^^^^^^^^^^^^ expected `Result<ToolOutcome, Error>`, found `ToolOutcome`\n    |\n    = note: expected enum `std::result::Result<sav::runtime::ToolOutcome, sav::runtime::Error>`\n             found struct `sav::runtime::ToolOutcome`\nhelp: try wrapping the expression in `Ok`\n    |\n885 |             Ok(ToolOutcome::rejected())\n    |             +++                       +\n\nSome errors have detailed explanations: E0046, E0308.\nFor more information about an error, try `rustc --explain E0046`.\nerror: could not compile `kvist-sav` (test \"kvist-contract\") due to 2 previous errors\nwarning: build failed, waiting for other jobs to finish...\n\n\nEarlier verification and repair evidence:\nLatest failed check: `cargo clippy --offline --locked --all-targets -- -D warnings` (exit Some(101)).\n- `tests/sav/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.229\n   Compiling strsim v0.11.1\n    Checking cfg-if v1.0.5\n   Compiling ident_case v1.0.1\n   Compiling heck v0.5.0\n    Checking hashbrown v0.17.2\n   Compiling zmij v1.0.23\n   Compiling libc v0.2.191\n    Checking typenum v1.20.1\n    Checking equivalent v1.0.3\n   Compiling serde_json v1.0.157\n    Checking utf8parse v0.2.2\n   Compiling autocfg v1.5.1\n   Compiling unicode-segmentation v1.13.3\n    Checking once_cell v1.21.4\n    Checking bitflags v2.13.2\n   Compiling unicode-xid v0.2.6\n   Compiling cfg_aliases v0.2.2\n    Checking anstyle v1.0.15\n    Checking anstyle-parse v1.0.1\n    Checking memchr v2.8.4\n    Checking colorchoice v1.0.6\n    Checking itoa v1.0.19\n    Checking foldhash v0.2.0\n   Compiling serde v1.0.229\n    Checking is_terminal_polyfill v1.70.2\n   Compiling anyhow v1.0.105\n   Compiling getrandom v0.4.4\n    Checking anstyle-query v1.1.6\n   Compiling rustix v1.1.6\n    Checking tracing-core v0.1.36\n   Compiling nix v0.32.0\n    Checking linux-raw-sys v0.12.1\n    Checking anstream v1.0.1\n    Checking winnow v1.0.5\n   Compiling thiserror v2.0.21\n    Checking const-oid v0.10.3\n    Checking clap_lex v1.1.2\n    Checking toml_datetime v1.1.3+spec-1.1.0\n    Checking pin-project-lite v0.2.19\n   Compiling memoffset v0.9.1\n   Compiling convert_cas\n[... middle omitted ...]\n, missing: `deadline`\n   --> sav/../tests/sav/contract.rs:839:5\n    |\n839 |     impl ModelTransport for ScriptedTransport {\n    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `deadline` in implementation\n    |\n    = help: implement the missing item: `fn deadline(&self) -> std::time::Duration { todo!() }`\n\nerror[E0308]: mismatched types\n   --> sav/../tests/sav/contract.rs:885:13\n    |\n883 |         ) -> sav::runtime::Result<ToolOutcome> {\n    |              --------------------------------- expected `std::result::Result<sav::runtime::ToolOutcome, sav::runtime::Error>` because of return type\n884 |             self.proposals.lock().unwrap().push(intent.name.clone());\n885 |             ToolOutcome::rejected()\n    |             ^^^^^^^^^^^^^^^^^^^^^^^ expected `Result<ToolOutcome, Error>`, found `ToolOutcome`\n    |\n    = note: expected enum `std::result::Result<sav::runtime::ToolOutcome, sav::runtime::Error>`\n             found struct `sav::runtime::ToolOutcome`\nhelp: try wrapping the expression in `Ok`\n    |\n885 |             Ok(ToolOutcome::rejected())\n    |             +++                       +\n\nSome errors have detailed explanations: E0046, E0308.\nFor more information about an error, try `rustc --explain E0046`.\nerror: could not compile `kvist-sav` (test \"kvist-contract\") due to 2 previous errors\nwarning: build failed, waiting for other jobs to finish...\n\n\nLatest failed check: `cargo fmt --check` (exit Some(1)).\n- `tests/sav/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/sav/contract.rs:821:\n         ModelTransport, ModelTurn, ReasoningEffort, ToolDefinition, ToolIntent,\n     };\n     use std::collections::VecDeque;\n-    use std::sync::{Arc, Mutex};\n     use std::sync::atomic::{AtomicBool, Ordering};\n+    use std::sync::{Arc, Mutex};\n \n     /// Secret marker embedded in the proposed arguments and the terminal\n     /// text; per CONTRACT.md#Security-and-authority it must never appear in\nDiff in /rust/project/tests/sav/contract.rs:848:\n                 .unwrap()\n                 .pop_front()\n                 .expect(\"the runtime must not request more turns than scripted\");\n-            self.reported_models.lock().unwrap().push(turn.model.clone());\n+            self.reported_models\n+                .lock()\n+                .unwrap()\n+                .push(turn.model.clone());\n             Ok(turn)\n         }\n \nDiff in /rust/project/tests/sav/contract.rs:972:\n     let mut context = ContextManager::for_model(8192);\n \n     NativeRuntime::default()\n-        .run(&mut session, &transport, &executor, &sink, &cancel, &mut context, None)\n+        .run(\n+            &mut session,\n+            &transport,\n+            &executor,\n+            &sink,\n+            &cancel,\n+            &mut context,\n+            None,\n+        )\n         .expect(\"the native runtime must complete the mediated turn\");\n \n     // Every model turn must report the host-selected model.\nDiff in /rust/project/tests/sav/contract.rs:1069:\n         \"the sink must have recorded redacted events\"\n     );\n     for value in redacted.iter() {\n-        let published = serde_json::to_string(value)\n-            .expect(\"a recorded redacted event must serialize\");\n+        let published =\n+            serde_json::to_string(value).expect(\"a recorded redacted event must serialize\");\n         assert!(\n             !published.contains(BEARER_SECRET),\n             \"redacted events must not carry a bearer secret into publication; published: {published}\"\n\n---\nStderr:\n"
     recovery_state: null
     disposition: reset
   - id: "sa-10-source-review"
@@ -2360,7 +2360,7 @@ tasks:
     purpose: "Independently verify explicit selection of supervised external runtimes through its public interface."
     expected_outcome: "The public fixture verifies classification, capability refusal, cancellation, and launch evidence."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "sa-11-implement-code"
     requirements:
@@ -2372,9 +2372,9 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-08T15:06:17Z"
+      updated_at: "2026-12-09T22:42:50Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/sav/contract.rs:888:3\n    |\n692 | fn test_sav_standalone_journal_routing() {\n    |                                          - unclosed delimiter\n...\n888 | }\n    |  ^\n\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/sav/contract.rs:888:3\n    |\n692 | fn test_sav_standalone_journal_routing() {\n    |                                          - unclosed delimiter\n...\n888 | }\n    |  ^\n\n\n\nLatest failed check: `cargo fmt --check` (exit Some(1)).\n- `tests/sav/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nerror: this file contains an unclosed delimiter\n   --> /rust/project/tests/sav/contract.rs:888:3\n    |\n692 | fn test_sav_standalone_journal_routing() {\n    |                                          - unclosed delimiter\n...\n888 | }\n    |  ^\n\n"
     recovery_state: null
     disposition: reset
   - id: "sa-11-source-review"
@@ -2569,7 +2569,7 @@ tasks:
     item: "sa-15"
     title: "Public contract: sa 15"
     description: "Add contract_sa_15 in tests/contract.rs. Verify that the public stream preserves turn event order and bounded cancellation with a deterministic fake transport."
-    context: "Follow the isolated turn stream fixture in tests/public-inputs.md. Use a scripted source and a controlled consumer that fills the buffer, then cancels midway."
+    context: "Use the exact producer signatures, event types and isolated turn stream fixture in tests/public-inputs.md. If the retained implementation is absent, report a prerequisite gap; do not substitute the callback for the pull contract."
     purpose: "Independently verify bounded Sav stream consumption through its public interface."
     expected_outcome: "The public fixture verifies ordered events, bounded buffering, cancellation, and clean shutdown."
     kind: contract-test
@@ -2585,7 +2585,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-12-08T15:37:01Z"
+      updated_at: "2026-12-09T22:53:49Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2743,7 +2743,7 @@ tasks:
     purpose: "Ensure the rename changes identity only and does not weaken profile, process, transport, or authority controls."
     expected_outcome: "No legacy fallback overrides canonical configuration, follows an unsafe path, broadens execution, or changes transport authority."
     kind: security-audit
-    status: pending
+    status: blocked
     depends_on:
       - "sa-16-contract-tests"
       - "sa-16-source-review"
@@ -2752,9 +2752,9 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T16:08:00Z"
-      updated_at: "2026-12-08T14:31:45Z"
+      updated_at: "2026-12-09T23:04:22Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "verification hold: source-only-security stopped after repeated unsuccessful or duplicate inspection requests; inspect the review log and retry"
     recovery_state: null
     disposition: reset
   - id: "sa-16-compliance-review"
@@ -3228,7 +3228,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for Sav's documented Rust 1.95 minimum."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav's documented Rust 1.95 minimum."
     kind: security-audit
-    status: pending
+    status: blocked
     depends_on:
       - "msrv-195-docs-align-source-review"
     requirements:
@@ -3236,9 +3236,9 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-12-07T22:09:18Z"
+      updated_at: "2026-12-09T23:14:07Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "verification hold: source-only-security stopped after repeated unsuccessful or duplicate inspection requests; inspect the review log and retry"
     recovery_state: null
     disposition: reset
   - id: "msrv-195-docs-align-compliance-review"
@@ -3288,7 +3288,7 @@ tasks:
     purpose: "Independently verify measured provider phase timings through its public interface."
     expected_outcome: "ModelTurn reports the fixture's measured prompt and generation counts and converts phase milliseconds to seconds without overwriting usage. The same stream without timings leaves phase timings absent rather than estimating them."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "provider-timings-implement-code"
     requirements:
@@ -3299,9 +3299,9 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-12-07T22:09:18Z"
+      updated_at: "2026-12-09T23:15:37Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./sav/.kvist/logs/provider-timings-write-tests_2026-12-09T23-15-03Z.log\nCause: Protected proposal correction allowance exhausted: 1 proposed intent(s) were not authorized and were not applied:\n- call k6cil65spXsgk3aouS1UUN7snI1CJLd2 (tool `read_file`): this flat suite exposes only `tests/<file>` paths. Use a file listed by `list_files` or read an exact context alias, e.g. {\"path\":\"CONTRACT.md\"}. For a peer API use its supplied public contract, or request that contract if it is not in the brief."
     recovery_state: null
     disposition: reset
   - id: "provider-timings-source-review"
@@ -3387,7 +3387,7 @@ tasks:
     item: "sav-xdg-providers"
     title: "Public contract: Sav decoupled XDG providers loading"
     description: "Add test_sav_decoupled_xdg_providers_loading in tests/contract.rs. Assert that Sav loads provider endpoints from user and system XDG locations."
-    context: "Use the RegistryPaths and registry TOML fixtures in tests/public-inputs.md. Use isolated system, user, and project roots; never write to /etc."
+    context: "Use the RegistryPaths receiver, exact return and error types, and registry TOML fixtures in tests/public-inputs.md. If the retained system layer is absent, report a prerequisite gap rather than skipping the system case."
     purpose: "Independently verify Sav provider registry resolution through its public interface."
     expected_outcome: "An isolated user profile wins over the system definition of the same name without inheriting its fields; removing it exposes the system definition, while a malformed higher-priority file produces an error instead of fallback."
     kind: contract-test
@@ -3402,7 +3402,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T22:09:18Z"
+      updated_at: "2026-12-09T23:18:11Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3493,7 +3493,7 @@ tasks:
     purpose: "Independently verify Sav per-provider FIFO request admission through its public interface."
     expected_outcome: "With one occupied slot, neither waiter reaches the fake provider. After release the two independently identified requests arrive in enqueue order and each completes. No live provider or timing-only ordering assertion is needed."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "sav-concurrency-implement-code"
     requirements:
@@ -3504,9 +3504,9 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T22:09:18Z"
+      updated_at: "2026-12-09T23:27:47Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.229\n    Checking cfg-if v1.0.5\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n   Compiling zmij v1.0.23\n    Checking equivalent v1.0.3\n   Compiling heck v0.5.0\n    Checking typenum v1.20.1\n    Checking hashbrown v0.17.2\n   Compiling libc v0.2.191\n    Checking once_cell v1.21.4\n   Compiling autocfg v1.5.1\n   Compiling unicode-segmentation v1.13.3\n    Checking utf8parse v0.2.2\n   Compiling serde_json v1.0.157\n   Compiling serde v1.0.229\n   Compiling getrandom v0.4.4\n    Checking colorchoice v1.0.6\n    Checking bitflags v2.13.2\n    Checking anstyle-parse v1.0.1\n    Checking anstyle-query v1.1.6\n    Checking memchr v2.8.4\n   Compiling anyhow v1.0.105\n   Compiling rustix v1.1.6\n    Checking anstyle v1.0.15\n    Checking is_terminal_polyfill v1.70.2\n    Checking itoa v1.0.19\n    Checking foldhash v0.2.0\n   Compiling unicode-xid v0.2.6\n   Compiling cfg_aliases v0.2.2\n    Checking tracing-core v0.1.36\n    Checking clap_lex v1.1.2\n   Compiling nix v0.32.0\n    Checking linux-raw-sys v0.12.1\n    Checking winnow v1.0.5\n   Compiling thiserror v2.0.21\n    Checking const-oid v0.10.3\n    Checking anstream v1.0.1\n    Checking toml_writer v1.2.0+spec-1.1.0\n    Checking cpufeatures v0.3.1\n   Compiling convert_case v0.10.0\n    Checking fastrand v2.5.0\n    Checking toml_datetime v1.1.3+spec-1.1.0\n    Checking pin-project-lite v0.2.19\n   Compiling memoffset v0.9.1\n    Checking hex v0.4.3\n    Checking lazy_static v1.5.1\n    Checking thread_local v1.1.10\n    Checking clap_builder v4.6.10\n    Checking sharded-slab v0.1.7\n    Checking hybrid-array v0.4.15\n   Compiling syn v3.0.10\n   Compiling syn v2.0.119\n    Checking tracing-subscriber v0.3.23\n    Checking crypto-common v0.2.2\n    Checking block-buffer v0.12.2\n    Checking toml_parser v1.1.7+spec-1.1.0\n    Checking digest v0.11.3\n    Checking tempfile v3.27.0\n    Checking sha2 v0.11.3\n    Checking indexmap v2.14.2\n    Checking toml_edit v0.25.21+spec-1.1.0\n   Compiling darling_core v0.24.1\n   Compiling serde_derive v1.0.229\n   Compiling thiserror-impl v2.0.21\n   Compiling clap_derive v4.6.9\n   Compiling strum_macros v0.28.0\n   Compiling derive_more-impl v2.1.1\n   Compiling tracing-attributes v0.1.31\n    Checking tracing v0.1.44\n    Checking clap v4.6.10\n    Checking strum v0.28.0\n    Checking derive_more v2.1.1\n   Compiling darling_macro v0.24.1\n   Compiling darling v0.24.1\n   Compiling serde_with_macros v3.25.0\n    Checking serde_with v3.25.0\n    Checking agent-client-protocol-schema v1.22.0\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\nerror[E0599]: no method named `with_max_concurrent_requests` found for enum `std::result::Result<T, E>` in the current scope\n    --> sav/../tests/sav/contract.rs:1002:6\n     |\n 996 |       let transport = sav::DirectModelTransport::new(\n     |  _____________________-\n 997 | |         sav::LocalModelProvider::LlamaServer,\n 998 | |         &fixture.endpoint(),\n 999 | |         Duration::from_secs(30),\n...    |\n1002 | |     .with_max_concurrent_requests(1)\n     | |     -^^^^^^^^^^^^^^^^^^^^^^^^^^^^ method not found in `std::result::Result<sav::DirectModelTransport, sav::Error>`\n     | |_____|\n     |\n\nerror: variable does not need to be mutable\n   --> sav/../tests/sav/contract.rs:844:22\n    |\n844 |                 let (mut stream, _) = match listener.accept() {\n    |                      ----^^^^^^\n    |                      |\n    |                      help: remove this `mut`\n    |\n    = note: `-D unused-mut` implied by `-D warnings`\n    = help: to override `-D warnings` add `#[allow(unused_mut)]`\n\nerror[E0382]: use of moved value: `stop`\n   --> sav/../tests/sav/contract.rs:865:13\n    |\n835 |         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));\n    |             ---- move occurs because `stop` has type `std::sync::Arc<std::sync::atomic::AtomicBool>`, which does not implement the `Copy` trait\n...\n842 |         let handle = std::thread::spawn(move || {\n    |                                         ------- value moved into closure here\n843 |             while !accept_stop.load(SeqCst) {\n    |             ------------------------------- inside of this loop\n...\n857 |                 let connection_stop = std::sync::Arc::clone(&stop);\n    |                                                              ---- variable moved due to use in closure\n...\n865 |             stop,\n    |             ^^^^ value used here after move\n    |\nhelp: consider cloning the value before moving it into the closure\n    |\n842 ~         let value = stop.clone();\n843 ~         let handle = std::thread::spawn(move || {\n844 |             while !accept_stop.load(SeqCst) {\n...\n857 |                 let release = std::sync::Arc::clone(&release);\n858 ~                 let connection_stop = std::sync::Arc::clone(&value);\n    |\n\nerror[E0382]: use of moved value: `bodies`\n   --> sav/../tests/sav/contract.rs:866:13\n    |\n836 |         let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));\n    |             ------ move occurs because `bodies` has type `std::sync::Arc<std::sync::Mutex<std::vec::Vec<std::string::String>>>`, which does not implement the `Copy` trait\n...\n842 |         let handle = std::thread::spawn(move || {\n    |                                         ------- value moved into closure here\n843 |             while !accept_stop.load(SeqCst) {\n    |             ------------------------------- inside of this loop\n...\n854 |                 let bodies = std::sync::Arc::clone(&bodies);\n    |                                                     ------ variable moved due to use in closure\n...\n866 |             bodies,\n    |             ^^^^^^ value used here after move\n    |\nhelp: consider cloning the value before moving it into the closure\n    |\n842 ~         let value = bodies.clone();\n843 ~         let handle = std::thread::spawn(move || {\n844 |             while !accept_stop.load(SeqCst) {\n...\n854 |                     .expect(\"fixture write timeout\");\n855 ~                 let bodies = std::sync::Arc::clone(&value);\n    |\n\nerror[E0382]: use of moved value: `first_seen`\n   --> sav/../tests/sav/contract.rs:867:13\n    |\n837 |         let first_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));\n    |             ---------- move occurs because `first_seen` has type `std::sync::Arc<std::sync::atomic::AtomicBool>`, which does not implement the `Copy` trait\n...\n842 |         let handle = std::thread::spawn(move || {\n    |                                         ------- value moved into closure here\n843 |             while !accept_stop.load(SeqCst) {\n    |             ------------------------------- inside of this loop\n...\n855 |                 let first_seen = std::sync::Arc::clone(&first_seen);\n    |                                                         ---------- variable moved due to use in closure\n...\n867 |             first_seen,\n    |             ^^^^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value before moving it into the closure\n    |\n842 ~         let value = first_seen.clone();\n843 ~         let handle = std::thread::spawn(move || {\n844 |             while !accept_stop.load(SeqCst) {\n...\n855 |                 let bodies = std::sync::Arc::clone(&bodies);\n856 ~                 let first_seen = std::sync::Arc::clone(&value);\n    |\n\nerror[E0382]: use of moved value: `release`\n   --> sav/../tests/sav/contract.rs:868:13\n    |\n839 |         let release = std::sync::Arc::new(std::sync::Mutex::new(Some(release_receiver)));\n    |             ------- move occurs because `release` has type `std::sync::Arc<std::sync::Mutex<std::option::Option<std::sync::mpsc::Receiver<()>>>>`, which does not implement the `Copy` trait\n...\n842 |         let handle = std::thread::spawn(move || {\n    |                                         ------- value moved into closure here\n843 |             while !accept_stop.load(SeqCst) {\n    |             ------------------------------- inside of this loop\n...\n856 |                 let release = std::sync::Arc::clone(&release);\n    |                                                      ------- variable moved due to use in closure\n...\n868 |             release,\n    |             ^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value before moving it into the closure\n    |\n842 ~         let value = release.clone();\n843 ~         let handle = std::thread::spawn(move || {\n844 |             while !accept_stop.load(SeqCst) {\n...\n856 |                 let first_seen = std::sync::Arc::clone(&first_seen);\n857 ~                 let release = std::sync::Arc::clone(&value);\n    |\n\nSome errors have detailed explanations: E0382, E0599.\nFor more information about an error, try `rustc --explain E0382`.\nerror: could not compile `kvist-sav` (test \"kvist-contract\") due to 6 previous errors\nwarning: build failed, waiting for other jobs to finish...\n\n\nEarlier verification and repair evidence:\nLatest failed check: `cargo clippy --offline --locked --all-targets -- -D warnings` (exit Some(101)).\n- `tests/sav/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.229\n    Checking cfg-if v1.0.5\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n   Compiling zmij v1.0.23\n    Checking equivalent v1.0.3\n   Compiling heck v0.5.0\n    Checking typenum v1.20.1\n    Checking hashbrown v0.17.2\n   Compiling libc v0.2.191\n    Checking once_cell v1.21.4\n   Compiling autocfg v1.5.1\n   Compiling unicode-segmentation v1.13.3\n    Checking utf8parse v0.2.2\n   Compiling serde_json v1.0.157\n   Compiling serde v1.0.229\n   Compiling getrandom v0.4.4\n    Checking colorchoice v1.0.6\n    Checking bitflags v2.13.2\n    Checking anstyle-parse v1.0.1\n    Checking anstyle-query v1.1.6\n    Checking memchr v2.8.4\n   Compiling anyhow v1.0.105\n   Compiling rustix v1.1.6\n    Checking anstyle v1.0.15\n    Checking is_terminal_polyfill v1.70.2\n    Checking itoa v1.0.19\n    Checking foldhash v0.2.0\n   Compiling unicode-xid v0.2.6\n   Compiling cfg_aliases v0.2.2\n    Checking tracing-core v0.1.36\n    Checking clap_lex v1.1.2\n   Compiling nix v0.32.0\n    Checking linux-raw-sys v0.12.1\n    Checking winnow v1.0.5\n   Compiling thiserror v2.0.21\n    Checking const-oid v0.10.3\n    Checking anstream v1.0.1\n    Checking toml_writer v1.2.0+spec-1.1.0\n    Checking cpufeatures v0.3.1\n   Compiling convert_case v0.10.0\n    Checking fastrand v2.5.0\n[... middle omitted ...]\nase_receiver)));\n    |             ------- move occurs because `release` has type `std::sync::Arc<std::sync::Mutex<std::option::Option<std::sync::mpsc::Receiver<()>>>>`, which does not implement the `Copy` trait\n...\n842 |         let handle = std::thread::spawn(move || {\n    |                                         ------- value moved into closure here\n843 |             while !accept_stop.load(SeqCst) {\n    |             ------------------------------- inside of this loop\n...\n856 |                 let release = std::sync::Arc::clone(&release);\n    |                                                      ------- variable moved due to use in closure\n...\n868 |             release,\n    |             ^^^^^^^ value used here after move\n    |\nhelp: consider cloning the value before moving it into the closure\n    |\n842 ~         let value = release.clone();\n843 ~         let handle = std::thread::spawn(move || {\n844 |             while !accept_stop.load(SeqCst) {\n...\n856 |                 let first_seen = std::sync::Arc::clone(&first_seen);\n857 ~                 let release = std::sync::Arc::clone(&value);\n    |\n\nSome errors have detailed explanations: E0382, E0599.\nFor more information about an error, try `rustc --explain E0382`.\nerror: could not compile `kvist-sav` (test \"kvist-contract\") due to 6 previous errors\nwarning: build failed, waiting for other jobs to finish...\n\n\nLatest failed check: `cargo fmt --check` (exit Some(1)).\n- `tests/sav/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\nDiff in /rust/project/tests/sav/contract.rs:1115:\n         handle.join().expect(\"worker thread must not panic\");\n     }\n \n-    let mut results = outcomes.into_iter().collect::<std::collections::HashMap<_, _>>();\n+    let mut results = outcomes\n+        .into_iter()\n+        .collect::<std::collections::HashMap<_, _>>();\n     for (name, outcome) in results.drain() {\n         outcome.unwrap_or_else(|error| {\n             panic!(\"worker `{name}` must complete successfully once admitted: {error}\")\n\n---\nStderr:\n"
     recovery_state: null
     disposition: reset
   - id: "sav-concurrency-source-review"
@@ -3595,7 +3595,7 @@ tasks:
     purpose: "Independently verify Sav navigator profile resolution through its public interface."
     expected_outcome: "The navigator and developer resolve to their distinct configured models. Navigator receives the documented default effort and reserve when omitted; the developer result retains its supplied values."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "sav-navigator-role-implement-code"
     requirements:
@@ -3606,9 +3606,9 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T22:09:18Z"
+      updated_at: "2026-12-09T23:29:26Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "agent failed during task execution. Bounded redacted logs are written to: /opt/proj/kvist/./sav/.kvist/logs/sav-navigator-role-contract-tests_2026-12-09T23-28-53Z.log\nCause: Protected proposal correction allowance exhausted: 2 proposed intent(s) were not authorized and were not applied:\n- call cBopgiw4maZdDW9Eg5BhXBj7SBttFeXk (tool `search_files`): this flat suite exposes only `tests/<file>` paths\n- call d4tmqdZAQfzJDVufXborLsIUuqkVFQqL (tool `search_files`): this flat suite exposes only `tests/<file>` paths"
     recovery_state: null
     disposition: reset
   - id: "sav-navigator-role-source-review"
@@ -3719,7 +3719,7 @@ tasks:
     purpose: "Independently verify Sav diagnostic journal destinations through its public interface."
     expected_outcome: "The public fixture verifies project journal destinations, standalone XDG paths, and clean working directories."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "sav-runtime-routing-journal-implement-code"
     requirements:
@@ -3730,8 +3730,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-07T22:09:18Z"
-      completed_at: null
+      updated_at: "2026-12-09T23:32:27Z"
+      completed_at: "2026-12-09T23:32:27Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3743,15 +3743,15 @@ tasks:
     purpose: "Find correctness and maintainability issues in Sav diagnostic journal destinations."
     expected_outcome: "A source review records findings on scope detection, state and data directories, and journal cleanup and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "sav-runtime-routing-contract-tests"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-09T23:34:27Z"
+      completed_at: "2026-12-09T23:34:27Z"
     blocked_reason: null
     recovery_state: null
   - id: "sav-runtime-routing-security-audit"
@@ -3762,16 +3762,16 @@ tasks:
     purpose: "Assess the applicable security boundaries for Sav diagnostic journal destinations."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav diagnostic journal destinations."
     kind: security-audit
-    status: pending
+    status: blocked
     depends_on:
       - "sav-runtime-routing-source-review"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-09T23:37:28Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "verification hold: source-only-security stopped after repeated unsuccessful or duplicate inspection requests; inspect the review log and retry"
     recovery_state: null
   - id: "sav-runtime-routing-compliance-review"
     item: "sav-runtime-routing"

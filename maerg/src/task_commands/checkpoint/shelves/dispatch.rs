@@ -196,6 +196,12 @@ impl Store<'_> {
             (Err(error @ KvistError::TaskAttemptDeferred { .. }), TaskStatus::Pending) => {
                 PhaseDisposition::AttemptDeferred(error)
             }
+            (Err(error @ KvistError::ContinuousComponentFenced { .. }), TaskStatus::Pending)
+                if pause.is_none() && after == *queue && revisions.is_empty() =>
+            {
+                self.defer_preflight(&phase, queue)?;
+                return Err(error);
+            }
             (Err(error), _) => {
                 if let Some(retained) = retained
                     && after == *queue
@@ -355,6 +361,15 @@ pub(super) fn released_dependencies(
     if !task_is_ready(task, &live.tasks) {
         return Ok(false);
     }
+    Ok(unpublished_dependency(item, task, live, committed)?.is_none())
+}
+
+pub(super) fn unpublished_dependency<'a>(
+    item: &str,
+    task: &'a Task,
+    live: &'a TaskQueue,
+    committed: &TaskQueue,
+) -> Result<Option<&'a Task>> {
     let groups = continuous::item_groups(&live.tasks)?;
     let Some(own) = groups.get(item).filter(|ids| ids.contains(&task.id)) else {
         return Err(fail("task is not a phase of this delivery item"));
@@ -369,6 +384,8 @@ pub(super) fn released_dependencies(
         if !visited.insert(id) {
             continue;
         }
+        let dependency = task_by_id(&live.tasks, id)
+            .ok_or_else(|| fail("detached execution dependency disappeared"))?;
         if !own.iter().any(|own| own == id) {
             let completed = |id: &str| {
                 task_by_id(&live.tasks, id).is_some_and(|task| task.status == TaskStatus::Completed)
@@ -384,12 +401,10 @@ pub(super) fn released_dependencies(
                 completed(id)
             };
             if !released {
-                return Ok(false);
+                return Ok(Some(dependency));
             }
         }
-        if let Some(task) = task_by_id(&live.tasks, id) {
-            pending.extend(task.depends_on.iter().map(String::as_str));
-        }
+        pending.extend(dependency.depends_on.iter().map(String::as_str));
     }
-    Ok(true)
+    Ok(None)
 }

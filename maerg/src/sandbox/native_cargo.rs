@@ -104,7 +104,7 @@ pub(super) fn data(config: &SandboxConfig, home: &Path, child: &str) -> Result<O
 }
 
 impl Request<'_> {
-    pub(super) fn encode(self) -> Result<Vec<u8>> {
+    pub(super) fn encode(self, options: &ExecutionOptions) -> Result<Vec<u8>> {
         let source =
             |path: &Path, context: &'static str| canonical_source_str(self.config, path, context);
         let toolchain = source(self.toolchain_root, "resolve native Cargo toolchain")?;
@@ -235,13 +235,20 @@ impl Request<'_> {
             environment: &environment,
             network,
             resources: SandboxResources {
-                wall_time_ms: DEFAULT_WALL_TIME_MS,
-                max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+                wall_time_ms: match options.timeout {
+                    Some(timeout) => bounded_millis(self.config, timeout)?,
+                    None => DEFAULT_WALL_TIME_MS,
+                },
+                max_output_bytes: match options.output_limit {
+                    Some(limit) => bounded_output_bytes(self.config, limit)?,
+                    None => DEFAULT_MAX_OUTPUT_BYTES,
+                },
                 max_processes: DEFAULT_MAX_PROCESSES,
                 max_files: DEFAULT_MAX_FILES,
-                max_file_bytes: DEFAULT_MAX_FILE_BYTES,
-                max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
-                max_cache_bytes: Some(DEFAULT_MAX_CARGO_CACHE_BYTES),
+                // RLIMIT_FSIZE would also cap sparse fixtures and Cargo outputs.
+                max_file_bytes: None,
+                max_scratch_bytes: galla::protocol::MAX_SCRATCH_BYTES,
+                max_cache_bytes: None,
             },
             identities: SandboxIdentities {
                 runner: self.runner_identity.into(),

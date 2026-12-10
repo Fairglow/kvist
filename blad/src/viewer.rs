@@ -205,6 +205,7 @@ impl DocumentViewer {
             None,
             &self.render_options,
             syntax,
+            self.options.wrap,
         )?;
         if self.options.wrap {
             Ok(wrapped(
@@ -233,6 +234,7 @@ impl DocumentViewer {
             None,
             &options,
             DocumentSyntax::Plain,
+            self.options.wrap,
         )
         .ok();
     }

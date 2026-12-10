@@ -470,6 +470,15 @@ tasks:
 
 ## Behavioral guarantees
 
+Attention briefs summarize retained evidence and point to its authoritative
+location. Failure to write an advisory brief does not change an already
+reconciled task outcome.
+
+Native Cargo verification uses the approved time and output policy and
+does not impose a per-file size limit on writable build and test storage.
+Maerg reports a shared verification lane failure before developer
+dispatch without treating an ordinary assertion failure as a lane outage.
+
 1. **Deterministic Execution**:
    - Given identical project artifacts, configuration, and runner digests, Bark
      dispatches commands deterministically without environmental leakage.

@@ -3,8 +3,6 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::authoring::dependencies::DependencySources;
-
 mod inspection;
 use inspection::Inspection;
 
@@ -19,7 +17,7 @@ pub(crate) struct ReviewEvidence {
     initial: BTreeMap<&'static str, Vec<Value>>,
     files: BTreeMap<String, String>,
     omitted: bool,
-    sources: Option<DependencySources>,
+    source_inspection: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,7 +39,7 @@ impl ReviewEvidence {
             initial: BTreeMap::new(),
             files,
             omitted: false,
-            sources: None,
+            source_inspection: false,
         }
     }
 
@@ -77,32 +75,21 @@ impl ReviewEvidence {
         self
     }
 
-    pub(crate) fn with_source_inspection(mut self, dependencies: DependencySources) -> Self {
-        self.sources = Some(dependencies);
+    pub(crate) fn with_source_inspection(mut self) -> Self {
+        self.source_inspection = true;
         self
     }
 
     pub(super) fn has_source_inspection(&self) -> bool {
-        self.sources.is_some()
+        self.source_inspection
     }
 
     pub(super) fn source_locations(&self) -> Option<String> {
-        let sources = self.sources.as_ref()?;
-        let root = crate::authoring::dependencies::ROOT;
-        let aliases = sources
-            .aliases()
-            .map(|alias| format!("{root}/{alias}"))
-            .collect::<Vec<_>>();
-        Some(format!(
-            "List `.` for the full read-only project source/test index (paged); use exact \
-             listed paths. List `{root}` to discover the locally provisioned locked dependency \
-             sources; current aliases: {}. Use local sources only, not an online registry.",
-            if aliases.is_empty() {
-                "none provisioned".into()
-            } else {
-                aliases.join(", ")
-            }
-        ))
+        self.source_inspection.then(|| {
+            "List `.` for the paged component source and test index. Use exact listed paths. \
+             Peer and dependency implementations are outside this review."
+                .to_owned()
+        })
     }
 
     pub(super) fn initial_text(&self) -> String {
@@ -124,6 +111,7 @@ impl ReviewEvidence {
                     "TASK_GRAPH.json" => "ordered tasks, dependencies, and requirement references",
                     "PAUSED_TASK.json" => "selected task and retained pause reason",
                     "STALLED_TASK.json" => "selected phase definition (approved scope)",
+                    "RETAINED_VERIFICATION_FAILURE.txt" => "historical verification diagnostic",
                     "PREVIOUS_HANDOFF.json" => {
                         "earlier advisory steps that did not advance the task"
                     }
@@ -139,6 +127,7 @@ impl ReviewEvidence {
                     "EVIDENCE_INDEX" => {
                         "paths to retained advisory reports, not compliance evidence"
                     }
+                    _ if path.starts_with("tests/") => "task-declared public fixture or test",
                     _ => return None,
                 };
                 Some((path, purpose))
@@ -149,9 +138,10 @@ impl ReviewEvidence {
 
     pub(crate) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
         if let Some(operation) = query.operation {
-            return match &self.sources {
-                Some(sources) => inspection::inspect(self, sources, operation, query, redactions),
-                None => json!({"error":"source inspection is not available in this phase"}),
+            return if self.source_inspection {
+                inspection::inspect(self, operation, query, redactions)
+            } else {
+                json!({"error":"source inspection is not available in this phase"})
             };
         }
         let EvidenceRequest {

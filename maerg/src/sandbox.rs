@@ -506,11 +506,10 @@ struct SandboxResources {
     max_output_bytes: u64,
     max_processes: u64,
     max_files: u64,
-    max_file_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_file_bytes: Option<u64>,
     max_scratch_bytes: u64,
-    /// Bound for a read-only approved Cargo home during Cargo phases. The
-    /// generic (system-toolchain) path leaves it unset, preserving that wire
-    /// shape; the offline Cargo verification path requires a nonzero bound.
+    /// Bound for a staged approved Cargo home, not read-only native data.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_cache_bytes: Option<u64>,
 }
@@ -1649,7 +1648,7 @@ fn build_execution_request(
         },
         max_processes: DEFAULT_MAX_PROCESSES,
         max_files: DEFAULT_MAX_FILES,
-        max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+        max_file_bytes: Some(DEFAULT_MAX_FILE_BYTES),
         max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
         // The generic system-toolchain path never mounts a Cargo home, so no
         // cache bound is declared; this preserves the established wire shape.
@@ -2004,7 +2003,7 @@ fn build_offline_cargo_verification_request(
         max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         max_processes: DEFAULT_MAX_PROCESSES,
         max_files: DEFAULT_MAX_FILES,
-        max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+        max_file_bytes: Some(DEFAULT_MAX_FILE_BYTES),
         max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
         max_cache_bytes: Some(DEFAULT_MAX_CARGO_CACHE_BYTES),
     };
@@ -2226,7 +2225,7 @@ fn execute_offline_cargo_request(
                 parallelism,
             },
         }
-        .encode()?,
+        .encode(&options)?,
         CargoSources::Directory {
             cargo_home,
             registry,
@@ -2520,6 +2519,7 @@ pub fn run_offline_cargo_verification(
 #[derive(Default)]
 pub(crate) struct RustBaselineCache {
     observed: Option<(BaselineInputs, [Option<ExecutionResult>; 2])>,
+    test: Option<(BaselineInputs, Option<String>)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2529,6 +2529,140 @@ struct BaselineInputs {
     policy: String,
     directory: String,
     toolchain: PathBuf,
+}
+
+impl BaselineInputs {
+    fn capture(
+        request: &OfflineCargoVerification<'_>,
+        projection: &cargo_context::CargoContext,
+    ) -> Self {
+        Self {
+            paths: projection.tracked.clone(),
+            lock: request.lockfile_digest.clone(),
+            policy: request.policy_identity.to_owned(),
+            directory: projection.directory.clone(),
+            toolchain: request.toolchain_root.to_owned(),
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.paths.iter().all(|(path, before)| {
+            fs::symlink_metadata(path)
+                .is_ok_and(|after| rust_environment::fingerprint(&after) == *before)
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_rust_test_baseline(
+    config: &SandboxConfig,
+    project_root: &Path,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source: TaskSource<'_>,
+    timeout: Duration,
+    output_limit: usize,
+    cache: &mut RustBaselineCache,
+    retain: impl FnOnce(&ExecutionResult) -> String,
+) -> Result<()> {
+    let cancellation = sav::CancellationToken::new();
+    with_offline_cargo_workspace(
+        config,
+        project_root,
+        scope,
+        source,
+        Some(&cancellation),
+        |request, projection| {
+            let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
+            let unavailable = |cause: &str| KvistError::SandboxUnavailable {
+                runner: config.runner.clone(),
+                reason: format!(
+                    "shared Rust verification baseline (`cargo test --offline --locked`): \
+                     {cause}. Repair the approved verification lane before retrying this component."
+                ),
+            };
+            if let Some((previous, failure)) = &cache.test
+                && inputs.as_ref() == Some(previous)
+            {
+                return failure
+                    .as_deref()
+                    .map_or(Ok(()), |reason| Err(unavailable(reason)));
+            }
+            let started = Instant::now();
+            let run = |timeout, parallelism| {
+                execute_offline_cargo_request(
+                    config,
+                    request,
+                    ExecutionOptions {
+                        timeout: Some(timeout),
+                        output_limit: Some(output_limit),
+                        live_stdout: None,
+                    },
+                    native_cargo::OfflineCommand::Test,
+                    projection,
+                    parallelism,
+                    Some(&cancellation),
+                )
+            };
+            let mut result = run(timeout, CargoParallelism::Normal)?;
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if result.process_limit_exceeded() && !remaining.is_zero() {
+                reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+                result = run(remaining, CargoParallelism::Serial)?;
+            }
+            if result.cancelled || sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
+            let failure = rust_test_baseline_failure(&result).map(|cause| {
+                let evidence = retain(&result);
+                format!("{cause}{evidence}")
+            });
+            if let Some(inputs) = inputs {
+                if !inputs.is_current() {
+                    return Err(unavailable("inputs changed while running the baseline"));
+                }
+                cache.test = Some((inputs, failure.clone()));
+            }
+            failure
+                .as_deref()
+                .map_or(Ok(()), |reason| Err(unavailable(reason)))
+        },
+    )
+}
+
+fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+
+    let exit = result.output.status.code();
+    if result.timed_out {
+        Some("the test command timed out".into())
+    } else if result.output_limit_exceeded {
+        Some("the test command exceeded the sandbox output limit".into())
+    } else if result.process_limit_exceeded() {
+        Some("the test command exceeded the sandbox process/thread limit".into())
+    } else if result.output.status.signal() == Some(nix::libc::SIGXFSZ)
+        || (exit == Some(101)
+            && String::from_utf8_lossy(&result.output.stderr)
+                .lines()
+                .any(|line| {
+                    let line = line.trim_start();
+                    (line.starts_with("process didn't exit successfully: `")
+                        || line.starts_with("process did not exit successfully: `"))
+                        && line
+                            .rsplit_once(" (signal: ")
+                            .and_then(|(_, signal)| signal.strip_suffix(')'))
+                            .and_then(|signal| signal.split([',', ' ']).next())
+                            .and_then(|number| number.parse::<i32>().ok())
+                            == Some(nix::libc::SIGXFSZ)
+                }))
+    {
+        Some("a test process was killed by the file-size limit (SIGXFSZ)".into())
+    } else if !matches!(exit, Some(0 | 101)) {
+        Some(format!(
+            "Cargo did not return a test verdict (exit {exit:?})"
+        ))
+    } else {
+        None
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2556,13 +2690,7 @@ pub(crate) fn check_rust_verification_baseline(
             if sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
-            let inputs = projection.map(|projection| BaselineInputs {
-                paths: projection.tracked.clone(),
-                lock: request.lockfile_digest.clone(),
-                policy: request.policy_identity.to_owned(),
-                directory: projection.directory.clone(),
-                toolchain: request.toolchain_root.to_owned(),
-            });
+            let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
             let started = Instant::now();
             let checks = [
                 (native_cargo::OfflineCommand::Format, "cargo fmt --check", 1),
@@ -2581,7 +2709,9 @@ pub(crate) fn check_rust_verification_baseline(
                     && inputs.as_ref() == Some(previous)
                     && let Some(result) = &results[index]
                 {
-                    inspect(command, result)?;
+                    if result.output.status.code() == Some(failure_code) {
+                        inspect(command, result)?;
+                    }
                     continue;
                 }
                 let remaining = timeout.saturating_sub(started.elapsed());
@@ -2633,22 +2763,19 @@ pub(crate) fn check_rust_verification_baseline(
                         ),
                     });
                 }
-                if exit == Some(failure_code) {
-                    if let Some(inputs) = &inputs
-                        && inputs.paths.iter().all(|(path, before)| {
-                            fs::symlink_metadata(path)
-                                .is_ok_and(|after| rust_environment::fingerprint(&after) == *before)
-                        })
-                    {
-                        let (previous, results) = cache
-                            .observed
-                            .get_or_insert_with(|| (inputs.clone(), [None, None]));
-                        if previous != inputs {
-                            *previous = inputs.clone();
-                            *results = [None, None];
-                        }
-                        results[index] = Some(result.clone());
+                if let Some(inputs) = &inputs
+                    && inputs.is_current()
+                {
+                    let (previous, results) = cache
+                        .observed
+                        .get_or_insert_with(|| (inputs.clone(), [None, None]));
+                    if previous != inputs {
+                        *previous = inputs.clone();
+                        *results = [None, None];
                     }
+                    results[index] = Some(result.clone());
+                }
+                if exit == Some(failure_code) {
                     inspect(command, &result)?;
                 }
             }
@@ -3949,7 +4076,7 @@ mod tests {
             max_output_bytes: 65536,
             max_processes: DEFAULT_MAX_PROCESSES,
             max_files: DEFAULT_MAX_FILES,
-            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            max_file_bytes: Some(DEFAULT_MAX_FILE_BYTES),
             max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
             max_cache_bytes: None,
         };

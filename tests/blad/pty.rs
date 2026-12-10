@@ -12,6 +12,48 @@ use vte::{Params, Parser, Perform};
 
 use super::Style;
 
+pub(super) fn assert_dump_without_terminal(path: &Path) {
+    let pty = openpty(None, None).expect("open output-only PTY");
+    let home = path.parent().expect("fixture directory");
+    let output = Command::new("/usr/bin/setsid")
+        .args([
+            "--wait",
+            env!("CARGO_BIN_EXE_blad"),
+            "--dump",
+            "--color",
+            "always",
+            "--syntax",
+            "text",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(pty.slave))
+        .env_clear()
+        .env("TERM", "xterm-256color")
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("KVIST_SYSTEM_CONFIG_DIR", home)
+        .env("XDG_CACHE_HOME", home)
+        .output()
+        .expect("run Blad without a controlling terminal");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let mut body = Vec::new();
+    let mut master = File::from(pty.master);
+    loop {
+        let mut bytes = [0; 256];
+        match master.read(&mut bytes) {
+            Ok(0) => break,
+            Ok(n) => body.extend_from_slice(&bytes[..n]),
+            Err(error) if error.raw_os_error() == Some(nix::libc::EIO) => break,
+            Err(error) => panic!("read Blad dump from PTY: {error}"),
+        }
+    }
+    assert_eq!(
+        String::from_utf8(body).unwrap().replace("\r\n", "\n"),
+        "dump without a terminal session\n"
+    );
+}
+
 pub(super) struct Viewer {
     child: Child,
     master: File,

@@ -6197,6 +6197,45 @@ fn execute_task_under_lock(
                     },
                 )
                 .map_err(classify_admission_error)?;
+                crate::sandbox::check_rust_test_baseline(
+                    sandbox_config,
+                    project_dir,
+                    cargo_admission,
+                    source,
+                    std::time::Duration::from_secs(policy.timeout_seconds),
+                    policy.max_output_bytes,
+                    baseline_cache,
+                    |result| {
+                        let redactions = evidence_redactions(&config);
+                        let redact = |bytes: &[u8]| {
+                            crate::presentation::redact(
+                                &String::from_utf8_lossy(bytes),
+                                &redactions,
+                            )
+                        };
+                        match verification_log::retain(
+                            &context,
+                            "rust-test-baseline",
+                            "cargo test --offline --locked",
+                            &redact(&result.output.stdout),
+                            &redact(&result.output.stderr),
+                        ) {
+                            Ok(Some(path)) => {
+                                format!(
+                                    "; retained diagnostic: {}",
+                                    context.component_dir.join(path).display()
+                                )
+                            }
+                            Ok(None) => String::new(),
+                            Err(error) => format!("; could not retain the diagnostic: {error}"),
+                        }
+                    },
+                )
+                .map_err(classify_admission_error)
+                .map_err(|error| match error {
+                    KvistError::TaskRunCancelled { .. } => error,
+                    _ => continuous::component_fence(error),
+                })?;
             }
         }
 
@@ -6204,7 +6243,17 @@ fn execute_task_under_lock(
             return Err(cancelled_before_authoring());
         }
         let handoff = (!review && !reverification)
-            .then(|| refinement::prepare(&context, &queue, task, &policy_identity, &secret, lock))
+            .then(|| {
+                refinement::prepare(
+                    &context,
+                    &queue,
+                    task,
+                    &policy_identity,
+                    &secret,
+                    lock,
+                    suite.as_deref(),
+                )
+            })
             .transpose()?;
         let existing_verification_scopes = (rust_verification
             && !reverification
@@ -6454,7 +6503,6 @@ fn execute_task_under_lock(
                     mode,
                     probe: &sandbox_probe,
                     policy_identity: &policy_identity,
-                    cargo_admission,
                     stream,
                     allow_control,
                 },

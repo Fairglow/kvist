@@ -461,6 +461,17 @@ fn portable_utilities_run_inside_galla() {
         assert!(result.status.success(), "{name}: {result:?}");
     }
 }
+
+#[test]
+fn native_cargo_can_create_a_terabyte_sparse_fixture() {
+    const SIZE: u64 = 1 << 40;
+    let target = std::env::var_os("CARGO_TARGET_DIR").expect("private Cargo target");
+    let path = std::path::Path::new(&target).join("large-sparse-fixture");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(SIZE).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), SIZE);
+    std::fs::remove_file(path).unwrap();
+}
 "#;
     let lib = project.path().join("src/lib.rs");
     let original = std::fs::read_to_string(&lib).expect("read fixture source");
@@ -552,6 +563,12 @@ fn portable_utilities_run_inside_galla() {
             .lines()
             .any(|line| line == "test portable_utilities_run_inside_galla ... ok"),
         "the portable case must run under the fixed test PATH: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line == "test native_cargo_can_create_a_terabyte_sparse_fixture ... ok"),
+        "the native verifier must allow large sparse fixtures: {stdout}"
     );
 }
 

@@ -73,37 +73,6 @@ impl DependencySources {
         !self.0.is_empty() && Path::new(raw).starts_with(ROOT)
     }
 
-    pub(crate) fn review_inspection(
-        &self,
-        operation: &str,
-        path: &str,
-        args: Map<String, Value>,
-        redactions: &[String],
-    ) -> Result<String, String> {
-        if operation == "search_files"
-            && let Some(error) = search::argument_error(&args)
-        {
-            return Err(error);
-        }
-        let intent = ToolIntent {
-            id: "review-read".into(),
-            provider_id: None,
-            name: operation.into(),
-            arguments: Value::Null,
-        };
-        let record = self.inspect_with_redactions(
-            &intent,
-            &args,
-            path,
-            &mut search::Budget::default(),
-            redactions,
-        )?;
-        match record.outcome {
-            ReadOutcome::Inspection => Ok(record.content),
-            _ => Err(record.content),
-        }
-    }
-
     pub(super) fn inspect(
         &self,
         intent: &ToolIntent,
@@ -647,13 +616,18 @@ mod tests {
         let page_path = format!("{base}/demo-1.0.0/page.rs");
         let redactions = ["left-right".into()];
         let inspect = |operation, args: Value| {
-            deps.review_inspection(
-                operation,
-                &page_path,
-                args.as_object().unwrap().clone(),
-                &redactions,
-            )
-            .unwrap()
+            let intent = tool(operation, args.clone());
+            let record = deps
+                .inspect_with_redactions(
+                    &intent,
+                    args.as_object().unwrap(),
+                    &page_path,
+                    &mut search::Budget::default(),
+                    &redactions,
+                )
+                .unwrap();
+            assert_eq!(record.outcome, ReadOutcome::Inspection);
+            record.content
         };
         let page = inspect("read_file", json!({"start_byte":0}));
         assert!(page.ends_with("****"));

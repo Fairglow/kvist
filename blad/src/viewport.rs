@@ -54,6 +54,7 @@ impl Document {
             width_limit,
             options,
             DocumentSyntax::Markdown,
+            true,
         )
     }
 
@@ -64,6 +65,7 @@ impl Document {
         width_limit: Option<usize>,
         options: &RenderOptions,
         syntax: DocumentSyntax<'_>,
+        wrap_literal: bool,
     ) -> io::Result<Self> {
         let is_markdown = matches!(syntax, DocumentSyntax::Markdown);
         let available = usize::from(columns.saturating_sub(1));
@@ -78,7 +80,7 @@ impl Document {
             let navigation = renderer.render_document(source, syntax, &mut output)?;
             let rendered = String::from_utf8(output)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            let lines: Vec<_> = if is_markdown {
+            let lines: Vec<_> = if is_markdown || !wrap_literal {
                 rendered.lines().map(TerminalLine::new).collect()
             } else {
                 rendered

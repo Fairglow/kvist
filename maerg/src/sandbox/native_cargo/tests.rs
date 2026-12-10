@@ -48,11 +48,20 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
                 parallelism,
             },
         }
-        .encode()
+        .encode(&ExecutionOptions {
+            timeout: Some(Duration::from_secs(1800)),
+            output_limit: Some(16 << 20),
+            live_stdout: None,
+        })
         .unwrap();
         let request = galla::validation::parse_and_validate(&encoded).unwrap();
         assert_eq!(&request.argv[1..], command.arguments());
         assert_eq!(request.resources.max_processes, 4096);
+        assert_eq!(request.resources.max_file_bytes, None);
+        assert_eq!(request.resources.max_cache_bytes, None);
+        assert_eq!(request.resources.max_scratch_bytes, 64 << 30);
+        assert_eq!(request.resources.wall_time_ms, 1_800_000);
+        assert_eq!(request.resources.max_output_bytes, 16 << 20);
         for (name, value) in galla::protocol::SERIAL_CARGO_ENV {
             assert_eq!(
                 request.environment.get(name).map(String::as_str),
@@ -118,7 +127,7 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
                 parallelism: CargoParallelism::Normal,
             },
         }
-        .encode()
+        .encode(&ExecutionOptions::default())
         .unwrap();
         let request = galla::validation::parse_and_validate(&encoded).unwrap();
         let aliases = request.cache.unwrap().native.unwrap().registries.unwrap();
@@ -231,7 +240,7 @@ fn native_repair_requires_writes_to_match_private_scratch() {
                 parallelism: CargoParallelism::Normal,
             },
         }
-        .encode()
+        .encode(&ExecutionOptions::default())
         .unwrap();
         galla::validation::parse_and_validate(&encoded)
     };

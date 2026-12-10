@@ -204,6 +204,7 @@ impl Scope {
     pub(super) fn comparison(
         &self,
         mut files: BTreeMap<String, String>,
+        public_tests: BTreeMap<String, String>,
         task: &Task,
         observed: &str,
         redactions: &[String],
@@ -254,6 +255,13 @@ impl Scope {
                 serde_json::json!({"path":path,"lines":contents.lines().count()}),
             );
         }
+        for (path, contents) in &public_tests {
+            evidence.add(
+                "public_test_paths",
+                serde_json::json!({"path":path,"lines":contents.lines().count()}),
+            );
+        }
+        files.extend(public_tests);
         evidence.add(
             "observation",
             serde_json::json!({"path":"OBSERVATION.md","purpose":"source-only observations, not intent or a compliance verdict"}),

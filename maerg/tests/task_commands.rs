@@ -3005,10 +3005,18 @@ fn workspace_authoring_uses_an_architect_handoff_without_holding_independent_wor
             assert!(!file.exists());
             assert!(!journal.contains(r#""phase":"verification""#));
         }
-        if usable && !advances {
+        if !advances {
             let rerun = run_kvist(&project, &["task", "run", "src"]);
             assert!(rerun.status.success(), "{rerun:?}");
-            assert!(String::from_utf8_lossy(&rerun.stderr).contains("repeated guidance"));
+            let diagnostic = String::from_utf8_lossy(&rerun.stderr);
+            assert!(
+                diagnostic.contains(if usable {
+                    "repeated guidance"
+                } else {
+                    "unchanged evidence"
+                }),
+                "{diagnostic}"
+            );
             assert_eq!(read(), after);
         }
     }
@@ -3723,7 +3731,12 @@ fn workspace_task_run_continues_after_review_correction_is_exhausted() {
 fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
     use maerg::task_queue::TaskStatus;
 
-    for (bytes, completes) in [(8430, true), (65_536, true), (65_537, false)] {
+    for (bytes, completes, unavailable_brief) in [
+        (8430, true, false),
+        (65_536, true, false),
+        (65_537, false, false),
+        (65_537, false, true),
+    ] {
         let mut report: String = (0..4096)
             .map(|index| format!("Observation {index}: recorded behavior.\n"))
             .collect();
@@ -3764,12 +3777,25 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
         queue.tasks[4].depends_on.clear();
         let review_id = queue.tasks[3].id.clone();
         queue.tasks[6].depends_on.insert(0, review_id);
+        if !completes {
+            for index in 0..20 {
+                let mut stopped = queue.tasks[4].clone();
+                stopped.id = format!("stopped-{index}");
+                stopped.status = TaskStatus::Blocked;
+                stopped.blocked_reason = Some("large retained diagnostic\n".repeat(600));
+                queue.tasks.push(stopped);
+            }
+        }
         fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
         fs::write(
             root.join("src/lib.rs"),
             "// fixture-review-length\npub fn observed_marker() {}\n",
         )
         .unwrap();
+        if unavailable_brief {
+            fs::create_dir_all(root.join(".kvist")).unwrap();
+            fs::write(root.join(".kvist/attention"), "not a directory").unwrap();
+        }
         let output = run_kvist(&project, &["task", "run"]);
         assert!(output.status.success(), "{output:?}");
         let schema = schema.lock().unwrap();
@@ -3838,6 +3864,20 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
             let log = execution["log_path"].as_str().unwrap();
             assert!(std::path::Path::new(log).is_file(), "{log}");
             assert_eq!(execution["surfaced_decision"], false);
+            if unavailable_brief {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains("Markdown brief persistence also failed"),
+                    "{stderr}"
+                );
+            } else {
+                let brief =
+                    fs::read_to_string(root.join(".kvist/attention/one-compliance-review.md"))
+                        .unwrap();
+                assert!(brief.contains("21 blocked"), "{brief}");
+                assert!(brief.contains("kvist task log"), "{brief}");
+                assert!(!brief.contains("large retained diagnostic"));
+            }
         }
         fs::remove_file(fake_galla_path(&project)).unwrap();
     }
@@ -6174,6 +6214,16 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
       exit 1
     fi
     ;;
+  *'"test","--offline","--locked"'*)
+    if [ -f .kvist/baseline-fsize ]; then
+      printf 'error: test failed, to rerun pass --test sparse_fixture\nCaused by:\n  process didn\047t exit successfully: `fixture` (signal: 25)\n' >&2
+      exit 101
+    fi
+    if [ -f .kvist/baseline-assertion ]; then
+      printf 'ordinary assertion failure (signal: 25, SIGXFSZ was expected)\n' >&2
+      exit 101
+    fi
+    ;;
   *'"clippy","--offline","--locked"'*)"#,
         ),
     )
@@ -6256,8 +6306,34 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
         assert!(!attempt.exists());
     }
     fs::write(&suite, "#[test]\nfn declared_case() {}\n").unwrap();
+    fs::create_dir_all(root.join(".kvist")).unwrap();
+    fs::write(root.join(".kvist/baseline-fsize"), "").unwrap();
+    let fenced = run();
+    let diagnostic = String::from_utf8_lossy(&fenced.stderr);
+    assert!(!fenced.status.success(), "{fenced:?}");
+    assert!(
+        diagnostic.contains("shared Rust verification baseline"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("SIGXFSZ"), "{diagnostic}");
+    assert_eq!(turns.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    assert!(!attempt.exists());
+    let logs = fs::read_dir(root.join("src/.kvist/logs")).unwrap();
+    assert!(logs.filter_map(Result::ok).any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("verify-rust-test-baseline-")
+            && fs::read_to_string(entry.path())
+                .unwrap()
+                .contains("sparse_fixture")
+    }));
+    fs::remove_file(root.join(".kvist/baseline-fsize")).unwrap();
+    fs::write(root.join(".kvist/baseline-assertion"), "").unwrap();
     *drifting_suite.lock().unwrap() = Some(suite);
     let blocked = run();
+    fs::remove_file(root.join(".kvist/baseline-assertion")).unwrap();
     assert!(!blocked.status.success(), "{blocked:?}");
     let diagnostic = String::from_utf8_lossy(&blocked.stderr);
     assert!(
@@ -6816,7 +6892,8 @@ fn rust_verification_nesting_gets_one_focused_recovery() {
                 r#"  *'"clippy","--offline","--locked"'*)"#,
                 &format!(
                     r#"  *'"test","--offline","--locked"'*)
-    if {repeat} || [ ! -f nesting-seen ]; then
+    if [ -f src/.kvist-attempts/one-write-tests.jsonl ] &&
+       {{ {repeat} || [ ! -f nesting-seen ]; }}; then
       touch nesting-seen
       printf 'test fixture_probe ... FAILED\n'
       printf 'fixture probe failed: galla: already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly\n'
@@ -7579,18 +7656,19 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
                             assert!(body.contains(part), "missing {part}: {body}");
                         }
                     }
-                    if phase == "source-only-quality" && !body.contains("requested_excerpts") {
-                        return gateway_text_body(
-                            &serde_json::json!({
-                                "report":"Read an implementation file outside the usual source tree.",
-                                "decision_required":false,
-                                "evidence_requests":[{"operation":"read_file","path":"lib/utility.rs"}],
-                            })
-                            .to_string(),
-                        );
-                    }
                     if phase == "source-only-quality" {
-                        assert!(body.contains("outside_initial_source_tree"));
+                        if !body.contains("No evidence lookups remain") {
+                            if body.contains("requested_excerpts") {
+                                assert!(
+                                    body.contains("outside_initial_source_tree")
+                                        || body.contains("This excerpt was already supplied")
+                                );
+                            }
+                            return gateway_text_body(
+                                r#"{"report":"Read and retain the observation outside_initial_source_tree.","decision_required":false,"evidence_requests":[{"operation":"read_file","path":"lib/utility.rs"}]}"#,
+                            );
+                        }
+                        assert!(body.contains("This excerpt was already supplied"));
                     }
                     if phase == "independent-comparison" {
                         assert!(body.contains(
@@ -7598,9 +7676,14 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
                         ));
                         assert!(body.contains("related_public_contract"));
                         assert!(!body.contains("outside_initial_source_tree"));
-                        assert!(
-                            !body.contains("list the full read-only project source/test index")
-                        );
+                        assert!(!body.contains("paged component source and test index"));
+                        assert!(body.contains("tests/src/helper.rs"));
+                        if !body.contains("requested_excerpts") {
+                            return gateway_text_body(
+                                r#"{"report":"Inspect the external test helper.","decision_required":false,"evidence_requests":[{"path":"tests/src/helper.rs","query":"helper_evidence"}]}"#,
+                            );
+                        }
+                        assert!(body.contains("external helper proof"));
                     }
                     requests.lock().unwrap().push(phase);
                     return gateway_review_body("No material findings.", false);
@@ -7613,8 +7696,13 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
     let project = delivery_review_project(&gateway.endpoint);
     enable_delivery_review_verification(
         &project,
-        "#[test]\nfn fixture_public_contract() {\n    let actual = String::from(\"complete assertion\");\n\n\n\n\n\n\n\n    assert_eq!(actual, \"complete assertion\");\n}\n\n#[test]\nfn related_public_contract() { assert_eq!(2 + 2, 4); }\n",
+        "mod helper;\n#[test]\nfn fixture_public_contract() {\n    let actual = helper::helper_evidence();\n\n\n\n\n\n\n\n    assert_eq!(actual, \"complete assertion\");\n}\n\n#[test]\nfn related_public_contract() { assert_eq!(2 + 2, 4); }\n",
     );
+    fs::write(
+        project.path().join("tests/src/helper.rs"),
+        "pub fn helper_evidence() -> &'static str { \"complete assertion\" } // external helper proof\n",
+    )
+    .unwrap();
     let lib = project.path().join("src/lib");
     fs::create_dir(&lib).unwrap();
     fs::write(

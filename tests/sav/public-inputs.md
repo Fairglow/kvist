@@ -158,10 +158,24 @@ After the implementation prerequisite provides the pull API, construct
 `sav::StreamDecoder::new(sav::LocalModelProvider::LlamaServer, &request)` and
 call `sav::StreamHandle::start(decoder, deadline: Duration, source)`. The
 scripted source is a `Send + 'static` closure
-`FnOnce(&sav::StreamDecoderFeed) -> sav::Result<()>`. Use `feed.push(bytes)?`
-with in-memory, blank-line-delimited SSE frames like those in this fixture. Distinct
-reasoning and answer fragments let
-the test check `ModelStreamEvent::ReasoningDelta(String)`, `TextDelta(String)`,
+`FnOnce(&sav::StreamDecoderFeed) -> sav::Result<()>`. The retained producer
+record describes this public API, but it is not published in the current tree
+or retained task snapshot. Restore the producer delivery before writing the
+pull-contract cases:
+
+```rust
+StreamDecoder::new(provider: LocalModelProvider, request: &ModelRequest) -> StreamDecoder
+StreamHandle::start<F>(decoder: StreamDecoder, deadline: Duration, source: F) -> StreamHandle
+StreamDecoderFeed::push(&self, bytes: &[u8]) -> sav::Result<bool>
+StreamHandle::poll(&self, timeout: Duration) -> StreamPull
+StreamHandle::abort(&self)
+StreamHandle::finish(&self) -> sav::Result<ModelTurn>
+MAX_BUFFERED_STREAM_EVENTS: usize // 64 in that implementation
+```
+
+Use `feed.push(bytes)?` with in-memory, blank-line-delimited SSE frames as
+below. Distinct reasoning and answer fragments let the test check
+`ModelStreamEvent::ReasoningDelta(String)`, `TextDelta(String)`,
 and `ToolIntent(ToolIntent)` in provider order without assuming one event per
 wire frame. Use a complete, valid tool call for a declared request tool.
 
@@ -200,9 +214,8 @@ assert_eq!(request.tools[0].name, "fixture_lookup");
 assert!(frames.ends_with(b"data: [DONE]\n\n"));
 ```
 
-Until the pull API is delivered, the same request and frames can drive the
-public `ModelTransport::stream` through the loopback HTTP fixture below.
-The completed tool intent names `fixture_lookup`, carries provider ID
+The callback-based `ModelTransport::stream` is not a substitute for this
+case. The completed tool intent names `fixture_lookup`, carries provider ID
 `call_fixture`, and has object arguments `{"key":"demo"}`; compare the
 canonical `id` to the corresponding terminal-turn call instead of assuming
 it equals the wire ID.
@@ -243,11 +256,22 @@ The same TOML can be supplied to `sav::registry::Registry::parse(&Path,
 &str)?.resolve("fixture")?`; call `native()?.model` on the resolved
 profile. Registry inspection does not connect to the base URL.
 
-For the XDG hierarchy test, invoke `sav::registry::RegistryPaths::load()`
-with explicit `system`, `user`, `project_root`, and `project` `Option<PathBuf>`
-fields pointing into the test directory. Give `fixture` a distinct model
-in each source. Verify whole-profile replacement with `Registry::resolve`,
-and do not write to `/etc`. The CLI user store is
+For `test_sav_decoupled_xdg_providers_loading`, the implementation handoff
+declares `sav::registry::RegistryPaths` with public `system`, `user`,
+`project_root`, `project`, and `explicit` fields of type `Option<PathBuf>`.
+The current tree and retained task snapshot lack `system`; restore the
+producer delivery before writing the system-layer case.
+Construct a value with paths pointing into the test directory (and `None`
+for unused layers). Call `paths.load() -> sav::Result<Registry>` and
+`registry.resolve("fixture") -> sav::Result<ResolvedProfile>`, then compare
+`profile.native()?.model`. Give `fixture` a distinct model in the system and
+user files. Put `response_reserve = 1024` under `[profiles.fixture.backend]`
+only in the lower layer; the selected user definition must not inherit it.
+Remove the optional user file to expose the system profile. An existing
+malformed user file instead makes `load()`
+return `sav::Error::InvalidProfileConfiguration { path, reason }` naming
+the user path without echoing the malformed value. Do not write to `/etc`.
+The CLI user store is
 `$XDG_CONFIG_HOME/kvist/providers.toml`; the older `sav/registry.toml` is
 the fallback. The project root can combine `[profiles]` with ordinary
 Kvist settings; the standalone provider files are strictly registry documents.

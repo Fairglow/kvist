@@ -399,6 +399,7 @@ fn viewer_session(
             width_limit,
             options,
             document_syntax(syntax, path, source),
+            true,
         )
     };
     let mut document = render(source, cols)?;
@@ -1164,6 +1165,7 @@ mod tests {
                 None,
                 &RenderOptions::default(),
                 document_syntax(None, Some(Path::new(path)), source),
+                true,
             )
             .unwrap()
         };

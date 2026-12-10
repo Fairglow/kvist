@@ -1,6 +1,7 @@
 //! A clean authoring stall is a handoff, not a new source of task authority.
 
 use super::*;
+use decisions::review_storage as store;
 
 const MAX_FIELD_BYTES: usize = 1024;
 const MAX_STEPS: usize = 6;
@@ -18,6 +19,13 @@ struct Step {
     change: String,
     example: String,
     check: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct HeldInput {
+    reason: String,
+    signature: String,
 }
 
 pub(super) struct Handoff {
@@ -129,6 +137,7 @@ fn referral<'a>(handoff: &Handoff, events: &'a [Value]) -> Option<Referral<'a>> 
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     context: &TaskContext,
     queue: &TaskQueue,
@@ -136,6 +145,7 @@ pub(super) fn prepare(
     policy: &str,
     secret: &[u8],
     lock: &TaskLock,
+    suite: Option<&Path>,
 ) -> Result<Handoff> {
     let (mut handoff, root) = state(context, queue, task, policy, secret)?;
     if task.status != TaskStatus::Pending {
@@ -175,10 +185,8 @@ pub(super) fn prepare(
     if let Some(previous) = referral.previous {
         documents.insert("PREVIOUS_HANDOFF.json".to_owned(), previous.to_owned());
     }
-    eprintln!(
-        "Task `{}` is pending. Asking the architect for a more concrete handoff.",
-        task.public_id()
-    );
+    let public = public_inputs(task, suite)?;
+    documents.extend(public.clone());
     let config = crate::config::load(&context.project_dir)?;
     let redactions = evidence_redactions(&config);
     if referral.verification_failure {
@@ -187,6 +195,35 @@ pub(super) fn prepare(
             redact_bounded(referral.reason.to_owned(), &redactions, 12 * 1024),
         );
     }
+    let identity = serde_json::to_vec(&(&journal.digest, &documents))
+        .map_err(|error| evidence_error(format!("serialize refinement evidence: {error}")))?;
+    let key = hmac_sha256(handoff.key.as_bytes(), &identity);
+    let directory = context.component_dir.join(".kvist/refinement");
+    let retained = directory.join(format!("{key}.json"));
+    let sign = |reason: &str| hmac_sha256(key.as_bytes(), reason.as_bytes());
+    let deferred = |reason: &str| KvistError::TaskRefinementDeferred {
+        task_id: task.public_id().to_owned(),
+        reason: format!("Awaiting usable architect guidance; no developer was invoked. {reason}"),
+    };
+    if crate::contract_tests::metadata(&retained)?.is_some() {
+        let held: HeldInput =
+            serde_json::from_str(&store::read_text(&retained)?).map_err(|error| {
+                evidence_error(format!("invalid retained refinement hold: {error}"))
+            })?;
+        if held.signature != sign(&held.reason) {
+            return Err(evidence_error(
+                "retained refinement hold is not authenticated",
+            ));
+        }
+        return Err(deferred(&format!(
+            "{} Supply the missing input before retrying; the architect was not asked again on unchanged evidence.",
+            held.reason
+        )));
+    }
+    eprintln!(
+        "Task `{}` is pending. Asking the architect for a more concrete handoff.",
+        task.public_id()
+    );
     let result = decisions::ask(
         context,
         &task.id,
@@ -211,28 +248,15 @@ pub(super) fn prepare(
             reason: "Interrupted during architect refinement; the task remains pending.".into(),
         });
     }
-    let guidance = result
+    let advice = result
         .and_then(|report| parse_advice(&report, &redactions))
-        .and_then(|guidance| {
-            if referral.previous == Some(guidance.as_str()) {
-                return Err(evidence_error(
-                    "the architect repeated guidance that did not advance the task",
-                ));
-            }
-            Ok(guidance)
-        })
-        .map_err(|error| KvistError::TaskRefinementDeferred {
-            task_id: task.public_id().to_owned(),
-            reason: format!(
-                "Awaiting usable architect guidance; no developer was invoked. {}",
-                redact_bounded(error.to_string(), &redactions, 2048)
-            ),
-        })?;
+        .map_err(|error| deferred(&redact_bounded(error.to_string(), &redactions, 2048)))?;
     lock.revalidate()?;
     validate_continuous_context(&context.project_dir, &context.component_path)?;
     if read_queue(&context.component_dir)? != *queue
         || read_attempt_journal(&path)?.digest != journal.digest
         || state(context, queue, task, policy, secret)?.0.key != handoff.key
+        || public_inputs(task, suite)? != public
         || checked_execution_approval(
             &context.project_dir,
             &crate::config::load(&context.project_dir)?,
@@ -245,18 +269,51 @@ pub(super) fn prepare(
             "task, intent, or approved execution policy changed during architect refinement",
         ));
     }
-    eprintln!("Retrying `{}` with architect guidance.", task.public_id());
-    handoff.guidance = Some(guidance);
-    Ok(handoff)
+    let reason = match &advice {
+        Advice::NeedsInput { reason } => format!("missing input: {reason}"),
+        Advice::Plan { .. } => {
+            let guidance = serde_json::to_string_pretty(&advice).map_err(|error| {
+                evidence_error(format!("serialize architect handoff guidance: {error}"))
+            })?;
+            if referral.previous != Some(guidance.as_str()) {
+                eprintln!("Retrying `{}` with architect guidance.", task.public_id());
+                handoff.guidance = Some(guidance);
+                return Ok(handoff);
+            }
+            "the architect repeated guidance that did not advance the task".into()
+        }
+    };
+    let record = serde_json::to_string(&HeldInput {
+        signature: sign(&reason),
+        reason: reason.clone(),
+    })
+    .map_err(|error| evidence_error(format!("serialize refinement hold: {error}")))?;
+    store::directory(&directory)?;
+    store::write_new(&retained, &record)?;
+    Err(deferred(&reason))
 }
 
-fn parse_advice(report: &str, redactions: &[String]) -> Result<String> {
+fn public_inputs(task: &Task, suite: Option<&Path>) -> Result<BTreeMap<String, String>> {
+    let Some(suite) = suite else {
+        return Ok(BTreeMap::new());
+    };
+    task.required_read_paths
+        .iter()
+        .filter_map(|path| {
+            let relative = Path::new(path).strip_prefix("tests").ok()?;
+            let file = crate::contract_tests::only_name(relative)?;
+            Some(store::read_text(&suite.join(file)).map(|text| (path.clone(), text)))
+        })
+        .collect()
+}
+
+fn parse_advice(report: &str, redactions: &[String]) -> Result<Advice> {
     let mut advice: Advice = serde_json::from_str(report)
         .map_err(|error| evidence_error(format!("invalid architect handoff: {error}")))?;
     let bounded = |text: &str| !text.trim().is_empty() && text.len() <= MAX_FIELD_BYTES;
     match &mut advice {
         Advice::NeedsInput { reason } if bounded(reason) => {
-            return Err(evidence_error(format!("missing input: {reason}")));
+            *reason = redact_bounded(std::mem::take(reason), redactions, MAX_FIELD_BYTES);
         }
         Advice::Plan { steps } if (1..=MAX_STEPS).contains(&steps.len()) => {
             let mut seen = BTreeSet::new();
@@ -285,8 +342,7 @@ fn parse_advice(report: &str, redactions: &[String]) -> Result<String> {
             ));
         }
     }
-    serde_json::to_string_pretty(&advice)
-        .map_err(|error| evidence_error(format!("serialize architect handoff guidance: {error}")))
+    Ok(advice)
 }
 
 fn read_intent(path: &Path, revision: &str) -> Result<String> {

@@ -328,6 +328,8 @@ strict structural templates:
    that guidance when usable; unavailable guidance MUST NOT block independent
    tasks or cause a tight retry loop. Verify handoff, retry, and failure without
    completing the original task or bypassing verification, review, or fences.
+   Give a source-blind handoff only declared public fixture inputs. Do not
+   repeat a confirmed missing-input handoff on unchanged evidence.
    When protected Rust implementation or white-box work already exists, allow
    the developer to request fresh host verification of the unchanged snapshot
    without a cosmetic edit. Require the exact named regressions and normal
@@ -338,6 +340,11 @@ strict structural templates:
    without rejecting ordinary repair prompts or complete named test evidence.
    Accept absolute component paths as alternate spellings in the authoring
    broker without widening writable roots, snapshot access, or sandbox scope.
+10. **Scoped operational and review evidence**: Summarize blockers in attention
+    briefs and refer to retained evidence; an advisory write failure MUST NOT
+    alter a reconciled task disposition. Review the component's own source and
+    contract, including its side of dependency use. A source-blind comparator
+    may consult attributed external test helpers, not implementation source.
 
 ### REQ-DETACHED-TASK-SHELVES
 
@@ -488,6 +495,12 @@ discard, and resumed and fresh work checkpoint at the same frequency.
     case names and representative assertions before routine output.
 
 ### REQ-OFFLINE-LANGUAGE-SUPPORT
+
+Native Rust verification MUST permit large and sparse test files and build
+artifacts on its authorized writable filesystem without an application-sized
+per-file quota. Check the unchanged verification baseline once per stable input
+set per run; report a shared lane failure before asking developers to repair
+unrelated phases. Ordinary test assertions are not lane failures.
 
 1. **Network Denial**: Verification phases for all supported languages (Rust,
    Go, C/C++, Python, JavaScript/TypeScript) MUST run network-denied.

@@ -218,14 +218,18 @@ execution uses the continuous runner and its operation lock, but only admits
 the selected item's next incomplete phase. Checkpoint ownership remains
 separate from the selection. Source-aware sessions start with an evidence
 index and can request paged listing, literal searches and reads of the source
-snapshot, or inspect the same locked dependency aliases as protected
-authoring. Requests can only produce bounded read-only data; there is no
+snapshot, within the component and its registered external tests. A component
+review checks its own contract and its side of dependency use, not provider or peer
+implementations. Requests can only produce bounded read-only data; there is no
 execution or effect channel. Keep recent pages and the reviewer's notes
 within the model budget rather than limiting inspection to the initial index.
 The source-blind comparator receives complete linked clauses, an independent
 source observation, and attributed public-contract cases from the direct
-review chain and completed tests sharing exact clause locators. Verify
-selected cases on the same source snapshot before comparing. A material
+review chain and completed tests sharing exact clause locators. It can request
+bounded excerpts of helpers from the same flat external suite, not implementation
+files. Duplicate lookups receive a notice; after repeated lookups with no new
+evidence the reviewer must finalize or identify the exact gap. Verify selected
+cases on the same source snapshot before comparing. A material
 finding uses the existing retained decision and approval path.
 
 The host resolves the registered external target and entry file for the selected
@@ -246,6 +250,12 @@ lookup. The broker and trusted effect applier address only immediate files in
 the selected suite as `tests/<file>`. The Cargo verification projection selects
 suite files individually; source evidence and Git checkpoints exclude
 descendant suites from a parent's ownership.
+
+For an architect handoff after a reconciled stall, supply only the flat-suite
+files named by the task along with approved intent and retained observations.
+Recheck those inputs before using the response. An authenticated local hold
+binds a missing-input response or repeated plan to the journal and evidence
+snapshot so an unchanged retry does not call the model again.
 The Cargo verifier builds the component and the registered external integration
 target from read-only resources, using private build scratch. The external
 target consumes the crate as an ordinary downstream Rust crate. Named cases
@@ -304,6 +314,18 @@ scratch, and explicit writable registry/Git data endpoints; no unsupported
 promotion or whole user home is submitted. Verification uses those data roots
 read-only and `cargo test --offline --locked`. The runner initializes sandbox-only
 administrative links after binds; native Cargo owns source/cache semantics.
+The native request does not impose a per-file write quota on scratch or Cargo
+outputs. The separate isolated temporary and Cargo administration filesystems
+use the runner's 64 GiB ceiling; the target directory uses the authorized
+host scratch filesystem. Honor the approved time/output policy. Before
+protected Rust authoring, sample the
+same offline test lane on the admitted source view, never on unrelated files
+from a live checkout in detached mode. Memoize by observed inputs, lock,
+toolchain and policy within the run.
+Retry process exhaustion with the existing serial lane. Defer the component
+before inference when the lane cannot obtain a verdict, preserving a reference
+to its bounded diagnostic. A normal compiler or assertion failure is not an
+infrastructure failure and does not authorize skipping post-authoring checks.
 Use shared bounded native availability checks for protected readiness and Rust
 preparation; propagate cancellation and retain budget checks. Do not represent
 availability as exact content/origin attestation. Preserve process-held native
@@ -2564,12 +2586,13 @@ checkpoint inventory/effect hashes: explaining a failed cleanliness check or
 checkpoint cannot itself make its retry dirty or invalidate the pending tree.
 Decision briefs precede disposition under the existing operation lock; error
 wrappers write operational diagnostics without claiming task ownership.
-Summaries contain the agent's
-proposal/report verbatim as advisory text and host lifecycle instructions;
-fallback errors are explicitly host diagnostics, not invented model advice.
-The host always retains raw evidence references and labels historical state.
-Writing a brief changes neither queue state nor approval/recovery evidence.
-If persistence fails, return both the original cause and summary failure.
+Summaries use small redacted excerpts and queue counts, with references to
+the authoritative attempts, proposals, and queue. Full reports remain in
+their original evidence locations. The host labels historical state; writing
+a brief changes neither queue state nor approval/recovery evidence.
+If persistence fails, report both failures without upgrading a reconciled
+task-local result to a run-wide stop. Pending decision transactions still
+fence writers; required decision evidence is not optional.
 Continuous and exact-task entry points wrap errors consistently, including
 preflight failures; unsafe/unavailable state directories fail visibly.
 

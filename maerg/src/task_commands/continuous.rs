@@ -1541,7 +1541,6 @@ pub(super) struct ReviewOptions<'a> {
     pub(super) mode: TaskRunMode<'a>,
     pub(super) probe: &'a crate::sandbox::SandboxProbe,
     pub(super) policy_identity: &'a str,
-    pub(super) cargo_admission: crate::vendor_command::ProtectedCargoAdmission<'a>,
 }
 
 pub(super) fn review_artifact_key(task_id: &str, attempt: &str, replay: Option<&str>) -> String {
@@ -1599,18 +1598,24 @@ pub(super) fn execute_review(
                 (&session.log_path(), session.cancellation()),
             )?;
         }
-        let sandbox = config
-            .sandbox
-            .as_ref()
-            .ok_or_else(|| review_evidence_error("missing approved review execution policy"))?;
-        let dependencies = crate::authoring::dependencies::DependencySources::select(
-            &context.project_dir,
-            session.cancellation(),
-            Some((sandbox, options.cargo_admission)),
-        )?;
-        let mut source = scope
-            .source(files, &redactions)
-            .with_source_inspection(dependencies);
+        let public_tests = if task.kind == TaskKind::ComplianceReview {
+            let suite = crate::contract_tests::relative_to_project(
+                source_tree.project_dir,
+                source_tree.component_dir,
+            )?;
+            files
+                .iter()
+                .filter(|(path, _)| {
+                    suite.as_deref().is_some_and(|suite| {
+                        crate::contract_tests::immediate_file(suite, Path::new(path))
+                    })
+                })
+                .map(|(path, text)| (path.clone(), text.clone()))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let mut source = scope.source(files, &redactions).with_source_inspection();
         let source_phase = match task.kind {
             TaskKind::SourceReview => Some("source-only-quality"),
             TaskKind::SecurityAudit => Some("source-only-security"),
@@ -1719,7 +1724,8 @@ pub(super) fn execute_review(
                     })?,
                 );
             }
-            let mut evidence = scope.comparison(intent, task, &observed.report, &redactions)?;
+            let mut evidence =
+                scope.comparison(intent, public_tests, task, &observed.report, &redactions)?;
             evidence.add("component_path", serde_json::json!(context.component_path));
             if let Some(scopes) = verification_scopes {
                 require_current_verification_scopes(source_tree, scopes).map_err(|error| {

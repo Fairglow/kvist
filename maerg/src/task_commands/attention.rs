@@ -4,6 +4,35 @@ use super::*;
 
 const DIRECTORY: &str = ".kvist/attention";
 const MAX_BRIEF_BYTES: usize = 256 * 1024;
+const MAX_EXCERPT_BYTES: usize = 2048;
+
+fn excerpt(text: &str, redactions: &[String]) -> String {
+    let mut summary = crate::presentation::redact(text, redactions);
+    if summary.len() > MAX_EXCERPT_BYTES || summary.lines().nth(8).is_some() {
+        let end = summary
+            .match_indices('\n')
+            .nth(7)
+            .map_or(MAX_EXCERPT_BYTES, |(end, _)| end.min(MAX_EXCERPT_BYTES));
+        truncate_utf8(&mut summary, end);
+        summary.push_str("\n\n[Excerpt; see retained evidence for the full diagnostic.]");
+    }
+    summary
+}
+
+fn queue_summary(queue: &TaskQueue) -> String {
+    let phases = crate::task_queue::current_phases(&queue.tasks);
+    let blocked = phases
+        .iter()
+        .filter(|task| task.status == TaskStatus::Blocked)
+        .count();
+    let awaiting = phases
+        .iter()
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
+        .count();
+    format!(
+        "{awaiting} awaiting decision; {blocked} blocked. See `TODOS.yaml` or `kvist status` for current state."
+    )
+}
 
 fn resolution(component: &Path, task: Option<&str>) -> String {
     let component = decisions::component_argument(component);
@@ -81,6 +110,7 @@ pub(super) fn decision(
     let item = task_by_id(&queue.tasks, task)
         .ok_or_else(|| journal_error(&context.component_dir, "decision phase disappeared"))?
         .public_id();
+    let explanation = excerpt(explanation, redactions);
     persist(
         context,
         Some(task),
@@ -90,8 +120,7 @@ pub(super) fn decision(
              This is advisory evidence, not human acceptance. It describes the \
              retained attempt, not a guarantee of current source or task state.\n\n\
              ## Agent explanation (advisory)\n\n\
-             The retained explanation may be output-limited; consult the raw \
-             Markdown proposal/review companions for full evidence.\n\n{explanation}\n\n\
+             Consult the raw Markdown proposal/review companions for full evidence.\n\n{explanation}\n\n\
              ## Evidence\n\nRaw proposal/review evidence: {}\n\n{}",
             evidence.display(),
             resolution(&context.component_path, Some(item))
@@ -120,6 +149,27 @@ pub(super) fn failure(
         || matches!(error, KvistError::TaskDeferred { .. });
     let task_only = deferred || matches!(error, KvistError::TaskLocallyBlocked { .. });
     let component_fence = continuous::is_component_fence(&error);
+    let disposition = |task_id: String, reason: String| {
+        if let Some(refinement) = attempt_deferral {
+            KvistError::TaskAttemptDeferred {
+                task_id,
+                reason,
+                refinement,
+            }
+        } else if awaiting_guidance {
+            KvistError::TaskRefinementDeferred { task_id, reason }
+        } else if deferred {
+            KvistError::TaskDeferred { task_id, reason }
+        } else if task_only {
+            KvistError::TaskLocallyBlocked { task_id, reason }
+        } else if component_fence {
+            KvistError::ContinuousComponentFenced {
+                source: Box::new(KvistError::TaskRunFailed { task_id, reason }),
+            }
+        } else {
+            KvistError::TaskRunFailed { task_id, reason }
+        }
+    };
     let (component, config) = match context::normalize_component_path(component_path).and_then(
         |component| {
             let config = crate::config::load(project_dir)?;
@@ -128,12 +178,12 @@ pub(super) fn failure(
     ) {
         Ok(resolved) => resolved,
         Err(recording) => {
-            return KvistError::TaskRunFailed {
-                task_id: task.unwrap_or("continuous-run").to_owned(),
-                reason: format!(
+            return disposition(
+                task.unwrap_or("continuous-run").to_owned(),
+                format!(
                     "{error}\nMarkdown brief unavailable: safe component/configuration resolution failed: {recording}"
                 ),
-            };
+            );
         }
     };
     let context = TaskContext {
@@ -159,39 +209,21 @@ pub(super) fn failure(
             ),
         };
     }
-    if cause.len() > MAX_BRIEF_BYTES / 2 {
-        truncate_utf8(&mut cause, MAX_BRIEF_BYTES / 2);
-        cause.push_str(
-            "\n\n[Diagnostic excerpt truncated; consult retained logs and attempt evidence.]",
-        );
-    }
     let agent = explanation.filter(|text| !text.trim().is_empty()).map_or_else(
         || "No usable agent explanation is available for this stop.".to_owned(),
-        |text| format!("## Agent explanation (advisory)\n\n{text}\n\nThis text predates the stop; it is not independently verified."),
+        |text| format!(
+            "## Agent explanation (advisory)\n\n{}\n\nThis text predates the stop; see the retained attempt log.",
+            excerpt(text, &redactions)
+        ),
     );
     let queued = match require_real_directory_chain(&context.project_dir, &context.component_dir)
         .and_then(|()| read_queue(&context.component_dir))
     {
-        Ok(queue) => crate::task_queue::current_phases(&queue.tasks)
-            .into_iter()
-            .filter(|task| {
-                matches!(
-                    task.status,
-                    TaskStatus::Blocked | TaskStatus::AwaitingDecision
-                )
-            })
-            .map(|task| {
-                format!(
-                    "- `{}` ({}): {}\n",
-                    task.public_id(),
-                    crate::task_queue::visible_status(task, status_name(task.status)),
-                    task.blocked_reason
-                        .as_deref()
-                        .unwrap_or("No reason recorded.")
-                )
-            })
-            .collect::<String>(),
-        Err(recording) => format!("Current queue inspection is unavailable: {recording}"),
+        Ok(queue) => queue_summary(&queue),
+        Err(recording) => format!(
+            "Current queue inspection is unavailable: {}",
+            excerpt(&recording.to_string(), &redactions)
+        ),
     };
     let public_id = task.map(|id| diagnostic_item(&context, id));
     let task_id = public_id.as_deref().unwrap_or("continuous-run");
@@ -235,11 +267,12 @@ pub(super) fn failure(
     } else {
         "Work stopped"
     };
+    let summary = excerpt(&cause, &redactions);
     let text = format!(
         "# {title}\n\n\
          Scope: {}. This is a historical diagnostic; inspect current task state \
          before acting. No completion or approval is implied.\n\n\
-         ## Situation - Host diagnostic\n\n{cause}\n\n\
+         ## Situation - Host diagnostic\n\n{summary}\n\n\
          {agent}\n\n\
          ## Queued decisions and blockers\n\n{queued}\n\n\
          ## Design implications\n\n\
@@ -257,40 +290,17 @@ pub(super) fn failure(
         public_id.as_deref().unwrap_or("continuous component run"),
     );
     let task_id = task_id.to_owned();
-    match persist(&context, task, &text, &redactions, inherited_lock) {
-        Ok(path) => {
-            let reason = format!(
-                "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
-                path.display()
-            );
-            if let Some(refinement) = attempt_deferral {
-                KvistError::TaskAttemptDeferred {
-                    task_id,
-                    reason,
-                    refinement,
-                }
-            } else if awaiting_guidance {
-                KvistError::TaskRefinementDeferred { task_id, reason }
-            } else if deferred {
-                KvistError::TaskDeferred { task_id, reason }
-            } else if task_only {
-                KvistError::TaskLocallyBlocked { task_id, reason }
-            } else if component_fence {
-                KvistError::ContinuousComponentFenced {
-                    source: Box::new(KvistError::TaskRunFailed { task_id, reason }),
-                }
-            } else {
-                KvistError::TaskRunFailed { task_id, reason }
-            }
-        }
-        Err(recording) => KvistError::TaskRunFailed {
-            task_id,
-            reason: format!(
-                "{cause}\nMarkdown brief persistence also failed: {recording}. \
+    let reason = match persist(&context, task, &text, &redactions, inherited_lock) {
+        Ok(path) => format!(
+            "{cause}\n\n## Human attention\n\nHuman-readable summary: {}\nOpen this Markdown file for the explanation and resolution steps.",
+            path.display()
+        ),
+        Err(recording) => format!(
+            "{cause}\nMarkdown brief persistence also failed: {recording}. \
                  Retained effects and recovery evidence were not cleared."
-            ),
-        },
-    }
+        ),
+    };
+    disposition(task_id, reason)
 }
 
 fn persist(
@@ -437,7 +447,14 @@ pub(super) fn review(
 
 pub(super) fn review_index(context: &TaskContext, reports: &[String]) -> Result<String> {
     let mut links = String::new();
-    for path in reports {
+    for (index, path) in reports.iter().enumerate() {
+        if links.len() >= MAX_BRIEF_BYTES / 4 {
+            links.push_str(&format!(
+                "\n{} more report paths are listed in [component.json](component.json).\n",
+                reports.len() - index
+            ));
+            break;
+        }
         let markdown = Path::new(path).with_extension("md").display().to_string();
         let full = context
             .component_dir

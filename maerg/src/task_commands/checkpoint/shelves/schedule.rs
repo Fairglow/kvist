@@ -206,7 +206,20 @@ pub(in crate::task_commands) fn run(
             }
             let store = store(item)?;
             let committed = store.require_inputs(&current, &queue)?;
-            if !dispatch::released_dependencies(item, task, &queue, &committed)? {
+            if let Some(dependency) =
+                dispatch::unpublished_dependency(item, task, &queue, &committed)?
+            {
+                if reported_deferrals.insert(task.id.clone()) {
+                    run_reporting::phase(
+                        context,
+                        task,
+                        "pending (deferred)",
+                        &format!(
+                            "Waiting for delivery `{}` to checkpoint; completed private phases are not yet public.",
+                            dependency.public_id()
+                        ),
+                    );
+                }
                 continue;
             }
             let correction = contract_gate::detached_correction(
@@ -373,6 +386,7 @@ pub(in crate::task_commands) fn run(
 
 fn stopped_operation(task_id: &str, error: KvistError) -> KvistError {
     match error {
+        error if continuous::is_component_fence(&error) => error,
         KvistError::TaskRunCancelled { .. } | KvistError::TaskRunFailed { .. } => error,
         _ => KvistError::TaskRunFailed {
             task_id: task_id.to_owned(),
@@ -556,13 +570,27 @@ pub(super) fn replay_inputs<'a>(
         .collect::<Vec<_>>();
     let required = tasks
         .iter()
-        .flat_map(|task| &task.required_read_paths)
-        .map(|path| {
-            Path::new(&store.binding.component)
-                .join(path)
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| fail("required replay input is not UTF-8"))
+        .flat_map(|task| {
+            task.required_read_paths
+                .iter()
+                .map(move |path| (task, path))
+        })
+        .map(|(task, path)| {
+            let component = Path::new(&store.binding.component);
+            let path = Path::new(path);
+            let resolved = if task.kind == crate::task_queue::TaskKind::ContractTest
+                && let Ok(relative) = path.strip_prefix("tests")
+            {
+                crate::contract_tests::relative(component)?
+                    .ok_or_else(|| fail("no external suite for required replay input"))?
+                    .join(relative)
+            } else {
+                component.join(path)
+            };
+            resolved
+                .into_os_string()
+                .into_string()
+                .map_err(|_| fail("required replay input is not UTF-8"))
         })
         .collect::<Result<BTreeSet<_>>>()?;
     Ok((completed, required))
@@ -624,12 +652,6 @@ fn verify_replay(
                         mode,
                         probe: &probe,
                         policy_identity: &store.binding.policy,
-                        cargo_admission: crate::vendor_command::ProtectedCargoAdmission {
-                            vcs: config.vcs,
-                            runner: &runner,
-                            backend: &backend,
-                            policy_identity: &store.binding.policy,
-                        },
                     },
                 )
             })

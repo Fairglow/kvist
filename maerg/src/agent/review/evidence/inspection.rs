@@ -14,7 +14,6 @@ pub(super) enum Inspection {
 
 pub(super) fn inspect(
     evidence: &ReviewEvidence,
-    sources: &DependencySources,
     operation: Inspection,
     request: &EvidenceRequest,
     redactions: &[String],
@@ -32,26 +31,6 @@ pub(super) fn inspect(
     let valid_query = request.query.as_deref().filter(|query| {
         !query.trim().is_empty() && query.len() <= 256 && !query.chars().any(char::is_control)
     });
-    let dependencies = Path::new(path).starts_with(crate::authoring::dependencies::ROOT);
-    if dependencies {
-        let (name, args) = match operation {
-            Inspection::ListFiles => ("list_files", json!({"path":path, "prefix":prefix})),
-            Inspection::ReadFile => ("read_file", json!({"path":path, "start_byte":offset})),
-            Inspection::SearchFiles => {
-                let Some(query) = valid_query else {
-                    return error("provide a literal query of at most 256 bytes");
-                };
-                ("search_files", json!({"path":path,"query":query}))
-            }
-        };
-        let Some(args) = args.as_object() else {
-            return error("invalid inspection arguments");
-        };
-        return match sources.review_inspection(name, path, args.clone(), redactions) {
-            Ok(text) => json!({"path":display,"content":redact(&text)}),
-            Err(message) => error(&message),
-        };
-    }
     let in_scope = |file: &str| path == "." || Path::new(file).starts_with(path);
     match operation {
         Inspection::ListFiles => {
@@ -70,7 +49,9 @@ pub(super) fn inspect(
         }
         Inspection::ReadFile => {
             let Some(text) = evidence.files.get(path) else {
-                return error("not available in this review phase; list the source index");
+                return error(
+                    "not available in this review phase; list `.` and use a returned path",
+                );
             };
             if request.start_line.is_some() || request.end_line.is_some() {
                 return evidence.excerpt(
@@ -162,8 +143,7 @@ mod tests {
             "\u{03bb}".repeat(4095)
         );
         files.insert("src/z.rs".into(), contents.clone());
-        let source =
-            ReviewEvidence::new(files).with_source_inspection(DependencySources::default());
+        let source = ReviewEvidence::new(files).with_source_inspection();
         let list = inspect(&source, json!({"operation":"list_files", "path":"."}));
         let next = inspect(
             &source,

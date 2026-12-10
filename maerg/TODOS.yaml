@@ -10910,3 +10910,113 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: "verification-evidence-isolation-implementation"
+    item: "verification-evidence-isolation"
+    title: "Keep shared verification and task evidence failures isolated"
+    description: "Remove application-sized native Cargo file limits, distinguish shared lane failures before authoring, and preserve reconciled outcomes when an advisory brief cannot be written."
+    context: "Keep replay conflict detection and pending-decision evidence strict. Scope review and architect lookups to the selected component and its declared inputs."
+    purpose: "Let large legitimate builds and independent deliveries proceed without duplicating retained diagnostics or reviewing provider implementations."
+    expected_outcome: "Focused regressions cover sparse files, baseline failures, compact attention evidence, unchanged handoffs, and source-blind test helper lookup."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "delivery_selection_runs_remaining_phases_without_starting_another_task"
+      - "inherited_rust_failures_defer_or_resume_verification_without_inference"
+      - "workspace_authoring_uses_an_architect_handoff_without_holding_independent_work"
+      - "workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local"
+    timestamps:
+      created_at: "2026-12-10T07:51:51Z"
+      updated_at: "2026-12-10T07:51:51Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-evidence-isolation-contract-tests"
+    item: "verification-evidence-isolation"
+    title: "Verify public scheduling and evidence outcomes"
+    description: "Exercise the public CLI with retained blockers and an unwritable advisory brief; verify the native verification lane accepts a large sparse fixture."
+    context: "Use isolated projects and a local scripted runner; the real Galla case requires the outer Linux host lane. Inspect the local contract, not implementation."
+    purpose: "Give independent evidence that bounded summaries and lane checks do not strand unrelated work."
+    expected_outcome: "External cases assert unchanged durable dispositions and traceable diagnostics."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "verification-evidence-isolation-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "test_verification_evidence_isolation"
+    required_read_paths:
+      - "tests/contract.rs"
+    timestamps:
+      created_at: "2026-12-10T07:51:51Z"
+      updated_at: "2026-12-10T07:51:51Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-evidence-isolation-source-review"
+    item: "verification-evidence-isolation"
+    title: "Observe native verification and evidence routing"
+    description: "Derive the implementation observation from Maerg source and test evidence only."
+    context: "Provider implementations and controlled intent are outside the observation."
+    purpose: "Keep comparisons independent of implementer claims."
+    expected_outcome: "The implementation record identifies observable scheduling and evidence behavior and its limits."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "verification-evidence-isolation-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-10T07:51:51Z"
+      updated_at: "2026-12-10T07:51:51Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-evidence-isolation-security-audit"
+    item: "verification-evidence-isolation"
+    title: "Audit native verification and evidence boundaries"
+    description: "Inspect retained-diagnostic paths, authenticated holds and detached projection reconciliation without widening review to provider internals."
+    context: "Sandbox grants, decision requirements and replay conflict detection remain binding."
+    purpose: "Confirm the operational changes do not authorize unrelated writes, reads or task releases."
+    expected_outcome: "An independent audit records findings or explicit coverage gaps."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "verification-evidence-isolation-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+    timestamps:
+      created_at: "2026-12-10T07:51:51Z"
+      updated_at: "2026-12-10T07:51:51Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-evidence-isolation-compliance-review"
+    item: "verification-evidence-isolation"
+    title: "Compare verification and evidence behavior against intent"
+    description: "Compare Maerg's observed behavior and independent public-test evidence to the linked requirements without reading implementation."
+    context: "Do not use advisory reports as compliance evidence or resolve discrepancies by changing intent."
+    purpose: "Surface any mismatch for human arbitration."
+    expected_outcome: "Independent comparison records demonstrated behavior and exact unresolved gaps."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "verification-evidence-isolation-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-10T07:51:51Z"
+      updated_at: "2026-12-10T07:51:51Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null

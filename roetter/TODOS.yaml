@@ -325,7 +325,7 @@ tasks:
     purpose: "Provide clean XDG cache root resolution for standalone runs."
     expected_outcome: "Project staging and locks stay under the project; standalone staging and locks resolve under the respective XDG roots, with native Cargo inputs unchanged. A component-local regression verifies both scopes."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "CONTRACT.md#scope-aware-runtime-state-routing"
@@ -334,8 +334,8 @@ tasks:
       - "src/fs.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-08T15:06:16Z"
-      completed_at: null
+      updated_at: "2026-12-09T22:26:36Z"
+      completed_at: "2026-12-09T22:26:36Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -343,7 +343,7 @@ tasks:
     item: "roetter-xdg-cache-routing"
     title: "Public contract: Roetter XDG cache root resolution"
     description: "Add test_roetter_xdg_cache_root_resolution in tests/contract.rs. Assert that the public path selection returns the project paths in project scope and distinct XDG cache and lock paths in standalone scope, while preserving the explicit native Cargo input."
-    context: "The outer workspace already registers kvist-contract; its tests/roetter/contract.rs entry is exposed here as tests/contract.rs. Use the path-selection API identified in the implementation prerequisite evidence, with an explicit project root, isolated XDG roots and an explicit native Cargo home. If the public signature is missing from the evidence, request that signature rather than reading src/."
+    context: "Use the exact public signatures and isolated child-process fixture in tests/public-inputs.md. Read and edit the external entry through tests/contract.rs; do not read component source or change the parent test process environment."
     purpose: "Independently verify Roetter cache and lock paths by scope through its public interface."
     expected_outcome: "With distinct temporary cache and state roots, standalone staging resolves beneath XDG_CACHE_HOME/kvist and the operation lock beneath XDG_STATE_HOME/kvist. Project scope resolves both beneath the project .kvist directory. Neither choice overrides the explicitly selected native Cargo home."
     kind: contract-test
@@ -357,9 +357,10 @@ tasks:
       - "test_roetter_xdg_cache_root_resolution"
     required_read_paths:
       - "tests/contract.rs"
+      - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-09T22:27:52Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
