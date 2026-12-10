@@ -132,7 +132,7 @@ fn attention_brief_compliance_evidence_citations_exist() {
     for cited in [
         "task_run_refuses_missing_sandbox_before_transition",
         "continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item",
-        "tool_only_authoring_decision_has_agent_markdown_and_response_steps",
+        "status_proposal_is_steered_before_dispatch_and_only_a_qualifying_choice_pauses",
         "decision_brief_write_failure_retains_the_original_stop_and_unresolved_attempt",
         "continuous_run_retries_failed_checkpoint_without_replaying_completed_tasks",
         "continuous_run_rejects_malformed_reviews_and_forged_ledger_state",

@@ -440,8 +440,9 @@ Automatic commits require an attached Git branch, existing HEAD, configured
 identity/signing and a clean index in the checkpoint scope. A fresh run also
 requires clean checkpoint files unless they were reviewed through
 [keep-work recovery](recovery.md#keep-the-current-files-or-retry-a-task).
-Unrelated staged/unstaged changes are preserved. Commits are local unaccepted
-checkpoints, never pushes.
+Unrelated staged/unstaged changes are preserved. Checkpoints are local, never
+pushed automatically, and describe what changed. Approval is tracked in Kvist,
+not in commit subjects.
 On a checkpoint failure, fix the reported Git/signing problem and rerun with
 the component explicitly named; retained completed tasks are not executed again. Decisions/failed or
 interrupted effects retain existing explicit resolution/recovery requirements.
@@ -471,9 +472,13 @@ recorded failure blocks only that task and its dependents. Task attention
 reports put the final stopping cause first and retain the failing test output
 even when it follows a long list of passing tests.
 Tests must work with read-only project inputs, writable scratch, and no
-network. Tests that require checkout-local writes or undeclared host files
-need sandbox-compatible fixtures.
-Non-Rust projects continue to use their approved verification commands.
+network. Rust task checks run from the selected Cargo package, not a virtual
+workspace or a workspace root whose defaults select other packages. They run
+that package's tests and public-contract suite, not its consumers' suites.
+Use sandbox-compatible fixtures or a separate host or integration lane for
+tests that require broader authority.
+Non-Rust projects continue to use their approved verification commands, which
+must be scoped to the component.
 Upgrade the installed Galla runner before reapproving execution policy.
 
 Task decisions and blockers name a human-readable Markdown brief under the

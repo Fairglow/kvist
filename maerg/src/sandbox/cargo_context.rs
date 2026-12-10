@@ -536,6 +536,28 @@ fn prepare_with_policy(
         let expected = fingerprint(&inspect(config, &manifest_path)?);
         let value = manifest(config, &root)?;
         manifest_inputs.insert(manifest_path, expected);
+        if purpose == SnapshotPurpose::Verification && root == component {
+            if value.get("package").is_none() {
+                return Err(path_failure(
+                    config,
+                    &root.join("Cargo.toml"),
+                    "component verification requires a Cargo package; select a workspace member, not a virtual workspace",
+                ));
+            }
+            if let Some(defaults) = value
+                .get("workspace")
+                .and_then(|workspace| workspace.get("default-members"))
+                && !defaults
+                    .as_array()
+                    .is_some_and(|members| matches!(members.as_slice(), [member] if member.as_str() == Some(".")))
+            {
+                return Err(path_failure(
+                    config,
+                    &root.join("Cargo.toml"),
+                    "component verification cannot use workspace defaults that select other packages; set default-members = [\".\"] or select a member component",
+                ));
+            }
+        }
         if purpose == SnapshotPurpose::Authoring
             && root != component
             && AUTHORING_WRITABLE_ROOTS
@@ -671,7 +693,7 @@ fn prepare_with_policy(
             continue;
         }
         let local_verification = purpose == SnapshotPurpose::Verification && root == &component;
-        if purpose == SnapshotPurpose::Verification
+        if local_verification
             && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
         {
             candidates.extend(crate::contract_tests::registered_files(&suite)?);

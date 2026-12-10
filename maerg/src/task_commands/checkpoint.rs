@@ -1406,6 +1406,11 @@ fn verify_prepared_index(
     )
 }
 
+pub(super) fn subject(component: impl std::fmt::Display, item: &str) -> String {
+    let changes = crate::vcs_commit::task_commit_subject(item);
+    format!("{component}: {changes}")
+}
+
 pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result<String> {
     let prepared = without_noops(prepared);
     let (head, branch) = head_branch(context)?;
@@ -1415,7 +1420,7 @@ pub(super) fn finish(context: &TaskContext, prepared: &PreparedCommit) -> Result
         &prepared.commit_id,
         &prepared.expected_head,
         (&head, &branch),
-        "Kvist continuous checkpoint (UNACCEPTED)",
+        "Kvist continuous checkpoint",
         |index| {
             let staged = entries(context, &prepared.after, None, Some(index))?;
             verify_prepared_index(&prepared, &head, &staged, &baseline, &post)?;

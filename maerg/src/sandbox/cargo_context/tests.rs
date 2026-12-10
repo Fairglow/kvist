@@ -13,17 +13,30 @@ pub(super) fn config() -> SandboxConfig {
 fn verification_projects_only_the_registered_external_suite_read_only() {
     let project = tempfile::tempdir().unwrap();
     let member = project.path().join("member");
+    let peer = project.path().join("other");
     let suite = project.path().join("tests/member");
     let other = project.path().join("tests/other");
     let child = suite.join("child");
-    for path in [&member.join("src"), &suite, &other, &child] {
+    for path in [
+        &member.join("src"),
+        &peer.join("src"),
+        &suite,
+        &other,
+        &child,
+    ] {
         fs::create_dir_all(path).unwrap();
     }
     fs::write(
         project.path().join("Cargo.toml"),
-        "[workspace]\nmembers=['member']",
+        "[workspace]\nmembers=['member','other']\ndefault-members=['other']",
     )
     .unwrap();
+    fs::write(
+        peer.join("Cargo.toml"),
+        "[package]\nname='peer'\nversion='0.1.0'\n[[test]]\nname='kvist-contract'\npath='../tests/other/contract.rs'\n",
+    )
+    .unwrap();
+    fs::write(peer.join("src/lib.rs"), "").unwrap();
     fs::write(
         member.join("Cargo.toml"),
         "[package]\nname='fixture'\nversion='0.1.0'\n[[test]]\nname='kvist-contract'\npath='../tests/member/contract.rs'\n",
@@ -48,6 +61,11 @@ fn verification_projects_only_the_registered_external_suite_read_only() {
             .ends_with("/tests/member/contract.rs")
     );
     assert_eq!(external[0].access, "read-only");
+    assert_eq!(verification.directory, "/rust/project/member");
+
+    fs::remove_file(other.join("contract.rs")).unwrap();
+    assert!(prepare_verification(&config(), project.path(), &member, Instant::now()).is_ok());
+    assert!(prepare_verification(&config(), project.path(), &peer, Instant::now()).is_err());
 
     let authoring = prepare(&config(), project.path(), &member, Instant::now()).unwrap();
     assert!(
@@ -56,6 +74,35 @@ fn verification_projects_only_the_registered_external_suite_read_only() {
             .iter()
             .all(|grant| !grant.destination.contains("/tests/"))
     );
+}
+
+#[test]
+fn verification_refuses_workspace_default_targets_outside_the_component() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("Cargo.toml");
+    let verify = || prepare_verification(&config(), project.path(), project.path(), Instant::now());
+    fs::write(&manifest, "[workspace]\nmembers=['other']").unwrap();
+    let Err(virtual_workspace) = verify() else {
+        panic!("a virtual workspace must not verify default members");
+    };
+    assert!(virtual_workspace.to_string().contains("virtual workspace"));
+
+    let package = "[package]\nname='fixture'\nversion='0.1.0'";
+    fs::write(
+        &manifest,
+        format!("{package}\n[workspace]\ndefault-members=['other']"),
+    )
+    .unwrap();
+    let Err(other_default) = verify() else {
+        panic!("verification must not select a peer package");
+    };
+    assert!(other_default.to_string().contains("workspace defaults"));
+    fs::write(
+        &manifest,
+        format!("{package}\n[workspace]\ndefault-members=['.']"),
+    )
+    .unwrap();
+    assert!(verify().is_ok());
 }
 
 #[test]

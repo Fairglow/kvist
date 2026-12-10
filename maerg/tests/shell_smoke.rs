@@ -676,7 +676,7 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                 Some(b"decision ")
             }
             26 if fresh.contains("decision . ") => Some(b"\r"),
-            27 if commands.contains(&"decision .") && fresh.contains("0 paused task(s)") => {
+            27 if commands.contains(&"decision .") && fresh.contains("No tasks are paused.") => {
                 assert!(!fresh.contains("Select component"), "{fresh}");
                 Some(b"cd ./-component\r")
             }
@@ -690,12 +690,15 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
             }
             29 if fresh.contains("decision ./-component ") => Some(b"\r"),
             30 if commands.contains(&"decision ./-component")
-                && fresh.contains("0 paused task(s)") =>
+                && fresh.contains("No tasks are paused.") =>
             {
                 Some(b"decision ")
             }
             31 if fresh.contains("decision ./-component ") => Some(b"do \t"),
-            32 if fresh.contains("Approve exact") && fresh.contains("application") => Some(b"\r"),
+            32 if fresh.contains("--help") && fresh.contains("--json") => {
+                assert!(!fresh.contains("Approve exact"), "stale response: {fresh}");
+                Some(b"1")
+            }
             33 if fresh.contains("decision ./-component do 1") => Some(b"\r"),
             34 if commands.contains(&"decision ./-component do 1")
                 && (fresh.to_ascii_lowercase().contains("error")

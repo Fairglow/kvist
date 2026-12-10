@@ -10,9 +10,13 @@ pub(in crate::task_commands) fn publishing_contract_suite(context: &TaskContext)
     committed_contract_suite(context, &head_branch(context)?.0)
 }
 
+fn component_contract_path(context: &TaskContext) -> Result<PathBuf> {
+    crate::contract_tests::relative_to_project(&context.project_dir, &context.component_dir)?
+        .ok_or_else(|| fail("the component has no external contract suite"))
+}
+
 pub(super) fn committed_contract_suite(context: &TaskContext, revision: &str) -> Result<String> {
-    let suite = crate::contract_tests::relative(&context.component_path)?
-        .ok_or_else(|| fail("the component has no external contract suite"))?;
+    let suite = component_contract_path(context)?;
     let mut files = tree::entries(context, revision)?;
     files.retain(|path, _| crate::contract_tests::immediate_file(&suite, Path::new(path)));
     reject(
@@ -232,8 +236,7 @@ impl Store<'_> {
         }
         let mut delta = changes(&base, &parked);
         if replace_failed_suite {
-            let suite = crate::contract_tests::relative(Path::new(&self.binding.component))?
-                .ok_or_else(|| fail("the component has no external contract suite"))?;
+            let suite = component_contract_path(self.context)?;
             delta.retain(|(path, _)| {
                 !crate::contract_tests::immediate_file(&suite, Path::new(path))
             });

@@ -2630,8 +2630,6 @@ pub(crate) fn check_rust_test_baseline(
 }
 
 fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
-    use std::os::unix::process::ExitStatusExt;
-
     let exit = result.output.status.code();
     if result.timed_out {
         Some("the test command timed out".into())
@@ -2639,23 +2637,12 @@ fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
         Some("the test command exceeded the sandbox output limit".into())
     } else if result.process_limit_exceeded() {
         Some("the test command exceeded the sandbox process/thread limit".into())
-    } else if result.output.status.signal() == Some(nix::libc::SIGXFSZ)
-        || (exit == Some(101)
-            && String::from_utf8_lossy(&result.output.stderr)
-                .lines()
-                .any(|line| {
-                    let line = line.trim_start();
-                    (line.starts_with("process didn't exit successfully: `")
-                        || line.starts_with("process did not exit successfully: `"))
-                        && line
-                            .rsplit_once(" (signal: ")
-                            .and_then(|(_, signal)| signal.strip_suffix(')'))
-                            .and_then(|signal| signal.split([',', ' ']).next())
-                            .and_then(|number| number.parse::<i32>().ok())
-                            == Some(nix::libc::SIGXFSZ)
-                }))
-    {
-        Some("a test process was killed by the file-size limit (SIGXFSZ)".into())
+    } else if let Some(signal) = rust_test_baseline_signal(&result.output) {
+        Some(if signal == nix::libc::SIGXFSZ {
+            "a test process was killed by the file-size limit (SIGXFSZ)".into()
+        } else {
+            format!("a verification process was terminated by a signal (signal: {signal})")
+        })
     } else if !matches!(exit, Some(0 | 101)) {
         Some(format!(
             "Cargo did not return a test verdict (exit {exit:?})"
@@ -2663,6 +2650,34 @@ fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
     } else {
         None
     }
+}
+
+fn rust_test_baseline_signal(output: &std::process::Output) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+
+    if let Some(signal) = output.status.signal() {
+        return Some(signal);
+    }
+    if output.status.code() != Some(101) {
+        return None;
+    }
+    // Cargo uses the same exit code for a killed child and a failed assertion.
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .find_map(|line| {
+            let line = line.trim_start();
+            let process = line
+                .strip_prefix("process didn't exit successfully: `")
+                .or_else(|| line.strip_prefix("process did not exit successfully: `"))?;
+            let (_, signal) = process.rsplit_once("` (signal: ")?;
+            let number = signal
+                .strip_suffix(')')?
+                .split([',', ' '])
+                .next()?
+                .parse()
+                .ok()?;
+            (number > 0).then_some(number)
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4028,6 +4043,40 @@ mod tests {
             path: "/usr/bin/bwrap".to_owned(),
             digest: format!("sha256:{}", "a".repeat(64)),
         }
+    }
+
+    #[test]
+    fn rust_test_baseline_distinguishes_cargo_child_signals_from_assertions() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut result = ExecutionResult {
+            output: std::process::Output {
+                status: std::process::ExitStatus::from_raw(101 << 8),
+                stdout: Vec::new(),
+                stderr: format!(
+                    concat!(
+                        "error: test failed, to rerun pass `--test fixture`\n\nCaused by:\n",
+                        "  process didn't exit successfully: `/target/fixture` ",
+                        "(signal: {}, SIGSEGV: invalid memory reference)\n"
+                    ),
+                    nix::libc::SIGSEGV,
+                )
+                .into_bytes(),
+            },
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        assert!(
+            rust_test_baseline_failure(&result)
+                .is_some_and(|reason| reason.contains(&format!("signal: {}", nix::libc::SIGSEGV))),
+        );
+
+        result.output.stderr = b"assertion failed: expected `(signal: 11, SIGSEGV)`\n".to_vec();
+        result.output.stdout =
+            b"test rejects_signal ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n"
+                .to_vec();
+        assert_eq!(rust_test_baseline_failure(&result), None);
     }
 
     #[test]

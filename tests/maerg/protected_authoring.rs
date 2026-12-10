@@ -24,7 +24,7 @@ fn contract_protected_authoring_context_recovery() {
         let (stop, provider) = observe_model(listener, advertised);
 
         assert!(project.checked(&["task", "next", "src"]).contains("first"));
-        let output = project.run(&["task", "run"]);
+        let output = project.run(&["task", "run", "src", "first"]);
         let _ = stop.send(());
         assert_eq!(
             provider.join().unwrap(),
@@ -35,8 +35,7 @@ fn contract_protected_authoring_context_recovery() {
         assert!(!output.status.success(), "{diagnostic}");
         assert!(
             diagnostic.contains(&format!("65535 tokens ({source})"))
-                && diagnostic.contains("requires at least 65536")
-                && diagnostic.contains("scheduling stopped"),
+                && diagnostic.contains("requires at least 65536"),
             "{diagnostic}"
         );
         let after = maerg::task_queue::parse(&project.queue()).unwrap();
@@ -590,8 +589,8 @@ fn contract_unavailable_suite_fences_only_its_component_before_start() {
     drop(stop);
     assert_eq!(
         provider.join().unwrap(),
-        ["GET /models HTTP/1.1"],
-        "only the independent component should reach model startup"
+        ["GET /models HTTP/1.1"; 2],
+        "only the two ready phases of the independent component should reach model startup"
     );
     let diagnostic = format!(
         "{}\n{}",
@@ -722,8 +721,8 @@ fn contract_test_writer_preflights_before_inference() {
     drop(stop);
     assert_eq!(
         provider.join().unwrap(),
-        ["GET /models HTTP/1.1"],
-        "only the independent component should reach model startup: {workspace:?}"
+        ["GET /models HTTP/1.1"; 2],
+        "only the two ready phases of the independent component should reach model startup: {workspace:?}"
     );
     let diagnostic = format!(
         "{}\n{}",
@@ -860,7 +859,7 @@ fn lock_writer_workspace(project: &Project) {
 if [ "$1" = "--kvist-sandbox-request-v1" ]; then
     request=$(cat)
     case "$request" in
-        *'"fmt","--check"'*|*'"build","--offline","--locked"'*) exit 0 ;;
+        *'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"test","--offline","--locked"'*) exit 0 ;;
     esac
 fi
 "#,
@@ -877,10 +876,7 @@ fn writer_path(project: &Project) -> String {
 }
 
 fn install_fixture_rust_toolchain(project: &Project) -> PathBuf {
-    let installation = project.scratch.path().join("fixture-rust");
-    let bin = installation.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    fs::create_dir_all(installation.join("lib/rustlib")).unwrap();
+    let bin = super::install_fixture_rust_tools(&project.scratch.path().join("fixture-rust"));
     write_executable(
         &bin.join("rustup"),
         r#"#!/bin/sh
@@ -894,23 +890,6 @@ case "$*" in
         exit 1 ;;
 esac
 "#,
-    );
-    for tool in [
-        "rustc",
-        "rustdoc",
-        "cargo-fmt",
-        "rustfmt",
-        "cargo-clippy",
-        "clippy-driver",
-    ] {
-        write_executable(
-            &bin.join(tool),
-            &format!("#!/bin/sh\nprintf '%s\\n' '{tool} 1.95.0 (fixture)'\n"),
-        );
-    }
-    write_executable(
-        &bin.join("cargo"),
-        "#!/bin/sh\nprintf '%s\\n' 'cargo 1.95.0 (fixture)'\n# original\n",
     );
     bin
 }

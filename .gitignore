@@ -14,6 +14,7 @@
 !/.kvist/proposals/
 /.kvist/proposals/*
 !/.kvist/proposals/RFC-0001-task-shelving.md
+!/.kvist/proposals/RFC-0002-verification-baselines.md
 # Ignore skott runtime data (session journals + transcripts)
 .skott/
 /.vscode

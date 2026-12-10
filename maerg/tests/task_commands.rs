@@ -2515,11 +2515,8 @@ fn continuous_run_handles_interleaved_item_dependencies_without_misattributing_c
         .output()
         .unwrap();
     let log = String::from_utf8(log.stdout).unwrap();
-    assert_eq!(log.matches("checkpoint(").count(), 1, "{log}");
-    assert!(
-        log.contains("checkpoint(.): complete component execution"),
-        "{log}"
-    );
+    assert_eq!(log.matches(": record changes for ").count(), 1, "{log}");
+    assert!(log.contains(".: record changes for component"), "{log}");
 }
 
 #[test]
@@ -4308,7 +4305,7 @@ fn assert_workspace_run_isolates_verification_failure(
         .unwrap();
     let log = String::from_utf8(log.stdout).unwrap();
     assert_eq!(
-        log.matches("checkpoint(src)").count(),
+        log.matches("src: record changes for ").count(),
         prior_checkpoints,
         "{log}"
     );
@@ -4342,14 +4339,11 @@ fn assert_workspace_run_isolates_verification_failure(
         .unwrap();
     let log = String::from_utf8(log.stdout).unwrap();
     assert_eq!(
-        log.matches("checkpoint(src)").count(),
+        log.matches("src: record changes for ").count(),
         prior_checkpoints + 1,
         "{log}"
     );
-    assert!(
-        log.contains("checkpoint(src): complete component execution"),
-        "{log}"
-    );
+    assert!(log.contains("src: record changes for component"), "{log}");
 }
 
 #[test]
@@ -4537,8 +4531,12 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         .output()
         .unwrap();
     let log = String::from_utf8(git.stdout).unwrap();
-    assert!(!log.contains("checkpoint(src)"), "{log}");
-    assert_eq!(log.matches("checkpoint(z-peer)").count(), 2, "{log}");
+    assert!(!log.contains("src: record changes for "), "{log}");
+    assert_eq!(
+        log.matches("z-peer: record changes for ").count(),
+        2,
+        "{log}"
+    );
 
     let reopened = run_kvist(
         &project,
@@ -4569,7 +4567,7 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         .unwrap();
     let commit = String::from_utf8(git.stdout).unwrap();
     assert!(
-        commit.starts_with("checkpoint(src): complete component execution (unaccepted)"),
+        commit.starts_with("src: record changes for component\n"),
         "{commit}"
     );
     assert!(!commit.contains("z-peer/"), "{commit}");
@@ -6559,8 +6557,7 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
     assert!(
         subjects
             .lines()
-            .any(|subject| subject
-                == "checkpoint(.): complete one-write-tests execution (unaccepted)"),
+            .any(|subject| subject == ".: record changes for one-write-tests"),
         "{subjects}"
     );
 }
@@ -7131,8 +7128,8 @@ fn continuous_run_commit_policy_and_overlap_refusal() {
         let subjects = String::from_utf8(log.stdout).unwrap();
         assert_eq!(subjects.lines().count(), expected_commits);
         if policy == "task" {
-            assert!(subjects.contains("complete one-write-tests execution"));
-            assert!(subjects.contains("complete two-compliance-review execution"));
+            assert!(subjects.contains("record changes for one-write-tests"));
+            assert!(subjects.contains("record changes for two-compliance-review"));
             let staged = Command::new("git")
                 .args(["diff", "--cached", "--name-only"])
                 .current_dir(project.path())
@@ -7198,7 +7195,9 @@ fn continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item()
     let markdown = fs::read_to_string(&brief).expect("human-readable decision brief");
     for text in [
         "# Decision required",
-        "Human arbitration required.",
+        "Excerpt; see retained evidence",
+        "Raw proposal/review evidence:",
+        ".kvist/continuous-reviews",
         "attempt-0001",
         "## Choose or approve",
         "## Ask for clarification",
@@ -7260,7 +7259,7 @@ fn continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item()
         .output()
         .unwrap();
     let log = String::from_utf8(log.stdout).unwrap();
-    assert!(!log.contains("checkpoint("), "{log}");
+    assert!(!log.contains(": record changes for "), "{log}");
 }
 
 #[test]
@@ -7343,10 +7342,9 @@ fn status_proposal_is_steered_before_dispatch_and_only_a_qualifying_choice_pause
     .unwrap();
     for text in [
         "Choose the supported approach",
-        "CONTRACT.md#public-behavior",
-        "## Alternatives",
-        "Existing consumers must migrate.",
-        "## Recommendation",
+        "Excerpt; see retained evidence",
+        "Raw proposal/review evidence:",
+        ".kvist/authoring/proposals",
         "## Ask for clarification",
     ] {
         assert!(markdown.contains(text), "{text}: {markdown}");
@@ -7357,11 +7355,19 @@ fn status_proposal_is_steered_before_dispatch_and_only_a_qualifying_choice_pause
         .map(|entry| entry.unwrap().path())
         .collect::<Vec<_>>();
     assert_eq!(files.len(), 2, "only the corrected decision was retained");
-    assert!(
-        files
-            .iter()
-            .any(|path| path.extension().is_some_and(|extension| extension == "md"))
-    );
+    let proposal = files
+        .iter()
+        .find(|path| path.extension().is_some_and(|extension| extension == "md"))
+        .expect("retained Markdown proposal");
+    let proposal = fs::read_to_string(proposal).unwrap();
+    for text in [
+        "CONTRACT.md#public-behavior",
+        "## Alternatives",
+        "Existing consumers must migrate.",
+        "## Recommendation",
+    ] {
+        assert!(proposal.contains(text), "{text}: {proposal}");
+    }
     assert!(files.iter().any(|path| {
         path.extension()
             .is_some_and(|extension| extension == "json")
@@ -8363,8 +8369,7 @@ fn assert_retry_and_keep_work(outcome: KeepWorkOutcome) {
     let group = if mixed { "component" } else { "one" };
     let message = git(&["log", "-1", "--format=%s"]);
     assert!(
-        String::from_utf8_lossy(&message)
-            .contains(&format!("complete {group} execution (unaccepted)")),
+        String::from_utf8_lossy(&message).trim_end() == format!(".: record changes for {group}"),
         "{message:?}"
     );
     assert_eq!(

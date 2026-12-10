@@ -1034,10 +1034,7 @@ fn create_checkpoint(
             .expected_head
             .as_deref()
             .ok_or_else(|| error(context, "automatic checkpoint has no recorded HEAD"))?;
-        let message = format!(
-            "checkpoint({}): complete {item} execution (unaccepted)",
-            context.component_path.display()
-        );
+        let message = checkpoint::subject(context.component_path.display(), item);
         eprintln!(
             "Preparing local unaccepted checkpoint for `{item}`; existing Git signing policy remains in effect."
         );
@@ -1158,10 +1155,9 @@ fn finish_checkpoint(
         let reprepared = checkpoint::reprepare(
             context,
             prepared,
-            &format!(
-                "checkpoint({}): re-prepare orphaned {} execution (unaccepted)",
+            &checkpoint::subject(
                 context.component_path.display(),
-                ledger.active_item.as_deref().unwrap_or("component")
+                ledger.active_item.as_deref().unwrap_or("component"),
             ),
         )?;
         ledger.pending = Some(reprepared);

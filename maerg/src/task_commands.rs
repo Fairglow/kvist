@@ -2930,7 +2930,7 @@ pub fn accept(
             let acceptance_id = format!("accept-{}", started_at.to_string().replace(':', "-"));
             let commit_message = message.map(str::to_owned).unwrap_or_else(|| {
                 format!(
-                    "accept component document changes for {}",
+                    "update component document revisions for {}",
                     context.component_path.display()
                 )
             });
@@ -4194,7 +4194,7 @@ pub fn finalize(
                 expected_head,
                 component_path: context.component_path.clone(),
                 accepted_changes: all_accepted_changes.clone(),
-                commit_message: format!("complete task {task_id}"),
+                commit_message: crate::vcs_commit::task_commit_subject(task_id),
             };
 
             match crate::vcs_commit::commit_acceptance_record(&context.project_dir, &record) {

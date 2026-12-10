@@ -371,3 +371,9 @@ Kvist defines four distinct operational roles bound to specific tasks in
 - **Traceability:** Every task in `TODOS.yaml` links directly to a verifiable
   clause in `REQUIREMENTS.md` or `CONTRACT.md` using stable `SOURCE#LOCATOR`
   references.
+- **Verification ownership:** A component task verifies its own component,
+  including public-contract tests for that component. Build dependencies are
+  inputs, not additional suites to run. The architect schedules affected
+  consumer work and cross-component tests separately, with dependencies on
+  the relevant deliveries. Those integration results gate integration, not
+  the individual component tasks.

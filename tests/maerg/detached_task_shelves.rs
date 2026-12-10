@@ -350,6 +350,10 @@ fn contract_detached_task_shelves() {
         project.assert_phase(FIRST, "security-audit", "blocked", &continued);
         assert_eq!(project.git(&["rev-parse", "HEAD^"]), baseline);
         assert_eq!(
+            project.git(&["log", "-1", "--format=%s"]),
+            format!("src: record changes for {SECOND}")
+        );
+        assert_eq!(
             project.git(&["show", &format!("HEAD:{PEER}")]),
             PEER_EDIT.trim_end()
         );
@@ -487,7 +491,9 @@ fn contract_detached_task_shelves_parks_failed_assertions_and_continues() {
 #[test]
 fn contract_detached_task_shelves_retries_assertions_after_committed_correction() {
     const CORRECTIVE: &str = "corrective-shelf";
-    const SUITE: &str = "tests/src/contract.rs";
+    const CASE: &str = "tests/src/first_shelf_public_case.rs";
+    const HELD_CASE: &str = "#[test]\nfn first_shelf_public_case() {}\n";
+    const CORRECTED_CASE: &str = "// Corrected fixture for the same named assertion.\n#[test]\nfn first_shelf_public_case() {}\n";
     for suite_changed in [false, true] {
         let gateway = Gateway::start();
         let project = Project::new(&gateway.address.to_string());
@@ -524,12 +530,8 @@ fn contract_detached_task_shelves_retries_assertions_after_committed_correction(
         project.git(&["add", "--", PEER]);
         let mut paths = vec![QUEUE, PEER];
         if suite_changed {
-            let suite = project.read(SUITE);
-            project.write(
-                SUITE,
-                &format!("{suite}\n#[test]\nfn operator_case() {{}}\n"),
-            );
-            paths.push(SUITE);
+            project.write(CASE, CORRECTED_CASE);
+            paths.push(CASE);
         }
         project.commit("Publish independent corrective work", &paths);
         project.write(QUEUE, &live_queue);
@@ -538,73 +540,62 @@ fn contract_detached_task_shelves_retries_assertions_after_committed_correction(
         gateway.unblock.store(true, Ordering::SeqCst);
         let checks = project.checks();
 
-        if suite_changed {
-            let suite = project.read(SUITE);
-            let refused = project.run(&["task", "run", "src", FIRST]);
-            let retry = output_text(&refused);
+        let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
+        let resumed = project.checked(&["task", "run", "src", FIRST]);
+        assert_eq!(
+            gateway.authoring_turns.load(Ordering::SeqCst),
+            authoring,
+            "retry must not rerun authoring:\n{resumed}"
+        );
+        assert!(
+            project
+                .checks()
+                .strip_prefix(&checks)
+                .unwrap()
+                .lines()
+                .any(|line| line == "passed first_shelf_public_case on peer baseline"),
+            "retry must freshly verify the named assertion on the corrective source:\n{resumed}"
+        );
+        let journal = project.journal(FIRST, "contract-tests");
+        assert!(journal.starts_with(&pending_journal));
+        assert_eq!(
+            journal.lines().any(|line| {
+                let event: Value = serde_json::from_str(line).unwrap();
+                event["phase"] == "contract-fixture-retry"
+                    && event["consent"] == "selected-task-run"
+            }),
+            suite_changed,
+            "only the committed fixture correction should record selected-run consent"
+        );
+        for (phase, _) in PHASES {
+            project.assert_phase(FIRST, phase, "completed", &resumed);
             assert!(
-                !refused.status.success() && retry.contains("retained public-contract tests"),
-                "retry must refuse a changed contract suite:\n{retry}"
+                !project.journal(FIRST, phase).lines().any(|line| {
+                    let event: Value = serde_json::from_str(line).unwrap();
+                    matches!(event["disposition"].as_str(), Some("accept" | "accepted"))
+                }),
+                "publication must not record human acceptance"
             );
-            assert_eq!(project.head(), corrective_tip);
-            assert_eq!(project.read(SUITE), suite);
-            assert_eq!(project.read(PEER), PEER_EDIT);
-            assert_no_shelf_status(&project.run(&["status", "src"]));
-            assert!(
-                project
-                    .journal(FIRST, "contract-tests")
-                    .starts_with(&pending_journal)
-            );
+        }
+        project.assert_phase(CORRECTIVE, "implement-code", "completed", &resumed);
+        project.assert_phase(SECOND, "implement-code", "pending", &resumed);
+        assert_eq!(project.git(&["rev-parse", "HEAD^"]), corrective_tip);
+        let expected_case = if suite_changed {
+            CORRECTED_CASE
         } else {
-            let authoring = gateway.authoring_turns.load(Ordering::SeqCst);
-            let resumed = project.checked(&["task", "run", "src", FIRST]);
+            HELD_CASE
+        };
+        for (path, expected) in [
+            (TRACKED, TRACKED_EDIT),
+            (ADDED, ADDED_EDIT),
+            (PEER, PEER_EDIT),
+            (CASE, expected_case),
+        ] {
             assert_eq!(
-                gateway.authoring_turns.load(Ordering::SeqCst),
-                authoring,
-                "retry must not rerun authoring:\n{resumed}"
+                project.git(&["show", &format!("HEAD:{path}")]),
+                expected.trim_end()
             );
-            assert!(
-                project
-                    .checks()
-                    .strip_prefix(&checks)
-                    .unwrap()
-                    .lines()
-                    .any(|line| line == "passed first_shelf_public_case on peer baseline"),
-                "retry must freshly verify the held assertion on the corrective source:\n{resumed}"
-            );
-            assert!(
-                project
-                    .journal(FIRST, "contract-tests")
-                    .starts_with(&pending_journal)
-            );
-            for (phase, _) in PHASES {
-                project.assert_phase(FIRST, phase, "completed", &resumed);
-                assert!(
-                    !project.journal(FIRST, phase).lines().any(|line| {
-                        let event: Value = serde_json::from_str(line).unwrap();
-                        matches!(event["disposition"].as_str(), Some("accept" | "accepted"))
-                    }),
-                    "publication must not record human acceptance"
-                );
-            }
-            project.assert_phase(CORRECTIVE, "implement-code", "completed", &resumed);
-            project.assert_phase(SECOND, "implement-code", "pending", &resumed);
-            assert_eq!(project.git(&["rev-parse", "HEAD^"]), corrective_tip);
-            for (path, expected) in [
-                (TRACKED, TRACKED_EDIT),
-                (ADDED, ADDED_EDIT),
-                (PEER, PEER_EDIT),
-                (
-                    "tests/src/first_shelf_public_case.rs",
-                    "#[test]\nfn first_shelf_public_case() {}\n",
-                ),
-            ] {
-                assert_eq!(
-                    project.git(&["show", &format!("HEAD:{path}")]),
-                    expected.trim_end()
-                );
-                assert_eq!(project.read(path), expected);
-            }
+            assert_eq!(project.read(path), expected);
         }
         assert_eq!(project.operator_state(), operator);
     }
@@ -766,6 +757,10 @@ fn contract_detached_checkpoint_commits_accepted_metadata_without_live_phase_sta
     let published = project.checked(&["task", "run", "src", SECOND]);
     project.assert_phase(SECOND, "compliance-review", "completed", &published);
     let checkpoint = project.git(&["rev-parse", "HEAD^"]);
+    assert_eq!(
+        project.git(&["show", "-s", "--format=%s", &checkpoint]),
+        "Update task queue revisions for src"
+    );
     assert_eq!(
         project.git(&["rev-parse", &format!("{checkpoint}^")]),
         controlled_tip,
@@ -1088,90 +1083,23 @@ context_limit = 131072
     }
 
     fn provision_rust_resources(&self) {
-        const RUSTUP: &str = "/usr/bin/rustup";
-        const HOST_LANE: &str = "detached shelf fixture requires the outer Linux host Rust lane";
-        let active = Command::new(RUSTUP)
-            .args(["show", "active-toolchain"])
-            .env("RUSTUP_AUTO_INSTALL", "0")
-            .output()
-            .unwrap_or_else(|error| {
-                panic!("{HOST_LANE}: launch `{RUSTUP} show active-toolchain`: {error}")
-            });
-        assert!(
-            active.status.success(),
-            "{HOST_LANE}: `{RUSTUP} show active-toolchain`: {active:?}"
-        );
-        let active = String::from_utf8(active.stdout).unwrap();
-        let toolchain = active.split_whitespace().next().unwrap();
-        assert!(
-            toolchain
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-        );
-        let rust = self
-            .scratch
-            .path()
-            .join(".rustup/toolchains")
-            .join(toolchain);
-        fs::create_dir_all(rust.join("bin")).unwrap();
-        fs::create_dir_all(rust.join("lib/rustlib")).unwrap();
+        // Authoring checks the system Rustup inventory, but the fake runner
+        // never invokes Cargo. Supply an installed layout without host state.
+        let toolchain = "1.95.0-x86_64-unknown-linux-gnu";
+        let rustup = self.scratch.path().join(".rustup");
+        let installation = rustup.join("toolchains").join(toolchain);
+        super::install_fixture_rust_tools(&installation);
+        fs::write(
+            rustup.join("settings.toml"),
+            format!("version = \"12\"\ndefault_toolchain = \"{toolchain}\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            installation.join("lib/rustlib/multirust-channel-manifest.toml"),
+            "manifest-version = \"2\"\n",
+        )
+        .unwrap();
         fs::create_dir(self.scratch.path().join(".cargo")).unwrap();
-        let sysroot = Command::new(RUSTUP)
-            .args(["run", toolchain, "rustc", "--print", "sysroot"])
-            .env("RUSTUP_AUTO_INSTALL", "0")
-            .output()
-            .unwrap_or_else(|error| {
-                panic!(
-                    "{HOST_LANE}: launch `{RUSTUP} run {toolchain} rustc --print sysroot`: {error}"
-                )
-            });
-        assert!(
-            sysroot.status.success(),
-            "{HOST_LANE}: `{RUSTUP} run {toolchain} rustc --print sysroot`: {sysroot:?}"
-        );
-        let sysroot = String::from_utf8(sysroot.stdout).unwrap();
-        let installed = Path::new(sysroot.trim()).join("lib/rustlib");
-        for manifest in ["multirust-channel-manifest.toml", "multirust-config.toml"] {
-            fs::copy(
-                installed.join(manifest),
-                rust.join("lib/rustlib").join(manifest),
-            )
-            .unwrap_or_else(|error| {
-                panic!("{HOST_LANE}: copy Rustup manifest `{manifest}`: {error}")
-            });
-        }
-        // The fake runner never builds Rust. Supply local, version-only tools
-        // so the normal Rustup discovery can run without the host's caches.
-        for tool in [
-            "cargo",
-            "rustc",
-            "rustdoc",
-            "cargo-fmt",
-            "rustfmt",
-            "cargo-clippy",
-            "clippy-driver",
-        ] {
-            let path = rust.join("bin").join(tool);
-            fs::write(
-                &path,
-                format!(
-                    "#!/bin/sh\ncase \"$1\" in --version|-V|-vV) printf '%s\\n' '{tool} {toolchain} (shelf fixture)' ;; *) exit 1 ;; esac\n"
-                ),
-            )
-            .unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let configured = self
-            .command(RUSTUP)
-            .args(["default", toolchain])
-            .output()
-            .unwrap_or_else(|error| {
-                panic!("{HOST_LANE}: launch `{RUSTUP} default {toolchain}`: {error}")
-            });
-        assert!(
-            configured.status.success(),
-            "{HOST_LANE}: configure disposable Rustup: {configured:?}"
-        );
     }
 
     fn command(&self, executable: &str) -> Command {
@@ -1415,7 +1343,8 @@ check_source() {
             printf 'first isolated\n'
         fi
     elif [ -f "$1/second.txt" ]; then
-        [ "$first" = 'committed fixture baseline' ]
+        [ "$first" = 'committed fixture baseline' ] ||
+            [ "$first" = 'operator committed an overlapping edit' ]
         [ "$(cat "$1/second.txt")" = 'independent fixture result' ]
         printf 'second isolated\n'
     else

@@ -196,11 +196,21 @@ fn contract_prerequisites<'a>(queue: &'a TaskQueue, review: &Task) -> Result<Vec
         }
     }
     let direct: BTreeSet<_> = cases.iter().map(|task| task.id.as_str()).collect();
+    let unfinished_items: BTreeSet<_> = queue
+        .tasks
+        .iter()
+        .filter(|task| task.status != TaskStatus::Completed)
+        .filter_map(|task| task.item.as_deref())
+        .collect();
     cases.extend(queue.tasks.iter().filter(|prior| {
         prior.kind == TaskKind::ContractTest
             && prior.status == TaskStatus::Completed
             && !prior.regression_tests.is_empty()
             && !direct.contains(prior.id.as_str())
+            && prior
+                .item
+                .as_deref()
+                .is_none_or(|item| !unfinished_items.contains(item))
             && prior
                 .requirements
                 .iter()

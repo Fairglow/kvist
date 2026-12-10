@@ -5,6 +5,35 @@ mod detached_task_shelves;
 #[cfg(target_os = "linux")]
 mod protected_authoring;
 
+#[cfg(target_os = "linux")]
+fn install_fixture_rust_tools(installation: &std::path::Path) -> std::path::PathBuf {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let bin = installation.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(installation.join("lib/rustlib")).unwrap();
+    for tool in [
+        "cargo",
+        "rustc",
+        "rustdoc",
+        "cargo-fmt",
+        "rustfmt",
+        "cargo-clippy",
+        "clippy-driver",
+    ] {
+        let path = bin.join(tool);
+        fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in --version|-V|-vV) printf '%s\\n' '{tool} 1.95.0 (fixture)' ;; *) exit 1 ;; esac\n# original\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
+
 #[test]
 fn task_queue_uses_implementation_then_contract_tests() {
     let task = |id, kind, depends_on| {

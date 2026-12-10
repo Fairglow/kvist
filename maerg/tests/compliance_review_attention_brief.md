@@ -105,7 +105,7 @@ from that run is asserted here):**
   `task_run_refuses_missing_sandbox_before_transition` (preflight blocker
   brief content); `continuous_run_defers_checkpoint_when_a_revised_queue_unblocks_another_item`
   (decision brief content, named in output, run-level `run.md` on re-run);
-  `tool_only_authoring_decision_has_agent_markdown_and_response_steps`;
+  `status_proposal_is_steered_before_dispatch_and_only_a_qualifying_choice_pauses`;
   `decision_brief_write_failure_retains_the_original_stop_and_unresolved_attempt`
   (link-replaced evidence dir, persistence-failure diagnostic, queue
   immutability, retained attempt); `continuous_run_retries_failed_checkpoint_without_replaying_completed_tasks`
@@ -188,9 +188,11 @@ one.
   existing agent response (stdout/`propose_decision` `why`), not a new model
   call. No structural check establishes that all five requested sections are
   present or factually sound.
-- **Test evidence:** `tool_only_authoring_decision_has_agent_markdown_and_response_steps`
-  pins that a tool-only `propose_decision` response reaches the brief with its
-  sections intact; `execute_agent_surfaces_a_proposed_decision_and_pauses`.
+- **Test evidence:** The current case, `status_proposal_is_steered_before_dispatch_and_only_a_qualifying_choice_pauses`,
+  pins that a qualifying tool-only `propose_decision` response reaches the brief,
+  which gives clarification instructions and points to the full proposal
+  with alternatives and a recommendation;
+  `execute_agent_surfaces_a_proposed_decision_and_pauses`.
 - **Severity:** none for the mechanism.
 - **Coverage limit (retained):** section completeness and recommendation
   quality are not mechanically established; this is a coverage limitation,

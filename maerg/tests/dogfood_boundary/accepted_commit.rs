@@ -230,6 +230,12 @@ fn component_accept_commit_preserves_unrelated_state_and_commits_only_reported_p
         .get("commit_oid")
         .and_then(Value::as_str)
         .expect("commit_oid");
+    let subject = git(project.path(), &["show", "-s", "--format=%s", new_head]);
+    assert_success(&subject, "read document commit subject");
+    assert_eq!(
+        String::from_utf8_lossy(&subject.stdout).trim_end(),
+        "update component document revisions for ."
+    );
     let expected_accepted_paths = BTreeSet::from([
         "maerg/REQUIREMENTS.md".to_owned(),
         "maerg/TODOS.yaml".to_owned(),
@@ -799,6 +805,12 @@ fn task_finalization_commit_handles_creations_deletions_and_renames_exactly() {
         .get("commit_oid")
         .and_then(Value::as_str)
         .expect("commit_oid");
+    let subject = git(project.path(), &["show", "-s", "--format=%s", new_head]);
+    assert_success(&subject, "read task commit subject");
+    assert_eq!(
+        String::from_utf8_lossy(&subject.stdout).trim_end(),
+        format!("record changes for {TASK_ID}")
+    );
     let expected_accepted_paths = BTreeSet::from([
         "maerg/.kvist-attempts/implement-code.jsonl".to_owned(),
         "maerg/TODOS.yaml".to_owned(),

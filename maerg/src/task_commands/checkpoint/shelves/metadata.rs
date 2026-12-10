@@ -160,7 +160,7 @@ impl Store<'_> {
             args.push("-S");
         }
         let message = format!(
-            "Checkpoint accepted queue metadata for {}\n\n{COAUTHOR}\n",
+            "Update task queue revisions for {}\n\n{COAUTHOR}\n",
             self.binding.component
         );
         let commit = text(run(&args, message.as_bytes())?)?;

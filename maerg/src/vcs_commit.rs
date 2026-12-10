@@ -284,14 +284,12 @@ pub fn load_acceptance_record(project_dir: &Path, acceptance_id: &str) -> Result
                             .to_owned();
                     }
 
-                    let commit_message = format!("complete task {task_id}");
-
                     return Ok(AcceptanceRecord {
                         acceptance_id: acceptance_id.to_owned(),
                         expected_head,
                         component_path: PathBuf::from("."),
                         accepted_changes,
-                        commit_message,
+                        commit_message: task_commit_subject(&task_id),
                     });
                 }
             }
@@ -301,6 +299,10 @@ pub fn load_acceptance_record(project_dir: &Path, acceptance_id: &str) -> Result
     Err(KvistError::VcsCommitFailed {
         reason: format!("no durable acceptance journal contains {acceptance_id}"),
     })
+}
+
+pub(crate) fn task_commit_subject(task_id: &str) -> String {
+    format!("record changes for {task_id}")
 }
 
 /// Core function that executes the isolated Git index commit algorithm.

@@ -305,10 +305,7 @@ impl Store<'_> {
             &self.binding.base,
             &scope,
             &changes,
-            &format!(
-                "checkpoint({}): complete {} execution (unaccepted)",
-                self.binding.component, self.binding.item
-            ),
+            &super::super::subject(&self.binding.component, &self.binding.item),
         )?;
         let landed = tree::entries(self.context, &commit)?;
         let mut expected = base;
@@ -485,7 +482,7 @@ impl Store<'_> {
                             access: &prepared.index_access,
                         }),
                     ),
-                    "Kvist detached task checkpoint (UNACCEPTED)",
+                    "Kvist detached task checkpoint",
                     |index| {
                         reject(
                             read_index(index)?.0 != prepared.index_before,
