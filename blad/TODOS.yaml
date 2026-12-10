@@ -6,7 +6,7 @@ component:
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-09T16:44:17Z"
+    checked_at: "2026-12-10T09:31:48Z"
     stale_since: null
     causes: []
 tasks:
