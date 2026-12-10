@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:11ceb6ea16b3bb54717b8fd574be87f49d60886e114edd86ec2f34341ec810eb"
-  contract_revision: "sha256:b4ffc3ea165c5bbb962ef014d955689f39641b52f7c8eaa5cff929750544ce27"
-  design_revision: "sha256:e28915e9a150fba67bef917502f0e80fab75b3f213eabc25e00e948bb4fd1fba"
+  requirements_revision: "sha256:b8a441434cc3af5bf207d2c204fe6a73f9554d1a73c7abfe034ed6d393c79f09"
+  contract_revision: "sha256:7f85c188348be960f94e20348f97c27283b77398d7bc1546d199c4342e923add"
+  design_revision: "sha256:a163c2790ede85e3999a0d03ae98dfe7e9b389d3761f46744ba593d0216513cd"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-09T16:44:27Z"
+    checked_at: "2026-12-10T11:11:40Z"
     stale_since: null
     causes: []
 tasks:
@@ -20,8 +20,14 @@ tasks:
     kind: implementation
     status: pending
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT", "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
-    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    timestamps:
+      created_at: "2026-12-09T21:00:27Z"
+      updated_at: "2026-12-09T21:00:27Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "current-decisions-review-evidence-contract-tests"
@@ -33,10 +39,16 @@ tasks:
     expected_outcome: "Current responses are selectable, changed inputs remove them, and a saved brief is available without model access."
     kind: contract-test
     status: pending
-    depends_on: ["current-decisions-review-evidence-implementation"]
-    requirements: ["REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
-    regression_tests: ["decision_responses_only_offer_current_approvals"]
-    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    depends_on:
+      - "current-decisions-review-evidence-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    regression_tests:
+      - "decision_responses_only_offer_current_approvals"
+    timestamps:
+      created_at: "2026-12-09T21:00:27Z"
+      updated_at: "2026-12-09T21:00:27Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "current-decisions-review-evidence-source-review"
@@ -48,9 +60,15 @@ tasks:
     expected_outcome: "Independent findings identify concrete issues or coverage limits."
     kind: source-review
     status: pending
-    depends_on: ["current-decisions-review-evidence-contract-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
-    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    depends_on:
+      - "current-decisions-review-evidence-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    timestamps:
+      created_at: "2026-12-09T21:00:27Z"
+      updated_at: "2026-12-09T21:00:27Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "current-decisions-review-evidence-security-audit"
@@ -62,9 +80,14 @@ tasks:
     expected_outcome: "The audit records supported boundaries and any gaps."
     kind: security-audit
     status: pending
-    depends_on: ["current-decisions-review-evidence-source-review"]
-    requirements: ["REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"]
-    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    depends_on:
+      - "current-decisions-review-evidence-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+    timestamps:
+      created_at: "2026-12-09T21:00:27Z"
+      updated_at: "2026-12-09T21:00:27Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "current-decisions-review-evidence-compliance-review"
@@ -76,9 +99,16 @@ tasks:
     expected_outcome: "The comparison traces verified behavior and records unresolved discrepancies."
     kind: compliance-review
     status: pending
-    depends_on: ["current-decisions-review-evidence-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT", "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY", "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"]
-    timestamps: {created_at: "2026-12-09T21:00:27Z", updated_at: "2026-12-09T21:00:27Z", completed_at: null}
+    depends_on:
+      - "current-decisions-review-evidence-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
+    timestamps:
+      created_at: "2026-12-09T21:00:27Z"
+      updated_at: "2026-12-09T21:00:27Z"
+      completed_at: null
     blocked_reason: null
     recovery_state: null
   - id: "detached-contract-fixture-retry-implementation"
