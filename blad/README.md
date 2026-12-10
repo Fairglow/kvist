@@ -12,6 +12,7 @@ Blad functions both as a standalone CLI executable (`blad`) and as an embedded R
   - **Unified diffs and patches (`.diff`, `.patch`)** — Color-coded additions, deletions, hunk coordinates, and patch metadata.
   - **Structured logs (`.log`)** — Timestamp dimming, log level severity coloring (error, warn, info, debug), and message formatting.
   - **Plain text (`.txt`)** — Clean terminal rendering with soft word wrapping, line numbers, and search without escape-sequence corruption.
+- **Trusted input formats** — `--input-format <FORMAT>` (and `blad::InputFormat` in the library) trusts an explicit format — `markdown`, `plain`, `diff`, `log`, or any bundled syntect grammar — instead of detecting it. Detection needs a recognizable filename, shebang or content; a pipe has neither, so streaming input can name its format up front. Unknown formats fail explicitly rather than being guessed.
 - **Clean copy-paste ergonomics** — Blad deliberately omits a right-edge vertical scrollbar (`█` or `│`). The right edge terminates in natural terminal whitespace, ensuring mouse text selections across multiple lines copy clean, unmodified text without scrollbar glyphs or border artifacts. Viewing position is continuously reported in the bottom status line: `[ 45.2%] L1-35/120 SCROLL`.
 - **Tool input and output inspection** — Formats agent tool calls with syntax-highlighted JSON arguments, unified diff payloads, separated stdout/stderr streams, and deterministic CLI command equivalency headers (`kvist.*`, `sovra.*`, `forma.*`).
 - **Tabbed browsing** — Open multiple documents simultaneously, switch tabs instantly, and navigate through browsing history.
@@ -46,6 +47,12 @@ blad README.md src/lib.rs Cargo.toml
 
 # Override automatic syntax detection explicitly
 blad --syntax python script-without-extension
+
+# Trust an explicit input format instead of detecting it
+# (streaming input has no filename or recognizable content to detect)
+cat events.json | blad --input-format json
+journalctl -f | blad --input-format log
+git diff | blad --input-format diff
 
 # Pipe live command output into the streaming pager
 tail -f .kvist/logs/sav.log | blad
@@ -121,3 +128,7 @@ let outcome = viewer.handle_event(&event);
 - [Requirements](REQUIREMENTS.md) — Functional and non-functional requirements
 - [Contract](CONTRACT.md) — CLI, library embedding, and presentation contracts
 - [Design](DESIGN.md) — Architecture, syntect highlighting, and layout mechanics
+- [User's Guide](docs/USAGE.md) — Complete options, rendering profiles, limits and troubleshooting
+- [Feature Showcase](docs/EXAMPLES.md) — A live document exercising the rendering profile
+- [Releasing](docs/RELEASING.md) — Release gates, verification and publication workflow
+- [Changelog](CHANGELOG.md) — Version history

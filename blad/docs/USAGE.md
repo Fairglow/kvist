@@ -8,7 +8,7 @@ verified executable target.
 ## Installation
 
 The registry package is **`kvist-blad`**, while the executable and Rust library
-are **`blad`**. Version **0.3.0 is not yet published**. To install the current
+are **`blad`**. Version **0.4.0 is not yet published**. To install the current
 checkout, run from the repository root:
 
 ```bash
@@ -20,7 +20,7 @@ Rust **1.95 or newer** is required; the MSRV is a minimum, not a toolchain pin.
 Once the planned release is published:
 
 ```bash
-cargo install --locked kvist-blad --version 0.3.0
+cargo install --locked kvist-blad --version 0.4.0
 ```
 
 ## Quick start
@@ -140,7 +140,10 @@ kernel pipe backpressure while Blad is busy.
 This supports **raw Markdown stdin**, not Skott JSONL/events or automatic
 session-directory following. `tail -f FILE | blad` supplies a live pipe;
 `blad FILE` remains the ordinary debounced save-reloading viewer.
-Tools that emit Markdown and honor `PAGER` may use `PAGER=blad`; do not assume
+When the piped input is not Markdown — a JSON event stream, a log, a diff —
+name it with `--input-format` so Blad trusts the selection instead of
+guessing from the content: `cmd | blad --input-format json`. Tools that emit
+Markdown and honor `PAGER` may use `PAGER=blad`; do not assume
 that arbitrary tools emit Markdown or that ANSI/roff output is passed through.
 
 #### Streaming characterization
@@ -228,6 +231,8 @@ FIFOs/devices and theme files retain the regular-file checks.
 | `--help`, `-h` | Print usage and available options |
 | `--dump` | Render without the viewer; plain unless `--color always` is set |
 | `--line-numbers` | Show rendered-line numbers in the interactive viewer |
+| `--syntax SYNTAX` | Override the highlighting grammar for detection (R-006); unrecognized tags render plain |
+| `--input-format FORMAT` | Trust an explicit format instead of detecting it (markdown, plain, diff, log, or any bundled syntax); unknown formats fail |
 | `--theme auto\|dark\|light\|terminal` | Appearance; default auto uses file appearance, then `COLORFGBG`, otherwise dark |
 | `--theme-file PATH` | Explicit JSON appearance/palette overrides, up to 64 KiB |
 | `--color auto\|always\|never` | Color independently of appearance; auto honors TTY, `NO_COLOR`, `TERM=dumb` |
@@ -241,6 +246,46 @@ FIFOs/devices and theme files retain the regular-file checks.
 blad --theme light --line-numbers document.md
 blad --color always --dump document.md > document.txt
 ```
+
+### Choosing the input format
+
+By default Blad detects what each input is: the file extension selects a
+grammar, a shebang line selects a script language, and content checks
+recognize diffs, logs, Markdown headings and stdin Markdown. `--syntax SYNTAX`
+overrides the highlighting grammar while keeping that detection pipeline, and
+an unrecognized `--syntax` tag renders plain instead of failing.
+
+`--input-format FORMAT` instead **trusts the user**: the selection replaces
+detection entirely for every input, with no path, extension, shebang or
+content inspection. It resolves up front from the same vocabulary as
+`--syntax` — the structural formats `diff`/`patch` and `log`/`syslog`,
+`markdown`, `text`/`plain`, and every bundled syntect grammar by name, alias
+or extension (`json`, `yaml`, `toml`, `rust`, `python`, `go`, …). An unknown
+format fails before any input is read, with an actionable message; Blad never
+guesses or silently falls back.
+
+```bash
+# Stream JSON without letting detection guess Markdown from its content
+cat events.json | blad --input-format json
+
+# A log stream from a pipe, without a filename or extension hint
+journalctl -f | blad --input-format log
+
+# Force Markdown rendering of a Markdown-looking file
+blad --input-format markdown notes.txt
+
+# Force plain, literal rendering of a Markdown document
+blad --input-format text README.md > README.txt
+```
+
+This is the explicit half of the same precedence ladder: an explicit
+`--input-format` wins over `--syntax`, file extensions, shebangs and content
+checks; `--syntax` still applies when no `--input-format` is given. The format
+applies to every input in the invocation, including stdin among named files;
+streaming input keeps its exact live behavior, only its classification changes.
+Library hosts select the same trusted route with
+`blad::InputFormat::parse` and the `format` parameter of
+`display::view_files_with_options`/`display::dump_files_with_options`.
 
 Dark and light appearances choose matching syntax highlighting and subtle panel
 fills. Terminal-native defaults leave code, table and quote backgrounds unchanged;
@@ -911,6 +956,50 @@ blad README.md
 ```bash
 blad --dump README.md > readme.txt
 blad --math source --mermaid source README.md
+```
+
+### Polyglot files, diffs and logs
+
+Blad is not Markdown-only: extension or content detection highlights source
+files, renders unified diffs color-coded, and colors log severities.
+
+```bash
+# Source code with line numbers; detection picks the grammar from the
+# extension or shebang, and --line-numbers adds the gutter.
+blad --line-numbers src/main.rs
+blad scripts/deploy           # shebang-detected Python script
+
+# Unified diffs and git patches: additions green, deletions red, hunks cyan
+blad changes.diff
+git diff | blad
+git show HEAD | blad --input-format diff   # trust the format when piping
+
+# Logs: dimmed ISO timestamps and severity colors (ERROR red, WARN yellow,
+# INFO blue, DEBUG magenta)
+blad /var/log/syslog
+journalctl -f | blad --input-format log
+
+# Structured data: JSON, YAML, TOML and any bundled grammar
+blad Cargo.toml
+blad --input-format json events.json
+cat events.json | blad --input-format json
+blad --input-format yaml config.yml
+```
+
+### Trusted formats for streaming input
+
+Detection needs recognizable content or a filename; a pipe has neither.
+`--input-format` removes the guessing for exactly that case.
+
+```bash
+# JSONL event stream: never mistaken for Markdown stdin
+tail -f events.json | blad --input-format json
+
+# A diff produced by a command, without a .diff filename
+git diff | blad --input-format diff
+
+# Markdown from a generator with no extension
+./generate-docs | blad --input-format markdown
 ```
 
 ### Mermaid trees and the debug pass-through

@@ -76,19 +76,25 @@ pub fn view_markdown_files_with_options(
     line_numbers: bool,
     options: &RenderOptions,
 ) -> io::Result<()> {
-    view_files_with_options(paths, line_numbers, options, Some("markdown"))
+    view_files_with_options(paths, line_numbers, options, Some("markdown"), None)
 }
 
-/// View or dump files, selecting their syntax automatically unless overridden.
+/// View or dump files, selecting their syntax automatically unless an
+/// explicit input format or syntax override is supplied.
+///
+/// `format` is the trusted `--input-format` selection; when present it wins
+/// over detection for every input. It resolves at parse time, so an unknown
+/// format fails before any input is read or rendered.
 pub fn view_files_with_options(
     paths: &[std::path::PathBuf],
     line_numbers: bool,
     options: &RenderOptions,
     syntax: Option<&str>,
+    format: Option<&crate::InputFormat>,
 ) -> io::Result<()> {
     let interactive = is_tty() && !options.plain;
     if !interactive {
-        return dump_files_with_options(paths, options, syntax);
+        return dump_files_with_options(paths, options, syntax, format);
     }
     let keyboard = if !is_stdin_tty() {
         Some(require_controlling_terminal()?)
@@ -110,20 +116,25 @@ pub fn view_files_with_options(
     } else {
         None
     };
-    run_open_files(files, line_numbers, None, options, stream, syntax)
+    run_open_files(files, line_numbers, None, options, stream, syntax, format)
 }
 
 /// Write files directly to stdout with the selected rendering and no pager.
+///
+/// `format` is the trusted `--input-format` selection (see
+/// [`view_files_with_options`]); it is resolved at parse time, before any
+/// input is read.
 pub fn dump_files_with_options(
     paths: &[std::path::PathBuf],
     options: &RenderOptions,
     syntax: Option<&str>,
+    format: Option<&crate::InputFormat>,
 ) -> io::Result<()> {
     let files = load_files(paths, false)?;
     let renderer = MarkdownRenderer::with_options(options.clone());
     let mut stdout = io::stdout().lock();
     for file in files {
-        let syntax = document_syntax(syntax, file.path.as_deref(), &file.content);
+        let syntax = document_syntax_for(format, syntax, file.path.as_deref(), &file.content);
         renderer.render_document(&file.content, syntax, &mut stdout)?;
         if !matches!(syntax, DocumentSyntax::Markdown)
             && !file.content.is_empty()
@@ -141,6 +152,25 @@ fn document_syntax(
     source: &str,
 ) -> DocumentSyntax<'static> {
     DocumentSyntax::detect(syntax_set(), syntax, path, source)
+}
+
+/// Resolve one document's classification for rendering.
+///
+/// An explicit [`crate::InputFormat`] (the CLI `--input-format` selection)
+/// wins over every automatic route: its resolved classification is used
+/// verbatim, with no path, extension, shebang or content detection. Without
+/// an explicit selection, the ordinary precedence ladder
+/// ([`DocumentSyntax::detect`]) applies.
+fn document_syntax_for(
+    format: Option<&crate::InputFormat>,
+    syntax: Option<&str>,
+    path: Option<&Path>,
+    source: &str,
+) -> DocumentSyntax<'static> {
+    match format {
+        Some(format) => format.resolved,
+        None => document_syntax(syntax, path, source),
+    }
 }
 
 fn document_links(document: &Document, source: &str, options: &RenderOptions) -> Vec<Link> {
@@ -245,6 +275,7 @@ fn run_viewer(
         options,
         None,
         Some("markdown"),
+        None,
     )
 }
 
@@ -255,6 +286,7 @@ fn run_open_files(
     options: &RenderOptions,
     mut stream: Option<StdinStream>,
     syntax: Option<&str>,
+    format: Option<&crate::InputFormat>,
 ) -> io::Result<()> {
     let mut active = 0;
     let mut history = Vec::new();
@@ -280,6 +312,7 @@ fn run_open_files(
             &mut stream,
             file.descriptor.is_none(),
             syntax,
+            format,
         )?;
         match action {
             ViewerAction::Quit => {
@@ -382,6 +415,7 @@ fn viewer_session(
     stream: &mut Option<StdinStream>,
     can_stream: bool,
     syntax: Option<&str>,
+    format: Option<&crate::InputFormat>,
 ) -> io::Result<ViewerAction> {
     use crossterm::event::{
         self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -398,7 +432,7 @@ fn viewer_session(
             line_numbers,
             width_limit,
             options,
-            document_syntax(syntax, path, source),
+            document_syntax_for(format, syntax, path, source),
             true,
         )
     };
@@ -1154,6 +1188,51 @@ fn current_source<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A trusted input format overrides every automatic route: the resolved
+    /// classification is used verbatim, without path, extension, shebang or
+    /// content detection (R-006, `--input-format`).
+    #[test]
+    fn explicit_input_format_bypasses_detection() {
+        // Without a format, a Markdown-looking `.txt` file is plain text.
+        let detected = document_syntax(None, Some(Path::new("notes.txt")), "# Title\n\nbody\n");
+        assert!(
+            matches!(detected, DocumentSyntax::Plain),
+            "detection must not treat a .txt file as Markdown: {detected:?}"
+        );
+
+        // With an explicit Markdown format, the same source renders as
+        // Markdown regardless of its path.
+        let format = crate::InputFormat::parse("markdown").unwrap();
+        let forced =
+            document_syntax_for(Some(&format), None, Some(Path::new("notes.txt")), "# T\n");
+        assert!(
+            matches!(forced, DocumentSyntax::Markdown),
+            "the explicit format must win over the path: {forced:?}"
+        );
+
+        // An explicit format also wins over an explicit `--syntax` tag and
+        // over the extension: JSON content on a `.md` path stays JSON.
+        let json = crate::InputFormat::parse("json").unwrap();
+        let forced = document_syntax_for(
+            Some(&json),
+            Some("markdown"),
+            Some(Path::new("doc.md")),
+            "{}",
+        );
+        assert!(
+            matches!(forced, DocumentSyntax::Code(_)),
+            "the explicit format must win over --syntax: {forced:?}"
+        );
+
+        // Without an explicit format, the ordinary precedence ladder is
+        // unchanged: an explicit tag still overrides the extension.
+        let detected = document_syntax(Some("python"), Some(Path::new("tool.rs")), "x");
+        assert!(
+            !matches!(detected, DocumentSyntax::Plain),
+            "detection precedence must be preserved: {detected:?}"
+        );
+    }
 
     #[test]
     fn source_document_rendering_preserves_wrap_and_line_numbers() {

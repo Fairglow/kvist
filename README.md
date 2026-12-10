@@ -111,7 +111,10 @@ Blad is Kvist's extended terminal viewer and streaming pager, available as a
 standalone binary (`blad`) and embedded directly into Krona and Bark:
 
 - **Polyglot Syntax Highlighting**: Uses a vendored `syntect` engine for Rust,
-  Python, Go, TypeScript, TOML, JSON, and common formats.
+  Python, Go, TypeScript, TOML, JSON, and common formats. `--input-format`
+  trusts an explicit format (markdown, plain, diff, log, or any bundled syntax)
+  instead of detecting it — useful for streaming input whose format cannot be
+  identified from its content.
 - **Unified Diff and Patch Rendering**: Color-coded line additions, deletions,
   and hunk navigation.
 - **Tool Inspection**: Formatted display of structured tool inputs, execution

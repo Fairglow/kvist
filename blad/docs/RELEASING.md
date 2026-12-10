@@ -1,7 +1,7 @@
 # Maintaining the Blad release
 
 The registry package is `kvist-blad`; its executable and library are `blad`.
-This repository currently prepares version 0.3.0, not an already published
+This repository currently prepares version 0.4.0, not an already published
 release. Publish only this package. No other workspace package needs releasing.
 
 ## Local gates

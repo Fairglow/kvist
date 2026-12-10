@@ -673,6 +673,110 @@ fn file_arguments_are_extension_independent_ordered_and_deduplicated() {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("missing"));
 }
 
+/// `--input-format` trusts the user's selection instead of detecting the
+/// input: a structured format overrides the path and content, a plain or
+/// Markdown selection overrides detection, unknown formats fail explicitly,
+/// and redirected stdin (the streaming case) honors the selection without
+/// guessing (R-006).
+#[test]
+fn input_format_trusts_the_user_selection() {
+    let temp = tempfile::tempdir().unwrap();
+
+    // A `.md` file containing JSON stays JSON when the format says so.
+    let data = temp.path().join("payload.md");
+    std::fs::write(&data, "{\"key\": \"value\"}\n").unwrap();
+    let json = blad()
+        .args(["--dump", "--color", "always", "--input-format", "json"])
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert!(json.status.success(), "{:?}", json.stderr);
+    let styled = String::from_utf8(json.stdout).unwrap();
+    assert!(styled.contains("\x1b["), "JSON must be styled: {styled:?}");
+    assert!(
+        !styled.contains("#"),
+        "the .md extension must not force Markdown: {styled:?}"
+    );
+
+    // Without the flag, the same file is detected as Markdown and styled
+    // differently — proving the flag changed the route, not just the name.
+    let detected = blad()
+        .args(["--dump", "--color", "always"])
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_ne!(
+        String::from_utf8(detected.stdout).unwrap(),
+        styled,
+        "detection and the explicit format must differ"
+    );
+
+    // A `text` selection on a Markdown-looking file keeps it literal.
+    let notes = temp.path().join("notes.txt");
+    std::fs::write(&notes, "# Title\n\n**bold** text\n").unwrap();
+    let plain = blad()
+        .args(["--dump", "--input-format", "plain"])
+        .arg(&notes)
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{:?}", plain.stderr);
+    let plain_text = String::from_utf8(plain.stdout).unwrap();
+    assert_eq!(
+        plain_text, "# Title\n\n**bold** text\n",
+        "plain text must stay literal"
+    );
+
+    // A `markdown` selection renders the same content structurally.
+    let markdown = blad()
+        .args(["--dump", "--color", "always", "--input-format", "markdown"])
+        .arg(&notes)
+        .output()
+        .unwrap();
+    assert!(markdown.status.success(), "{:?}", markdown.stderr);
+    assert_ne!(
+        String::from_utf8(markdown.stdout).unwrap(),
+        plain_text,
+        "markdown must render structurally"
+    );
+
+    // Redirected stdin — the streaming case — honors the selection instead
+    // of defaulting to Markdown.
+    use std::process::Stdio;
+    let mut child = blad()
+        .args(["--dump", "--input-format", "json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"stream\": true}\n")
+        .unwrap();
+    let streamed = child.wait_with_output().unwrap();
+    assert!(streamed.status.success(), "{:?}", streamed.stderr);
+    assert!(
+        String::from_utf8_lossy(&streamed.stdout).contains("stream"),
+        "stdin JSON must render: {:?}",
+        streamed
+    );
+
+    // An unknown format fails before output, with an actionable message.
+    let unknown = blad()
+        .args(["--dump", "--input-format", "not-a-format"])
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(1), "{unknown:?}");
+    assert!(unknown.stdout.is_empty(), "{unknown:?}");
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(stderr.contains("not-a-format"), "{stderr}");
+    assert!(stderr.contains("expected"), "{stderr}");
+}
+
 #[test]
 fn filenames_matching_commands_are_unambiguous_after_double_dash() {
     let temp = tempfile::tempdir().unwrap();

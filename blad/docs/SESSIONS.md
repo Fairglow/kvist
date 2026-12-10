@@ -15,7 +15,7 @@ The registry package is `kvist-blad`; the installed executable and imported
 library remain `blad`. Rust **1.95 or newer** is required, not exactly 1.95.
 Linux x86_64 is the verified executable target.
 
-Version **0.3.0 is not yet published**. Install the current checkout from the
+Version **0.4.0 is not yet published**. Install the current checkout from the
 repository root:
 
 ```bash
@@ -32,14 +32,14 @@ cargo build --locked -p kvist-blad --features sessions
 After the planned registry release is published:
 
 ```bash
-cargo install --locked kvist-blad --version 0.3.0 --features sessions
+cargo install --locked kvist-blad --version 0.4.0 --features sessions
 ```
 
 Library consumers of that planned release can opt in explicitly:
 
 ```toml
 [dependencies]
-blad = { package = "kvist-blad", version = "0.3.0", features = ["sessions"] }
+blad = { package = "kvist-blad", version = "0.4.0", features = ["sessions"] }
 ```
 
 Without the feature, the session module, commands and session-only options are

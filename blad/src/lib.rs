@@ -1,6 +1,6 @@
 //! Standalone terminal Markdown rendering and interactive file viewing.
 //!
-//! The planned registry package is `kvist-blad` 0.3.0 (not yet published);
+//! The planned registry package is `kvist-blad` 0.4.0 (not yet published);
 //! the library and executable are named `blad`. Rust 1.95 is the minimum
 //! supported compiler, not an exact toolchain pin. Linux x86_64 is the verified
 //! executable target.
@@ -79,6 +79,7 @@ pub mod theme;
 pub use diagram::RenderCancellation;
 pub use markdown::MarkdownRenderer;
 pub use markdown::render_markdown;
+pub use syntax::InputFormat;
 pub use theme::{
     Color, ColorDepth, DiagramCharset, MathMode, MermaidMode, MermaidTreeMode, Palette,
     RenderOptions, Theme,

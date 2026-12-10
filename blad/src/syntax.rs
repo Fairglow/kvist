@@ -7,6 +7,50 @@
 use std::{path::Path, sync::OnceLock};
 use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet};
 
+/// A trusted input-format selection for `blad --input-format FORMAT` and
+/// library hosts that want to bypass detection (R-006).
+///
+/// The format resolves once, up front, from the same tag vocabulary as
+/// `--syntax`: structural diff/log formats, `markdown`, `text` and every
+/// bundled syntect grammar (by name, alias or extension). Rendering trusts
+/// the resolved classification verbatim — no path, extension, shebang or
+/// content detection runs. An unknown tag is rejected at parse time with an
+/// actionable message, never guessed.
+#[derive(Debug)]
+pub struct InputFormat {
+    pub(crate) resolved: DocumentSyntax<'static>,
+}
+
+impl InputFormat {
+    /// Resolve one user-supplied format tag.
+    ///
+    /// `Err` carries an actionable message for a tag that names neither a
+    /// structural format, Markdown, plain text nor a bundled grammar.
+    pub fn parse(tag: &str) -> Result<Self, String> {
+        let tag = tag.trim();
+        if let Some(language) = structured_language(tag) {
+            return Ok(Self {
+                resolved: DocumentSyntax::Structured(language),
+            });
+        }
+        let resolved = match tag.to_ascii_lowercase().as_str() {
+            "md" | "markdown" | "mdown" | "mkd" | "mkdn" => Some(DocumentSyntax::Markdown),
+            "text" | "txt" | "plain" | "plaintext" | "plain text" => Some(DocumentSyntax::Plain),
+            _ => find_by_tag(syntax_set(), tag).map(|syntax| match syntax.name.as_str() {
+                "Markdown" => DocumentSyntax::Markdown,
+                "Plain Text" => DocumentSyntax::Plain,
+                _ => DocumentSyntax::Code(syntax),
+            }),
+        };
+        resolved.map(|resolved| Self { resolved }).ok_or_else(|| {
+            format!(
+                "unknown input format '{}': expected markdown, plain, diff, log or a bundled syntax name",
+                tag.escape_debug()
+            )
+        })
+    }
+}
+
 pub(crate) fn syntax_set() -> &'static SyntaxSet {
     static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
     SYNTAXES.get_or_init(|| {
@@ -23,6 +67,7 @@ pub(crate) fn syntax_set() -> &'static SyntaxSet {
 }
 
 /// Resolve the syntax for a supplied explicit tag, a file path, and the
+/// document's source text.
 /// document's source text.
 ///
 /// Precedence (CONTRACT.md "Document highlighting"): an explicitly supplied
@@ -489,6 +534,74 @@ mod tests {
             explicit.name, automatic.name,
             "explicit Python selection must override the automatic Rust selection"
         );
+    }
+
+    /// The trusted `--input-format` selection (R-006): structural formats,
+    /// Markdown, plain text and bundled grammars resolve through the shared
+    /// tag vocabulary; an unknown tag is an explicit error, never a guess and
+    /// never a silent fallback to detection.
+    #[test]
+    fn input_format_trusts_the_user_selection() {
+        // Structural formats route to the dedicated renderers.
+        for (tag, language) in [
+            ("diff", DIFF),
+            ("patch", DIFF),
+            ("log", LOG),
+            ("syslog", LOG),
+        ] {
+            let format = InputFormat::parse(tag).unwrap();
+            assert!(
+                matches!(format.resolved, DocumentSyntax::Structured(found) if found == language),
+                "{tag} must route to {language}, got {:?}",
+                format.resolved
+            );
+        }
+
+        // Markdown and plain text resolve without detection.
+        for tag in ["markdown", "md", "text", "plain", "txt"] {
+            let format = InputFormat::parse(tag).unwrap();
+            assert!(
+                matches!(
+                    format.resolved,
+                    DocumentSyntax::Markdown | DocumentSyntax::Plain
+                ),
+                "{tag} must resolve a document route"
+            );
+        }
+        assert!(matches!(
+            InputFormat::parse("markdown").unwrap().resolved,
+            DocumentSyntax::Markdown
+        ));
+        assert!(matches!(
+            InputFormat::parse("text").unwrap().resolved,
+            DocumentSyntax::Plain
+        ));
+
+        // Bundled grammars resolve by name, alias and extension, exactly like
+        // `--syntax` and fenced-code tags.
+        for (tag, name) in [
+            ("json", "JSON"),
+            ("yaml", "YAML"),
+            ("toml", "TOML"),
+            ("rust", "Rust"),
+            ("py", "Python"),
+            ("javascript", "JavaScript"),
+            ("go", "Go"),
+        ] {
+            let format = InputFormat::parse(tag).unwrap();
+            match format.resolved {
+                DocumentSyntax::Code(syntax) => {
+                    assert_eq!(syntax.name, name, "{tag} must select {name}")
+                }
+                other => panic!("{tag} must select a grammar, got {other:?}"),
+            }
+        }
+
+        // An unknown format is reported, not guessed: no plain-text fallback
+        // and no detection fallback.
+        let error = InputFormat::parse("not-a-format").unwrap_err();
+        assert!(error.contains("not-a-format"), "{error}");
+        assert!(error.contains("expected"), "{error}");
     }
 
     #[test]

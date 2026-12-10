@@ -24,7 +24,7 @@ Blad operates as both a standalone, zero-setup CLI utility and an embedded Rust 
 3. **R-003 Unified diff and patch rendering:** Blad identifies unified diffs and patch streams, applying color-coded styling to added lines (`+`), deleted lines (`-`), hunk coordinates (`@@`), and patch headers.
 4. **R-004 Structured log viewing:** Blad parses and highlights system and runtime logs, color-coding log severity levels (error, warn, info, debug) and dimming ISO timestamps.
 5. **R-005 Plain text viewing:** Blad renders plain text files cleanly, avoiding escape-sequence corruption while supporting wrapping, line numbers, and search.
-6. **R-006 Syntax override:** Users can override automatic detection using `--syntax <SYNTAX>` on the CLI or through `ViewerOptions.syntax` in the library API.
+6. **R-006 Syntax override:** Users can override automatic detection using `--syntax <SYNTAX>` on the CLI or through `ViewerOptions.syntax` in the library API. An explicit `--input-format <FORMAT>` selection is trusted instead of detected — it wins over every automatic route and fails explicitly on an unknown tag — through `blad::InputFormat` in the library API.
 
 ### Clean Viewing Ergonomics
 

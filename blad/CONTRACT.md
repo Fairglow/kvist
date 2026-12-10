@@ -27,7 +27,8 @@ The `blad` executable provides:
 
 - `blad [OPTIONS] <FILE>...` — Open one or more files in tabbed viewing order.
 - `blad --line-numbers` / `-n` — Enable left-margin line numbering.
-- `blad --syntax <SYNTAX>` — Override automatic syntax detection explicitly.
+- `blad --syntax <SYNTAX>` — Override the highlighting grammar used by detection; an unrecognized tag renders plain.
+- `blad --input-format <FORMAT>` — Trust an explicit input format (markdown, plain, diff, log, or any bundled syntax) instead of detecting it; unknown formats fail before reading input. Wins over `--syntax` and all automatic routes.
 - `blad --theme <THEME>` — Specify active color theme.
 - `blad --dump` — Render formatted text directly to standard output without starting an interactive viewer. Output is plain unless `--color always` is explicit.
 - `blad --version` / `-V` — Display package version without opening files.
@@ -99,11 +100,11 @@ None. Blad operates as an independent, self-contained terminal rendering library
    - Code edits and patches MUST be displayed with unified diff syntax highlighting.
    - For all Kvist MCP tool operations (`kvist.*`, `sovra.*`, `forma.*`), the viewer MUST display a header containing the exact deterministic CLI equivalent command.
 4. **Document highlighting:**
-   Blad classifies and styles documents using `syntect` with the following precedence: explicit flag > file extension > shebang line > plain text fallback.
+   Blad classifies and styles documents using `syntect` with the following precedence: explicit `--input-format` > explicit `--syntax` flag > file extension > shebang line > content checks (diff/log/Markdown markers) > plain text fallback. An explicit `--input-format` selection is trusted verbatim — no detection runs — and an unknown format is rejected with an actionable diagnostic instead of guessing. An unrecognized `--syntax` tag renders plain text.
 
 ## Errors and failure semantics
 
-Malformed documents or unrecognized syntax tags fall back gracefully to unstyled plain text without aborting or corrupting the terminal buffer. File I/O errors are reported as structured `std::io::Error` values.
+Malformed documents or unrecognized syntax tags fall back gracefully to unstyled plain text without aborting or corrupting the terminal buffer. An unrecognized `--input-format` tag is the deliberate exception: it is rejected with an actionable diagnostic before any input is read, because a trusted format must never be silently reinterpreted. File I/O errors are reported as structured `std::io::Error` values.
 
 Standalone configuration merges valid system and user files in that order. A malformed configuration file, including a file containing unknown `[ui]` keys, or a layer that cannot be read as a bounded regular file is ignored in full. Blad emits one stderr diagnostic naming the file and the reason. Other valid layers still apply, and diagnostics do not alter rendered stdout. A missing configuration file is silent.
 

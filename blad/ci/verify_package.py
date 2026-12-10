@@ -78,6 +78,7 @@ def main():
                 "peer component in standalone lockfile")
         document = temporary / "document.md"
         document.write_text("# Standalone\n\n- [x] done\n- [ ] todo\n")
+
         for mode, features in [
             ("default", ["--no-default-features"]),
             ("sessions", ["--features", "sessions"]),
@@ -98,10 +99,14 @@ def main():
                             capture_output=True, text=True).stdout
             require(("--log-dir" in help_text) == (mode == "sessions"),
                     "incorrect feature-specific CLI")
-            output = run([str(executable), "--color", "always", "--dump", str(document)],
+            output = run([str(executable), "--dump", str(document)],
                          capture_output=True, env={**os.environ, "PATH": ""}).stdout
             require(b"\x1b" not in output and b"[x] done" in output and b"[ ] todo" in output,
                     "incorrect standalone rendering or task state")
+            styled = run([str(executable), "--color", "always", "--dump", str(document)],
+                         capture_output=True, env={**os.environ, "PATH": ""}).stdout
+            require(b"\x1b" in styled and styled != output,
+                    "explicit --color always must re-enable styling")
             piped = run([str(executable)], input=document.read_bytes(),
                         capture_output=True, timeout=10).stdout
             require(piped == output, "stdin snapshot differs from plain file rendering")

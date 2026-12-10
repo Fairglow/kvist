@@ -40,6 +40,12 @@ pub struct Cli {
     #[clap(long, global = true, value_name = "SYNTAX")]
     syntax: Option<String>,
 
+    /// Trust an explicit input format instead of detecting it (markdown,
+    /// plain, diff, log, or any bundled syntax name); ideal for streaming
+    /// input whose format cannot be identified from its content
+    #[clap(long, global = true, value_name = "FORMAT")]
+    input_format: Option<String>,
+
     /// Terminal appearance, or a custom theme name from the XDG theme
     /// directories; auto uses environment hints without querying stdin
     #[clap(long, global = true, value_name = "THEME")]
@@ -365,10 +371,25 @@ fn main() {
         return;
     }
     let syntax = cli.syntax.as_deref();
+    // Resolve the trusted input format up front: an unknown tag fails before
+    // any file is read or rendered, with the same contract error code (1).
+    let input_format = match cli.input_format.as_deref() {
+        Some(tag) => match blad::InputFormat::parse(tag) {
+            Ok(format) => Some(format),
+            Err(message) => fail(&message),
+        },
+        None => None,
+    };
     let result = if cli.dump {
-        display::dump_files_with_options(&cli.files, &options, syntax)
+        display::dump_files_with_options(&cli.files, &options, syntax, input_format.as_ref())
     } else {
-        display::view_files_with_options(&cli.files, line_numbers, &options, syntax)
+        display::view_files_with_options(
+            &cli.files,
+            line_numbers,
+            &options,
+            syntax,
+            input_format.as_ref(),
+        )
     };
     report_io("display document", result);
 }

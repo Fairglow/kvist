@@ -1,13 +1,49 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-10)
 
-- Upgraded to Merman 0.11. Simple composite-state cycles now render with both
-  directed transitions. Routing and port-capacity misses still show the
+- New **`--input-format <FORMAT>`** trusts an explicit input format instead
+  of detecting it: `markdown`, `plain`/`text`, `diff`/`patch`, `log`/`syslog`,
+  or any bundled syntect grammar by name, alias or extension. The selection
+  resolves up front through the new `blad::InputFormat` and wins over
+  `--syntax`, file extensions, shebangs and content checks; an unknown format
+  is rejected with an actionable diagnostic before any input is read.
+  This is the natural route for streaming input (`cat events.json | blad
+  --input-format json`), where a pipe has no filename or recognizable content
+  to detect.
+- Added the **embeddable `DocumentViewer`** (`blad::DocumentViewer`,
+  `ViewerOptions`, `Viewport`, `EventOutcome`): a host-owned Ratatui
+  sub-viewport renderer for standalone and embedded documents, with keyboard
+  and mouse routing that leaves global host shortcuts to the host.
+- Added **standalone XDG configuration** (R-022): read-only, optional
+  `$XDG_CONFIG_HOME/kvist/config.toml` and `/etc/kvist/config.toml` layers
+  (`[ui] theme`, `custom_theme`, `line_numbers`, `wrap`, `scrollbar`) with
+  user-over-system field merging. Each layer loads independently; an
+  unreadable or malformed layer is ignored in full with one stderr diagnostic
+  naming the path and reason, while valid layers still apply. Absent
+  configuration preserves defaults and no invocation writes configuration.
+- Added **custom XDG themes** (R-023): `--theme <NAME>` resolves a named
+  theme from the user and system theme directories, validated before any
+  aspect is applied. An unusable configured theme warns once and preserves
+  the remaining valid settings; an invalid explicit request fails.
+- Whole-file **source, diff and log highlighting** now shares one selection
+  module (`src/syntax.rs`): explicit tag beats file extension beats shebang
+  beats content checks, with dedicated diff/log renderers, multiline-construct
+  coverage, and trailing-dot filenames treated as extensionless.
+- Dropped the viewport **scrollbar** column: rows fill the full frame width
+  with a blank rightmost body cell, strengthening clean copy-paste.
+- **TOML frontmatter** (`+++` blocks) renders as literal highlighted source,
+  mirroring the YAML `---`/`...` header handling.
+- Upgraded to **Merman 0.11**. Simple composite-state cycles now render with
+  both directed transitions. Routing and port-capacity misses still show the
   original source, with an unsupported-topology diagnostic.
-- The `--mermaid-tree merman` debug view now exposes native branch tracks,
-  Gantt timelines and Packet bit grids. The default view keeps Blad's bounded
-  projections for those families without the appended backend records.
+- The **`--mermaid-tree merman`** debug view now exposes native branch
+  tracks, Gantt timelines and Packet bit grids. The default view keeps
+  Blad's bounded projections for those families without the appended backend
+  records.
+- Expanded documentation (README, CONTRACT, REQUIREMENTS, DESIGN, USAGE,
+  EXAMPLES) to describe the full feature set, including YAML/TOML frontmatter,
+  polyglot file examples and the trusted input-format route.
 
 ## 0.3.4 (2026-11-13)
 

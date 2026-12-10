@@ -395,11 +395,84 @@ Here's a paragraph with **bold**, *italic*, and `code` all together. You can als
 
 > A blockquote can contain **formatted text**, [links](https://example.com), and even `code`.
 
+## YAML Frontmatter
+
+A leading `---` block is recognized as YAML frontmatter and displayed as
+syntax-highlighted literal source — including its delimiters — before the
+rendered Markdown body. It has no schema, configuration or execution effects.
+
+```markdown
+---
+title: Frontmatter example
+tags: [demo, blad]
+published: 2026-12-10
+---
+
+# Body
+
+The header above stays literal; this body renders normally.
+```
+
+A `+++` block is recognized the same way as TOML frontmatter:
+
+```toml
++++
+title = "TOML frontmatter example"
+tags = ["demo", "blad"]
++++
+
+# Body
+
+The TOML header above stays literal; this body renders normally.
+```
+
 ## Empty Lines and Spacing
 
 This paragraph ends here.
 
 And this is a new paragraph after a blank line.
+
+---
+
+## Polyglot Files and Trusted Formats
+
+This showcase is one Markdown document among the formats Blad renders. Open
+the repository's own files to exercise the rest:
+
+```bash
+# Source code: detection picks the grammar from the extension or shebang
+blad --line-numbers blad/src/main.rs
+blad blad/ci/verify_package.py
+
+# Structured data: TOML, JSON, YAML and dozens of other grammars
+blad blad/Cargo.toml
+blad deny.toml
+blad --input-format json Cargo.lock
+
+# Unified diffs and patches: color-coded additions, deletions and hunks
+git diff | blad
+git diff | blad --input-format diff
+
+# Logs: dimmed timestamps and severity colors
+blad /var/log/syslog
+journalctl -f | blad --input-format log
+```
+
+When the input has no recognizable filename, extension or content — a pipe, a
+process substitution, a generator's stdout — name the format instead of
+letting Blad guess:
+
+```bash
+cat events.json | blad --input-format json
+./generate-docs | blad --input-format markdown
+git show HEAD | blad --input-format diff
+```
+
+`--input-format` accepts `markdown`, `plain`/`text`, `diff`/`patch`,
+`log`/`syslog` and every bundled syntect grammar by name, alias or extension.
+An unknown format fails before any input is read; it is never silently
+reinterpreted. See the [user's guide](USAGE.md#choosing-the-input-format) for
+the full precedence.
 
 ---
 
