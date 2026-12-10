@@ -65,7 +65,7 @@ regex = { version = "1.13", default-features = false, features = [
     "perf",
     "unicode",
 ] }
-merman = { version = "0.11", default-features = false, features = [
+merman = { version = "0.12", default-features = false, features = [
     "ascii",
     "diagram-flowchart",
     "diagram-sequence",
@@ -74,6 +74,13 @@ merman = { version = "0.11", default-features = false, features = [
     "diagram-er",
     "diagram-tree-view",
     "diagram-mindmap",
+    # Clean text projections through Merman's ASCII backend: block diagrams,
+    # agent flows, use-case diagrams, and swimlanes (swimlanes parse to the
+    # flowchart model and reuse its admission and projection).
+    "diagram-block",
+    "diagram-agentflow",
+    "diagram-usecase",
+    "diagram-swimlane",
     # Blad projects these typed families itself by default; debug mode shows
     # Merman's native projection.
     "diagram-git-graph",

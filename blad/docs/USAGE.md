@@ -879,7 +879,7 @@ or terminal image protocols.
 ### Mermaid Diagrams
 
 Blad renders ` ```mermaid ` fences directly into terminal text using pinned
-Merman 0.11. No PNG/SVG, graphical intermediates, browsers, runtime tools or
+Merman 0.12. No PNG/SVG, graphical intermediates, browsers, runtime tools or
 network calls are involved. `--diagram-charset ascii` changes structural glyphs,
 not authored Unicode. `--mermaid source` skips the engine and shows source.
 
@@ -893,6 +893,10 @@ not authored Unicode. `--mermaid source` skips the engine and shows source.
 | `treeView-beta` | Nested directory/file trees (`└──`/`├──`), optional node descriptions | Rendered by Blad's own bounded projection (4,096 nodes, depth 64); the `treeView-beta` header is required (Merman's detector) |
 | `mindmap` | Nested mind-map trees from the root node | Rendered by Blad's own bounded projection; Mermaid shape markers (`(...)`, `[...]`, `((...))`, etc.) and icons are not represented |
 | `gitGraph`, `gantt`, `timeline`, `journey`, `kanban`, `packet`, `xychart-beta` | Branch rails, schedule bars, grouped events, journey scores, board columns, bit ranges and charts | Blad's bounded projections omit Merman's semantic record dumps |
+| `block` / `block-beta` | Grouped block diagrams: labelled blocks, nested `block` groups, directional edges | Rendered by Merman 0.12's clean spatial ASCII projection, which appends no evidence records |
+| `agentflow` / `agentflow-beta` | Agent workflows: named flows with typed steps (input/task shapes), nested flows, cross-flow edges | Rendered by Merman 0.12's clean spatial ASCII projection, which appends no evidence records |
+| `usecase-beta` | Actors, system boundaries, use cases, directed and extended relationships | Rendered by Merman 0.12's clean spatial ASCII projection, which appends no evidence records |
+| `swimlane-beta` | Swimlane flows: parallel lanes (subgraphs) with cross-lane labelled edges | Parses to Merman's flowchart model, so it inherits Blad's flowchart admission and projection |
 
 For inspection, `--mermaid-tree merman` shows Merman's native output, including
 GitGraph branch tracks, Gantt timelines and Packet bit grids with their appended

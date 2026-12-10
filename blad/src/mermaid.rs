@@ -1,11 +1,13 @@
-//! Bounded native Mermaid-to-text adapter (Merman 0.11, MIT OR Apache-2.0).
+//! Bounded native Mermaid-to-text adapter (Merman 0.12, MIT OR Apache-2.0).
 //!
-//! The admitted profile is spatial flowchart, sequence, state, class and ER:
-//! boxes/shape approximations, labelled directed connections, groups, notes,
-//! class members and ER attributes/cardinalities. Browser interactions, actor
-//! properties/links, animation, accessibility metadata, configuration
-//! directives, front matter and rich HTML labels (other than `<br>` line
-//! breaks) are unsupported. Styling is not interpreted.
+//! The admitted profile is spatial flowchart, sequence, state, class and ER,
+//! plus block diagrams, agent flows, use-case diagrams and swimlanes, all of
+//! which Merman 0.12 projects to spatial text without backend evidence
+//! records: boxes/shape approximations, labelled directed connections,
+//! groups, notes, class members and ER attributes/cardinalities. Browser
+//! interactions, actor properties/links, animation, accessibility metadata,
+//! configuration directives, front matter and rich HTML labels (other than
+//! `<br>` line breaks) are unsupported. Styling is not interpreted.
 //!
 //! Class/ER scenes that Merman resolves through its textual `relations:`
 //! projection are rejected rather than misrepresented as fully routed
@@ -13,10 +15,12 @@
 //! boundary/cycle routes are unsupported.
 //!
 //! Blad renders `treeView`, `mindmap`, `gitGraph`, `gantt`, `timeline`,
-//! `journey`, `kanban`, `packet` and `xychart` from their typed models so no
-//! backend evidence records reach the default view. Merman's native output,
-//! including spatial tracks or structured records, is available as a
-//! best-effort debug view rather than a stable format.
+//! `journey`, `kanban`, `packet` and `xychart` from their typed models, and
+//! renders `block`, `agentflow`, `usecase` and `swimlane` through Merman's
+//! clean spatial ASCII projections, so no backend evidence records reach the
+//! default view for any admitted family. Merman's native output, including
+//! spatial tracks or structured records, is available as a best-effort debug
+//! view rather than a stable format.
 //!
 //! Labels admit only authored `<br>` line breaks (`<br/>`, `<br >`, and
 //! `<BR>` all work); they map to real text line breaks. Any *other* literal
@@ -231,6 +235,10 @@ fn render_bounded(
         .with_graph_presentation(AsciiGraphPresentation::Strict),
         resources: ascii_resources(work, cells, bytes)?,
         viewport: AsciiViewportPolicy::unrestricted(),
+        // Blad renders the diagram in plain (color-less) mode and applies its
+        // own theme, so no merman native palette selection is requested; this
+        // preserves the 0.11 default projection behavior.
+        native_theme: None,
     });
     let RenderOutput::Ascii(Some(report)) = artifact.render(target).map_err(render_error)? else {
         return Err(DiagramError::Invalid("no diagram found".into()));
@@ -385,9 +393,15 @@ fn preflight(
                 | "kanban"
                 | "packet"
                 | "xychart-beta"
+                | "block"
+                | "block-beta"
+                | "agentflow"
+                | "agentflow-beta"
+                | "usecase-beta"
+                | "swimlane-beta"
         ) {
             return unsupported(
-                "expected flowchart, sequence, state, class, ER, mindmap, treeView, gantt, timeline, journey, kanban, packet or xychart-beta syntax",
+                "expected flowchart, sequence, state, class, ER, mindmap, treeView, gantt, timeline, journey, kanban, packet, xychart-beta, block, agentflow, usecase or swimlane syntax",
             );
         }
         for (offset, _) in source.match_indices('<') {
@@ -545,6 +559,29 @@ fn admit_model(model: &SemanticDiagramModel) -> Result<(), DiagramError> {
             ceiling("xychart plots", model.plots.len(), 16)?;
             let total = model.plots.iter().map(|p| p.values.len()).sum::<usize>();
             ceiling("xychart data points", total, MAX_NODES)?;
+            return Ok(());
+        }
+        SemanticDiagramModel::Block(model) => {
+            ceiling("block nodes", model.blocks_flat.len(), MAX_NODES)?;
+            ceiling("block edges", model.edges.len(), MAX_EDGES)?;
+            return Ok(());
+        }
+        SemanticDiagramModel::Agentflow(model) => {
+            ceiling(
+                "agentflow vertices",
+                model.vertices.len() + model.sub_graphs.len(),
+                MAX_NODES,
+            )?;
+            ceiling("agentflow edges", model.edges.len(), MAX_EDGES)?;
+            return Ok(());
+        }
+        SemanticDiagramModel::Usecase(model) => {
+            ceiling(
+                "usecase nodes",
+                model.nodes.len() + model.boundaries.len(),
+                MAX_NODES,
+            )?;
+            ceiling("usecase relationships", model.relationships.len(), MAX_EDGES)?;
             return Ok(());
         }
         _ => {}

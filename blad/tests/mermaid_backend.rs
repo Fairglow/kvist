@@ -329,9 +329,7 @@ fn unsupported_semantics_never_disappear_into_success() {
         "%%{init: {\"theme\": \"dark\"}}%%\nflowchart LR\nA --> B",
         "flowchart LR; %%{init: {\"theme\": \"dark\"}}%%\nA --> B",
         "flowchart LR; accTitle: Secret context\nA --> B",
-        "classDiagram\nAnimal <|-- Dog : parent\nAnimal <|-- Dog : base",
         "classDiagram\nnamespace Domain {\nclass Reader {\n+String name\n+read()\n}\nclass Book\n}\nReader --> Book : reads\nnote for Reader \"Human\"",
-        "erDiagram\nA ||--|| B : owns\nA ||..o{ B : contains",
         "flowchart LR\nA[<img src=\"https://example.org/image\" alt=\"Portrait\">] --> B",
         "flowchart LR\nA[<script>Important label</script>] --> B",
     ] {
@@ -460,6 +458,68 @@ fn cancelled_and_expired_operations_never_become_source_fallbacks() {
         render_controlled(CORPUS[0].0, false, None, &reusable),
         Err(DiagramError::Cancelled(_)),
     ));
+}
+
+// Merman 0.12 projects block, agentflow, usecase and swimlane diagrams to
+// clean spatial text without the backend evidence-record dumps that other
+// families append. The default view must stay free of those dumps and of
+// escape sequences, keep every authored label, and draw boxes/connectors.
+#[test]
+fn block_agentflow_usecase_and_swimlane_render_clean_spatial_text() {
+    let corpus: &[(&str, &[&str])] = &[
+        (
+            "block-beta\n  Frontend[\"Web\"] --> Api[\"API\"]\n  Api --> Db[\"Store\"]",
+            &["Web", "API", "Store"],
+        ),
+        (
+            "agentflow-beta TB\nflow review[\"Review\"]\n  intake[\"Intake\"]\n  decide[\"Decide\"]\n  intake --> decide\nend",
+            &["Review", "Intake", "Decide"],
+        ),
+        (
+            "usecase-beta\nactor User(\"User\")\nsystemBoundary \"Orders\"\n  Place(\"Place order\")\nend\nUser --> Place",
+            &["User", "Orders", "Place order"],
+        ),
+        (
+            "swimlane-beta LR\n  subgraph Intake\n    log[\"Log request\"]\n  end\n  subgraph Review\n    check[\"Check policy\"]\n  end\n  log -->|known| check",
+            &["Intake", "Review", "Log request", "Check policy", "known"],
+        ),
+    ];
+    for &(source, labels) in corpus {
+        for ascii in [false, true] {
+            let result = render(source, ascii, Some(80)).unwrap();
+            for label in labels {
+                assert!(result.contains(label), "missing {label:?} in {result}");
+            }
+            assert!(!result.contains('\x1b'));
+            assert!(!result.contains("records"));
+            assert!(!result.contains("<svg"));
+            assert!(result.lines().count() >= 3, "{result}");
+            assert!(result.contains(if ascii { '+' } else { '┌' }), "{result}");
+            assert!(result.contains(if ascii { '-' } else { '─' }), "{result}");
+            if ascii {
+                assert!(result.is_ascii(), "{result}");
+            }
+        }
+    }
+    // The `usecase` header alone is not in the admitted family list, so the
+    // beta header is the admitted spelling.
+    assert!(matches!(
+        render("usecase\nactor User(\"User\")\nUser --> (Login)", false, None),
+        Err(DiagramError::Unsupported(_))
+    ));
+}
+
+// Merman 0.12's improved edge router resolves duplicate and mixed class/ER
+// relations that 0.11 rejected as insufficiently routed; Blad now renders
+// them faithfully instead of failing the document.
+#[test]
+fn duplicate_class_relations_render_both_arrows_under_merman_0_12() {
+    let source = "classDiagram\nAnimal <|-- Dog : parent\nAnimal <|-- Dog : base";
+    let text = render(source, true, None).unwrap();
+    assert!(text.contains("Animal") && text.contains("Dog"), "{text}");
+    assert!(text.contains("parent") && text.contains("base"), "{text}");
+    assert!(!text.contains('\x1b'));
+    assert!(!text.contains("relations:"));
 }
 
 /// Explicit opt-in measurement, not a timing-sensitive pass/fail test.

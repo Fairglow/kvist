@@ -34,9 +34,20 @@
   with a blank rightmost body cell, strengthening clean copy-paste.
 - **TOML frontmatter** (`+++` blocks) renders as literal highlighted source,
   mirroring the YAML `---`/`...` header handling.
-- Upgraded to **Merman 0.11**. Simple composite-state cycles now render with
+- Upgraded to **Merman 0.12**. Simple composite-state cycles now render with
   both directed transitions. Routing and port-capacity misses still show the
-  original source, with an unsupported-topology diagnostic.
+  original source, with an unsupported-topology diagnostic. Merman 0.12's
+  improved edge router also resolves class/ER relations that 0.11 left
+  insufficiently routed (for example duplicate inheritance arrows), so those
+  diagrams now render faithfully with every arrow and label instead of being
+  rejected.
+- New **Mermaid families** render in text mode through Merman 0.12's clean
+  spatial ASCII projections, which append no backend evidence records:
+  `block`/`block-beta` (grouped block diagrams), `agentflow`/`agentflow-beta`
+  (agent workflows with typed steps), `usecase-beta` (actors, boundaries and
+  use cases), and `swimlane-beta` (swimlanes, parsed to the flowchart model so
+  they inherit its admission and projection). Each new family carries the same
+  bounded node/edge ceilings as the existing spatial families.
 - The **`--mermaid-tree merman`** debug view now exposes native branch
   tracks, Gantt timelines and Packet bit grids. The default view keeps
   Blad's bounded projections for those families without the appended backend

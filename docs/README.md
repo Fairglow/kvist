@@ -33,6 +33,7 @@ Authoritative specifications for Kvist's core subsystems and shipped features:
 | Document | What it proposes |
 | --- | --- |
 | [Public Reference Imports](proposals/public-reference-import.md) | Local reference import and optional operator-approved HTTPS retrieval outside Galla. Draft; not approved or scheduled. |
+| [Blad: Remaining Mermaid Families](proposals/blad-remaining-mermaid-families.md) | Evidence-based plan for the Mermaid families still unadmitted in Blad text mode after the Merman 0.12 upgrade. Draft; not approved or scheduled. |
 
 ## Guides
 
