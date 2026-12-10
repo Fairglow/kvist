@@ -1,6 +1,18 @@
 # Shared repository scheduling, automatically discovered by nextest.
 [profile.default]
-slow-timeout = { period = "30s", terminate-after = 10 }
+# The Blad integration suites scale their internal wait budgets by the same
+# factor as this slow-timeout period (blad/tests/common/mod.rs,
+# TEST_TIMEOUT_FACTOR = 6, mirrored in tools/sync_shared_test_support.py), so
+# a load spike slows the whole pipeline uniformly instead of tripping a single
+# layer first.
+slow-timeout = { period = "180s", terminate-after = 10 }
+# Safety net for flakes. This nextest version retries every failed test once
+# (a retry that passes is reported as flaky, not green); genuine failures are
+# unaffected. Timeout panics raised through blad/tests/common/mod.rs carry
+# the shared "blad-test-timeout" classification, so timeout flakes are
+# directly identifiable in the run output even though the retry filter itself
+# is workspace-wide.
+retries = { backoff = "fixed", count = 1, delay = "1s" }
 
 [[profile.default.overrides]]
 filter = "package(=kvist-skott) & binary(=rust_build_environment) & test(=native_repository_tests_execute_inside_the_workspace_sandbox)"

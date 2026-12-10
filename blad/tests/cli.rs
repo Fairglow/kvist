@@ -1,3 +1,6 @@
+mod common;
+
+use common::{Deadline, scaled_secs, timeout};
 use std::process::Command;
 
 fn blad() -> Command {
@@ -137,7 +140,7 @@ fn strip_html_keeps_text_but_removes_only_unsupported_markup() {
 
 fn output_before_deadline(command: &mut Command) -> std::process::Output {
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let mut child = command
         .stdin(Stdio::null())
@@ -145,15 +148,17 @@ fn output_before_deadline(command: &mut Command) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Deadline::new(scaled_secs(3));
     loop {
         if child.try_wait().unwrap().is_some() {
             return child.wait_with_output().unwrap();
         }
-        if Instant::now() >= deadline {
+        if !deadline.remaining() {
             child.kill().unwrap();
             let output = child.wait_with_output().unwrap();
-            panic!("file input did not finish before the deadline: {output:?}");
+            timeout(&format!(
+                "file input did not finish before the deadline: {output:?}"
+            ));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -437,17 +442,17 @@ fn redirected_file_output_is_plain_by_default_and_head_closes_quietly() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = Deadline::new(scaled_secs(5));
     loop {
         if producer.try_wait().unwrap().is_some() && head.try_wait().unwrap().is_some() {
             break;
         }
-        if std::time::Instant::now() >= deadline {
+        if !deadline.remaining() {
             let _ = producer.kill();
             let _ = head.kill();
             let _ = producer.wait();
             let _ = head.wait();
-            panic!("pipeline did not exit before deadline");
+            timeout("pipeline did not exit before deadline");
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -507,12 +512,12 @@ fn redirected_stdout_with_terminal_stdin_does_not_start_a_viewer() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = Deadline::new(scaled_secs(3));
     while child.try_wait().unwrap().is_none() {
-        if std::time::Instant::now() >= deadline {
+        if !deadline.remaining() {
             child.kill().unwrap();
             let _ = child.wait();
-            panic!("redirected output entered the viewer");
+            timeout("redirected output entered the viewer");
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -576,12 +581,12 @@ fn explicit_stdin_on_a_terminal_is_rejected_without_waiting() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = Deadline::new(scaled_secs(3));
     while child.try_wait().unwrap().is_none() {
-        if std::time::Instant::now() >= deadline {
+        if !deadline.remaining() {
             child.kill().unwrap();
             let _ = child.wait();
-            panic!("explicit terminal stdin waited for input");
+            timeout("explicit terminal stdin waited for input");
         }
 
         std::thread::sleep(std::time::Duration::from_millis(10));

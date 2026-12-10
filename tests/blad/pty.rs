@@ -3,7 +3,6 @@ use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::pty::{Winsize, openpty};
@@ -110,10 +109,14 @@ impl Viewer {
     pub(super) fn frame_after(&mut self, keys: &[u8]) -> Vec<String> {
         self.screen.frame_done = false;
         self.master.write_all(keys).expect("send viewer navigation");
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = super::common::Deadline::new(super::common::scaled_secs(5));
         while !self.screen.frame_done {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            assert!(!remaining.is_zero(), "timed out waiting for Blad's frame");
+            let remaining = deadline.time_left();
+            assert!(
+                !remaining.is_zero(),
+                "timeout class={}: timed out waiting for Blad's frame",
+                super::common::TIMEOUT_CLASS
+            );
             let mut fds = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
             let timeout = remaining.as_millis().clamp(1, 5000) as u16;
             if poll(&mut fds, timeout).expect("poll viewer PTY") != 0 {

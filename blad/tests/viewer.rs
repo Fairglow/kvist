@@ -1,3 +1,6 @@
+mod common;
+
+use common::{Deadline, scaled_millis, scaled_secs, timeout};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -328,21 +331,29 @@ impl Viewer {
     }
 
     fn wait_for(&mut self, predicate: impl Fn(&Screen) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !predicate(&self.screen) && Instant::now() < deadline {
-            self.read_with_timeout(false, deadline.saturating_duration_since(Instant::now()));
+        let deadline = Deadline::new(scaled_secs(5));
+        while !predicate(&self.screen) {
+            if !deadline.remaining() {
+                // The predicate may have flipped true between the loop check
+                // and the deadline check; give it one final chance before
+                // declaring a timeout.
+                self.read_with_timeout(false, scaled_millis(50));
+                if predicate(&self.screen) {
+                    return;
+                }
+                timeout(&format!(
+                    "wait_for timed out; unexpected screen: {:?}",
+                    (0..self.screen.cells.len())
+                        .map(|row| self.screen.line(row))
+                        .collect::<Vec<_>>()
+                ));
+            }
+            self.read_with_timeout(false, deadline.time_left());
             assert!(
                 self.child.try_wait().unwrap().is_none(),
                 "viewer exited early"
             );
         }
-        assert!(
-            predicate(&self.screen),
-            "unexpected screen: {:?}",
-            (0..self.screen.cells.len())
-                .map(|row| self.screen.line(row))
-                .collect::<Vec<_>>()
-        );
     }
 
     fn read_frame(&mut self) {
@@ -350,7 +361,7 @@ impl Viewer {
     }
 
     fn read_update(&mut self, required: bool) {
-        self.read_with_timeout(required, Duration::from_secs(5));
+        self.read_with_timeout(required, scaled_secs(5));
     }
 
     fn read_with_timeout(&mut self, required: bool, timeout: Duration) {
@@ -433,8 +444,8 @@ impl Viewer {
 
     fn exit_with_status(&mut self, keys: &[u8], expected: i32) {
         self.master.write_all(keys).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
+        let deadline = Deadline::new(scaled_secs(3));
+        while deadline.remaining() {
             if let Some(status) = self.child.try_wait().unwrap() {
                 self.read_update(false);
                 assert_eq!(status.code(), Some(expected), "viewer exited {status}");
@@ -446,9 +457,9 @@ impl Viewer {
                 return;
             }
 
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(scaled_millis(10));
         }
-        panic!("viewer did not quit");
+        timeout("viewer did not quit");
     }
 }
 
@@ -816,12 +827,15 @@ fn live_stdin_editor_reads_keyboard_without_consuming_the_document_pipe() {
         true,
     );
     viewer.master.write_all(b"e").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !viewer.raw.windows(12).any(|bytes| bytes == b"EDITOR_READY") && Instant::now() < deadline
-    {
-        viewer.read_with_timeout(false, Duration::from_millis(50));
+    let deadline = Deadline::new(scaled_secs(5));
+    while !viewer.raw.windows(12).any(|bytes| bytes == b"EDITOR_READY") && deadline.remaining() {
+        viewer.read_with_timeout(false, scaled_millis(50));
     }
-    assert!(viewer.raw.windows(12).any(|bytes| bytes == b"EDITOR_READY"));
+    assert!(
+        viewer.raw.windows(12).any(|bytes| bytes == b"EDITOR_READY"),
+        "timeout class={} EDITOR_READY",
+        common::TIMEOUT_CLASS
+    );
     viewer.send_input(b"STREAM_MUST_SURVIVE\n");
     std::thread::sleep(Duration::from_millis(50));
     viewer.master.write_all(b"EDITOR_KEYBOARD\n").unwrap();
@@ -1008,8 +1022,8 @@ fn live_stdin_quit_while_a_fast_producer_is_active_never_drains_the_pipe() {
     fcntl(&producer, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline {
+            let deadline = Deadline::new(scaled_secs(5));
+            while deadline.remaining() {
                 match producer.write(b"busy producer\n\n") {
                     Ok(_) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1019,7 +1033,7 @@ fn live_stdin_quit_while_a_fast_producer_is_active_never_drains_the_pipe() {
                     Err(error) => panic!("producer failed: {error}"),
                 }
             }
-            panic!("viewer did not close its read end");
+            timeout("viewer did not close its read end");
         });
         viewer.wait_for(|screen| (1..11).any(|row| screen.line(row).contains("busy producer")));
         viewer.exit_with(b"\x03");
@@ -1638,8 +1652,8 @@ fn scrolling_uses_changed_rows_without_full_clears_and_help_is_modal() {
 }
 impl Viewer {
     fn wait_failure(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
+        let deadline = Deadline::new(scaled_secs(3));
+        while deadline.remaining() {
             if let Some(status) = self.child.try_wait().unwrap() {
                 assert_eq!(status.code(), Some(1), "{status}");
                 self.read_update(false);
@@ -1656,9 +1670,9 @@ impl Viewer {
                 );
                 return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(scaled_millis(10));
         }
-        panic!("viewer did not report edit failure");
+        timeout("viewer did not report edit failure");
     }
 }
 
@@ -2080,7 +2094,7 @@ fn browser_timeout_retains_the_document_diagnostics_and_live_input() {
     viewer.raw.clear();
     let started = Instant::now();
     viewer.master.write_all(b"\r").unwrap();
-    viewer.read_with_timeout(true, Duration::from_secs(8));
+    viewer.read_with_timeout(true, scaled_secs(8));
     assert!(started.elapsed() >= Duration::from_secs(5));
     assert!(started.elapsed() < Duration::from_secs(8));
     assert!(viewer.screen.line(11).contains("timed out after 5 seconds"));

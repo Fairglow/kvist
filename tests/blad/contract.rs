@@ -11,6 +11,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, Mouse
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+mod common;
 mod pty;
 
 struct Fixtures(PathBuf);
