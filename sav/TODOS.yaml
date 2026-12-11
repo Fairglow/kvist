@@ -2743,7 +2743,7 @@ tasks:
     purpose: "Ensure the rename changes identity only and does not weaken profile, process, transport, or authority controls."
     expected_outcome: "No legacy fallback overrides canonical configuration, follows an unsafe path, broadens execution, or changes transport authority."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-16-contract-tests"
       - "sa-16-source-review"
@@ -2752,8 +2752,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T16:08:00Z"
-      updated_at: "2026-12-10T11:12:26Z"
-      completed_at: null
+      updated_at: "2026-12-11T02:54:03Z"
+      completed_at: "2026-12-11T02:54:03Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2765,7 +2765,7 @@ tasks:
     purpose: "Record independent evidence that technical names and migration behavior match the approved public contract."
     expected_outcome: "The review identifies every stale non-migration identifier or behavioral discrepancy before the rename is declared complete."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-16-security-audit"
     requirements:
@@ -2773,8 +2773,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T16:08:00Z"
-      updated_at: "2026-08-30T16:08:00Z"
-      completed_at: null
+      updated_at: "2026-12-11T02:59:41Z"
+      completed_at: "2026-12-11T02:59:41Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-17-write-tests"
