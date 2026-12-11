@@ -2850,7 +2850,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in Sav llama-server model catalogue selection."
     expected_outcome: "A source review records findings on provider ordering, deduplication, and validation of returned identifiers and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-17-contract-tests"
     requirements:
@@ -2859,8 +2859,8 @@ tasks:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-12-07T22:09:18Z"
-      completed_at: null
+      updated_at: "2026-12-11T03:06:44Z"
+      completed_at: "2026-12-11T03:06:44Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2872,7 +2872,7 @@ tasks:
     purpose: "Prevent option injection, terminal control injection, unbounded output, model confusion, and unintended endpoint selection."
     expected_outcome: "No discovered or manually entered value can escape its argument/JSON boundary, exceed declared bounds, override the endpoint, or silently select another model."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-17-contract-tests"
       - "sa-17-source-review"
@@ -2881,8 +2881,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T16:37:30Z"
-      updated_at: "2026-08-30T16:37:30Z"
-      completed_at: null
+      updated_at: "2026-12-11T03:13:53Z"
+      completed_at: "2026-12-11T03:13:53Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-17-compliance-review"
@@ -2893,7 +2893,7 @@ tasks:
     purpose: "Record independent evidence that setup behavior matches the provider-neutral profile contract."
     expected_outcome: "The review confirms the advertised model path and all failure behavior or blocks completion with precise discrepancies."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-17-security-audit"
     requirements:
@@ -2901,8 +2901,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T16:37:30Z"
-      updated_at: "2026-08-30T16:37:30Z"
-      completed_at: null
+      updated_at: "2026-12-11T03:27:02Z"
+      completed_at: "2026-12-11T03:27:02Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-18-write-tests"
