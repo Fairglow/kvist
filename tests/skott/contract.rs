@@ -259,7 +259,7 @@ done
 
     impl Fixture {
         fn new() -> Self {
-            let fixture = Self(tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap());
+            let fixture = Self(tempfile::tempdir().unwrap());
             let root = fixture.0.path();
             for name in ["workspace", "home", "ipc"] {
                 let dir = root.join(name);
@@ -424,7 +424,15 @@ path = "registry.toml"
     }
 
     #[test]
+    #[ignore = "requires outer Linux host UID and mode checks; run in the required host lane"]
     fn missing_or_non_private_provider_socket_fails_before_confined_or_host_launch() {
+        assert!(
+            matches!(
+                fs::symlink_metadata(galla::context::SANDBOX_MARKER),
+                Err(error) if error.kind() == ErrorKind::NotFound
+            ),
+            "this test requires the outer Linux host Rust lane"
+        );
         let fixture = Fixture::new();
         let root = fixture.0.path();
         let runner = root.join("galla");

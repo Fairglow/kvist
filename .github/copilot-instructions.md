@@ -18,9 +18,9 @@ proposing or implementing a feature. Preserve these non-negotiable principles:
   project files, never only in chat context or an opaque database.
 - **Strict context boundaries:** the immediate parent `CONTRACT.md` is the only
   implicit propagated component context. Work from local artifacts, that
-  parent contract, and global constraints; do not couple a component to peer
-  implementations. General explicitly declared provider-contract
-  materialization remains deferred.
+  parent contract, and global constraints. Implementers can also inspect
+  declared dependency source read-only; rely on public interfaces rather
+  than private implementation details.
 - **Independent compliance review:** an implementer must not certify its own
   work. A clean-slate context derives `IMPL.md` without reading intent
   documents, and a separate source-blind context compares requirements,
@@ -61,7 +61,9 @@ proposing or implementing a feature. Preserve these non-negotiable principles:
    schemas.
 6. Implement against approved intent and deliver passing white-box tests with
    it. Independently author public-contract tests outside the component without
-   access to its source. If an assertion finds a discrepancy, schedule a
+   access to its source. Use generated public Rustdoc HTML for Rust
+   signatures and `CONTRACT.md` for behavior; don't duplicate signatures
+   in fixture notes. If an assertion finds a discrepancy, schedule a
    development follow-up and keep acceptance blocked until the approved suites
    pass. Change intent or test expectations only after explicit arbitration.
 7. After implementation, derive `IMPL.md` from source and test evidence in a

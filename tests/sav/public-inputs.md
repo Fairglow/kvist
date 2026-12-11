@@ -334,12 +334,13 @@ fields `prompt_ms` and `predicted_ms`. Compare `ModelTurn.usage` with
 `prompt_seconds`, `generation_seconds`) rather than using one in place
 of the other.
 
-For FIFO, apply `.with_max_concurrent_requests(1)?` and share a clone of
-that transport across request workers. Hold the first HTTP response and
-use the public `queued_count()` to confirm each of two later submissions
-has entered the queue before releasing the first. Give each request a
-distinct message and compare the order of actual HTTP requests. Use bounded
-channels or I/O deadlines and release all workers on failure.
+For FIFO, first confirm the concurrency producer's public surface is present
+in the selected snapshot's Rustdoc. A completed queue entry is not proof of
+delivery. If the transport cannot be configured with a one-request limit or
+there is no way to observe queue admission, report the missing producer
+output rather than inventing a builder or adding sleep-based synchronization.
+Hold the first HTTP response, confirm admission of two later requests, then
+assert the order of the actual requests using bounded waits.
 
 ## Navigator role parameters
 

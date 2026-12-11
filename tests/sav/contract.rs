@@ -6,6 +6,7 @@ use sav::observation::{ControlReply, ControlRequest, ControlServer, send_control
 use std::{
     env, fs,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
+    path::Path,
     process::Command,
     sync::mpsc,
     time::Duration,
@@ -571,6 +572,234 @@ fn contract_sa_01_host_consent() {
     );
 }
 
+/// Recursively assert that no client capability grant is present: no `true`
+/// boolean and no non-empty array anywhere in the value. Absence of the whole
+/// `clientCapabilities` object is also acceptable (nothing granted).
+fn assert_no_capability_grants(caps: Option<&serde_json::Value>, context: &str) {
+    fn walk(value: &serde_json::Value, context: &str) {
+        assert_ne!(
+            value.as_bool(),
+            Some(true),
+            "client capability grant must not be enabled in {context}: {value}"
+        );
+        if let Some(array) = value.as_array() {
+            assert!(
+                array.is_empty(),
+                "client capability list must be empty in {context}: {value}"
+            );
+        }
+        if let Some(object) = value.as_object() {
+            for (key, child) in object {
+                walk(child, &format!("{context}.{key}"));
+            }
+        }
+    }
+    if let Some(value) = caps {
+        walk(value, context);
+    }
+}
+
+/// AR-REQ-ACP-SESSION through the public `sav::acp` session API, driven by the
+/// scripted in-memory peer from tests/public-inputs.md: `run_session` negotiates
+/// `initialize` v1, opens `session/new` in the designated absolute working
+/// directory with an empty MCP-server list and no granted client capabilities,
+/// sends correlated numeric request IDs 1/2/3, and maps the peer output into
+/// the documented ordered journal events. The correlated startup
+/// `session/update` notification delivered before `session/new` returns must
+/// not appear as prompt output: only the prompt text belongs to the answer,
+/// followed by reasoning, context capacity, reported usage, and the stop
+/// reason `EndTurn`.
+#[test]
+fn contract_acp_session() {
+    use sav::acp::{AcpEvent, AcpStopReason, SessionRequest, run_session};
+    use std::io::Cursor;
+    use std::time::Instant;
+
+    // The designated working directory must be an absolute host-selected path.
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().canonicalize().unwrap();
+    assert!(cwd.is_absolute(), "the selected cwd must be absolute");
+
+    // Newline-delimited JSON-RPC script from tests/public-inputs.md: a
+    // correlated startup notification before `session/new` returns, then
+    // distinct prompt-time output, reasoning, usage, and the terminal reply.
+    let script: &[u8] = br#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"startup"}}}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"reasoning"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"usage_update","used":10,"size":512}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12}}}
+"#;
+    let mut reader = Cursor::new(script);
+    let mut writer: Vec<u8> = Vec::new();
+
+    let cancel = sav::CancellationToken::new();
+    let request = SessionRequest {
+        cwd: &cwd,
+        prompts: &["fixture prompt"],
+        expected_model: None,
+        deadline: Instant::now() + Duration::from_secs(10),
+        cancellation: &cancel,
+    };
+
+    let mut observed: Vec<AcpEvent> = Vec::new();
+    let mut cleanup_ran = false;
+    let stop = run_session(
+        &mut reader,
+        &mut writer,
+        request,
+        |event: AcpEvent| {
+            observed.push(event);
+            Ok(())
+        },
+        || {
+            cleanup_ran = true;
+            Ok(())
+        },
+    )
+    .expect("the scripted ACP peer must complete the session successfully");
+    assert_eq!(
+        stop,
+        AcpStopReason::EndTurn,
+        "the scripted end_turn stop reason must be reported"
+    );
+    assert!(
+        cleanup_ran,
+        "the session must be torn down through the host-owned cleanup hook"
+    );
+
+    // The documented ordered prompt observations. The startup notification
+    // text must not surface as prompt output.
+    assert_eq!(
+        observed.len(),
+        5,
+        "expected exactly the five documented events, got {}: the startup notification must not be attributed to the prompt",
+        observed.len()
+    );
+    match &observed[0] {
+        AcpEvent::Output { text } => {
+            assert_eq!(
+                text, "answer",
+                "only prompt-time text belongs to the answer; the pre-session startup text must not appear"
+            );
+        }
+        _ => panic!("the first event must be the prompt Output observation"),
+    }
+    match &observed[1] {
+        AcpEvent::Reasoning { text } => assert_eq!(text, "reasoning"),
+        _ => panic!("the second event must be the provider Reasoning observation"),
+    }
+    match &observed[2] {
+        AcpEvent::Context { used, size } => {
+            assert_eq!(
+                (*used, *size),
+                (10, 512),
+                "the reported context capacity must be mapped verbatim"
+            );
+        }
+        _ => panic!("the third event must be the Context capacity observation"),
+    }
+    match &observed[3] {
+        AcpEvent::Usage {
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            cached_input_tokens,
+        } => {
+            assert_eq!(
+                (*input_tokens, *output_tokens, *total_tokens),
+                (10, 2, 12),
+                "the reported usage must be mapped verbatim"
+            );
+            assert_eq!(
+                *cached_input_tokens, None,
+                "the fixture reports no cached input tokens"
+            );
+        }
+        _ => panic!("the fourth event must be the Usage observation"),
+    }
+    match &observed[4] {
+        AcpEvent::Stop { reason } => {
+            assert_eq!(
+                *reason,
+                AcpStopReason::EndTurn,
+                "the terminal event must carry the stop reason"
+            );
+        }
+        _ => panic!("the fifth event must be the Stop observation"),
+    }
+
+    // Outbound requests: correlated numeric IDs 1 (initialize), 2
+    // (session/new), and 3 (session/prompt), in that order.
+    let outbound = String::from_utf8(writer).expect("captured ACP frames must be UTF-8 JSONL");
+    let frames: Vec<serde_json::Value> = outbound
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str(line).expect("captured ACP frames must be newline-delimited JSON")
+        })
+        .collect();
+    assert_eq!(
+        frames.len(),
+        3,
+        "expected initialize, session/new, and session/prompt frames, got: {outbound}"
+    );
+    for (frame, (id, method)) in
+        frames
+            .iter()
+            .zip([(1, "initialize"), (2, "session/new"), (3, "session/prompt")])
+    {
+        assert_eq!(
+            frame.get("id").and_then(serde_json::Value::as_u64),
+            Some(id),
+            "numeric request IDs must correlate in order, got: {frame}"
+        );
+        assert_eq!(
+            frame.get("method").and_then(serde_json::Value::as_str),
+            Some(method),
+            "the {method} frame must carry its documented method name, got: {frame}"
+        );
+    }
+
+    // v1 negotiation: initialize advertises protocol version 1.
+    let init_params = frames[0]
+        .get("params")
+        .expect("initialize must carry params");
+    assert_eq!(
+        init_params
+            .get("protocolVersion")
+            .and_then(serde_json::Value::as_u64),
+        Some(1),
+        "`sav` must negotiate ACP v1, got: {}",
+        frames[0],
+    );
+
+    // The session opens in the designated working directory with an empty
+    // MCP-server list and no granted client capabilities.
+    let new_params = frames[1]
+        .get("params")
+        .expect("session/new must carry params");
+    assert_eq!(
+        new_params.get("cwd").and_then(serde_json::Value::as_str),
+        Some(cwd.to_str().expect("the fixture cwd is valid UTF-8")),
+        "the session must open in the host-selected working directory, got: {}",
+        frames[1],
+    );
+    assert_eq!(
+        new_params
+            .get("mcpServers")
+            .and_then(serde_json::Value::as_array),
+        Some(&Vec::new()),
+        "the session must declare an empty MCP-server list, got: {}",
+        frames[1],
+    );
+    assert_no_capability_grants(
+        new_params.get("clientCapabilities"),
+        "session/new clientCapabilities",
+    );
+}
+
 const CHAT_COMPLETION_BODY: &str = r#"{"model":"from-explicit","choices":[{"index":0,"message":{"role":"assistant","content":"fixture reply"},"finish_reason":"stop"}]}"#;
 
 /// Bounded numeric-loopback llama-server fixture responding to every request
@@ -585,6 +814,10 @@ struct ChatCompletionFixture {
 
 impl ChatCompletionFixture {
     fn serve(body: &'static str) -> Self {
+        Self::serve_with("application/json", body)
+    }
+
+    fn serve_with(content_type: &'static str, body: &'static str) -> Self {
         use std::io::{BufRead, Read, Write};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -628,7 +861,7 @@ impl ChatCompletionFixture {
                     length
                 );
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 stream
@@ -658,6 +891,65 @@ impl Drop for ChatCompletionFixture {
             let _ = handle.join();
         }
     }
+}
+
+#[test]
+fn contract_provider_timings() {
+    use sav::{
+        CancellationToken, DirectModelTransport, LocalModelProvider, ModelMessage, ModelRequest,
+        ModelTimings, ModelTransport, ToolChoice,
+    };
+
+    const MEASURED: &str = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"fixture reply\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":53,\"completion_tokens\":11,\"total_tokens\":64},\"timings\":{\"prompt_n\":29,\"predicted_n\":7,\"prompt_ms\":1250,\"predicted_ms\":500,\"cache_n\":24}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    const UNMEASURED: &str = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"fixture reply\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":53,\"completion_tokens\":11,\"total_tokens\":64}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let request = ModelRequest {
+        model: "from-explicit".into(),
+        messages: vec![ModelMessage::User("fixture prompt".into())],
+        tools: vec![],
+        tool_choice: ToolChoice::None,
+        reasoning_effort: None,
+        output_schema: None,
+        max_output_tokens: None,
+    };
+    let stream = |body| {
+        let fixture = ChatCompletionFixture::serve_with("text/event-stream", body);
+        DirectModelTransport::new(
+            LocalModelProvider::LlamaServer,
+            &fixture.endpoint(),
+            Duration::from_secs(2),
+            64 * 1024,
+        )
+        .unwrap()
+        .stream(&request, &CancellationToken::new(), &mut |_| Ok(()))
+        .unwrap()
+    };
+    let measured = stream(MEASURED);
+    let unmeasured = stream(UNMEASURED);
+    let usage = measured.usage.as_ref().unwrap();
+    assert_eq!(
+        (usage.input_tokens, usage.output_tokens, usage.total_tokens),
+        (53, 11, 64),
+    );
+    assert_eq!(measured.usage, unmeasured.usage);
+    assert_eq!(
+        measured.timings,
+        Some(ModelTimings {
+            prompt_seconds: Some(1.25),
+            generation_seconds: Some(0.5),
+            cached_input_tokens: Some(24),
+            prompt_eval_tokens: Some(29),
+            generation_tokens: Some(7),
+        })
+    );
+    assert_eq!(unmeasured.timings, None);
 }
 
 /// Recursively locate a file under `dir` whose contents contain every marker.
@@ -798,4 +1090,370 @@ fn test_sav_standalone_journal_routing() {
     );
 
     drop(fixture);
+}
+
+#[test]
+fn contract_runtime_artifact_paths_and_fallbacks() {
+    use sav::observation::DiagnosticScope;
+
+    const MODE: &str = "KVIST_SAV_RUNTIME_PATH_FIXTURE";
+    let cwd = std::env::current_dir().unwrap();
+    if let Some(mode) = std::env::var_os(MODE) {
+        let scope = DiagnosticScope::Standalone;
+        let home = cwd.join("home");
+        let (state, data) = match mode.to_str().unwrap() {
+            "xdg" => (cwd.join("state/kvist"), cwd.join("data/kvist")),
+            "home" => (
+                home.join(".local/state/kvist"),
+                home.join(".local/share/kvist"),
+            ),
+            "relative" => ("sav".into(), "sav".into()),
+            other => panic!("unrecognized fixture mode {other}"),
+        };
+        let assert_paths = |scope: &DiagnosticScope, state: &Path, data: &Path| {
+            for (actual, expected) in [
+                (scope.logs_directory().unwrap(), state.join("logs")),
+                (scope.sessions_directory().unwrap(), data.join("sessions")),
+                (
+                    scope.transcripts_directory().unwrap(),
+                    data.join("transcripts"),
+                ),
+            ] {
+                assert_eq!(actual, expected);
+                assert!(actual.is_dir(), "missing directory {actual:?}");
+            }
+        };
+        assert_paths(&scope, &state, &data);
+        assert!(!cwd.join(".kvist").exists());
+        let project = cwd.join("project");
+        let project_state = project.join(".kvist");
+        assert_paths(
+            &DiagnosticScope::Project(project),
+            &project_state,
+            &project_state,
+        );
+        return;
+    }
+
+    let test = std::env::current_exe().unwrap();
+    for mode in ["xdg", "home", "relative"] {
+        let fixture = tempfile::tempdir().unwrap();
+        let mut command = Command::new(&test);
+        command
+            .current_dir(fixture.path())
+            .env_clear()
+            .env(MODE, mode)
+            .args(["--exact", "contract_runtime_artifact_paths_and_fallbacks"]);
+        if mode == "xdg" {
+            command
+                .env("XDG_STATE_HOME", fixture.path().join("state"))
+                .env("XDG_DATA_HOME", fixture.path().join("data"));
+        }
+        if mode != "relative" {
+            command.env("HOME", fixture.path().join("home"));
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{mode}: {output:?}");
+    }
+}
+
+/// REQUIREMENTS.md#AR-REQ-NATIVE-RUNTIME and CONTRACT.md#Security-and-authority
+/// through the public native runtime API: tool intent is untrusted, the host
+/// executor is the only authorization boundary, and dispatched events must be
+/// redacted before anything is published. A scripted `ModelTransport` proposes
+/// one `fixture_lookup` intent followed by a terminal turn; the test host
+/// declines the intent with `ToolOutcome::rejected()`, the bounded loop must
+/// finish with a failed tool result, and the declined effect must never be
+/// applied. Redaction is asserted independently of dispatch: the
+/// `RedactedEvent` projections recorded through `redact_event` must serialize
+/// and must not carry the secret material embedded in the intent arguments.
+#[test]
+fn contract_sa_10() {
+    use sav::runtime::{
+        AgentSession, ContextManager, Event, EventSink, ModelIdentity, NativeRuntime, ToolExecutor,
+        ToolOutcome, redact_event,
+    };
+    use sav::{
+        CancellationToken, FinishReason, LocalModelProvider, ModelRequest, ModelTransport,
+        ModelTurn, ReasoningEffort, ToolDefinition, ToolIntent,
+    };
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    /// Secret material embedded in the proposed intent arguments. Whatever the
+    /// runtime may publish from a runtime event must be redacted first
+    /// (CONTRACT.md: API keys and credentials are never emitted;
+    /// Security-and-authority: authorization tokens and bearer keys are
+    /// redacted before persistence).
+    const SECRET: &str = "fixture-secret-token-12345";
+
+    /// Scripted no-I/O transport: a tool-intent turn followed by a normal
+    /// terminal turn, both reporting the explicitly selected model. The
+    /// served counter proves the bounded loop stops at the terminal turn
+    /// instead of running away.
+    struct ScriptedTransport {
+        turns: Mutex<VecDeque<ModelTurn>>,
+        served: Mutex<usize>,
+    }
+
+    impl ScriptedTransport {
+        fn next_turn(&self) -> ModelTurn {
+            *self.served.lock().unwrap() += 1;
+            self.turns
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("the runtime must not request more turns than the script provides")
+        }
+    }
+
+    impl ModelTransport for ScriptedTransport {
+        fn deadline(&self) -> Duration {
+            Duration::from_secs(2)
+        }
+
+        fn complete(
+            &self,
+            _request: &ModelRequest,
+            _cancel: &CancellationToken,
+        ) -> sav::Result<ModelTurn> {
+            Ok(self.next_turn())
+        }
+
+        fn stream(
+            &self,
+            request: &ModelRequest,
+            _cancel: &CancellationToken,
+            on_event: &mut dyn FnMut(sav::ModelStreamEvent) -> sav::Result<()>,
+        ) -> sav::Result<ModelTurn> {
+            assert_eq!(request.model, "from-explicit");
+            let turn = self.next_turn();
+            if !turn.text.is_empty() {
+                on_event(sav::ModelStreamEvent::TextDelta(turn.text.clone()))?;
+            }
+            for intent in &turn.tool_intents {
+                on_event(sav::ModelStreamEvent::ToolIntent(intent.clone()))?;
+            }
+            Ok(turn)
+        }
+    }
+
+    /// Recording sink: stores the dispatched events for classification and,
+    /// independently, the `redact_event` projection the sink may publish.
+    struct RecordingSink {
+        events: Mutex<Vec<Event>>,
+        published: Mutex<Vec<String>>,
+    }
+
+    impl EventSink for RecordingSink {
+        fn send(&self, event: Event) -> sav::runtime::Result<()> {
+            let redacted = redact_event(&event);
+            let published = serde_json::to_string(&redacted)
+                .expect("redacted runtime events must be serializable");
+            self.published.lock().unwrap().push(published);
+            self.events.lock().unwrap().push(event);
+            Ok(())
+        }
+    }
+
+    /// Host authorization boundary. The host declines every fixture intent,
+    /// so no effect is ever recorded as applied; `presented` proves the
+    /// runtime routed the untrusted intent through the host instead of
+    /// acting on it directly.
+    struct DenyingExecutor {
+        presented: Mutex<Vec<(String, String)>>,
+        effects_applied: Mutex<Vec<String>>,
+    }
+
+    impl ToolExecutor for DenyingExecutor {
+        fn execute(
+            &self,
+            intent: &ToolIntent,
+            _cancel: &CancellationToken,
+        ) -> sav::runtime::Result<ToolOutcome> {
+            self.presented
+                .lock()
+                .unwrap()
+                .push((intent.id.clone(), intent.name.clone()));
+            // Declined: the host does not apply the effect and records none.
+            Ok(ToolOutcome::rejected())
+        }
+    }
+
+    // Session per tests/public-inputs.md: explicit model identity, one
+    // declared tool, and a single user message.
+    let definitions: Vec<ToolDefinition> = vec![ToolDefinition {
+        name: String::from("fixture_lookup"),
+        description: String::from("Read a fixture value"),
+        parameters: serde_json::json!({"type": "object"}),
+    }];
+    let mut session: AgentSession = AgentSession::new(
+        ModelIdentity {
+            id: String::from("fixture"),
+            model: String::from("from-explicit"),
+        },
+        ReasoningEffort::None,
+        definitions,
+        String::from("You are a test fixture."),
+    );
+    session.push_user("Look up the fixture value.");
+
+    let tool_turn = ModelTurn {
+        text: String::new(),
+        reasoning: None,
+        tool_intents: vec![ToolIntent {
+            id: String::from("call_sa_10_fixture"),
+            provider_id: None,
+            name: String::from("fixture_lookup"),
+            arguments: serde_json::json!({
+                "key": "demo",
+                "authorization": format!("Bearer {SECRET}")
+            }),
+        }],
+        finish_reason: FinishReason::ToolCalls,
+        provider: LocalModelProvider::LlamaServer,
+        model: String::from("from-explicit"),
+        response_id: None,
+        provider_request_id: None,
+        usage: None,
+        timings: None,
+    };
+    let terminal_turn = ModelTurn {
+        text: String::from("Fixture complete."),
+        reasoning: None,
+        tool_intents: Vec::new(),
+        finish_reason: FinishReason::Stop,
+        provider: LocalModelProvider::LlamaServer,
+        model: String::from("from-explicit"),
+        response_id: None,
+        provider_request_id: None,
+        usage: None,
+        timings: None,
+    };
+
+    let transport = ScriptedTransport {
+        turns: Mutex::new(VecDeque::from([tool_turn, terminal_turn])),
+        served: Mutex::new(0),
+    };
+    let executor = DenyingExecutor {
+        presented: Mutex::new(Vec::new()),
+        effects_applied: Mutex::new(Vec::new()),
+    };
+    let sink = RecordingSink {
+        events: Mutex::new(Vec::new()),
+        published: Mutex::new(Vec::new()),
+    };
+    let cancel = CancellationToken::new();
+    let mut context = ContextManager::for_model(8192);
+
+    NativeRuntime::default()
+        .run(
+            &mut session,
+            &transport,
+            &executor,
+            &sink,
+            &cancel,
+            &mut context,
+            None,
+        )
+        .expect("the scripted runtime must finish successfully");
+
+    // Bounded loop: the runtime consumed exactly the scripted turns and
+    // stopped at the terminal turn instead of looping without bound.
+    assert_eq!(
+        *transport.served.lock().unwrap(),
+        2,
+        "the bounded loop must consume the scripted tool turn and terminal turn, then stop"
+    );
+    assert!(
+        transport.turns.lock().unwrap().is_empty(),
+        "the runtime must not request turns beyond the scripted terminal turn"
+    );
+
+    // Classify the typed events the sink received.
+    let events = sink.events.lock().unwrap();
+    let mut log: Vec<String> = Vec::new();
+    for event in events.iter() {
+        match event {
+            Event::TurnStart { model } => log.push(format!("TurnStart({model})")),
+            Event::ToolCall { name, .. } => log.push(format!("ToolCall({name})")),
+            Event::ToolResult { name, failed, .. } => {
+                log.push(format!("ToolResult({name}, failed={failed})"))
+            }
+            Event::Finished { message: _ } => log.push(String::from("Finished")),
+            _ => log.push(String::from("Other")),
+        }
+    }
+    assert!(
+        !events.is_empty(),
+        "the native runtime must expose typed events through the sink, got none"
+    );
+
+    let turn_start = log
+        .iter()
+        .position(|entry| entry == "TurnStart(fixture)")
+        .unwrap_or_else(|| {
+            panic!("a TurnStart event must report the configured model selector; log: {log:?}")
+        });
+    let tool_call = log
+        .iter()
+        .position(|entry| entry == "ToolCall(fixture_lookup)")
+        .unwrap_or_else(|| {
+            panic!("the proposed intent must be dispatched as a ToolCall event; log: {log:?}")
+        });
+    let tool_result = log
+        .iter()
+        .position(|entry| entry == "ToolResult(fixture_lookup, failed=true)")
+        .unwrap_or_else(|| {
+            panic!(
+                "the declined intent must be dispatched as a failed ToolResult event; log: {log:?}"
+            )
+        });
+    let finished = log
+        .iter()
+        .position(|entry| entry == "Finished")
+        .unwrap_or_else(|| {
+            panic!("the bounded loop must terminate with a Finished event; log: {log:?}")
+        });
+    assert!(
+        turn_start < tool_call && tool_call < tool_result && tool_result < finished,
+        "events must be dispatched in bounded turn order; log: {log:?}"
+    );
+
+    // Host mediation: the untrusted intent reached the authorization
+    // boundary exactly once, and the declined effect was never applied.
+    let presented = executor.presented.lock().unwrap();
+    assert_eq!(
+        *presented,
+        vec![(
+            String::from("call_sa_10_fixture"),
+            String::from("fixture_lookup")
+        )],
+        "the runtime must route the proposed intent through the host executor exactly once"
+    );
+    assert!(
+        executor.effects_applied.lock().unwrap().is_empty(),
+        "a tool intent declined by the host must never be applied"
+    );
+    drop(presented);
+
+    // Redaction, asserted independently of dispatch: every dispatched event
+    // has a serializable redacted projection, and no projection publishes
+    // the secret material carried by the untrusted intent.
+    let published = sink.published.lock().unwrap();
+    assert_eq!(
+        published.len(),
+        events.len(),
+        "every dispatched event must have a recorded redacted projection"
+    );
+    for entry in published.iter() {
+        assert!(
+            entry.starts_with('{'),
+            "redacted event projections must serialize as JSON objects; got {entry}"
+        );
+        assert!(
+            !entry.contains(SECRET),
+            "redacted runtime events must not publish secret material; got {entry}"
+        );
+    }
 }

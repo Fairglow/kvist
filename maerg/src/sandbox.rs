@@ -13,7 +13,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     os::fd::AsFd,
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -1743,6 +1743,7 @@ const FIXTURE_UTILITIES: &[&str] = &[
     "cmp",
     "cp",
     "cut",
+    "date",
     "dirname",
     "env",
     "find",
@@ -2461,6 +2462,133 @@ fn system_binary(name: &str) -> Option<PathBuf> {
         })
 }
 
+pub(crate) fn local_cargo_source_paths(
+    config: &SandboxConfig,
+    source: TaskSource<'_>,
+) -> Result<std::collections::BTreeSet<PathBuf>> {
+    if !source
+        .component_dir
+        .join("Cargo.toml")
+        .try_exists()
+        .map_err(|error| {
+            sandbox_path_error(
+                config,
+                "inspect component Cargo.toml",
+                source.component_dir,
+                error,
+            )
+        })?
+    {
+        return Ok(Default::default());
+    }
+    Ok(cargo_context::prepare(
+        config,
+        source.project_dir,
+        source.component_dir,
+        Instant::now(),
+    )?
+    .local_sources)
+}
+
+pub(crate) fn public_rustdoc(
+    config: &SandboxConfig,
+    project: &Path,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source: TaskSource<'_>,
+    timeout: Duration,
+    output_limit: usize,
+    retain: impl FnOnce(&ExecutionResult) -> String,
+) -> Result<tempfile::TempDir> {
+    let cancellation = sav::CancellationToken::new();
+    with_offline_cargo_workspace(
+        config,
+        project,
+        scope,
+        source,
+        Some(&cancellation),
+        |request, projection| {
+            let projection = projection.ok_or_else(|| {
+                sandbox_error(
+                    config,
+                    "generate public API documentation",
+                    io::Error::other("missing admitted Cargo projection"),
+                )
+            })?;
+            let inputs = BaselineInputs::capture(request, projection);
+            let result = execute_offline_cargo_request(
+                config,
+                request,
+                ExecutionOptions {
+                    timeout: Some(timeout),
+                    output_limit: Some(output_limit),
+                    live_stdout: None,
+                },
+                native_cargo::OfflineCommand::PublicDoc,
+                Some(projection),
+                CargoParallelism::Normal,
+                Some(&cancellation),
+            )?;
+            if result.cancelled || sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
+            if let Some(reason) = cargo_storage_exhaustion(&result) {
+                return Err(storage_blocker(
+                    config,
+                    request.scratch_host_dir,
+                    &format!("{reason}{}", retain(&result)),
+                ));
+            }
+            if !result.output.status.success()
+                || result.timed_out
+                || result.output_limit_exceeded
+                || result.process_limit_exceeded()
+            {
+                return Err(sandbox_error(
+                    config,
+                    "generate public API documentation",
+                    io::Error::other(format!(
+                        "offline locked Cargo Doc did not finish successfully (status: {}, timeout: {}, output limit: {}, process limit: {}){}; inspect the approved Cargo Doc build before retrying",
+                        result.output.status,
+                        result.timed_out,
+                        result.output_limit_exceeded,
+                        result.process_limit_exceeded(),
+                        retain(&result),
+                    )),
+                ));
+            }
+            if !inputs.is_current() {
+                return Err(sandbox_error(
+                    config,
+                    "generate public API documentation",
+                    io::Error::other(
+                        "admitted source changed during Rustdoc generation; retry from a stable snapshot",
+                    ),
+                ));
+            }
+            let rendered = request.scratch_host_dir.join("target/doc");
+            if !rust_environment::inspect(config, &rendered)?.is_dir() {
+                return Err(sandbox_error(
+                    config,
+                    "generate public API documentation",
+                    io::Error::other(
+                        "expected an ordinary Rustdoc HTML directory for the selected package",
+                    ),
+                ));
+            }
+            let retained = cargo_scratch(config, Some(project))?;
+            fs::rename(&rendered, retained.path().join("html")).map_err(|error| {
+                sandbox_path_error(
+                    config,
+                    "retain attempt-local Rustdoc HTML",
+                    &rendered,
+                    error,
+                )
+            })?;
+            Ok(retained)
+        },
+    )
+}
+
 fn locate_system_binary(name: &str, runner: &str) -> Result<PathBuf> {
     system_binary(name).ok_or_else(|| {
         crate::rust_readiness::blocked(KvistError::SandboxUnavailable {
@@ -2612,6 +2740,14 @@ pub(crate) fn check_rust_test_baseline(
             if result.cancelled || sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
+            if let Some(reason) = cargo_storage_exhaustion(&result) {
+                let evidence = retain(&result);
+                return Err(storage_blocker(
+                    config,
+                    request.scratch_host_dir,
+                    &format!("{reason}{evidence}"),
+                ));
+            }
             let failure = rust_test_baseline_failure(&result).map(|cause| {
                 let evidence = retain(&result);
                 format!("{cause}{evidence}")
@@ -2650,6 +2786,89 @@ fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
     } else {
         None
     }
+}
+
+fn cargo_storage_exhaustion(result: &ExecutionResult) -> Option<&'static str> {
+    if result.output.status.success() {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&result.output.stderr);
+    stderr.lines().find_map(|line| {
+        let line = line.trim();
+        let compiler_error = line.starts_with("error:")
+            || line.starts_with("rustc-LLVM ERROR:")
+            || line.starts_with("LLVM ERROR:")
+            || line.starts_with("Disk quota exceeded (os error ")
+            || line.starts_with("No space left on device (os error ");
+        if !compiler_error {
+            return None;
+        }
+        if line.contains("Disk quota exceeded") {
+            Some("disk quota exceeded (EDQUOT)")
+        } else if line.contains("No space left on device") {
+            Some("no space left on device (ENOSPC)")
+        } else {
+            None
+        }
+    })
+}
+
+fn storage_blocker(config: &SandboxConfig, scratch: &Path, cause: &str) -> KvistError {
+    let volume = scratch.parent().unwrap_or(scratch);
+    crate::rust_readiness::blocked(sandbox_error(
+        config,
+        "use private Cargo build storage",
+        io::Error::other(format!(
+            "verification storage backed by `{}`: {cause}; free capacity or set \
+             KVIST_CARGO_SCRATCH_DIR to an existing directory on a larger filesystem, then reverify",
+            volume.display(),
+        )),
+    ))
+}
+
+fn cargo_scratch(config: &SandboxConfig, project: Option<&Path>) -> Result<tempfile::TempDir> {
+    let configured = std::env::var_os("KVIST_CARGO_SCRATCH_DIR").map(PathBuf::from);
+    let root = match &configured {
+        Some(path) => path.clone(),
+        None => roetter::state_root(project)?.cache,
+    };
+    let prepare = || -> io::Result<tempfile::TempDir> {
+        if !root.is_absolute() {
+            return Err(io::Error::other("KVIST_CARGO_SCRATCH_DIR must be absolute"));
+        }
+        if configured.is_none() {
+            match fs::create_dir_all(&root) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if !fs::symlink_metadata(&root)?.is_dir() {
+            return Err(io::Error::other(
+                "Cargo scratch base must be an ordinary directory",
+            ));
+        }
+        let scratch = tempfile::Builder::new()
+            .prefix(".cargo-scratch-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&root)?;
+        let capacity = rustix::fs::statvfs(scratch.path())?;
+        tracing::info!(
+            location = %root.display(),
+            available_bytes = capacity.f_bavail.saturating_mul(capacity.f_frsize),
+            available_inodes = capacity.f_favail,
+            "measured Cargo scratch filesystem capacity (may not reflect per-user quota)"
+        );
+        Ok(scratch)
+    };
+    prepare().map_err(|error| {
+        crate::rust_readiness::blocked(sandbox_path_error(
+            config,
+            "prepare private Cargo scratch (override with KVIST_CARGO_SCRATCH_DIR)",
+            &root,
+            error,
+        ))
+    })
 }
 
 fn rust_test_baseline_signal(output: &std::process::Output) -> Option<i32> {
@@ -2758,6 +2977,12 @@ pub(crate) fn check_rust_verification_baseline(
                     return Err(KvistError::Sav(sav::Error::Cancelled));
                 }
                 let exit = result.output.status.code();
+                if let Some(reason) = cargo_storage_exhaustion(&result) {
+                    if exit == Some(failure_code) {
+                        tracing::warn!(command, %reason, "Rust baseline could not obtain a compiler verdict");
+                    }
+                    return Err(storage_blocker(config, request.scratch_host_dir, reason));
+                }
                 let unavailable = if result.timed_out {
                     Some("stage timed out")
                 } else if result.output_limit_exceeded {
@@ -2857,6 +3082,9 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                                 | (true, native_cargo::OfflineCommand::ContractTest)
                         ),
                     )?;
+                    if let Some(reason) = cargo_storage_exhaustion(&result) {
+                        return Err(storage_blocker(config, request.scratch_host_dir, reason));
+                    }
                     if *parallelism == CargoParallelism::Normal && result.process_limit_exceeded() {
                         // The interrupted stage is already recorded by `record`
                         // above; retry only after confirming a safe retry point,
@@ -2981,11 +3209,7 @@ fn with_offline_cargo_workspace<T>(
             &config.runner,
         )?;
     }
-    let scratch = tempfile::tempdir().map_err(|source| KvistError::Io {
-        operation: "create writable scratch for offline cargo verification",
-        path: PathBuf::from("."),
-        source,
-    })?;
+    let scratch = cargo_scratch(config, project_workspace.then_some(project_root))?;
     let projection = project_workspace
         .then(|| {
             cargo_context::prepare_verification(
@@ -4043,6 +4267,43 @@ mod tests {
             path: "/usr/bin/bwrap".to_owned(),
             digest: format!("sha256:{}", "a".repeat(64)),
         }
+    }
+
+    #[test]
+    fn cargo_storage_errors_are_distinct_from_test_output() {
+        use std::{os::unix::process::ExitStatusExt, process::Output};
+
+        let failed = |stdout: &str, stderr: &str| ExecutionResult {
+            output: Output {
+                status: std::process::ExitStatus::from_raw(101 << 8),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            },
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        assert_eq!(
+            cargo_storage_exhaustion(&failed(
+                "",
+                "rustc-LLVM ERROR: IO failure on output stream: Disk quota exceeded"
+            )),
+            Some("disk quota exceeded (EDQUOT)")
+        );
+        assert_eq!(
+            cargo_storage_exhaustion(&failed(
+                "",
+                "Caused by:\n  No space left on device (os error 28)"
+            )),
+            Some("no space left on device (ENOSPC)")
+        );
+        assert_eq!(
+            cargo_storage_exhaustion(&failed(
+                "thread 'fixture' panicked: No space left on device",
+                "error: test failed"
+            )),
+            None
+        );
     }
 
     #[test]

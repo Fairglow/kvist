@@ -22,6 +22,7 @@ pub(super) struct CargoContext {
     pub grants: Vec<SandboxGrant>,
     pub tracked: Vec<(PathBuf, Fingerprint)>,
     pub directory: String,
+    pub local_sources: BTreeSet<PathBuf>,
     metadata: BTreeSet<PathBuf>,
 }
 
@@ -126,6 +127,67 @@ pub(super) fn require_lockfile_identity(
         ));
     }
     Ok(())
+}
+
+fn declared_providers(
+    config: &SandboxConfig,
+    project: &Path,
+    component: &Path,
+    roots: &BTreeMap<PathBuf, toml::Value>,
+) -> Result<BTreeSet<PathBuf>> {
+    let workspace = roots
+        .get(project)
+        .and_then(|root| root.get("workspace"))
+        .and_then(|workspace| workspace.get("dependencies"));
+    let mut pending = BTreeSet::from([component.to_owned()]);
+    let mut visited = BTreeSet::new();
+    while let Some(root) = pending.pop_first() {
+        if !visited.insert(root.clone()) {
+            continue;
+        }
+        let package = roots.get(&root).ok_or_else(|| {
+            path_failure(
+                config,
+                &root,
+                "dependency is missing from the Cargo projection",
+            )
+        })?;
+        let targets = package.get("target").and_then(toml::Value::as_table);
+        for table in std::iter::once(package).chain(targets.into_iter().flat_map(|t| t.values())) {
+            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                if kind == "dev-dependencies" && root != component {
+                    continue;
+                }
+                let Some(dependencies) = table.get(kind).and_then(toml::Value::as_table) else {
+                    continue;
+                };
+                for (alias, spec) in dependencies {
+                    let (base, declared) =
+                        if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                            (project, workspace.and_then(|table| table.get(alias)))
+                        } else {
+                            (root.as_path(), Some(spec))
+                        };
+                    if let Some(relative) = declared
+                        .and_then(|spec| spec.get("path"))
+                        .and_then(toml::Value::as_str)
+                    {
+                        let dependency = local_root(config, project, base, relative)?;
+                        if !roots.contains_key(&dependency) {
+                            return Err(path_failure(
+                                config,
+                                &dependency,
+                                "declared dependency is missing from the admitted Cargo projection",
+                            ));
+                        }
+                        pending.insert(dependency);
+                    }
+                }
+            }
+        }
+    }
+    visited.remove(component);
+    Ok(visited)
 }
 
 fn read_metadata_bounded(
@@ -769,11 +831,28 @@ fn prepare_with_policy(
             ));
         }
     }
+    let providers = if purpose == SnapshotPurpose::Authoring {
+        declared_providers(config, &project, &component, &roots)?
+    } else {
+        BTreeSet::new()
+    };
+    let mut local_sources = BTreeSet::new();
     let mut grants = Vec::new();
     for path in selected {
         let relative = path
             .strip_prefix(&project)
             .map_err(|_| failure(config, "Cargo source escapes project"))?;
+        if !providers.is_empty()
+            && let Some(owner) = path
+                .ancestors()
+                .find(|ancestor| roots.contains_key(*ancestor))
+            && providers.contains(owner)
+            && !roots
+                .keys()
+                .any(|root| root != owner && root.starts_with(&path))
+        {
+            local_sources.insert(relative.to_owned());
+        }
         grants.push(SandboxGrant {
             source: path.to_string_lossy().into_owned(),
             destination: format!("/rust/project/{}", relative.display()),
@@ -794,6 +873,7 @@ fn prepare_with_policy(
         grants,
         tracked,
         directory,
+        local_sources,
         metadata,
     })
 }
@@ -1112,6 +1192,7 @@ fn select_native_metadata(
         grants: Vec::new(),
         tracked: selection.tracked.into_iter().collect(),
         directory: "/rust/project".into(),
+        local_sources: BTreeSet::new(),
         metadata,
     })
 }

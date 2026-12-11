@@ -24,6 +24,7 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
         [
             (OfflineCommand::Test, CargoParallelism::Normal),
             (OfflineCommand::Test, CargoParallelism::Serial),
+            (OfflineCommand::PublicDoc, CargoParallelism::Normal),
             (OfflineCommand::Metadata, CargoParallelism::Normal),
         ]
         .map(|(command, parallelism)| (present, command, parallelism))

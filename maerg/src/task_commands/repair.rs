@@ -7,6 +7,7 @@ pub(super) struct FailureSites {
     paths: BTreeSet<PathBuf>,
     unknown: bool,
     pub(super) first_located_error: Option<String>,
+    first_location: Option<(PathBuf, usize, usize)>,
 }
 
 impl FailureSites {
@@ -21,6 +22,7 @@ impl FailureSites {
             unknown: stdout.contains("[... middle omitted ...]")
                 || stderr.contains("[... middle omitted ...]"),
             first_located_error: None,
+            first_location: None,
         };
         let mut add = |path| match project_path(source, path) {
             Some(path) if sites.paths.len() < 32 || sites.paths.contains(&path) => {
@@ -53,15 +55,16 @@ impl FailureSites {
                     match lines
                         .peek()
                         .and_then(|line| line.trim_start().strip_prefix("--> "))
-                        .and_then(path_before_coordinate)
-                        .and_then(path_before_coordinate)
+                        .and_then(diagnostic_location)
                     {
-                        Some(path) => {
+                        Some((path, row, column)) => {
                             located_error = true;
                             add(path);
-                            sites
-                                .first_located_error
-                                .get_or_insert_with(|| line.to_owned());
+                            if sites.first_located_error.is_none() {
+                                sites.first_located_error = Some(line.to_owned());
+                                sites.first_location =
+                                    project_path(source, path).map(|path| (path, row, column));
+                            }
                         }
                         None => add(""),
                     }
@@ -118,6 +121,41 @@ impl FailureSites {
                 .all(|path| !Self::writable(path, write_scope, flat))
     }
 
+    pub(super) fn suite_compile_diagnostic(
+        &self,
+        command: &str,
+        write_scope: &[AttemptWriteScope],
+    ) -> Option<String> {
+        if self.unknown
+            || !self
+                .paths
+                .iter()
+                .all(|path| Self::writable(path, write_scope, true))
+        {
+            return None;
+        }
+        let (path, row, column) = self.first_location.as_ref()?;
+        let label = self
+            .first_located_error
+            .as_deref()?
+            .strip_prefix("error[")
+            .and_then(|line| line.split_once("]:"))
+            .and_then(|(code, _)| {
+                let digits = code.strip_prefix('E')?;
+                (digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+                    .then_some(code)
+            })
+            .unwrap_or(if command == "cargo fmt --check" {
+                "Rust parse error"
+            } else {
+                "Rust compile error"
+            });
+        Some(format!(
+            "{label} at tests/{}:{row}:{column}",
+            path.file_name()?.to_str()?,
+        ))
+    }
+
     pub(super) fn describe(&self, write_scope: &[AttemptWriteScope], flat: bool) -> String {
         self.paths
             .iter()
@@ -143,6 +181,13 @@ impl FailureSites {
 fn path_before_coordinate(location: &str) -> Option<&str> {
     let (path, coordinate) = location.rsplit_once(':')?;
     (coordinate.parse::<usize>().ok()? > 0).then_some(path)
+}
+
+fn diagnostic_location(location: &str) -> Option<(&str, usize, usize)> {
+    let (location, column) = location.rsplit_once(':')?;
+    let (path, row) = location.rsplit_once(':')?;
+    let (row, column) = (row.parse().ok()?, column.parse().ok()?);
+    (row > 0 && column > 0).then_some((path, row, column))
 }
 
 fn project_path(source: TaskSource<'_>, path: &str) -> Option<PathBuf> {
@@ -514,6 +559,39 @@ mod tests {
             .external_only(&scope, false)
         );
         assert!(!observe("Diff in incomplete header\n", parse).external_only(&scope, false));
+    }
+
+    #[test]
+    fn source_blind_compile_diagnostic_admits_only_owned_locations_and_error_code() {
+        let context = TaskContext {
+            project_dir: "/project".into(),
+            component_dir: "/project/maerg".into(),
+            component_path: "maerg".into(),
+        };
+        let scope = [AttemptWriteScope {
+            path: "tests/maerg".into(),
+            pre_digest: String::new(),
+        }];
+        let command = "cargo clippy --all-targets";
+        let diagnose = |stderr: &str| {
+            FailureSites::observe(context.source(), command, "", stderr)
+                .suite_compile_diagnostic(command, &scope)
+        };
+        let owned = "error[E0308]: free-form diagnostic\n --> /rust/project/tests/maerg/contract.rs:8:12\n  | implementation excerpt\n";
+        assert_eq!(
+            diagnose(owned).as_deref(),
+            Some("E0308 at tests/contract.rs:8:12")
+        );
+        assert_eq!(
+            diagnose(&owned.replace("error[E0308]", "error")).as_deref(),
+            Some("Rust compile error at tests/contract.rs:8:12")
+        );
+        assert_eq!(
+            diagnose(&format!(
+                "{owned}error: external\n --> /rust/project/maerg/src/lib.rs:3:7\n"
+            )),
+            None
+        );
     }
 
     fn outcome() -> VerificationResult {

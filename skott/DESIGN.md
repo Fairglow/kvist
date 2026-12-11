@@ -20,6 +20,10 @@ The Ratatui loop handles terminal input. When an in-flight tool executes, the co
 
 ## Algorithms and decisions
 
+The About build timestamp formats `SOURCE_DATE_EPOCH` (or the build clock when
+unset) in UTC without executing a platform-specific `date` command. An invalid
+explicit epoch fails the build instead of substituting a nondeterministic time.
+
 - **Ratatui vs Zellij:** Immediate-mode Ratatui was chosen over external multiplexers to eliminate background daemon requirements and PTY border artifacts.
 - **Slot Allocation:** Fixed `F1` for Krona Navigator, direct access `F2`–`F11`, and `F12` for tab manager.
 
@@ -43,5 +47,10 @@ text are not recorded.
 No model tool has direct execution privileges. The operator confirmation panel requires physical human keystroke input before executing `cli_invocation`.
 
 ## Verification strategy
+
+Hosted ACP socket fixtures create sockets in private temporary storage, not
+under the source mount. The case that checks socket diagnostics after validating
+the root-owned provider runtime runs in the mandatory outer Linux host lane:
+inside a user namespace, the host system tree's root UID is not mapped.
 
 Unit tests verify slot algorithms and parser schemas. Conformance tests verify PTY event handling, non-blocking interleaving, and clean terminal selection without vertical scrollbars.

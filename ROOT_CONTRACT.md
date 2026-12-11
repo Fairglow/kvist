@@ -17,9 +17,9 @@ constraint set injected into component work.
 - Keep component context limited to local artifacts, explicitly required
   provider contracts, the immediate parent `CONTRACT.md`, and this root
   contract. Exclude peer and parent designs and implementations by default.
-  Explicitly approved Rust workspace/path-dependency build resources may expose
-  source read-only for authoring builds, without adding peer intent to prompts
-  or any peer write authority (ADR 0014).
+  Declared local build dependencies are readable to implementation and
+  white-box test authors, without adding peer intent to prompts or giving
+  authors peer write authority (ADR 0014).
 - The user interface architecture consists of Krona (`kvist`), the primary
   multi-tab conversational workspace TUI, and Bark (`kvist shell`), the
   deterministic CLI shell. Krona coordinates conversational navigation,
@@ -157,7 +157,10 @@ review` receipt or record a deliberate exception before recording revisions.
   specialist security audit, then independent compliance review. Each task
   has one public identity; its serial phases are not individually schedulable.
   Public-contract tests are authored outside the component from its contract
-  and public interface, without access to its implementation. A failing
+  and public interface, without access to its implementation. For Rust,
+  generated public Rustdoc HTML supplies API signatures and forms part of
+  the contract; `CONTRACT.md` states behavioral guarantees without repeating
+  signatures. Source pages are not supplied to black-box authors. A failing
   contract test holds acceptance until separately scheduled development fixes
   the behavior; do not make the test pass by weakening its assertions.
 - Paused tasks (`awaiting-decision`) are processed through Sovra. Sovra yields

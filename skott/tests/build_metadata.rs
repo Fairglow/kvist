@@ -94,4 +94,28 @@ fn metadata_watches_existing_git_inputs_tracked_edits_worktrees_and_exports() {
     fs::write(export.join("build.rs"), "// fixture\n").unwrap();
     let text = run_metadata(&program, &export);
     assert!(text.contains("cargo:rustc-env=GIT_SHA=unknown"));
+    for (epoch, utc) in [
+        ("-1", "1969-12-31 23:59:59"),
+        ("951782400", "2000-02-29 00:00:00"),
+        ("4107542400", "2100-03-01 00:00:00"),
+    ] {
+        let output = checked(
+            Command::new(&program)
+                .current_dir(&export)
+                .env("PATH", &export)
+                .env("TZ", "Pacific/Honolulu")
+                .env("SOURCE_DATE_EPOCH", epoch),
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains(&format!("cargo:rustc-env=BUILD_DATE={utc} UTC"))
+        );
+    }
+    let invalid = Command::new(&program)
+        .current_dir(&export)
+        .env("SOURCE_DATE_EPOCH", "not-a-timestamp")
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("SOURCE_DATE_EPOCH"));
 }

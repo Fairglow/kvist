@@ -6015,6 +6015,27 @@ fn execute_task_under_lock(
             backend: &approved_backend,
             policy_identity: &policy_identity,
         };
+        let retain_cargo_diagnostics =
+            |label: &str, command: &str, result: &crate::sandbox::ExecutionResult| {
+                let redactions = evidence_redactions(&config);
+                let redact = |bytes: &[u8]| {
+                    crate::presentation::redact(&String::from_utf8_lossy(bytes), &redactions)
+                };
+                match verification_log::retain(
+                    &context,
+                    label,
+                    command,
+                    &redact(&result.output.stdout),
+                    &redact(&result.output.stderr),
+                ) {
+                    Ok(Some(path)) => format!(
+                        "; retained diagnostic: {}",
+                        context.component_dir.join(path).display()
+                    ),
+                    Ok(None) => String::new(),
+                    Err(error) => format!("; could not retain the diagnostic: {error}"),
+                }
+            };
         if matches!(
             readiness,
             crate::rust_readiness::Readiness::NeedsOfflineAdmission
@@ -6030,12 +6051,16 @@ fn execute_task_under_lock(
         } else if rust_verification {
             crate::rust_readiness::require_lockfile(project_dir)?;
         }
-        let dependency_sources = if prepare_dependency_sources {
-            crate::authoring::dependencies::DependencySources::select(
-                project_dir,
-                &sav::CancellationToken::new(),
-                Some((sandbox_config, cargo_admission)),
-            )
+        let mut dependency_sources = if prepare_dependency_sources {
+            (|| {
+                let mut sources = crate::authoring::dependencies::DependencySources::select(
+                    project_dir,
+                    &sav::CancellationToken::new(),
+                    Some((sandbox_config, cargo_admission)),
+                )?;
+                sources.add_local(sandbox_config, source)?;
+                Ok(sources)
+            })()
             .map_err(|error| {
                 let error = classify_admission_error(error);
                 if matches!(error, KvistError::TaskRunCancelled { .. }) {
@@ -6049,6 +6074,31 @@ fn execute_task_under_lock(
         } else {
             Default::default()
         };
+        if suite.is_some() && !reverification {
+            let policy = task_verification_policy(&config)?;
+            dependency_sources = crate::sandbox::public_rustdoc(
+                sandbox_config,
+                project_dir,
+                cargo_admission,
+                source,
+                std::time::Duration::from_secs(policy.timeout_seconds),
+                policy.max_output_bytes,
+                |result| {
+                    retain_cargo_diagnostics(
+                        "rustdoc",
+                        "cargo doc --offline --locked --no-deps",
+                        result,
+                    )
+                },
+            )
+            .and_then(crate::authoring::dependencies::DependencySources::public_api)
+            .map_err(classify_admission_error)
+            .map_err(|error| match error {
+                KvistError::TaskRunCancelled { .. }
+                | KvistError::RustVerificationNotReady { .. } => error,
+                _ => continuous::component_fence(error),
+            })?;
+        }
         let rust_lockfile_scope = rust_verification
             .then(|| {
                 let lockfile = digest_path_tree(&source.project_dir.join("Cargo.lock"))?;
@@ -6206,29 +6256,11 @@ fn execute_task_under_lock(
                     policy.max_output_bytes,
                     baseline_cache,
                     |result| {
-                        let redactions = evidence_redactions(&config);
-                        let redact = |bytes: &[u8]| {
-                            crate::presentation::redact(
-                                &String::from_utf8_lossy(bytes),
-                                &redactions,
-                            )
-                        };
-                        match verification_log::retain(
-                            &context,
+                        retain_cargo_diagnostics(
                             "rust-test-baseline",
                             "cargo test --offline --locked",
-                            &redact(&result.output.stdout),
-                            &redact(&result.output.stderr),
-                        ) {
-                            Ok(Some(path)) => {
-                                format!(
-                                    "; retained diagnostic: {}",
-                                    context.component_dir.join(path).display()
-                                )
-                            }
-                            Ok(None) => String::new(),
-                            Err(error) => format!("; could not retain the diagnostic: {error}"),
-                        }
+                            result,
+                        )
                     },
                 )
                 .map_err(classify_admission_error)
@@ -6559,6 +6591,7 @@ fn execute_task_under_lock(
                 let mut parallelism = crate::sandbox::CargoParallelism::Normal;
                 let mut resource_recovery_started = false;
                 let mut environment_recovery_started = false;
+                let mut contract_compile_repair_started = false;
                 let mut initial_verify_existing = run_result.verify_existing;
                 use crate::sandbox::quality::QualityFix;
                 let mut tried_fixes = BTreeSet::new();
@@ -6743,6 +6776,7 @@ fn execute_task_under_lock(
                     let repairable =
                         agent_outcome::repairable(&verify_res) || quality_fix.is_some();
                     let mut failure_ownership = String::new();
+                    let mut contract_compile_error = None;
                     if rust_verification
                         && repairable
                         && agent_outcome::reconciled_verification_failure(&verify_res)
@@ -6754,6 +6788,15 @@ fn execute_task_under_lock(
                             &verify_res.stderr,
                         );
                         let flat = task.kind == TaskKind::ContractTest;
+                        if flat
+                            && !contract_compile_repair_started
+                            && !verify_res.tests_failed
+                            && (verify_res.command.starts_with("cargo clippy ")
+                                || verify_res.command == "cargo fmt --check")
+                        {
+                            contract_compile_error =
+                                sites.suite_compile_diagnostic(&verify_res.command, &write_scope);
+                        }
                         failure_ownership = sites.describe(&write_scope, flat);
                         if !failure_ownership.is_empty() {
                             verification_cause = format!(
@@ -6829,7 +6872,9 @@ fn execute_task_under_lock(
                             history.remember(diagnostic, &redactions);
                         }
                     }
-                    if task.kind == TaskKind::ContractTest || (!process_limit && !repairable) {
+                    if (task.kind == TaskKind::ContractTest && contract_compile_error.is_none())
+                        || (!process_limit && !repairable)
+                    {
                         break Ok((verify_res, scopes));
                     }
                     if let Err(error) = sequence.check() {
@@ -6852,7 +6897,15 @@ fn execute_task_under_lock(
                     }
                     let pre_digests = attempt.digests(&history.cause(), &run_result.log_path)?;
                     let serial = parallelism == crate::sandbox::CargoParallelism::Serial;
-                    let repair_prompt = if process_limit {
+                    let repair_prompt = if contract_compile_error.is_some() {
+                        contract_compile_repair_started = true;
+                        format!(
+                            "{prompt}\n\n## Contract suite did not compile\n\
+                             {failure_ownership}\n\
+                             Correct only the indicated test harness compile error. Use the public API HTML and \
+                             your suite files. Preserve all behavioral assertions and expected outputs."
+                        )
+                    } else if process_limit {
                         let guidance = repair::resource_guidance(serial);
                         if resource_recovery_started {
                             let reason = format!(
@@ -6962,11 +7015,16 @@ fn execute_task_under_lock(
                             verify_res.command, verify_res.exit_code
                         )
                     };
-                    let mut diagnostics = repair::failure_details(
-                        &repair::broker_diagnostics(&verify_res, source, suite.as_deref()),
-                        &redactions,
-                    );
-                    if let Some(diagnostic) = fixer_diagnostic {
+                    let mut diagnostics = match contract_compile_error {
+                        Some(error) => redact_bounded(error, &redactions, 2048),
+                        None => repair::failure_details(
+                            &repair::broker_diagnostics(&verify_res, source, suite.as_deref()),
+                            &redactions,
+                        ),
+                    };
+                    if let Some(diagnostic) = fixer_diagnostic
+                        && task.kind != TaskKind::ContractTest
+                    {
                         diagnostics.push_str("\n--- Automatic quality repair ---\n");
                         diagnostics.push_str(&diagnostic);
                     }

@@ -665,9 +665,10 @@ impl<'a> ReviewSession<'a> {
              specify fixture setup, input and invocation, current and expected observable results, \
              and a negative or unchanged case when relevant. Name the verification lane if \
              environment prerequisites matter. For implementation, identify the local entry point \
-             and focused component test location and assertion. For contract tests use only the \
-             published invocation or signature and public fixtures. The writer sees the flat suite \
-             at tests/ and approved intent, not source, manifests or private fixtures. Pin exact \
+             and focused component test location and assertion. For contract tests, name the \
+             public API or CLI command and describe the public fixtures; do not copy Rust \
+             signatures into the brief. The writer sees the flat suite at tests/, approved intent \
+             and generated public Rustdoc HTML, not source, manifests or private fixtures. Pin exact \
              public Rust libtest names including any module path. On authoring phases only, put up \
              to eight known, required existing files in required_read_paths, relative to that \
              phase's view. Describe files to create in prose and schedule real producers before \

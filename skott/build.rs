@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn git_bytes(arguments: &[&str], directory: Option<&Path>) -> Result<Option<Vec<u8>>, String> {
     let mut command = Command::new("git");
@@ -119,42 +120,63 @@ fn get_git_dirty() -> bool {
     !matches!(output, Ok(o) if o.status.success())
 }
 
-fn get_build_date() -> String {
-    // Use SOURCE_DATE_EPOCH if set (reproducible builds), otherwise use `date`
-    if let Ok(epoch) = std::env::var("SOURCE_DATE_EPOCH")
-        && let Ok(secs) = epoch.parse::<i64>()
-    {
-        // Convert to ISO format using the `date` command
-        let output = Command::new("date")
-            .args(["-u", "-d", &format!("@{secs}"), "+%Y-%m-%d %H:%M:%S UTC"])
-            .output();
-        if let Ok(o) = output
-            && o.status.success()
-        {
-            return String::from_utf8(o.stdout)
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
+fn get_build_date() -> Result<String, String> {
+    let seconds = match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(epoch) => epoch
+            .parse::<i64>()
+            .map_err(|error| format!("SOURCE_DATE_EPOCH must be Unix seconds: {error}"))?,
+        Err(std::env::VarError::NotPresent) => {
+            let elapsed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|error| format!("build clock precedes the Unix epoch: {error}"))?;
+            i64::try_from(elapsed.as_secs()).map_err(|error| format!("build clock: {error}"))?
         }
+        Err(error) => return Err(format!("invalid SOURCE_DATE_EPOCH: {error}")),
+    };
+    let days = seconds.div_euclid(86_400);
+    let clock = seconds.rem_euclid(86_400);
+    // The Gregorian leap-year pattern repeats every 400 years (146,097 days).
+    let mut year = 1970 + 400 * days.div_euclid(146_097);
+    let mut day = days.rem_euclid(146_097);
+    let leap = |year| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    while day >= 365 + i64::from(leap(year)) {
+        day -= 365 + i64::from(leap(year));
+        year += 1;
     }
-
-    let output = Command::new("date")
-        .args(["-u", "+%Y-%m-%d %H:%M:%S UTC"])
-        .output();
-
-    match output {
-        Ok(o) if o.status.success() => String::from_utf8(o.stdout)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
-        _ => "unknown".to_owned(),
+    let mut month = 1;
+    for length in [
+        31,
+        28 + i64::from(leap(year)),
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ] {
+        if day < length {
+            break;
+        }
+        day -= length;
+        month += 1;
     }
+    Ok(format!(
+        "{year:04}-{month:02}-{:02} {:02}:{:02}:{:02} UTC",
+        day + 1,
+        clock / 3600,
+        clock / 60 % 60,
+        clock % 60
+    ))
 }
 
 fn main() -> Result<(), String> {
     let sha = get_git_sha();
     let dirty = get_git_dirty();
-    let date = get_build_date();
+    let date = get_build_date()?;
 
     println!("cargo:rustc-env=GIT_SHA={}", sha);
     println!(

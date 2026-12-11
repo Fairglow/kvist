@@ -146,6 +146,10 @@ jobs:
           KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
             bash tools/test-galla-host.sh 2>&1 | tee "$RUNNER_TEMP/galla-toolchains.log"
 
+      - name: Test Skott's hosted ACP socket checks on the host
+        if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
+        run: cargo test --offline --locked -p kvist-skott --test kvist-contract -- hosted_acp::missing_or_non_private_provider_socket_fails_before_confined_or_host_launch --ignored --exact
+
       - name: Retain Galla host and sandbox diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -262,6 +266,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Verify the named Sav consumer on Rust 1.95.0
+        run: |
+          rustc +1.95.0 --version
+          cargo +1.95.0 test --offline --locked -p kvist-sav --test kvist-contract -- contract_msrv_195_consumer --exact
+
       - name: Test workspace documentation
         run: cargo test --offline --locked --workspace --all-features --doc
 
@@ -277,6 +286,10 @@ jobs:
         run: |
           KVIST_GALLA="$CARGO_TARGET_DIR/debug/galla" \
             bash tools/test-galla-host.sh 2>&1 | tee "$RUNNER_TEMP/galla-toolchains.log"
+
+      - name: Test Skott's hosted ACP socket checks on the host
+        if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
+        run: cargo test --offline --locked -p kvist-skott --test kvist-contract -- hosted_acp::missing_or_non_private_provider_socket_fails_before_confined_or_host_launch --ignored --exact
 
       - name: Retain Galla host and sandbox diagnostics
         if: always()

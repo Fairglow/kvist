@@ -1019,7 +1019,8 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
                 "-D",
                 "warnings",
             ])
-            || args.clone().eq(["build", "--offline", "--locked"]));
+            || args.clone().eq(["build", "--offline", "--locked"])
+            || args.clone().eq(crate::protocol::CARGO_PUBLIC_DOC_ARGS));
     let metadata = native
         && args.eq([
             "metadata",
@@ -1031,7 +1032,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
         ]);
     if !test && !metadata && !quality && !fix {
         return Err(invalid(if native {
-            "native Cargo verification requires exact offline test, fmt, clippy, build, or metadata arguments"
+            "native Cargo verification requires exact offline test, fmt, clippy, build, doc, or metadata arguments"
         } else {
             "Cargo verification argv must be exactly `<cargo> test --offline --locked`"
         }));

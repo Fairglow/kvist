@@ -67,6 +67,9 @@ descriptors before payload launch.
 
 ### Native Cargo Data Topology
 
+Admit documentation generation as an exact native verification command, with the
+same grant and environment validator as a locked build.
+
 `enforcement/native_cache.rs` checks scratch through its pinned descriptor and
 creates private directories:
 

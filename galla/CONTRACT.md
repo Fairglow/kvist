@@ -82,6 +82,8 @@ Native Cargo verification accepts the fixed `cargo fmt` and offline locked
 repair grant must bind a matching path from the private `quality` tree inside
 the scratch source into `/rust/project`; the verification forms do not permit
 those grants. Native dependency data remains read-only.
+Native verification also accepts the exact offline locked `cargo doc --no-deps`
+profile, with the same read-only verification inputs and private target.
 
 The executable is named `galla`. It provides three protocol modes and an
 exec mode:

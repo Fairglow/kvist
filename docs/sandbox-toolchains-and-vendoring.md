@@ -108,10 +108,33 @@ The `/rust/*` layout below belongs to **Skott workspace authoring** and
 **maerg Rust authoring**, not every
 Galla request. **Maerg task verification** uses its separate closed Cargo
 topology under `/workspace`, with enforced offline sources and approved identities.
+Its target scratch is a private directory on the project filesystem (`.kvist`
+by default), not the system temporary filesystem. Set `KVIST_CARGO_SCRATCH_DIR`
+to an existing trusted absolute directory on a larger filesystem if necessary. Maerg
+logs the observed byte and inode availability; it cannot measure every backing
+filesystem's per-user quota. The Cargo target has no Kvist per-file quota and
+does not share the runner's tmpfs budget. Only the attempt-owned directory is
+cleaned up. An exhausted verification filesystem requires reverification, not
+another developer edit.
+
+The verifier exposes a fixed set of trusted system utilities, including `date`
+when installed, without inheriting the host `PATH`. Reproducible build inputs
+should still use deterministic data, such as `SOURCE_DATE_EPOCH`, rather than
+depending on the wall clock or a particular system utility.
+
 **Maerg non-Rust authoring** preserves its approved environment and requires no
 Rust installation. For components with a local Cargo manifest, its protected
 authoring path prepares the installed Rust inventory without granting write
 access to protected component files or peer implementations.
+The authoring broker exposes declared Cargo path dependencies, not every workspace
+member, at `/workspace/dependencies/cargo-local`. This includes inherited
+paths and transitive normal/build dependencies, but not a dependency's own
+test-only dependencies. Registry replacements without a declared dependency
+path do not grant local source access. Public-contract authors
+instead get the selected package's generated public Rustdoc HTML at
+`/workspace/dependencies/public-api`; no source pages or build files are readable
+through this view. Use `CONTRACT.md` for guarantees and the generated pages for
+public API signatures.
 
 Kvist mounts toolchains into the sandbox in two different ways depending on
 the toolchain:

@@ -1,6 +1,6 @@
 ---
 proposal_id: RFC-0002
-revision: 1
+revision: 2
 status: draft
 target_component: maerg
 ---
@@ -29,6 +29,12 @@ baseline to be green, schedule cleanup, or let failing tests count as passing
 post-authoring verification. The first delivery would build on this preflight
 and the existing task planning, verification, and recovery paths.
 
+Storage exhaustion and missing toolchain inputs are infrastructure failures,
+not outcomes for a model to repair. Public-suite compilation is different:
+a located pre-test error in the owned suite can receive one source-blind
+correction, with generated public API documentation. An executed assertion
+failure cannot use that path.
+
 ## Admission and evidence
 
 - Before the first authoring phase, run the approved component checks on the
@@ -45,6 +51,13 @@ and the existing task planning, verification, and recovery paths.
   observation needs fresh verification. Keep host-recorded, bounded, redacted
   evidence with stable suite, target, and case identities. Do not attribute
   failures by case name or exit code alone.
+- Bind declared prerequisite outputs to the admitted projection, not merely
+  to the producer's queue state. If an expected public API or named output is
+  absent, fence only its dependants and reference the exact missing output and
+  its producer. Do not copy signatures into task briefs: use the Rustdoc view
+  for APIs and keep test-only fixture setup in the public suite. Use separate
+  statuses for infrastructure, missing input, missing delivery, task-owned
+  regression, and an unresolved intent decision.
 - A complete pass admits ordinary work. For a test failure that can be
   attributed to a case, allow at most two diagnostic reruns on unchanged
   inputs under the same approved policy. Retain every outcome. The same

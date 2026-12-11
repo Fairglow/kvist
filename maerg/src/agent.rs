@@ -1815,11 +1815,13 @@ fn execute_agent_inner(
                 },
             )
         });
-        sequence.dependency_sources = Some(authoring::dependencies::DependencySources::select(
+        let mut sources = authoring::dependencies::DependencySources::select(
             request.project_root,
             cancellation,
             admission,
-        )?);
+        )?;
+        sources.add_local(sandbox_config, workspace.source)?;
+        sequence.dependency_sources = Some(sources);
     }
     let execution_prompt = repair
         .as_ref()
@@ -1936,7 +1938,7 @@ fn execute_agent_inner(
         ..
     } = sequence;
     let no_dependencies = authoring::dependencies::DependencySources::default();
-    let dependency_sources = if can_inspect_dependencies {
+    let dependency_sources = if can_inspect_dependencies || suite.is_some() {
         dependency_sources.as_ref().unwrap_or(&no_dependencies)
     } else {
         &no_dependencies

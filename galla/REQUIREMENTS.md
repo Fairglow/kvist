@@ -63,6 +63,9 @@ destination, in addition to successful project and standalone routing.
 
 ### SR-REQ-NATIVE-CARGO-CACHE
 
+The native verification profile MUST support offline locked public Rustdoc
+generation without granting writes to verification inputs or enabling egress.
+
 Protected Cargo verification MUST resolve native registry index, archives,
 expanded sources, and Git data from caller-approved persistent read-only roots,
 with denied networking and private writable Cargo administrative state.

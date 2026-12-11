@@ -137,6 +137,13 @@ pub(crate) fn run(
                     CargoParallelism::Normal,
                     Some(cancellation),
                 )?;
+                if let Some(reason) = super::cargo_storage_exhaustion(&result) {
+                    return Err(super::storage_blocker(
+                        config,
+                        request.scratch_host_dir,
+                        reason,
+                    ));
+                }
                 Ok(candidate.finish(result, "rs"))
             },
         );

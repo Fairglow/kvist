@@ -25,6 +25,7 @@ pub(super) enum OfflineCommand {
     Build,
     Test,
     ContractTest,
+    PublicDoc,
     Metadata,
 }
 
@@ -48,6 +49,7 @@ impl OfflineCommand {
             Self::Build => &["build", "--offline", "--locked"],
             Self::Test => &VERIFY_ARGS,
             Self::ContractTest => &galla::protocol::CARGO_CONTRACT_TEST_ARGS,
+            Self::PublicDoc => &galla::protocol::CARGO_PUBLIC_DOC_ARGS,
             Self::Metadata => &METADATA_ARGS,
         }
     }

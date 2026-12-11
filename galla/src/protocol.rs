@@ -46,6 +46,8 @@ pub const PROCESS_LIMIT_DIAGNOSTIC: &str = "galla: process count limit exceeded"
 /// The sole additional native Cargo test target allowed for contract evidence.
 pub const CARGO_CONTRACT_TEST_ARGS: [&str; 5] =
     ["test", "--offline", "--locked", "--test", "kvist-contract"];
+/// The public documentation profile uses only the selected package's public API.
+pub const CARGO_PUBLIC_DOC_ARGS: [&str; 4] = ["doc", "--offline", "--locked", "--no-deps"];
 /// Cargo quality commands permitted to edit only a private candidate.
 pub const CARGO_FMT_FIX_ARGS: [&str; 1] = ["fmt"];
 /// Use the full workspace for suggestions and keep all Cargo resolution locked.

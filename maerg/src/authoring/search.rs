@@ -134,9 +134,10 @@ pub(super) fn in_node(
     obj: &Map<String, Value>,
     budget: &mut Budget,
     redactions: &[String],
+    allowed: impl Fn(&str, &fs::Metadata) -> bool,
 ) -> Result<ReadRecord, String> {
     observe(path, intent, obj, budget, redactions, |scan, path| {
-        scan.walk(node, path, 0, false)
+        scan.walk(node, path, 0, false, &allowed)
     })
 }
 
@@ -247,12 +248,22 @@ impl Search<'_> {
             node = next;
             depth += 1;
         }
-        self.walk(&node, path, depth, flat)
+        self.walk(&node, path, depth, flat, &|_, _| true)
     }
 
-    fn walk(&mut self, node: &File, path: &str, depth: usize, flat: bool) -> Result<(), Stop> {
+    fn walk(
+        &mut self,
+        node: &File,
+        path: &str,
+        depth: usize,
+        flat: bool,
+        allowed: &impl Fn(&str, &fs::Metadata) -> bool,
+    ) -> Result<(), Stop> {
         self.budget.check()?;
         let meta = node.metadata()?;
+        if !allowed(path, &meta) {
+            return Ok(());
+        }
         if meta.is_dir() {
             if flat && depth != 0 {
                 return Ok(());
@@ -286,7 +297,7 @@ impl Search<'_> {
                 } else {
                     format!("{path}/{name}")
                 };
-                self.walk(&opened, &relative, depth + 1, flat)?;
+                self.walk(&opened, &relative, depth + 1, flat, allowed)?;
             }
         } else if !meta.is_file() {
             self.skipped += 1;

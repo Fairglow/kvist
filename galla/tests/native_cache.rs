@@ -740,7 +740,7 @@ fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
     assert!(String::from_utf8_lossy(&bad_format.stdout).contains("Diff in /rust/project/app"));
     fs::write(
         &app_source,
-        "#[test]\nfn calls_peer() {\n    assert_eq!(peer::value(), 42);\n}\n",
+        "/// Public result from the peer.\npub fn documented() -> u8 {\n    peer::value()\n}\n\n#[test]\nfn calls_peer() {\n    assert_eq!(documented(), 42);\n}\n",
     )
     .unwrap();
     for args in [
@@ -755,6 +755,7 @@ fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
             "warnings",
         ][..],
         &["build", "--offline", "--locked"][..],
+        &galla::protocol::CARGO_PUBLIC_DOC_ARGS,
         &["test", "--offline", "--locked"][..],
     ] {
         let output = run(args);
@@ -767,6 +768,10 @@ fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
             assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         }
     }
+    let doc = root.path().join("scratch/target/doc");
+    let api = fs::read_to_string(doc.join("app/fn.documented.html")).unwrap();
+    assert!(api.contains("Public result from the peer."));
+    assert!(!doc.join("peer/index.html").exists());
     assert!(!root.path().join("target").exists());
 }
 

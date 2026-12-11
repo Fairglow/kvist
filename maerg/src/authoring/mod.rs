@@ -465,11 +465,9 @@ pub(crate) fn authorize_turn_with_context(
     dependencies: &DependencySources,
 ) -> AuthoringPlan {
     let no_dependencies = DependencySources::default();
-    let dependencies = if policy.flat_contract_suite {
-        &no_dependencies
-    } else {
-        dependencies
-    };
+    let dependencies = dependencies
+        .for_scope(policy.flat_contract_suite)
+        .unwrap_or(&no_dependencies);
     let mut plan = authorize_with_context(
         component_root,
         &turn.tool_intents,
@@ -532,11 +530,9 @@ pub(crate) fn check_required_read(
     dependencies: &DependencySources,
 ) -> Result<(), String> {
     let no_dependencies = DependencySources::default();
-    let dependencies = if policy.flat_contract_suite {
-        &no_dependencies
-    } else {
-        dependencies
-    };
+    let dependencies = dependencies
+        .for_scope(policy.flat_contract_suite)
+        .unwrap_or(&no_dependencies);
     let intent = ToolIntent {
         id: "required-input".into(),
         provider_id: None,

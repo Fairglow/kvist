@@ -68,6 +68,9 @@ impl TaskContext {
             let layout = match alias {
                 "cargo-registry" => "Cargo registry: <registry>/<crate>-<version>/",
                 "cargo-git" => "Cargo Git: <repository>/<revision>/",
+                "cargo-local" => {
+                    "declared Cargo path dependencies, relative to the selected workspace"
+                }
                 "go-modules" => "Go: <module>@<version>/",
                 "python" => "Python: python<version>/site-packages/",
                 "node_modules" => {
@@ -128,9 +131,11 @@ impl TaskContext {
             "\nRead `{HARNESS}` for the test target, broker entry, dependency aliases, and executable names. \
              For CLI contracts use `std::process::Command::new(env!(\"CARGO_BIN_EXE_<name>\"))` with an \
              isolated temporary working directory and controlled inputs; assert exit status, output \
-             and observable files. Use CONTRACT.md and the selected brief for signatures, commands \
-             and fixture formats. This view cannot read component source, internal tests, or the \
-             manifest. If a public entry point or fixture is not described, request that input \
+             and observable files. Use CONTRACT.md for behavioral guarantees and the brief for \
+             commands and fixture inputs. List `/workspace/dependencies/public-api` and read the \
+             generated public Rustdoc HTML for Rust APIs. Read large HTML pages with `start_byte: 0` \
+             and continuations. Source links are intentionally unavailable. This view cannot read \
+             component source, internal tests, or the manifest. If a fixture is not described, request that input \
              rather than guessing or searching implementation."
         ));
         self.message_bytes = check_message_size(&self.system, prompt)?;
@@ -144,7 +149,7 @@ impl TaskContext {
         self.system.push_str(&format!(
             "\n`{VERIFICATION_DIAGNOSTICS}` is a virtual broker artifact, not a file on disk. \
              Call `read_file` directly with {{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\
-             \"start_line\":1,\"end_line\":30}} for the failing cases and assertions, or use \
+             \"start_line\":1,\"end_line\":30}} for the available failure details, or use \
              `read_file` with `search` for an exact test name. `list_files` and `search_files` \
              do not include virtual artifacts."
         ));

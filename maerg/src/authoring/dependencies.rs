@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
+    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -18,6 +19,8 @@ use super::{
 };
 
 pub(crate) const ROOT: &str = "/workspace/dependencies";
+pub(crate) const PUBLIC_API: &str = "public-api";
+const LOCAL: &str = "cargo-local";
 pub(super) const MAX_SOURCE_PAGE_BYTES: u64 = 4096;
 
 #[derive(Default)]
@@ -26,6 +29,7 @@ pub(crate) struct DependencySources(BTreeMap<&'static str, SourceRoot>);
 struct SourceRoot {
     directory: File,
     packages: Option<BTreeSet<PathBuf>>,
+    _retained: Option<tempfile::TempDir>,
 }
 
 impl DependencySources {
@@ -48,6 +52,7 @@ impl DependencySources {
                         SourceRoot {
                             directory,
                             packages: path.packages,
+                            _retained: None,
                         },
                     );
                 }
@@ -63,6 +68,59 @@ impl DependencySources {
             }
         }
         Ok(Self(roots))
+    }
+
+    pub(crate) fn add_local(
+        &mut self,
+        config: &crate::config::SandboxConfig,
+        source: crate::sandbox::TaskSource<'_>,
+    ) -> crate::Result<()> {
+        let paths = crate::sandbox::local_cargo_source_paths(config, source)?;
+        if !paths.is_empty() {
+            self.insert(LOCAL, source.project_dir, Some(paths), None)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn public_api(staging: tempfile::TempDir) -> crate::Result<Self> {
+        let mut sources = Self::default();
+        sources.insert(
+            PUBLIC_API,
+            &staging.path().join("html"),
+            None,
+            Some(staging),
+        )?;
+        Ok(sources)
+    }
+
+    fn insert(
+        &mut self,
+        alias: &'static str,
+        root: &Path,
+        packages: Option<BTreeSet<PathBuf>>,
+        retained: Option<tempfile::TempDir>,
+    ) -> crate::Result<()> {
+        let directory =
+            open_root(root).map_err(|error| crate::KvistError::VendoringUnavailable {
+                path: format!("{ROOT}/{alias}"),
+                reason: format!("cannot open the approved read-only view: {error}"),
+            })?;
+        self.0.insert(
+            alias,
+            SourceRoot {
+                directory,
+                packages,
+                _retained: retained,
+            },
+        );
+        Ok(())
+    }
+
+    pub(super) fn for_scope(&self, flat_contract_suite: bool) -> Option<&Self> {
+        self.0
+            .keys()
+            .all(|alias| (*alias == PUBLIC_API) == flat_contract_suite)
+            .then_some(self)
     }
 
     pub(crate) fn aliases(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -151,6 +209,7 @@ impl DependencySources {
             label.push('/');
             label.push_str(relative.to_str().ok_or("dependency path must be UTF-8")?);
         }
+        let allowed = |path: &str, meta: &fs::Metadata| permitted_entry(alias, path, meta);
         if let Some(packages) = &root.packages
             && !relative.ancestors().any(|path| packages.contains(path))
         {
@@ -178,7 +237,9 @@ impl DependencySources {
                     children
                         .into_iter()
                         .filter(|name| name.starts_with(prefix))
-                        .map(|name| format!("{label}/{name}/")),
+                        .map(|name| {
+                            format!("{label}/{name}{}", if alias == LOCAL { "" } else { "/" })
+                        }),
                 ),
             ));
         }
@@ -186,18 +247,21 @@ impl DependencySources {
             .directory
             .try_clone()
             .map_err(|error| error.to_string())?;
+        let mut opened_path = format!("{ROOT}/{alias}");
         for name in relative.components() {
+            opened_path.push('/');
+            opened_path.push_str(name.as_os_str().to_str().ok_or("path must be UTF-8")?);
             match search::child(&node, name.as_os_str()) {
                 Ok(child)
-                    if !child
-                        .metadata()
-                        .map_err(|error| error.to_string())?
-                        .is_symlink() =>
+                    if allowed(&opened_path, &child.metadata().map_err(|e| e.to_string())?) =>
                 {
                     node = child;
                 }
                 Ok(_) => {
-                    return Err("dependency source paths must not follow symbolic links".into());
+                    return Err(
+                        "entry is outside the approved read-only view (including symbolic links)"
+                            .into(),
+                    );
                 }
                 Err(error) => {
                     return Ok(record(
@@ -228,10 +292,12 @@ impl DependencySources {
                 })
             }
             "list_files" => {
-                let (outcome, content) = list_sources(&node, &label, prefix);
+                let (outcome, content) = list_sources(&node, &label, prefix, allowed);
                 Ok(record(label, outcome, content))
             }
-            "search_files" => search::in_node(&node, label, intent, args, budget, redactions),
+            "search_files" => {
+                search::in_node(&node, label, intent, args, budget, redactions, allowed)
+            }
             _ => Err("dependency sources support only read, list and search".into()),
         }
     }
@@ -239,6 +305,44 @@ impl DependencySources {
 
 fn source_entry(name: &str) -> bool {
     !EXCLUDED_READ_DIRS.contains(&name) && !name.chars().any(char::is_control)
+}
+
+fn permitted_entry(alias: &str, path: &str, meta: &fs::Metadata) -> bool {
+    let path = Path::new(path);
+    if meta.is_symlink() || (!meta.is_file() && !meta.is_dir()) {
+        return false;
+    }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !source_entry(name) {
+        return false;
+    }
+    match alias {
+        PUBLIC_API => {
+            Path::new(ROOT).join(PUBLIC_API).join("src") != path
+                && !name.starts_with('.')
+                && (meta.is_dir()
+                    || (meta.nlink() == 1
+                        && name.ends_with(".html")
+                        && !name.ends_with(".rs.html")))
+        }
+        LOCAL => {
+            !name.starts_with('.')
+                && !matches!(
+                    name,
+                    "REQUIREMENTS.md"
+                        | "CONTRACT.md"
+                        | "DESIGN.md"
+                        | "TODOS.yaml"
+                        | "IMPL.md"
+                        | "kvist.toml"
+                        | "skott.toml"
+                )
+                && (!meta.is_file() || meta.nlink() == 1)
+        }
+        _ => true,
+    }
 }
 
 fn open_root(path: &Path) -> io::Result<File> {
@@ -393,7 +497,12 @@ fn render_listing(entries: impl IntoIterator<Item = String>) -> String {
     output
 }
 
-fn list_sources(node: &File, label: &str, prefix: &str) -> (ReadOutcome, String) {
+fn list_sources(
+    node: &File,
+    label: &str,
+    prefix: &str,
+    allowed: impl Fn(&str, &fs::Metadata) -> bool,
+) -> (ReadOutcome, String) {
     let mut scan = ListScan::new();
     let entries = (|| -> Result<_, super::ListError> {
         let mut entries = Vec::new();
@@ -411,12 +520,11 @@ fn list_sources(node: &File, label: &str, prefix: &str) -> (ReadOutcome, String)
             if !source_entry(name) || !name.starts_with(prefix) {
                 continue;
             }
-            let kind = entry.file_type().map_err(super::ListError::Io)?;
-            if kind.is_dir() || kind.is_file() {
-                entries.push(format!(
-                    "{label}/{name}{}",
-                    if kind.is_dir() { "/" } else { "" }
-                ));
+            let path = format!("{label}/{name}");
+            let opened = search::child(node, name.as_ref()).map_err(super::ListError::Io)?;
+            let meta = opened.metadata().map_err(super::ListError::Io)?;
+            if allowed(&path, &meta) {
+                entries.push(format!("{path}{}", if meta.is_dir() { "/" } else { "" }));
             }
         }
         entries.sort_unstable();
@@ -458,6 +566,78 @@ mod tests {
             name: name.into(),
             arguments,
         }
+    }
+
+    #[test]
+    fn public_api_broker_exposes_html_but_not_sources_by_any_read_tool() {
+        let stage = tempfile::tempdir().unwrap();
+        let html = stage.path().join("html");
+        fs::create_dir_all(html.join("crate_name")).unwrap();
+        fs::create_dir_all(html.join("src/crate_name")).unwrap();
+        fs::write(
+            html.join("crate_name/index.html"),
+            "<a href='../src/crate_name/lib.rs.html'>Source</a>\n<pre>pub fn example()</pre>",
+        )
+        .unwrap();
+        fs::write(
+            html.join("src/crate_name/lib.rs.html"),
+            "private_body_marker",
+        )
+        .unwrap();
+        fs::hard_link(
+            html.join("src/crate_name/lib.rs.html"),
+            html.join("crate_name/hardlink.html"),
+        )
+        .unwrap();
+        symlink(
+            "../src/crate_name/lib.rs.html",
+            html.join("crate_name/link.html"),
+        )
+        .unwrap();
+        fs::write(html.join("crate_name/lib.rs"), "private_body_marker").unwrap();
+        let sources = DependencySources::public_api(stage).unwrap();
+        let base = format!("{ROOT}/{PUBLIC_API}");
+        let inspect = |name, args: Value, path: &str| {
+            sources.inspect(
+                &tool(name, args.clone()),
+                args.as_object().unwrap(),
+                path,
+                &mut search::Budget::default(),
+            )
+        };
+        assert!(sources.for_scope(false).is_none());
+        assert!(sources.for_scope(true).is_some());
+        let page = format!("{base}/crate_name/index.html");
+        assert!(
+            inspect("read_file", json!({"start_byte":0}), &page)
+                .unwrap()
+                .content
+                .contains("pub fn example()")
+        );
+        for path in [
+            "src/crate_name/lib.rs.html",
+            "crate_name/lib.rs",
+            "crate_name/link.html",
+            "crate_name/hardlink.html",
+            "crate_name/../src/crate_name/lib.rs.html",
+        ] {
+            assert!(inspect("read_file", json!({}), &format!("{base}/{path}")).is_err());
+        }
+        let listing = inspect("list_files", json!({}), &base).unwrap();
+        assert!(!listing.content.contains("/src"));
+        let listing = inspect("list_files", json!({}), &format!("{base}/crate_name")).unwrap();
+        assert_eq!(listing.content, page);
+        let search = inspect(
+            "search_files",
+            json!({"query":"private_body_marker"}),
+            &base,
+        )
+        .unwrap();
+        assert!(
+            search.content.contains("0 matching line(s)"),
+            "{}",
+            search.content
+        );
     }
 
     #[test]
@@ -564,6 +744,7 @@ mod tests {
             SourceRoot {
                 directory: open_root(&cache).unwrap(),
                 packages: Some([PathBuf::from("index/demo-1.0.0")].into()),
+                _retained: None,
             },
         )]));
         let base = format!("{ROOT}/cargo-registry/index");

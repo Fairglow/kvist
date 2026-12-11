@@ -564,6 +564,12 @@ dispatch without treating an ordinary assertion failure as a lane outage.
 
 ## Security and authority
 
+The protected Rust authoring broker exposes declared local dependencies under
+`/workspace/dependencies/cargo-local`. Public-contract authors get a separate
+read-only `/workspace/dependencies/public-api` HTML view from the selected
+component snapshot. Generated Rustdoc signatures complement behavioral
+clauses; links to source pages do not resolve in that view.
+
 1. **Role Authority Separation**:
    - `navigator`: Read-only project exploration; no write access to code.
    - `developer`: Read-write confined to `<component>/src/` and `<component>/tests/`

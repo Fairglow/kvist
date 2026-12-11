@@ -10,6 +10,51 @@ pub(super) fn config() -> SandboxConfig {
 }
 
 #[test]
+fn local_sources_follow_declared_paths_not_workspace_membership() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['consumer','api','helper','unrelated']\n\
+         [workspace.dependencies]\nrenamed={package='api',path='api'}",
+    )
+    .unwrap();
+    for (name, extra) in [
+        ("consumer", "[dependencies]\nrenamed.workspace=true"),
+        (
+            "api",
+            "[target.'cfg(unix)'.build-dependencies]\nhelper={path='../helper'}\n\
+             [dev-dependencies]\nunrelated={path='../unrelated'}",
+        ),
+        ("helper", ""),
+        ("unrelated", ""),
+    ] {
+        let package = root.join(name);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "pub fn example() {}").unwrap();
+        fs::write(package.join("DESIGN.md"), "private intent").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+
+    let context = prepare(&config(), root, &root.join("consumer"), Instant::now()).unwrap();
+    assert_eq!(
+        context.local_sources,
+        [
+            "api/Cargo.toml",
+            "api/src",
+            "helper/Cargo.toml",
+            "helper/src"
+        ]
+        .map(PathBuf::from)
+        .into()
+    );
+}
+
+#[test]
 fn verification_projects_only_the_registered_external_suite_read_only() {
     let project = tempfile::tempdir().unwrap();
     let member = project.path().join("member");

@@ -8,6 +8,10 @@ Use the dependency source paths in the initial instructions. In a brokered
 task, list `/workspace/dependencies` with `list_files`, then inspect the
 locally provisioned locked package with `read_file` or `search_files`. This
 view is read-only. Do not consult online registries or guess a dependency API.
+For Rust path dependencies, look under `/workspace/dependencies/cargo-local`.
+Public-contract authors instead use `/workspace/dependencies/public-api` for
+generated Rustdoc HTML and `CONTRACT_TEST_HARNESS.json` for executable and
+fixture wiring. Source links in this view are not available.
 
 ## Rust Build Environment
 

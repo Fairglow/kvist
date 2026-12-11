@@ -167,6 +167,11 @@ fix or run the supported lane once rather than asking every author to repair
 the shared suite. Maerg's protected Rust suite is portable; the full-checkout,
 native-provisioning and SSH-signing fixtures run in the mandatory
 `tools/test-maerg-host.sh` lane. A missing prerequisite is not a pass.
+Use the named outer-host case for Skott's hosted ACP UID and socket checks.
+For an MSRV task, record the exact compiler alongside the named case's
+result; newer stable results do not establish the floor. If a consumer cannot
+find a required API in the admitted Rustdoc, check the exact producer
+snapshot before retrying or changing the consumer.
 For a repair agent, `VERIFICATION_DIAGNOSTICS.txt` is an exact virtual
 `read_file` path, not a path that filesystem listing or searching can find.
 

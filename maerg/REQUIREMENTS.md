@@ -501,6 +501,9 @@ artifacts on its authorized writable filesystem without an application-sized
 per-file quota. Check the unchanged verification baseline once per stable input
 set per run; report a shared lane failure before asking developers to repair
 unrelated phases. Ordinary test assertions are not lane failures.
+Use private disk-backed Cargo target scratch by default, with an explicit
+operator override. Report exhausted storage as a verification prerequisite and
+retain authored work for reverification without another model edit.
 
 1. **Network Denial**: Verification phases for all supported languages (Rust,
    Go, C/C++, Python, JavaScript/TypeScript) MUST run network-denied.
@@ -531,6 +534,11 @@ unrelated phases. Ordinary test assertions are not lane failures.
    into the consumer's contract. Source-blind phases MUST NOT receive the view.
    Source-aware review MUST also be able to discover and page through the
    complete in-scope implementation and tests, without write or execution authority.
+   Protected Rust implementation and white-box test authors MUST also see
+   declared local path dependencies, including inherited and transitive paths,
+   from the exact selected checkout. Workspace membership alone is not a grant.
+   Rust public-contract authors MUST receive the subject's generated public
+   Rustdoc HTML, not its source pages, dependency sources or build scratch.
 6. **Read argument recovery**: A successfully delivered broker inspection
    MUST restore the bounded allowance for successive malformed read batches.
    Missing files, failed reads, rejected batches and context restarts MUST NOT

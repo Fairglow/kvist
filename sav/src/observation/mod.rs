@@ -29,7 +29,7 @@ impl DiagnosticScope {
     pub fn logs_directory(&self) -> Result<PathBuf, crate::Error> {
         match self {
             Self::Project(root) => ensure_directory(&root.join(".kvist/logs")),
-            Self::Standalone => ensure_directory(&state_directory().join("kvist/logs")),
+            Self::Standalone => ensure_directory(&state_directory().join("logs")),
         }
     }
 
@@ -38,7 +38,7 @@ impl DiagnosticScope {
     pub fn sessions_directory(&self) -> Result<PathBuf, crate::Error> {
         match self {
             Self::Project(root) => ensure_directory(&root.join(".kvist/sessions")),
-            Self::Standalone => ensure_directory(&data_directory().join("kvist/sessions")),
+            Self::Standalone => ensure_directory(&data_directory().join("sessions")),
         }
     }
 
@@ -46,7 +46,7 @@ impl DiagnosticScope {
     pub fn transcripts_directory(&self) -> Result<PathBuf, crate::Error> {
         match self {
             Self::Project(root) => ensure_directory(&root.join(".kvist/transcripts")),
-            Self::Standalone => ensure_directory(&data_directory().join("kvist/transcripts")),
+            Self::Standalone => ensure_directory(&data_directory().join("transcripts")),
         }
     }
 
@@ -76,16 +76,19 @@ fn ensure_directory(path: &Path) -> Result<PathBuf, crate::Error> {
 /// Standalone diagnostic state root: `$XDG_STATE_HOME`, falling back to the
 /// absolute `HOME` base and finally the documented relative `sav` store.
 fn state_directory() -> PathBuf {
-    absolute_environment_path("XDG_STATE_HOME")
-        .or_else(|| absolute_environment_path("HOME").map(|home| home.join(".local/state")))
-        .unwrap_or_else(|| PathBuf::from("sav"))
+    standalone_directory("XDG_STATE_HOME", ".local/state")
 }
 
 /// Standalone diagnostic data root: `$XDG_DATA_HOME`, falling back to the
 /// absolute `HOME` base and finally the documented relative `sav` store.
 fn data_directory() -> PathBuf {
-    absolute_environment_path("XDG_DATA_HOME")
-        .or_else(|| absolute_environment_path("HOME").map(|home| home.join(".local/share")))
+    standalone_directory("XDG_DATA_HOME", ".local/share")
+}
+
+fn standalone_directory(xdg: &str, home_base: &str) -> PathBuf {
+    absolute_environment_path(xdg)
+        .or_else(|| absolute_environment_path("HOME").map(|home| home.join(home_base)))
+        .map(|base| base.join("kvist"))
         .unwrap_or_else(|| PathBuf::from("sav"))
 }
 

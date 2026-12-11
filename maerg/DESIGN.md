@@ -167,7 +167,10 @@ immutable artifact aliases. The broker opens package paths descriptor-relative
 without following links and uses bounded observations; it does not open
 administrative homes or grant dependency writes. Verification mounts the
 installed Node tree read-only at the workspace root so Node resolves it from
-nested components. Source-blind authoring omits the dependency namespace.
+nested components. For Cargo, intersect the declared local dependency closure
+with the filtered build projection of the selected checkout. A separate public
+API view admits only public Rustdoc HTML, with no source pages or build files
+and no external or local package source grants for the contract author.
 
 ## Contextual sandbox failures
 
@@ -250,6 +253,11 @@ lookup. The broker and trusted effect applier address only immediate files in
 the selected suite as `tests/<file>`. The Cargo verification projection selects
 suite files individually; source evidence and Git checkpoints exclude
 descendant suites from a parent's ownership.
+Run the fixed offline, locked `cargo doc --no-deps` command in the read-only
+verification projection. Expose eligible HTML only through the broker, never
+the target directory, generated source tree, or Cargo diagnostics. Keep the
+documentation attempt-local and reject changes to the admitted inputs during
+generation.
 
 For an architect handoff after a reconciled stall, supply only the flat-suite
 files named by the task along with approved intent and retained observations.
@@ -260,8 +268,11 @@ The Cargo verifier builds the component and the registered external integration
 target from read-only resources, using private build scratch. The external
 target consumes the crate as an ordinary downstream Rust crate. Named cases
 must run and pass; the full approved component suite must also pass.
-Verification failure in this lane blocks the task instead of giving the
-test author a repair turn that could alter the contract assertions. A separate
+Allow one source-blind correction for a located compile or parse error
+confined to the owned suite before tests execute. Provide only a validated
+Rust error code or a fixed parse/compile label and owned locations. Free-form
+compiler messages and excerpts stay in host diagnostics. Behavioral
+failure blocks the task without sending it back to the test author. A separate
 implementation follow-up fixes the component and rechecks the unchanged suite.
 Task evidence and checkpoints include the suite alongside normal component
 scopes. Historical completed task records remain intact.
