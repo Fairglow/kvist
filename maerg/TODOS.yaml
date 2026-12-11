@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:b8a441434cc3af5bf207d2c204fe6a73f9554d1a73c7abfe034ed6d393c79f09"
-  contract_revision: "sha256:7f85c188348be960f94e20348f97c27283b77398d7bc1546d199c4342e923add"
-  design_revision: "sha256:a163c2790ede85e3999a0d03ae98dfe7e9b389d3761f46744ba593d0216513cd"
+  requirements_revision: "sha256:5e69223bac4c8df7e01b015cf8cab0d10d3f9395b7d300c23e455da339d0b7e6"
+  contract_revision: "sha256:4dff8b52b9c3f57b73eb35baa381874e7e4684321ab59ad30373b12a84a5b723"
+  design_revision: "sha256:5a9398a4b06641f2fb2bfa90ede52b126479cf3900f42ae41897960373c4df13"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-10T11:11:40Z"
+    checked_at: "2026-12-11T10:03:32Z"
     stale_since: null
     causes: []
 tasks:
@@ -26,7 +26,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-12-09T21:00:27Z"
-      updated_at: "2026-12-10T17:10:09Z"
+      updated_at: "2026-12-11T10:04:56Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -129,7 +129,7 @@ tasks:
       - "task_commands::contract_gate::tests::selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-10T17:10:09Z"
+      updated_at: "2026-12-10T23:12:46Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -230,7 +230,7 @@ tasks:
       - "src/task_commands/contract_gate/recovery.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-09T14:14:45Z"
+      updated_at: "2026-12-10T23:24:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -333,7 +333,7 @@ tasks:
       - "inherited_rust_failures_defer_or_resume_verification_without_inference"
     timestamps:
       created_at: "2026-12-05T18:39:48Z"
-      updated_at: "2026-12-09T14:49:42Z"
+      updated_at: "2026-12-10T23:34:26Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -434,7 +434,7 @@ tasks:
       - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
-      updated_at: "2026-12-08T15:36:52Z"
+      updated_at: "2026-12-11T00:05:08Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -534,7 +534,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-08T15:36:52Z"
+      updated_at: "2026-12-11T10:04:56Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2389,7 +2389,7 @@ tasks:
       - "src/task_commands/checkpoint/inspection.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-08T15:36:52Z"
+      updated_at: "2026-12-11T10:04:56Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -6636,7 +6636,7 @@ tasks:
       - "task_commands::tests::verification_pause_requires_recovery_and_the_same_inputs"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-08T02:12:56Z"
+      updated_at: "2026-12-11T01:17:20Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7734,7 +7734,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-12-08T16:40:35Z"
+      updated_at: "2026-12-11T10:04:56Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7979,7 +7979,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-08T19:36:30Z"
+      updated_at: "2026-12-11T10:04:56Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8078,7 +8078,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-12-08T20:43:19Z"
+      updated_at: "2026-12-11T02:03:36Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

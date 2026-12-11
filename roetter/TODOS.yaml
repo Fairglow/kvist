@@ -360,10 +360,11 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-09T22:27:52Z"
+      updated_at: "2026-12-11T10:05:34Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "roetter-xdg-cache-source-review"
     item: "roetter-xdg-cache-routing"
     title: "Independent source review: roetter-xdg-cache-routing"

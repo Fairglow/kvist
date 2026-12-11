@@ -168,7 +168,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-12-10T11:12:26Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2262,7 +2262,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-10T11:12:26Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2360,7 +2360,7 @@ tasks:
     purpose: "Independently verify explicit selection of supervised external runtimes through its public interface."
     expected_outcome: "The public fixture verifies classification, capability refusal, cancellation, and launch evidence."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "sa-11-implement-code"
     requirements:
@@ -2372,8 +2372,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-10T11:12:26Z"
-      completed_at: null
+      updated_at: "2026-12-11T02:22:26Z"
+      completed_at: "2026-12-11T02:22:26Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -2385,7 +2385,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in explicit selection of supervised external runtimes."
     expected_outcome: "A source review records findings on runtime classification, capability admission, and lifecycle evidence and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "sa-11-write-tests"
     requirements:
@@ -2393,8 +2393,8 @@ tasks:
       - "REQUIREMENTS.md#Quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
-      completed_at: null
+      updated_at: "2026-12-11T02:27:13Z"
+      completed_at: "2026-12-11T02:27:13Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-11-security-audit"
@@ -2405,7 +2405,7 @@ tasks:
     purpose: "Ensure process-level containment claims match the actual Linux execution backend and do not rely on cooperative provider behavior."
     expected_outcome: "No unresolved high-confidence issue permits an external agent to exceed its declared outer boundary or forge completion evidence."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sa-11-source-review"
       - "sa-11-write-tests"
@@ -2414,8 +2414,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
-      completed_at: null
+      updated_at: "2026-12-11T02:34:23Z"
+      completed_at: "2026-12-11T02:34:23Z"
     blocked_reason: null
     recovery_state: null
   - id: "sa-11-compliance-review"
@@ -2434,10 +2434,11 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-08-30T07:05:12Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "sa-13-implement-code"
     item: "sa-13"
     title: "Implement brokered MCP host adapter"
@@ -2585,7 +2586,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-12-09T22:53:49Z"
+      updated_at: "2026-12-11T02:47:13Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3228,7 +3229,7 @@ tasks:
     purpose: "Assess the applicable security boundaries for Sav's documented Rust 1.95 minimum."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav's documented Rust 1.95 minimum."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "msrv-195-docs-align-source-review"
     requirements:
@@ -3236,8 +3237,8 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-12-10T11:12:26Z"
-      completed_at: null
+      updated_at: "2026-12-11T03:50:26Z"
+      completed_at: "2026-12-11T03:50:26Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3257,10 +3258,11 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "provider-timings-implement-code"
     item: "provider-timings"
     title: "implement_code: expose optional provider phase counts"
@@ -3299,7 +3301,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-27T10:59:04Z"
-      updated_at: "2026-12-10T11:12:26Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3402,7 +3404,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-09T23:18:11Z"
+      updated_at: "2026-12-11T04:06:39Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3504,7 +3506,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-10T11:12:26Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3606,7 +3608,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-10T11:12:26Z"
+      updated_at: "2026-12-11T04:16:59Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3762,15 +3764,15 @@ tasks:
     purpose: "Assess the applicable security boundaries for Sav diagnostic journal destinations."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav diagnostic journal destinations."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sav-runtime-routing-source-review"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-10T11:12:26Z"
-      completed_at: null
+      updated_at: "2026-12-11T04:29:52Z"
+      completed_at: "2026-12-11T04:29:52Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3789,7 +3791,8 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-RUNTIME-ROUTING"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-11T10:05:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
