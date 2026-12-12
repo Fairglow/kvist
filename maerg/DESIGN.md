@@ -1820,7 +1820,7 @@ of flag parsing, so Tab after `--` completes positionals only. Editor launch
 retries the transient Linux `ETXTBSY` ("text file busy") a bounded number of
 times before reporting it.
 
-### Markdown-first output and the Blad-rendered TUI
+### Structured command output and the Blad-rendered TUI
 
 **Settings refinement.** Use typed menu pages and an explicit navigation stack,
 not title-string dispatch. Store cursor, search text and stable entry identities
@@ -2004,10 +2004,12 @@ explicit truncation notices). Saturation is reported with an explicit
 dropped-event count; logging cannot block or draw over the terminal. Theme
 warnings use that same diagnostic route.
 
-Markdown presentation wraps command dispatch, preserving explicit machine
-routes. Status uses structured inspection/queue facts rather than parsing its
-legacy box drawing. JSON reports project recursively into headings, tables,
-lists and decoded Markdown report bodies; unknown metadata is retained.
+Captured commands select JSON before dispatch. In Bark, subprocess stdout
+carries newline-framed response objects, including structured failures; stderr
+holds diagnostics. Direct JSON invocations report failures on stderr instead.
+The full-screen host redacts decoded values before serializing them as YAML;
+malformed stdout is a capture failure, never a successful text fallback. Local
+shell commands and parser help use structured responses too.
 Blad receives the complete bounded viewport document and host width/theme.
 Only renderer-produced SGR is decoded into ratatui styles; child terminal
 controls are made inert before persistence/rendering.
@@ -2036,18 +2038,11 @@ keeps ratatui's reset color. The transcript panel is a top-only panel with a
 proportional scrollbar on its right edge that tracks the current window into
 the full per-component transcript.
 
-**Markdown output layer.** Every command produces a well-formed Markdown
-document as its canonical result. The command's existing report builders are
-retained as the source of that document: the status overview, the `tasks`
-table, the blocked/awaiting-decision reasons, and the stale-document revision
-details are emitted as Markdown (headings, tables, lists, fenced code) rather
-than as pre-formatted plain text. The TUI then renders each document with the
-`blad` `MarkdownRenderer` (the same library `skott` embeds), so tables,
-diagrams, math, and code blocks display with full fidelity. The renderer is a
-pure function of its inputs plus the theme, width, and panel background, so
-styled and plain output remain unit-testable without a terminal. The stable
-`status --format text` and `--format json` report forms are unchanged, so
-scripts are unaffected.
+**Response presentation.** Store complete YAML responses in collision-free
+`yaml+markdown` fences in the existing transcript. Blad projects nominated prose
+fields within those blocks. The line editor uses the same projection outside
+the full-screen host. Keep code, command strings, logs and other literal fields
+out of Markdown parsing. Scripts can consume the compact JSON directly.
 
 **Scoped status.** Resolve one project and optional exact component before
 rendering, using existing project/context normalization and discovery. Keep
@@ -2071,7 +2066,7 @@ Native text/JSON serialization stays unchanged apart from deliberate filtering.
 
 **Transcript persistence and splitting.** The transcript is a bounded on-screen
 window over a durable, per-component, disk-persisted record under the
-component's `.kvist/` state directory. Each command and its rendered Markdown
+component's `.kvist/` state directory. Each command and its YAML response
 output are appended to the record. The record is unlimited in size and splits
 into successive numbered files when one grows past a bound, so a long session
 never loses history. The on-screen panel shows a window over the current file

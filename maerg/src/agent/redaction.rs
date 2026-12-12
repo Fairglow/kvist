@@ -58,11 +58,11 @@ impl StreamRedactor {
         self.scan(true)
     }
 
-    pub(super) fn emit_to_stdout(text: &str) {
+    pub(super) fn emit_progress(text: &str) {
         if !text.is_empty() {
-            let mut stdout = io::stdout().lock();
-            let _ = stdout.write_all(text.as_bytes());
-            let _ = stdout.flush();
+            let mut stderr = io::stderr().lock();
+            let _ = stderr.write_all(text.as_bytes());
+            let _ = stderr.flush();
         }
     }
 }

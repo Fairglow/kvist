@@ -87,7 +87,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
         );
     }
     let stub = dir.path().join("stub-skott");
-    std::fs::write(&stub, "#!/bin/sh\nif [ \"$1\" != --headless ]; then\n  printf 'Interactive fixture prompt\\n'\n  exit 0\nfi\nprintf '%s\\n' '{\"report\":\"# Agent report\\n\\n**Readable** output.\\n\\n| Key | Value |\\n|---|---|\\n| mode | test |\",\"decision_required\":false}'\nread answer || :\nprintf 'Accepted default\\n'\nprintf '\\033]52;c;inert\\007' >&2\n").unwrap();
+    std::fs::write(&stub, "#!/bin/sh\nif [ \"$1\" != --headless ]; then\n  printf 'Interactive fixture prompt\\n'\n  exit 0\nfi\nprintf '%s\\n' '{\"report\":\"# Agent report\\n\\n**Readable** output.\\n\\n| Key | Value |\\n|---|---|\\n| mode | test |\",\"decision_required\":false}'\nread answer || :\nprintf '%s\\n' '{\"message\":\"Accepted default\"}'\nprintf '\\033]52;c;inert\\007' >&2\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
     let user_config = dir.path().join("user-config/kvist");
     std::fs::create_dir_all(&user_config).unwrap();
@@ -217,18 +217,23 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     std::thread::sleep(Duration::from_millis(150));
     write(&pty.master, b"\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("no ready task")
+        let stored = transcript(&component);
+        stored.contains("Command finished") || stored.contains("Command failed")
     });
-    wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("Command finished")
-    });
-    write(&pty.master, b"prompt \"fixture markdown\"\r").unwrap();
+    let stored = transcript(&component);
+    assert!(stored.contains("ready_task_id: null"), "{stored}");
+    write(
+        &pty.master,
+        b"prompt --allow-host-execution \"fixture markdown\"\r",
+    )
+    .unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).contains("Foreground command: exit status: 0")
     });
     write(&pty.master, b"kvist --json prompt \"fixture markdown\"\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains(r##""report":"# Agent report\n\n**Readable** output."##)
+        let stored = transcript(&component);
+        stored.contains("decision_required: false") && stored.contains("**Readable** output.")
     });
     // The prompt child is waiting on Kvist stdin. Switch views through the
     // live menu without answering it, then use F4 to return to the command.
@@ -290,9 +295,9 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
             .contains("profile = \"fixture-b\"")
     );
     escape(&pty.master, 3);
-    write(&pty.master, b"prompt --json --file -\r").unwrap();
+    write(&pty.master, b"prompt --file -\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("prompt --json --file -")
+        transcript(&component).contains("prompt --file -")
     });
     write(&pty.master, b"stdin prompt body\r\x04").unwrap();
     wait_for(&pty.master, &mut output, || {
@@ -307,7 +312,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 6
     });
-    assert!(transcript(&component).contains("## Component: .\n"));
+    assert!(transcript(&component).contains("format_version: 1"));
     assert!(
         std::fs::read_to_string(component.join(".kvist/transcript/commands.json"))
             .unwrap()
@@ -319,7 +324,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     });
     write(&pty.master, b"status\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(dir.path()).contains("| Component | State | Artifacts | Tasks | Next action |")
+        transcript(dir.path()).contains("root_artifacts:")
     });
     wait_for(&pty.master, &mut output, || {
         transcript(dir.path()).contains("Command finished")
@@ -357,27 +362,27 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     write(&pty.master, b"recover . run --archive\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         let stored = transcript(&component);
-        stored.contains("**To apply this recovery**")
+        stored.contains("apply_command: kvist recover")
             && stored.contains("**Command finished**: `recover run` (exit status: 0)")
     });
     assert_eq!(std::fs::read(&ledger).unwrap(), original);
     let preview = transcript(&component);
     let apply = preview
         .lines()
-        .find(|line| line.starts_with("kvist recover . run --archive --approve sha256:"))
+        .find_map(|line| line.trim_start().strip_prefix("apply_command: "))
         .unwrap();
     write(&pty.master, format!("{apply}\r").as_bytes()).unwrap();
     wait_for(&pty.master, &mut output, || {
         let stored = transcript(&component);
-        let result = stored.rsplit("# Recovery preview").next().unwrap();
+        let result = stored.rsplit("state: preview").next().unwrap();
         assert!(!result.contains("**Command failed**"), "{result}");
-        result.contains("# Recovery applied") && result.contains("**Command finished**")
+        result.contains("state: applied") && result.contains("**Command finished**")
     });
     assert!(!ledger.exists());
     assert_eq!(std::fs::read(component.join("TODOS.yaml")).unwrap(), queue);
     write(&pty.master, b"recover . run\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(&component).contains("# No retained run")
+        transcript(&component).contains("state: no_retained_run")
     });
     write(&pty.master, b"\x1b[5~").unwrap();
     std::thread::sleep(Duration::from_millis(100));
@@ -401,7 +406,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     let stored = transcript(&component);
     assert!(stored.contains("task next ."), "{stored}");
     assert!(
-        stored.contains("```json") && stored.contains("| Key | Value |"),
+        stored.contains("```yaml+markdown") && stored.contains("| Key | Value |"),
         "{stored}"
     );
     assert!(!stored.contains('\x1b'), "{stored}");

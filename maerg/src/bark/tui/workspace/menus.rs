@@ -414,7 +414,7 @@ impl Workspace {
             if cancel {
                 self.authored_prompt.take();
                 self.pending_page = None;
-                self.append("\n\nOperation cancelled.\n")?;
+                self.append_response(crate::cli::cancelled_response())?;
             }
             return Ok(());
         }
@@ -482,7 +482,7 @@ impl Workspace {
                     self.authored_prompt.take();
                     self.pending_page = None;
                     self.back();
-                    self.append("\n\nOperation cancelled.\n")?;
+                    self.append_response(crate::cli::cancelled_response())?;
                 }
                 _ => {
                     self.overlay = Some(Overlay::Confirm {
@@ -508,7 +508,7 @@ impl Workspace {
                     KeyCode::Char('n' | 'N') | KeyCode::Enter => Some("n"),
                     KeyCode::Esc => {
                         self.back();
-                        self.append("\n\nOperation cancelled.\n")?;
+                        self.append_response(crate::cli::cancelled_response())?;
                         return Ok(());
                     }
                     _ => {
@@ -525,9 +525,7 @@ impl Workspace {
                         self.start_task_run(arguments, progress)?;
                     } else {
                         self.back();
-                        self.append(
-                            "\n\nTask run cancelled; execution policy was not approved.\n",
-                        )?;
+                        self.append_response(crate::cli::run_policy_cancelled_response())?;
                     }
                 } else {
                     self.overlay = Some(Overlay::RunPolicy {

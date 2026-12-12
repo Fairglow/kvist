@@ -1037,10 +1037,8 @@ fn local_builtin_fallback_is_disclosed_without_user_configuration_only_when_defa
     assert_eq!(data["profile"]["fallback"]["source"]["scope"], "built-in");
     assert_eq!(data["profile"]["fallback"]["model"], "claude-default");
     assert!(
-        data["output"]
-            .as_str()
-            .unwrap()
-            .contains("Removal exposes fallback")
+        data.get("output").is_none(),
+        "no duplicate prose copy of the profile"
     );
     fs::write(
         &path,

@@ -108,3 +108,39 @@ fn invalid_component_documents_return_structured_json_failure() {
             .is_some_and(|items| !items.is_empty())
     );
 }
+
+#[test]
+fn json_help_and_argument_errors_preserve_exit_and_stream_contract() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kvist"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = run(&["--json", "task", "--help"]);
+    assert!(help.status.success() && help.stderr.is_empty());
+    let response: serde_json::Value = serde_json::from_slice(&help.stdout).unwrap();
+    assert_eq!(response["command"], "help");
+    assert!(response["usage"].as_str().unwrap().contains("kvist task"));
+    let error = run(&["--json", "not-a-command"]);
+    assert_eq!(error.status.code(), Some(2));
+    assert!(error.stdout.is_empty());
+    let response: serde_json::Value = serde_json::from_slice(&error.stderr).unwrap();
+    assert_eq!(response["kind"], "arguments");
+}
+
+#[test]
+fn json_paths_round_trip_control_characters_and_quotes() {
+    let temp = TempDir::new().unwrap();
+    let project = temp.path().join("a\t\"b\\c\nd");
+    std::fs::create_dir(&project).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
+        .args(["--json", "init"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["project_path"], project.to_str().unwrap());
+    assert_eq!(response["outcome"], "initialized");
+}

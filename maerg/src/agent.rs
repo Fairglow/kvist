@@ -593,8 +593,8 @@ pub(crate) fn isolated_model_failure(error: &KvistError) -> bool {
         )
 }
 
-/// Runs one streaming attempt, relaying redacted text deltas to standard
-/// output, and reports whether any model progress was published.
+/// Runs one streaming attempt, relaying redacted text deltas as diagnostics,
+/// and reports whether any model progress was published.
 ///
 /// Published partials remain provisional; the retry owner must explicitly
 /// discard them before another request. Incomplete proposals are never applied.
@@ -618,7 +618,7 @@ fn run_stream_attempt<T: ModelTransport>(
                     eprintln!();
                     printed_text_newline = true;
                 }
-                StreamRedactor::emit_to_stdout(&chunk);
+                StreamRedactor::emit_progress(&chunk);
             }
         }
         Ok(())
@@ -629,7 +629,7 @@ fn run_stream_attempt<T: ModelTransport>(
         if is_tty && !printed_text_newline {
             eprintln!();
         }
-        StreamRedactor::emit_to_stdout(&tail);
+        StreamRedactor::emit_progress(&tail);
     }
     (turn, emitted)
 }

@@ -581,170 +581,176 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
             declined_phase = Some(phase);
         }
         let refused = fresh.contains("execution policy was not approved");
-        let next: Option<&[u8]> = match phase {
-            0 if output.contains("Kvist Interactive Workspace Shell") => {
-                assert!(output.contains("Branch:"), "banner: {output}");
-                assert!(output.contains("Component:  . (root)"), "banner: {output}");
-                assert!(output.contains("Ctrl+L clear"), "banner: {output}");
-                assert!(
-                    output.contains('╭') && output.contains('╰'),
-                    "banner: {output}"
-                );
-                Some(b"help\r")
-            }
-            1 if fresh.contains("Kvist Help") => {
-                assert!(output.contains("kvist ❯"), "prompt: {output}");
-                Some(b"kvist cd .\r")
-            }
-            2 if commands.contains(&"kvist cd .") => Some(b"task run "),
-            // This must appear before Enter, without a prior task command in
-            // history. A later journal assertion proves it was real buffer text.
-            3 if fresh.contains("task run . ") => Some(b"\t"),
-            4 if fresh.contains("prefill-test") => Some(b"\r"),
-            5 if fresh.contains("task run . prefill-test") => Some(b"\r"),
-            6 if refused && commands.contains(&"task run . prefill-test") => {
-                assert!(!fresh.contains("Run suggested"), "{fresh}");
-                assert_policy_refusal("task run . prefill-test");
-                Some(b"component validate ")
-            }
-            7 if fresh.contains("component validate . ") => Some(b"\x17"),
-            8 if phase_time.elapsed() >= Duration::from_millis(200) => {
-                assert!(!fresh.contains("component validate . "), "{fresh}");
-                Some(b"\"other folder\"\r")
-            }
-            9 if commands.contains(&"component validate \"other folder\"") => Some(b"\x1b[A"),
-            10 if fresh.contains("component validate \"other folder\"") => Some(b"\r"),
-            11 if commands
-                .iter()
-                .filter(|command| **command == "component validate \"other folder\"")
-                .count()
-                == 2 =>
-            {
-                Some(b"\x1b[200~component validate --json \x1b[201~")
-            }
-            12 if fresh.contains("component validate --json . ") => Some(b"\x03"),
-            13 if fresh.contains("^C") => Some(b"cd \"other folder\"\r"),
-            14 if commands.contains(&"cd \"other folder\"") => Some(b"component validate "),
-            15 if fresh.contains("component validate \"other folder\" ") => Some(b"\r"),
-            16 if commands
-                .iter()
-                .filter(|command| **command == "component validate \"other folder\"")
-                .count()
-                == 3 =>
-            {
-                Some(b"cd .\r")
-            }
-            17 if commands
-                .iter()
-                .filter(|command| **command == "cd .")
-                .count()
-                == 1 =>
-            {
-                Some(b"cd ./-component\r")
-            }
-            18 if commands.contains(&"cd ./-component") => Some(b"task run "),
-            19 if fresh.contains("task run ./-component ") => Some(b"\t"),
-            20 if fresh.contains("dash-prefill-test") => Some(b"\r"),
-            21 if fresh.contains("task run ./-component dash-prefill-test") => Some(b"\r"),
-            22 if refused && commands.contains(&"task run ./-component dash-prefill-test") => {
-                assert_policy_refusal("task run ./-component dash-prefill-test");
-                assert_eq!(
-                    std::fs::read_to_string(&queues.child_path).unwrap(),
-                    queues.child_before
-                );
-                Some(b"cd .\r")
-            }
-            23 if commands
-                .iter()
-                .filter(|command| **command == "cd .")
-                .count()
-                == 2 =>
-            {
-                Some(absolute_input.as_slice())
-            }
-            24 if refused && commands.contains(&absolute_command.as_str()) => {
-                assert_policy_refusal(&absolute_command);
-                Some(b"task run\r")
-            }
-            25 if refused && commands.contains(&"task run .") => {
-                assert!(!fresh.contains("Run suggested"), "{fresh}");
-                assert_policy_refusal("task run .");
-                assert_eq!(
-                    std::fs::read_to_string(&queues.root_path).unwrap(),
-                    queues.root_before
-                );
-                Some(b"decision ")
-            }
-            26 if fresh.contains("decision . ") => Some(b"\r"),
-            27 if commands.contains(&"decision .") && fresh.contains("No tasks are paused.") => {
-                assert!(!fresh.contains("Select component"), "{fresh}");
-                Some(b"cd ./-component\r")
-            }
-            28 if commands
-                .iter()
-                .filter(|command| **command == "cd ./-component")
-                .count()
-                == 2 =>
-            {
-                Some(b"decision ")
-            }
-            29 if fresh.contains("decision ./-component ") => Some(b"\r"),
-            30 if commands.contains(&"decision ./-component")
-                && fresh.contains("No tasks are paused.") =>
-            {
-                Some(b"decision ")
-            }
-            31 if fresh.contains("decision ./-component ") => Some(b"do \t"),
-            32 if fresh.contains("--help") && fresh.contains("--json") => {
-                assert!(!fresh.contains("Approve exact"), "stale response: {fresh}");
-                Some(b"1")
-            }
-            33 if fresh.contains("decision ./-component do 1") => Some(b"\r"),
-            34 if commands.contains(&"decision ./-component do 1")
-                && (fresh.to_ascii_lowercase().contains("error")
-                    || fresh.to_ascii_lowercase().contains("failed")) =>
-            {
-                assert_eq!(
-                    std::fs::read_to_string(&queues.child_path).unwrap(),
-                    queues.child_before
-                );
-                assert!(!fresh.contains("[Y/n]"), "{fresh}");
-                Some(b"status")
-            }
-            35 if fresh.contains("status ./-component ") => Some(b"\r"),
-            36 if commands.contains(&"status ./-component") => Some(b"cd "),
-            37 if phase_time.elapsed() >= Duration::from_millis(200) => {
-                assert!(!fresh.contains("cd ./-component"), "{fresh}");
-                Some(b"\r")
-            }
-            38 if commands.contains(&"cd") => {
-                assert!(
-                    entries.iter().any(
+        let next: Option<&[u8]> =
+            match phase {
+                0 if output.contains("Kvist Interactive Workspace Shell") => {
+                    assert!(output.contains("Branch:"), "banner: {output}");
+                    assert!(output.contains("Component:  . (root)"), "banner: {output}");
+                    assert!(output.contains("Ctrl+L clear"), "banner: {output}");
+                    assert!(
+                        output.contains('╭') && output.contains('╰'),
+                        "banner: {output}"
+                    );
+                    Some(b"help\r")
+                }
+                1 if fresh.contains("command: help") => {
+                    assert!(output.contains("kvist ❯"), "prompt: {output}");
+                    Some(b"kvist cd .\r")
+                }
+                2 if commands.contains(&"kvist cd .") => Some(b"task run "),
+                // This must appear before Enter, without a prior task command in
+                // history. A later journal assertion proves it was real buffer text.
+                3 if fresh.contains("task run . ") => Some(b"\t"),
+                4 if fresh.contains("prefill-test") => Some(b"\r"),
+                5 if fresh.contains("task run . prefill-test") => Some(b"\r"),
+                6 if refused && commands.contains(&"task run . prefill-test") => {
+                    assert!(!fresh.contains("Run suggested"), "{fresh}");
+                    assert_policy_refusal("task run . prefill-test");
+                    Some(b"component validate ")
+                }
+                7 if fresh.contains("component validate . ") => Some(b"\x17"),
+                8 if phase_time.elapsed() >= Duration::from_millis(200) => {
+                    assert!(!fresh.contains("component validate . "), "{fresh}");
+                    Some(b"\"other folder\"\r")
+                }
+                9 if commands.contains(&"component validate \"other folder\"") => Some(b"\x1b[A"),
+                10 if fresh.contains("component validate \"other folder\"") => Some(b"\r"),
+                11 if commands
+                    .iter()
+                    .filter(|command| **command == "component validate \"other folder\"")
+                    .count()
+                    == 2 =>
+                {
+                    Some(b"\x1b[200~component validate --json \x1b[201~")
+                }
+                12 if fresh.contains("component validate --json . ") => Some(b"\x03"),
+                13 if fresh.contains("^C") => Some(b"cd \"other folder\"\r"),
+                14 if commands.contains(&"cd \"other folder\"") => Some(b"component validate "),
+                15 if fresh.contains("component validate \"other folder\" ") => Some(b"\r"),
+                16 if commands
+                    .iter()
+                    .filter(|command| **command == "component validate \"other folder\"")
+                    .count()
+                    == 3 =>
+                {
+                    Some(b"cd .\r")
+                }
+                17 if commands
+                    .iter()
+                    .filter(|command| **command == "cd .")
+                    .count()
+                    == 1 =>
+                {
+                    Some(b"cd ./-component\r")
+                }
+                18 if commands.contains(&"cd ./-component") => Some(b"task run "),
+                19 if fresh.contains("task run ./-component ") => Some(b"\t"),
+                20 if fresh.contains("dash-prefill-test") => Some(b"\r"),
+                21 if fresh.contains("task run ./-component dash-prefill-test") => Some(b"\r"),
+                22 if refused && commands.contains(&"task run ./-component dash-prefill-test") => {
+                    assert_policy_refusal("task run ./-component dash-prefill-test");
+                    assert_eq!(
+                        std::fs::read_to_string(&queues.child_path).unwrap(),
+                        queues.child_before
+                    );
+                    Some(b"cd .\r")
+                }
+                23 if commands
+                    .iter()
+                    .filter(|command| **command == "cd .")
+                    .count()
+                    == 2 =>
+                {
+                    Some(absolute_input.as_slice())
+                }
+                24 if refused && commands.contains(&absolute_command.as_str()) => {
+                    assert_policy_refusal(&absolute_command);
+                    Some(b"task run\r")
+                }
+                25 if refused && commands.contains(&"task run .") => {
+                    assert!(!fresh.contains("Run suggested"), "{fresh}");
+                    assert_policy_refusal("task run .");
+                    assert_eq!(
+                        std::fs::read_to_string(&queues.root_path).unwrap(),
+                        queues.root_before
+                    );
+                    Some(b"decision ")
+                }
+                26 if fresh.contains("decision . ") => Some(b"\r"),
+                27 if commands.contains(&"decision .") && fresh.contains("paused_tasks: []") => {
+                    assert!(!fresh.contains("Select component"), "{fresh}");
+                    Some(b"cd ./-component\r")
+                }
+                28 if commands
+                    .iter()
+                    .filter(|command| **command == "cd ./-component")
+                    .count()
+                    == 2 =>
+                {
+                    Some(b"decision ")
+                }
+                29 if fresh.contains("decision ./-component ") => Some(b"\r"),
+                30 if commands.contains(&"decision ./-component")
+                    && fresh.contains("paused_tasks: []") =>
+                {
+                    Some(b"decision ")
+                }
+                31 if fresh.contains("decision ./-component ") => Some(b"do \t"),
+                32 if fresh.contains("--help") && fresh.contains("--json") => {
+                    assert!(!fresh.contains("Approve exact"), "stale response: {fresh}");
+                    Some(b"1")
+                }
+                33 if fresh.contains("decision ./-component do 1") => Some(b"\r"),
+                34 if commands.contains(&"decision ./-component do 1")
+                    && (fresh.to_ascii_lowercase().contains("error")
+                        || fresh.to_ascii_lowercase().contains("failed")) =>
+                {
+                    assert_eq!(
+                        std::fs::read_to_string(&queues.child_path).unwrap(),
+                        queues.child_before
+                    );
+                    assert!(!fresh.contains("[Y/n]"), "{fresh}");
+                    Some(b"status")
+                }
+                35 if fresh.contains("status ./-component ") => Some(b"\r"),
+                36 if commands.contains(&"status ./-component") => Some(b"cd "),
+                37 if phase_time.elapsed() >= Duration::from_millis(200) => {
+                    assert!(!fresh.contains("cd ./-component"), "{fresh}");
+                    Some(b"\r")
+                }
+                38 if commands.contains(&"cd") => {
+                    assert!(entries.iter().any(
                         |entry| entry["command"] == "cd" && entry["result"] == "exit status: 0"
-                    )
-                );
-                Some(b"status\r")
-            }
-            39 if commands.contains(&"status")
-                && fresh.contains("Artifacts")
-                && fresh.contains("Next action") =>
-            {
-                Some(b"cd ./-component\r")
-            }
-            40 if commands.iter().filter(|c| **c == "cd ./-component").count() == 3 => {
-                Some(b"kvist tasks --all --json\r")
-            }
-            41 if commands.contains(&"kvist tasks --all --json") && fresh.contains(&tasks) => {
-                Some(b"recover --all --json\r")
-            }
-            42 if commands.contains(&"recover --all --json") && fresh.contains(&recovery) => {
-                Some(b"kvist --json recover --all\r")
-            }
-            43 if commands.contains(&"kvist --json recover --all") && fresh.contains(&recovery) => {
-                Some(b"kvist quit\r")
-            }
-            _ => None,
-        };
+                    ));
+                    Some(b"status\r")
+                }
+                39 if commands.contains(&"status")
+                    && fresh.contains("root_artifacts:")
+                    && fresh.contains("guidance:") =>
+                {
+                    Some(b"cd ./-component\r")
+                }
+                40 if commands.iter().filter(|c| **c == "cd ./-component").count() == 3 => {
+                    Some(b"kvist tasks --all --json\r")
+                }
+                41 if commands.contains(&"kvist tasks --all --json")
+                    && fresh.contains("command: tasks")
+                    && fresh.contains("dash-prefill-test") =>
+                {
+                    Some(b"recover --all --json\r")
+                }
+                42 if commands.contains(&"recover --all --json")
+                    && fresh.contains("state: no_retained_run") =>
+                {
+                    Some(b"kvist --json recover --all\r")
+                }
+                43 if commands.contains(&"kvist --json recover --all")
+                    && fresh.contains("state: no_retained_run") =>
+                {
+                    Some(b"kvist quit\r")
+                }
+                _ => None,
+            };
         if let Some(input) = next {
             phase += 1;
             phase_start = output.len();

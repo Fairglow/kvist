@@ -184,14 +184,14 @@ pub(super) fn stage_with(
     let actions = engine::shortcuts::plan(&context, &plan)?;
     Ok(Output {
         message: format!(
-            "{}\n\nReview the schedule above or revise your idea and stage another plan. Staging changed no controlled files.{}",
-            bounded_read(&plan_path)?,
-            engine::shortcuts::markdown(component, &actions)
+            "{}\n\nReview the schedule above or revise your idea and stage another plan. Staging changed no controlled files.",
+            bounded_read(&plan_path)?
         ),
         markdown_path: Some(plan_path),
         plan_id: Some(plan.id),
         approval: Some(plan.approval),
         actions,
+        details: None,
     })
 }
 
@@ -218,6 +218,7 @@ pub(crate) fn apply(
         plan_id: Some(plan.id),
         approval: Some(plan.approval),
         actions: Vec::new(),
+        details: None,
     })
 }
 

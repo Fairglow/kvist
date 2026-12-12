@@ -508,6 +508,14 @@ pub enum KvistError {
         /// Complete JSON object written without a plain-text error prefix.
         output: String,
     },
+    /// A command-boundary response addressed to a JSON consumer.
+    #[error("{source}")]
+    JsonResponse {
+        /// Preserve the underlying error and its exit status.
+        source: Box<Self>,
+        /// Whether a shell host owns stdout for both successes and failures.
+        shell: bool,
+    },
     /// A component intent document is not a regular file.
     #[error("component document `{path}` must be a regular file")]
     ComponentDocumentNotFile {
@@ -946,13 +954,47 @@ impl KvistError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::ArgumentParsing(error) => error.exit_code() as u8,
+            Self::JsonResponse { source, .. } => source.exit_code(),
             _ => 1,
+        }
+    }
+
+    pub(crate) fn response(&self) -> serde_json::Value {
+        use clap::error::ErrorKind;
+        use serde_json::json;
+
+        match self {
+            Self::ArgumentParsing(error) if error.kind() == ErrorKind::DisplayHelp => {
+                json!({"status": "success", "command": "help", "usage": error.to_string()})
+            }
+            Self::ArgumentParsing(error) if error.kind() == ErrorKind::DisplayVersion => {
+                json!({"status": "success", "command": "version", "version": env!("CARGO_PKG_VERSION")})
+            }
+            Self::ArgumentParsing(error) => {
+                json!({"status": "error", "kind": "arguments", "usage": error.to_string()})
+            }
+            Self::JsonCommandFailure { output } => match serde_json::from_str(output) {
+                Ok(value) => value,
+                Err(error) => json!({
+                    "status": "error", "error": format!("could not encode command failure: {error}")
+                }),
+            },
+            Self::JsonResponse { source, .. } => source.response(),
+            _ => json!({"status": "error", "error": self.to_string()}),
         }
     }
 
     /// Writes this error using the parser's output policy when applicable.
     pub fn print(&self) -> io::Result<()> {
         match self {
+            Self::JsonResponse { source, shell } => {
+                let response = source.response();
+                if *shell || source.exit_code() == 0 {
+                    writeln!(io::stdout().lock(), "{response}")
+                } else {
+                    writeln!(io::stderr().lock(), "{response}")
+                }
+            }
             Self::ArgumentParsing(error) => {
                 if error.kind() == clap::error::ErrorKind::DisplayVersion {
                     return error.print();

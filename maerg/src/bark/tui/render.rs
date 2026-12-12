@@ -168,6 +168,7 @@ pub(super) fn markdown(
         let mut renderer = blad::MarkdownRenderer::with_options(blad::RenderOptions {
             theme,
             palette: Some(palette),
+            yaml_markdown_fields: crate::bark::response::markdown_fields(),
             ..Default::default()
         });
         renderer.set_width(Some(usize::from(width.max(1))));

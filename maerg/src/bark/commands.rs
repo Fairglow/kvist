@@ -122,23 +122,32 @@ pub(super) fn resolve_focus(project: &ProjectContext, component: Option<&Path>) 
     })
 }
 
-pub(super) fn focus_output(focus: &Focus, structured: bool) -> CommandOutput {
+pub(super) fn focus_response(focus: &Focus) -> serde_json::Value {
+    json!({
+        "status": "success", "command": "cd",
+        "result": {
+            "component": focus.component.as_deref().map(Path::to_string_lossy),
+            "directory": focus.directory.to_string_lossy()
+        }
+    })
+}
+
+fn focus_output(focus: &Focus, structured: bool) -> CommandOutput {
+    if structured {
+        return CommandOutput::message(focus_response(focus).to_string());
+    }
     let label = focus
         .component
         .as_deref()
         .map_or_else(|| "(project)".into(), |path| path.display().to_string());
-    output(
-        structured,
-        "cd",
-        format!("Component: {label}"),
-        json!({
-            "component": focus.component, "directory": focus.directory
-        }),
-    )
+    CommandOutput::message(format!("Component: {label}"))
 }
 
 pub(crate) fn execute(command: UtilityCommand, structured: bool) -> Result<CommandOutput> {
     match command {
+        UtilityCommand::Exit if structured => Ok(CommandOutput::message(
+            json!({"status": "success", "command": "exit"}).to_string(),
+        )),
         UtilityCommand::Exit => Ok(CommandOutput::none()),
         UtilityCommand::Cd { component } => {
             let project = ProjectContext::resolve(None)?;

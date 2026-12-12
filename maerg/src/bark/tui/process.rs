@@ -12,7 +12,7 @@ use clap::CommandFactory;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
-const STREAM_BYTES: usize = 16_777_216;
+use crate::bark::response;
 
 pub(super) enum Output {
     Text { stderr: bool, text: String },
@@ -125,6 +125,7 @@ impl Running {
         authored_prompt: Option<String>,
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
+        command.env(response::SHELL_RESPONSE, "1");
         command.env_remove(crate::workspace_feed::ENV);
         if let Some(path) = feed {
             command.env(crate::workspace_feed::ENV, path);
@@ -269,12 +270,12 @@ impl Drop for Running {
     }
 }
 
-/// Reassembles report JSON without mistaking chunk boundaries for documents.
+/// Reassembles response records and keeps diagnostic text out of the protocol.
 pub(super) struct Stream {
     pending: String,
     redactions: Vec<String>,
     redactor: crate::agent::redaction::StreamRedactor,
-    structured: bool,
+    responses: bool,
 }
 
 /// Render a captured line with terminal carriage-return semantics.
@@ -319,78 +320,60 @@ impl Default for Stream {
 }
 
 impl Stream {
-    pub(super) fn with_redactions(redactions: Vec<String>, structured: bool) -> Self {
+    pub(super) fn with_redactions(redactions: Vec<String>, responses: bool) -> Self {
         let redactor = crate::agent::redaction::StreamRedactor::new(&redactions);
         Self {
             pending: String::new(),
             redactions,
             redactor,
-            structured,
+            responses,
         }
     }
 
     pub(super) fn push(&mut self, text: &str) -> io::Result<String> {
-        if self.pending.len() + text.len() > STREAM_BYTES {
-            return Err(io::Error::other(
-                "one command output record exceeds the 16-MiB presentation limit; inspect the retained task log",
-            ));
-        }
-        self.pending.push_str(text);
         let mut output = String::new();
-        loop {
-            if matches!(self.pending.trim_start().chars().next(), Some('{' | '[')) {
-                let mut stream = serde_json::Deserializer::from_str(&self.pending)
-                    .into_iter::<serde_json::Value>();
-                match stream.next() {
-                    Some(Ok(value)) => {
-                        let end = stream.byte_offset();
-                        let record: String = self.pending.drain(..end).collect();
-                        if self.structured {
-                            output.push_str(&crate::presentation::structured_report(
-                                &record,
-                                value,
-                                &self.redactions,
-                            ));
-                        } else {
-                            output.push_str(&crate::presentation::report_redacted(
-                                &record,
-                                &self.redactions,
-                            ));
-                        }
-                        output.push_str("\n\n");
-                        continue;
-                    }
-                    Some(Err(error)) if error.is_eof() => break,
-                    _ => {}
-                }
+        for piece in text.split_inclusive('\n') {
+            if self.pending.len() + piece.len() > response::MAX_BYTES {
+                return Err(response::too_large());
             }
-            let Some(end) = self.pending.find('\n') else {
-                break;
-            };
-            let line: String = self.pending.drain(..=end).collect();
-            output.push_str(&crate::presentation::report_redacted(
-                &collapse_cr(&line),
-                &self.redactions,
-            ));
+            self.pending.push_str(piece);
+            if piece.ends_with('\n') {
+                output.push_str(&self.complete_record()?);
+            }
         }
-        Ok(self.redactor.absorb(&output))
+        Ok(diagnostic_or_response(output, self.responses))
     }
 
-    pub(super) fn flush(&mut self, finished: bool) -> String {
-        if !finished
-            && matches!(self.pending.trim_start().chars().next(), Some('{' | '['))
-            && serde_json::from_str::<serde_json::Value>(&self.pending)
-                .is_err_and(|error| error.is_eof())
-        {
-            return String::new();
-        }
+    fn complete_record(&mut self) -> io::Result<String> {
         let pending = std::mem::take(&mut self.pending);
-        let output = crate::presentation::report_redacted(&collapse_cr(&pending), &self.redactions);
-        let mut output = self.redactor.absorb(&output);
-        if finished {
+        if self.responses {
+            response::document(response::parse(pending.as_bytes())?, &self.redactions)
+        } else {
+            Ok(self.redactor.absorb(&collapse_cr(&pending)))
+        }
+    }
+
+    pub(super) fn flush(&mut self, finished: bool) -> io::Result<String> {
+        if self.responses && !finished {
+            return Ok(String::new());
+        }
+        let mut output = if self.pending.is_empty() {
+            String::new()
+        } else {
+            self.complete_record()?
+        };
+        if finished && !self.responses {
             output.push_str(&self.redactor.finish());
         }
+        Ok(diagnostic_or_response(output, self.responses))
+    }
+}
+
+fn diagnostic_or_response(output: String, responses: bool) -> String {
+    if responses || output.is_empty() {
         output
+    } else {
+        format!("\n\n{}\n\n", crate::presentation::fence(&output, "text"))
     }
 }
 
@@ -400,27 +383,24 @@ mod tests {
 
     #[test]
     fn reports_split_across_reads_decode_at_record_boundary() {
-        let mut stream = Stream::default();
+        let mut stream = Stream::with_redactions(vec!["line\nsecret".into()], true);
         assert!(stream.push("{\"report\":\"# Rev").unwrap().is_empty());
-        assert!(stream.flush(false).is_empty());
-        let rendered = stream.push("iew\\n\\n**Done**\",\"tokens\":12}\n").unwrap();
-        assert!(rendered.contains("# Review\n\n**Done**"));
-        assert!(rendered.contains("**tokens:** 12"));
+        assert!(stream.flush(false).unwrap().is_empty());
+        let rendered = stream
+            .push("iew\\n\\n**Done**\\nline\\nsecret\",\"tokens\":12}\n{\"done\":true}\n")
+            .unwrap();
+        assert!(rendered.contains("```yaml+markdown"));
+        assert!(rendered.contains("tokens: 12") && rendered.contains("done: true"));
+        assert!(rendered.contains("**Done**") && !rendered.contains("secret"));
+        assert_eq!(rendered.matches("```yaml+markdown").count(), 2);
     }
 
     #[test]
-    fn ordinary_markdown_is_preserved_exactly_across_every_read_boundary() {
-        let source = "# Heading\n\n| A | B |\n|---|---|\n| x | y |\n\n```yaml\nkey: value\n```\n";
-        for size in [1, 7, source.len()] {
-            let mut stream = Stream::default();
-            let mut output = String::new();
-            for chunk in source.as_bytes().chunks(size) {
-                output.push_str(&stream.push(std::str::from_utf8(chunk).unwrap()).unwrap());
-                output.push_str(&stream.flush(false));
-            }
-            output.push_str(&stream.flush(true));
-            assert_eq!(output, source, "chunk size {size}");
-        }
+    fn invalid_or_truncated_response_is_not_rendered_as_text() {
+        let mut stream = Stream::with_redactions(vec![], true);
+        assert!(stream.push("not json\n").is_err());
+        assert!(stream.push("{\"status\":").unwrap().is_empty());
+        assert!(stream.flush(true).is_err());
     }
 
     #[test]
@@ -433,9 +413,9 @@ mod tests {
         let output = stream
             .push("\r\u{27f3} Turn 1 \u{2502} reads: 0\r\u{27f3} Turn 2 \u{2502} reads: 5\n")
             .unwrap();
-        assert_eq!(output, "\u{27f3} Turn 2 \u{2502} reads: 5\n");
+        assert!(output.contains("\u{27f3} Turn 2 \u{2502} reads: 5") && !output.contains("Turn 1"));
         let output = stream.push("plain line\r\n").unwrap();
-        assert_eq!(output, "plain line\n");
+        assert!(output.contains("plain line\n"));
     }
 
     #[test]
@@ -445,32 +425,14 @@ mod tests {
             let mut output = String::new();
             for chunk in chunks {
                 output.push_str(&stream.push(chunk).unwrap());
-                output.push_str(&stream.flush(false));
+                output.push_str(&stream.flush(false).unwrap());
             }
-            output.push_str(&stream.flush(true));
-            assert_eq!(output, "[REDACTED]\n");
+            output.push_str(&stream.flush(true).unwrap());
+            assert!(
+                output.contains("[REDACTED]") && !output.contains("secret"),
+                "{output}"
+            );
         }
-    }
-
-    #[test]
-    fn pretty_json_and_cross_delta_secrets_remain_readable_and_redacted() {
-        let mut stream =
-            Stream::with_redactions(vec!["top_secret".into(), "line\nsecret".into()], false);
-        assert!(
-            stream
-                .push("{\n \"report\": \"# Review\\nline\\n")
-                .unwrap()
-                .is_empty()
-        );
-        let output = stream
-            .push("secret\", \"other\":\"top_secret\"\n}\n")
-            .unwrap();
-        assert!(output.contains("# Review"));
-        assert!(!output.contains("secret"), "{output}");
-        assert!(stream.push("top_").unwrap().is_empty());
-        assert!(stream.flush(false).is_empty());
-        stream.push("secret").unwrap();
-        assert_eq!(stream.flush(true), "[REDACTED]");
     }
 
     #[test]

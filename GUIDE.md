@@ -84,7 +84,7 @@ for explicit project selection. Redirected bare invocation stays finite.
   that expects a component, so you are never asked for it and it is pre-filled.
 - **Main Transcript Area:** A bounded on-screen window with a scrollbar over a
   durable, per-component, disk-persisted record of every interaction (commands
-  and their rendered Markdown output). The record is unlimited in size and
+  and their structured YAML responses). The record is unlimited in size and
   splits into successive files when one grows too large, so you can always
   scroll back to any earlier command and result. Switching component clears the
   transcript area and restores that component's former transcript when you
@@ -92,12 +92,10 @@ for explicit project selection. Redirected bare invocation stays finite.
 - **Command Footer:** The same command surface as the CLI with full
   tab-completion (static from the command grammar, dynamic from the project
   state) and keyboard-shortcut help rendered the same way `skott` does it.
-- **Markdown-First Output:** Every command reports a well-formed Markdown
-  document, and the shell renders it with the `blad` renderer so tables,
-  diagrams, math, and code blocks display with full fidelity. The stable
-  `status --format text` and `--format json` report forms are unchanged for
-  scripts, and the plain-text degradation contract still applies when the
-  terminal cannot host the TUI.
+- **Structured Output:** Bark presents command responses as YAML through Blad,
+  with Markdown rendered in prose fields and paths, IDs, and logs kept literal.
+  Run `kvist --json COMMAND` directly for machine-readable JSON rather than
+  parsing the terminal view.
 - **Workspace Menu:** Components, role assignments, models, appearance, history,
   help and quit share one hierarchy. Pickers highlight and mark their current
   value. Type to filter component/model lists; Ctrl+P in Components pins/unpins

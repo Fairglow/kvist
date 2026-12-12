@@ -10,6 +10,7 @@ mod locks;
 mod pager;
 mod prefill;
 mod prompt_editor;
+pub(crate) mod response;
 mod runs;
 mod scroll_pager;
 mod state;
@@ -21,7 +22,7 @@ mod tree;
 pub(crate) mod tui;
 
 use std::borrow::Cow;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -217,6 +218,79 @@ fn run_foreground(directory: &Path, arguments: &[String]) -> io::Result<std::pro
     status
 }
 
+fn json_arguments(arguments: &mut Vec<String>) {
+    if !arguments
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json")
+    {
+        arguments.insert(0, "--json".into());
+    }
+}
+
+fn launches_terminal(command: Option<&cli::Command>, explicit_json: bool) -> bool {
+    matches!(
+        command,
+        Some(
+            cli::Command::Prompt { editor: true, .. } | cli::Command::Prompt { task: Some(_), .. }
+        )
+    ) || (!explicit_json
+        && matches!(
+            command,
+            Some(
+                cli::Command::Shell { .. }
+                    | cli::Command::Prompt {
+                        allow_host_execution: true,
+                        ..
+                    }
+            )
+        ))
+}
+
+fn run_with_responses(
+    directory: &Path,
+    arguments: &[String],
+    theme: Theme,
+) -> io::Result<std::process::ExitStatus> {
+    use std::process::Stdio;
+
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .env(response::SHELL_RESPONSE, "1")
+        .args(arguments)
+        .current_dir(directory)
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let display = (|| {
+        let output = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing child stdout"))?;
+        let mut reader = io::BufReader::new(output);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader
+                .by_ref()
+                .take(response::MAX_BYTES as u64 + 1)
+                .read_until(b'\n', &mut line)?
+                == 0
+            {
+                return Ok(());
+            }
+            if line.len() > response::MAX_BYTES {
+                return Err(response::too_large());
+            }
+            response::display(response::parse(&line)?, theme)?;
+        }
+    })();
+    if display.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait();
+    sav::take_interrupted();
+    display.and(status)
+}
+
 struct Shell {
     project: ProjectContext,
     directory: PathBuf,
@@ -245,7 +319,7 @@ impl Shell {
             }
             Err(error) => {
                 self.last_failed = error.exit_code() != 0;
-                if let Err(source) = error.print() {
+                if let Err(source) = response::display(error.response(), self.theme) {
                     eprintln!("error: failed to report command failure: {source}");
                 }
                 self.journal.append(journal_entry(
@@ -262,29 +336,67 @@ impl Shell {
         use commands::{ThemeAction, UtilityCommand};
         use std::os::unix::process::ExitStatusExt;
 
-        let arguments = command_arguments(line)?;
+        let mut arguments = command_arguments(line)?;
         let parsed = parse_arguments(&arguments)?;
-        match parsed.command {
+        let command = parsed.command.map(cli::normalize_run_alias);
+        match &command {
             Some(Utility(UtilityCommand::Exit)) => return Ok(None),
             Some(Utility(UtilityCommand::Cd { component })) => {
                 let focus = commands::resolve_focus(&self.project, component.as_deref())?;
-                println!("{}", commands::focus_output(&focus, parsed.json));
+                response::display(commands::focus_response(&focus), self.theme).map_err(
+                    |source| KvistError::Io {
+                        operation: "render shell response in",
+                        path: self.directory.clone(),
+                        source,
+                    },
+                )?;
                 self.directory = focus.directory;
                 *self.focus.lock().unwrap_or_else(|error| error.into_inner()) =
                     focus.component.map(|path| path.display().to_string());
                 return Ok(Some(std::process::ExitStatus::from_raw(0)));
             }
+            Some(cli::Command::Task {
+                command:
+                    cli::TaskCommand::Run(cli::RunArguments {
+                        component_dir,
+                        task_id,
+                        ..
+                    }),
+            }) if !parsed.json
+                && cli::can_prompt_for_run_policy()
+                && !cli::confirm_run_policy(
+                    &self.project,
+                    component_dir.as_deref(),
+                    task_id.as_deref(),
+                )? =>
+            {
+                response::display(cli::run_policy_cancelled_response(), self.theme).map_err(
+                    |source| KvistError::Io {
+                        operation: "render shell response in",
+                        path: self.directory.clone(),
+                        source,
+                    },
+                )?;
+                return Ok(Some(std::process::ExitStatus::from_raw(
+                    i32::from(KvistError::TaskRunApprovalDeclined.exit_code()) << 8,
+                )));
+            }
             _ => {}
         }
-        let status =
-            run_foreground(&self.directory, &arguments).map_err(|source| KvistError::Io {
-                operation: "run Kvist command in",
-                path: self.directory.clone(),
-                source,
-            })?;
+        let status = if launches_terminal(command.as_ref(), parsed.json) {
+            run_foreground(&self.directory, &arguments)
+        } else {
+            json_arguments(&mut arguments);
+            run_with_responses(&self.directory, &arguments, self.theme)
+        }
+        .map_err(|source| KvistError::Io {
+            operation: "run Kvist command in",
+            path: self.directory.clone(),
+            source,
+        })?;
         if status.success()
             && matches!(
-                parsed.command,
+                command,
                 Some(Utility(UtilityCommand::Theme {
                     action: Some(ThemeAction::Set { .. })
                 }))

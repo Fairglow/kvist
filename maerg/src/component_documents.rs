@@ -534,7 +534,7 @@ pub(crate) fn section_has_content(lines: &[&str], heading_index: usize) -> bool 
     )
 }
 
-fn diagnostic_message(kind: &DocumentDiagnosticKind) -> String {
+pub(crate) fn diagnostic_message(kind: &DocumentDiagnosticKind) -> String {
     match kind {
         DocumentDiagnosticKind::MissingTemplateVersion => {
             "expected the document version marker on line 1".to_owned()

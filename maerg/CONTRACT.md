@@ -63,13 +63,22 @@ surfaces below describe the same authority boundaries for operators and tools.
    - Launches the deterministic, non-conversational shell environment with
      dynamic Tab completion via `reedline`.
    - Accepts the same subcommands, arguments, and flags as direct invocation,
-     with or without the leading `kvist`. Command output and approval semantics
-     are the same; the shell hosts the editor, completion and session display.
+     with or without the leading `kvist`. Execution and approval semantics
+     are shared; the shell hosts the editor, completion and session display.
      `cd [COMPONENT_DIR|-]` changes the shell session's effective working
      directory (`cd` or `cd -` returns to the project root); direct invocation
      validates and reports the target without changing the caller's directory.
      `exit` (alias `quit`) ends the current session.
-   - Exposes scriptable formats via `--format overview|text|json` and global `--json`.
+   - Both Bark hosts display the structured command response as YAML, including
+     when `--json` is supplied in the shell. Blad applies Markdown to prose fields
+     such as `message`, `report`, and `hint`, not to identifiers, paths, commands,
+     or raw logs. YAML with rendered prose is a terminal view, not an export.
+     Run `kvist --json COMMAND` directly for compact JSON (NDJSON for `prompt`).
+     Diagnostics and prompts are separate from result stdout. Direct invocations
+     retain their explicit text and overview formats.
+   - Commands that explicitly launch another terminal UI (such as `shell` or
+     `prompt --allow-host-execution`) and external prompt editors use the
+     foreground terminal, not the structured transcript.
 
 ### Core Command Set
 

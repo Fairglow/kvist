@@ -410,7 +410,7 @@ impl Workspace {
         };
         workspace.refresh();
         workspace.append(&format!(
-            "\n\n# Kvist workspace\n\nCommands are Markdown. {}.\n\n",
+            "\n\n# Kvist workspace\n\nCommand responses are shown as YAML. {}.\n\n",
             bindings::footer()
         ))?;
         if let Some(diagnostic) = crate::project_state::inspect_toolchain(&workspace.project)
@@ -495,12 +495,16 @@ impl Workspace {
     }
 
     fn append(&mut self, text: &str) -> io::Result<()> {
+        self.append_prepared(&crate::presentation::sanitize(
+            &crate::presentation::redact(text, &self.redactions),
+        ))
+    }
+
+    fn append_prepared(&mut self, text: &str) -> io::Result<()> {
         if text.is_empty() {
             return Ok(());
         }
-        self.transcript.append(&crate::presentation::sanitize(
-            &crate::presentation::redact(text, &self.redactions),
-        ))?;
+        self.transcript.append(text)?;
         if self.follow {
             self.segment = self.transcript.latest();
         }
@@ -697,11 +701,17 @@ impl Workspace {
         }
         if !self.capture_failed && capture_error.is_none() {
             for item in &mut self.streams {
-                batch.push_str(&item.flush(status.is_some()));
+                match item.flush(status.is_some()) {
+                    Ok(output) => batch.push_str(&output),
+                    Err(error) => {
+                        capture_error = Some(error.to_string());
+                        break;
+                    }
+                }
             }
         }
         if !batch.is_empty()
-            && let Err(error) = self.append(&batch)
+            && let Err(error) = self.append_prepared(&batch)
         {
             if error.kind() != io::ErrorKind::FileTooLarge {
                 return Err(error);

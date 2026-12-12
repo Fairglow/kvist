@@ -65,6 +65,21 @@ pub use logging::{init_logging, init_test_logging};
 /// Parses process arguments and dispatches the requested command.
 pub fn run() -> Result<cli::CommandOutput> {
     logging::init_logging();
-    let cli = cli::Cli::try_parse()?;
-    cli::execute(cli.command, cli.json)
+    let shell = std::env::var_os(bark::response::SHELL_RESPONSE).is_some_and(|value| value == "1");
+    let response_error = |source| KvistError::JsonResponse {
+        source: Box::new(source),
+        shell,
+    };
+    match cli::Cli::try_parse() {
+        Ok(cli) if cli.json => cli::execute(cli.command, true).map_err(response_error),
+        Ok(cli) => cli::execute(cli.command, false),
+        Err(error) => {
+            let json = std::env::args_os()
+                .skip(1)
+                .take_while(|arg| arg != "--")
+                .any(|arg| arg == "--json");
+            let error = KvistError::from(error);
+            Err(if json { response_error(error) } else { error })
+        }
+    }
 }

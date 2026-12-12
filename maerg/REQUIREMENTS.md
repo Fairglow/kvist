@@ -93,9 +93,11 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
 2. **Dynamic Completion**: Bark MUST provide dynamic Tab completion via
    `reedline` for commands, subcommands, component paths, task IDs, and Sovra
    decision option numbers.
-3. **Structured Formats**: Commands executed through Bark MUST support
-   `--format overview|text|json` and global `--json` for lossless pipeline
-   consumption.
+3. **Structured Responses**: Bark MUST use JSON for finite command results and
+   NDJSON for streaming results, display them as YAML through Blad, and render
+   only designated prose fields as Markdown. Structured fields MUST not be
+   repeated as a second presentation-only report. Direct `--json` consumers
+   MUST be able to parse the response without parsing presentation text.
 4. **Deterministic Scripting**: Bark MUST execute idempotently in headless
    environments, returning standard POSIX exit codes (0 for success, non-zero
    for failure).

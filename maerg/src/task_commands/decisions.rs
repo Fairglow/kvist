@@ -34,6 +34,25 @@ pub struct Output {
     pub plan_id: Option<String>,
     pub approval: Option<String>,
     pub actions: Vec<ResponseAction>,
+    #[serde(skip)]
+    details: Option<serde_json::Value>,
+}
+
+impl Output {
+    pub(crate) fn response(&self) -> serde_json::Value {
+        serde_json::json!({
+            "message": self.details.is_none().then_some(&self.message),
+            "details": self.details,
+            "markdown_path": self.markdown_path.as_deref().map(Path::to_string_lossy),
+            "plan_id": self.plan_id,
+            "approval": self.approval,
+            "actions": self.actions,
+        })
+    }
+
+    pub(crate) fn markdown(self, component: &Path) -> String {
+        self.message + &engine::shortcuts::markdown(component, &self.actions)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,14 +160,13 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
         Action::Actions => {
             let actions = engine::shortcuts::discover(&context)?;
             let mut output = response(
-                format!(
-                    "# Decisions: {}{}",
-                    component_argument(component),
-                    engine::shortcuts::markdown(component, &actions)
-                ),
+                format!("# Decisions: {}", component_argument(component)),
                 None,
             );
             output.actions = actions;
+            output.details = Some(serde_json::json!({
+                "guidance": "Use a numbered response only after reviewing its current effects.",
+            }));
             Ok(output)
         }
         Action::Show { task_id } => show(project_dir, component, task_id.as_deref()),
@@ -193,10 +211,7 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
                 return planning::apply(project_dir, component, &plan_id, &approve);
             }
             let plan = engine::apply(project_dir, component, &plan_id, &approve)?;
-            let mut message = format!(
-                "Applied exact decision plan `{}`. Intent/scheduling accepted; implementation and findings are not approved. No Git commit was created.",
-                plan.id
-            );
+            let mut message = "Applied exact decision plan. Intent and scheduling were accepted; implementation and findings were not approved. No Git commit was created.".to_owned();
             if continue_run {
                 let item = plan
                     .input
@@ -223,6 +238,7 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
                 plan_id: Some(plan.id),
                 approval: Some(plan.approval),
                 actions: Vec::new(),
+                details: None,
             })
         }
         Action::Do { .. } => Err(decision_error("unresolved numbered response")),
@@ -236,6 +252,7 @@ fn response(message: String, path: Option<PathBuf>) -> Output {
         plan_id: None,
         approval: None,
         actions: Vec::new(),
+        details: None,
     }
 }
 
@@ -257,10 +274,12 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         })
         .collect::<Vec<_>>();
     if task_id.is_none() && paused.is_empty() {
-        return Ok(response(
+        let mut output = response(
             "# Decisions and blockers\n\nNo tasks are paused.".into(),
             None,
-        ));
+        );
+        output.details = Some(serde_json::json!({"paused_tasks": []}));
+        return Ok(output);
     }
     if task_id.is_none() && paused.len() != 1 {
         let list = paused
@@ -275,14 +294,21 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             })
             .collect::<Vec<_>>()
             .join("\n");
-        return Ok(response(
+        let mut output = response(
             format!(
                 "# Decisions and blockers\n\n**Paused tasks:** {}\n\n{list}\n\nInspect a task: `kvist decision {} show TASK_ID`.",
                 paused.len(),
                 component_argument(component),
             ),
             None,
-        ));
+        );
+        output.details = Some(serde_json::json!({
+            "paused_tasks": paused.iter().map(|task| {
+                serde_json::json!({"task_id": task.public_id(), "title": task.title, "status": task.status})
+            }).collect::<Vec<_>>(),
+            "guidance": "Use `decision show TASK_ID` to inspect one paused task.",
+        }));
+        return Ok(output);
     }
     let task = match task_id {
         Some(id) => crate::task_queue::current_phase(&queue.tasks, id),
@@ -294,13 +320,18 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         task.status,
         TaskStatus::Blocked | TaskStatus::AwaitingDecision
     ) {
-        return Ok(response(
+        let mut output = response(
             format!(
                 "# {}\n\n**State:** {status}\n\nNo current decision.",
                 task.title
             ),
             None,
-        ));
+        );
+        output.details = Some(serde_json::json!({
+            "task_id": task.public_id(), "title": task.title, "status": task.status,
+            "guidance": "There is no current decision for this task.",
+        }));
+        return Ok(output);
     }
     let reason = task
         .blocked_reason
@@ -317,11 +348,15 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         task.description
     );
     let actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
-    message.push_str(&engine::shortcuts::markdown(component, &actions));
     message.push_str("\n\n");
     message.push_str(&instructions(component, task.public_id()));
     let mut output = response(message, None);
     output.actions = actions;
+    output.details = Some(serde_json::json!({
+        "task_id": task.public_id(), "phase": task.phase_label(), "status": task.status,
+        "title": task.title, "reason": reason, "description": task.description,
+        "guidance": instructions(component, task.public_id()),
+    }));
     Ok(output)
 }
 
@@ -405,14 +440,12 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
         .join(DIRECTORY)
         .join(format!("{name}.md"));
     let actions = engine::shortcuts::options(&context, &catalog, &text, task)?;
-    let mut output = response(
-        format!(
-            "{markdown}{}",
-            engine::shortcuts::markdown(component, &actions)
-        ),
-        Some(path),
-    );
+    let mut output = response(markdown, Some(path));
     output.actions = actions;
+    output.details = Some(serde_json::json!({
+        "task_id": task.public_id(), "alternatives": catalog.alternatives,
+        "guidance": instructions(component, task.public_id()),
+    }));
     Ok(output)
 }
 
@@ -504,10 +537,12 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
         .exchanges
         .last()
         .ok_or_else(|| decision_error("missing recorded discussion answer"))?;
-    Ok(response(
-        format!("{markdown}\n\nNo controlled files changed."),
-        Some(path),
-    ))
+    let mut output = response(markdown, Some(path));
+    output.details = Some(serde_json::json!({
+        "task_id": task.public_id(), "exchanges": conversation.exchanges,
+        "guidance": "The discussion is advisory. No controlled files changed.",
+    }));
+    Ok(output)
 }
 
 fn prepare(
@@ -648,14 +683,12 @@ fn prepare(
     let actions = engine::shortcuts::plan(&context, &plan)?;
     let decision_text = staged_summary(&plan, &path)?;
     Ok(Output {
-        message: format!(
-            "{decision_text}{}",
-            engine::shortcuts::markdown(component, &actions)
-        ),
+        message: decision_text,
         markdown_path: Some(path),
         plan_id: Some(plan.id),
         approval: Some(plan.approval),
         actions,
+        details: None,
     })
 }
 

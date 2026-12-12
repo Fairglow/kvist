@@ -70,16 +70,16 @@ mod verification_pause;
 /// definition as the overview, the shell, and the blank-task `task run`
 /// suggestion.
 pub fn next(project_dir: &Path, component_path: &Path) -> Result<String> {
+    Ok(next_task_id(project_dir, component_path)?.unwrap_or_else(|| "no ready task".into()))
+}
+
+pub(crate) fn next_task_id(project_dir: &Path, component_path: &Path) -> Result<Option<String>> {
     let context = validate_continuous_context(project_dir, component_path)?;
     let queue = read_queue(&context.component_dir)?;
     inspect_execution_fence(&context, &queue)?;
     let inspection = inspect_run(&context, &queue, true);
-    Ok(
-        crate::status::next_dispatch_task(&queue, &inspection).map_or_else(
-            || "no ready task".to_owned(),
-            |task| task.public_id().to_owned(),
-        ),
-    )
+    Ok(crate::status::next_dispatch_task(&queue, &inspection)
+        .map(|task| task.public_id().to_owned()))
 }
 
 /// Persists a legal task transition with prepared and committed audit records.
@@ -7716,13 +7716,80 @@ fn run_task_with_deferrals(
     }
 }
 
+pub(crate) struct RunSelectionReport {
+    pub(crate) component: Option<PathBuf>,
+    pub(crate) message: String,
+    pub(crate) workspace: Option<WorkspaceRunSummary>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct WorkspaceRunSummary {
+    awaiting_decision: usize,
+    blocked: usize,
+    pending: usize,
+    in_progress: usize,
+    readiness: Option<RunReadiness>,
+    decisions: Vec<PendingDecisionCount>,
+    guidance: String,
+}
+
+#[derive(Serialize)]
+struct RunReadiness {
+    dependency_ready: usize,
+    deferred_ready: usize,
+}
+
+#[derive(Serialize)]
+struct PendingDecisionCount {
+    component: String,
+    count: usize,
+}
+
+impl RunSelectionReport {
+    pub(crate) fn markdown(self) -> String {
+        let Some(summary) = self.workspace else {
+            return self.message;
+        };
+        let mut parts = Vec::new();
+        if !self.message.is_empty() {
+            parts.push(self.message);
+        }
+        parts.push(summary.guidance);
+        let mut detail = format!(
+            "Project tasks awaiting decisions: {}.\n\
+             Remaining in inspected queues: {} blocked, {} pending, {} in progress.",
+            summary.awaiting_decision, summary.blocked, summary.pending, summary.in_progress,
+        );
+        if let Some(readiness) = summary.readiness {
+            detail.push_str(&format!(
+                "\nDependency-ready pending phases: {}; deferred this pass: {}. Dependency readiness does not imply dispatch eligibility.",
+                readiness.dependency_ready, readiness.deferred_ready,
+            ));
+        }
+        if !summary.decisions.is_empty() {
+            detail.push_str("\n\nReview queued decisions:\n");
+            let commands = summary
+                .decisions
+                .iter()
+                .map(|decision| {
+                    let argument = decisions::component_argument(Path::new(&decision.component));
+                    format!("- {}: `kvist decision {argument}`", decision.count)
+                })
+                .collect::<Vec<_>>();
+            detail.push_str(&commands.join("\n"));
+        }
+        parts.push(detail);
+        parts.join("\n\n")
+    }
+}
+
 pub(crate) fn run_selection(
     project: &context::ProjectContext,
     component: Option<&Path>,
     task_spec: Option<&str>,
     stream: bool,
     allow_control: bool,
-) -> Result<(Option<PathBuf>, String)> {
+) -> Result<RunSelectionReport> {
     let config = crate::config::load(&project.project_dir)?;
     let policy = HandoffPolicy::new(&project.project_dir, &config);
     let HandoffScan { holds, fenced } =
@@ -7757,7 +7824,11 @@ pub(crate) fn run_selection(
             deferred.entry(component.clone()).or_default(),
         )?;
         reports.push(message);
-        return Ok((Some(component), reports.join("\n\n")));
+        return Ok(RunSelectionReport {
+            component: Some(component),
+            message: reports.join("\n\n"),
+            workspace: None,
+        });
     }
 
     sav::install_handler();
@@ -7878,8 +7949,10 @@ pub(crate) fn run_selection(
             let count = crate::task_queue::awaiting_decision_count(&queue.tasks);
             if count > 0 {
                 awaiting += count;
-                let component = decisions::component_argument(&context.component_path);
-                components.push(format!("- {count}: `kvist decision {component}`"));
+                components.push(PendingDecisionCount {
+                    component: context.component_path.to_string_lossy().into_owned(),
+                    count,
+                });
             }
         }
         if !ran {
@@ -7901,27 +7974,27 @@ pub(crate) fn run_selection(
     } else {
         "No more runnable tasks outside the components skipped above."
     };
-    reports.push(format!(
-        "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
-    ));
-    let mut summary = format!(
-        "Project tasks awaiting decisions: {awaiting}.\n\
-         Remaining in inspected queues: {blocked} blocked, {pending} pending, {in_progress} in progress."
-    );
-    if strict_checkout && pending > 0 {
-        summary.push_str(&format!(
-            "\nDependency-ready pending phases: {dependency_ready}; deferred this pass: {deferred_ready}. Dependency readiness does not imply dispatch eligibility."
-        ));
-    }
-    if awaiting > 0 {
-        summary.push_str("\n\nReview queued decisions:\n");
-        summary.push_str(&components.join("\n"));
-    }
-    reports.push(summary);
     if let Some(error) = first_failure {
         return Err(error);
     }
-    Ok((None, reports.join("\n\n")))
+    Ok(RunSelectionReport {
+        component: None,
+        message: reports.join("\n\n"),
+        workspace: Some(WorkspaceRunSummary {
+            awaiting_decision: awaiting,
+            blocked,
+            pending,
+            in_progress,
+            readiness: (strict_checkout && pending > 0).then_some(RunReadiness {
+                dependency_ready,
+                deferred_ready,
+            }),
+            decisions: components,
+            guidance: format!(
+                "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
+            ),
+        }),
+    })
 }
 
 fn has_workspace_work(
@@ -8557,6 +8630,13 @@ impl ExecutionApproval {
 
 /// Approve the complete effective execution policy with a deterministic record.
 pub fn approve_policy(project_path: &Path) -> Result<String> {
+    let hash = approve_policy_digest(project_path)?;
+    Ok(format!(
+        "Successfully approved execution policy with hash: {hash}\nNext Step: Run 'kvist task run [COMPONENT_DIR] [TASK_ID]' to execute a task."
+    ))
+}
+
+pub(crate) fn approve_policy_digest(project_path: &Path) -> Result<String> {
     let project_dir = if project_path == Path::new(".") {
         std::env::current_dir().map_err(|source| KvistError::Io {
             operation: "determine current project directory",
@@ -8570,10 +8650,7 @@ pub fn approve_policy(project_path: &Path) -> Result<String> {
     let config = crate::config::load(&project_dir)?;
     reject_project_approval_record(&project_dir)?;
     let (approval, _) = build_execution_approval(&project_dir, &config)?;
-    let hash = persist_execution_approval(&project_dir, &config, approval)?;
-    Ok(format!(
-        "Successfully approved execution policy with hash: {hash}\nNext Step: Run 'kvist task run [COMPONENT_DIR] [TASK_ID]' to execute a task."
-    ))
+    persist_execution_approval(&project_dir, &config, approval)
 }
 
 fn persist_execution_approval(

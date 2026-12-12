@@ -6,6 +6,7 @@ use std::{
 };
 
 use clap::{Parser, Subcommand, ValueEnum};
+use serde_json::json;
 
 pub use crate::bark::commands::UtilityCommand;
 
@@ -960,6 +961,10 @@ impl From<TaskStatusArgument> for TaskStatus {
 pub struct CommandOutput(String);
 
 impl CommandOutput {
+    pub(crate) fn json(value: serde_json::Value) -> Self {
+        Self(value.to_string())
+    }
+
     pub(crate) fn message(message: impl Into<String>) -> Self {
         Self(message.into())
     }
@@ -1080,21 +1085,20 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         && !crate::bark::confirm(&format!("confirm {action}? [y/N] "))
     {
         return Ok(CommandOutput::message(if json {
-            r#"{"status":"cancelled","message":"Operation cancelled."}"#
+            cancelled_response().to_string()
         } else {
-            "Operation cancelled."
+            "Operation cancelled.".into()
         }));
     }
     if json {
         match command {
             Command::Convert { project_dir } => convert::convert(&project_dir).map(|outcome| {
-                let mut project_dir_json = String::new();
-                let mut message_json = String::new();
-                json_string_escape(&mut project_dir_json, &project_dir.to_string_lossy());
-                json_string_escape(&mut message_json, &outcome.to_string());
-                CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"convert","project_dir":{project_dir_json},"message":{message_json}}}"#
-                ))
+                let created = matches!(outcome, convert::ConvertOutcome::Converted { .. });
+                CommandOutput::json(json!({
+                    "status": "success", "command": "convert",
+                    "project_dir": project_dir.to_string_lossy(), "created": created,
+                    "guidance": "Review and accept the draft intent and queue before task execution."
+                }))
             }),
             Command::Vendor {
                 project_dir,
@@ -1116,31 +1120,19 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                         sandbox,
                     },
                 )
-                .map(|report| {
-                    let mut project_dir_json = String::new();
-                    let mut vendored_dir_json = String::new();
-                    let mut message_json = String::new();
-                    json_string_escape(&mut project_dir_json, &project.project_dir.to_string_lossy());
-                json_string_escape(&mut vendored_dir_json, report.vendored_dir());
-                json_string_escape(&mut message_json, &report.to_string());
-                CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"vendor","project_dir":{project_dir_json},"vendored_dir":{vendored_dir_json},"message":{message_json}}}"#
-                ))
-            })
-        },
+                .map(|report| CommandOutput::json(json!({
+                    "status": "success", "command": "vendor",
+                    "ready": report.ready(), "report": report,
+                })))
+            }
         Command::Toolchain { project_dir } => {
             let project = context::ProjectContext::resolve(project_dir.as_deref())?;
-            toolchain::ensure_toolchain(&project.project_dir, "toolchain").map(|manifest| {
-                let mut project_dir_json = String::new();
-                let mut channel_json = String::new();
-                let mut toolchain_root_json = String::new();
-                json_string_escape(&mut project_dir_json, &project.project_dir.to_string_lossy());
-                json_string_escape(&mut channel_json, &manifest.channel);
-                json_string_escape(&mut toolchain_root_json, &manifest.toolchain_root);
-                CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"toolchain","project_dir":{project_dir_json},"channel":{channel_json},"toolchain_root":{toolchain_root_json}}}"#
-                ))
-            })
+            toolchain::ensure_toolchain(&project.project_dir, "toolchain").map(|manifest|
+                CommandOutput::json(json!({
+                    "status": "success", "command": "toolchain", "project_dir": project.project_dir.to_string_lossy(),
+                    "channel": manifest.channel, "toolchain_root": manifest.toolchain_root,
+                }))
+            )
         }
         Command::Import {
                 repo_url,
@@ -1149,23 +1141,22 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 dest_dir,
             } => {
                 let outcome = import::import(&repo_url, &branch, component.as_deref(), &dest_dir)?;
-                let mut dest_dir_json = String::new();
-                let mut message_json = String::new();
-                json_string_escape(&mut dest_dir_json, &dest_dir.to_string_lossy());
-                json_string_escape(&mut message_json, &outcome.to_string());
-                Ok(CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"import","dest_dir":{dest_dir_json},"message":{message_json}}}"#
-                )))
+                let (dest_dir, artifacts) = match outcome {
+                    import::ImportOutcome::ImportedWithExistingArtifacts { dest_dir } => (dest_dir, "existing"),
+                    import::ImportOutcome::ImportedAndConverted { dest_dir } => (dest_dir, "draft-conversion"),
+                    import::ImportOutcome::ImportedAndInitialized { dest_dir } => (dest_dir, "initialized"),
+                };
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "import", "dest_dir": dest_dir.to_string_lossy(), "artifacts": artifacts,
+                })))
             },
             Command::ReverseDiscover { path } => {
-                let outcome = reverse_discovery::reverse_discover(&path)?;
-                let mut path_json = String::new();
-                let mut message_json = String::new();
-                json_string_escape(&mut path_json, &path.to_string_lossy());
-                json_string_escape(&mut message_json, &outcome.to_string());
-                Ok(CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"reverse-discover","path":{path_json},"message":{message_json}}}"#
-                )))
+                let reverse_discovery::ReverseDiscoverOutcome::Discovered { path } =
+                    reverse_discovery::reverse_discover(&path)?;
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "reverse-discover", "path": path.to_string_lossy(),
+                    "guidance": "Review the generated draft artifacts before accepting them."
+                })))
             },
             Command::Prompt {
                 prompt,
@@ -1201,7 +1192,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                         let inspection = model_settings::inspect(&current_dir)?;
                         Ok(CommandOutput::message(serde_json::json!({
                             "status": "success", "command": "agent-role-list",
-                            "output": inspection.roles_markdown(), "inspection": inspection,
+                            "inspection": inspection,
                         }).to_string()))
                     }
                     AgentRoleCommand::Set {
@@ -1225,21 +1216,17 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                             None => None,
                         };
                         let msg = wizard::set_role_model_pinned(&config_path, &current_dir, !global, &role, &model, effort, inherit_effort, expected_revision.as_deref(), model_settings::ProfilePin { source: profile_source.as_deref(), revision: profile_revision.as_deref() })?;
-                        let mut msg_json = String::new();
-                        json_string_escape(&mut msg_json, &msg);
-                        Ok(CommandOutput::message(format!(
-                            r#"{{"status":"success","command":"agent-role-set","message":{msg_json}}}"#
-                        )))
+                        Ok(CommandOutput::json(json!({
+                            "status": "success", "command": "agent-role-set", "message": msg,
+                        })))
                     }
                     AgentRoleCommand::Clear { role, all, global, expected_revision } => {
                         let global = global || fallback_global;
                         let config_path = agent_config_path(&current_dir, global)?;
                         let msg = wizard::clear_role_with_revision(&config_path, &current_dir, !global, role.as_deref(), all, expected_revision.as_deref())?;
-                        let mut msg_json = String::new();
-                        json_string_escape(&mut msg_json, &msg);
-                        Ok(CommandOutput::message(format!(
-                            r#"{{"status":"success","command":"agent-role-clear","message":{msg_json}}}"#
-                        )))
+                        Ok(CommandOutput::json(json!({
+                            "status": "success", "command": "agent-role-clear", "message": msg,
+                        })))
                     }
                 }
             }
@@ -1268,12 +1255,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 command: AgentCommand::List,
             } => {
                 let (current_dir, _) = agent_scope()?;
-                let text = wizard::list_models(&current_dir)?;
-                let mut text_json = String::new();
-                json_string_escape(&mut text_json, &text);
-                Ok(CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"agent-list","output":{text_json}}}"#
-                )))
+                let inspection = model_settings::inspect(&current_dir)?;
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "agent-list",
+                    "profiles": inspection.profiles,
+                })))
             }
             Command::Agent {
                 command: command @ (AgentCommand::Show { .. } | AgentCommand::Enable { .. } | AgentCommand::Disable { .. }),
@@ -1290,11 +1276,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     return registry_mutation_output(&current_dir, &registry, &model_name, &revision, model_settings::RegistryChange::Remove, true);
                 }
                 let msg = remove_agent_models(&config_path, &current_dir, !global, name.as_deref(), all, expected_revision.as_deref())?;
-                let mut msg_json = String::new();
-                json_string_escape(&mut msg_json, &msg);
-                Ok(CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"agent-remove","message":{msg_json}}}"#
-                )))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "agent-remove", "message": msg,
+                })))
             },
             Command::Agent { command: AgentCommand::Check { global } } => {
                 let (current_dir, fallback_global) = agent_scope()?;
@@ -1317,15 +1301,20 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }),
             Command::Init { path } => {
                 let dir = path.unwrap_or_else(|| PathBuf::from("."));
-                let outcome = init::initialize(&dir)?;
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"init\",\"project_path\":\"{}\",\"message\":\"{}\"}}",
-                    dir.to_string_lossy().replace('\\', "\\\\"),
-                    outcome
-                        .to_string()
-                        .replace('\n', "\\n")
-                        .replace('"', "\\\"")
-                )))
+                let (project_path, outcome, guidance) = match init::initialize(&dir)? {
+                    init::InitOutcome::Initialized { project_dir } => (project_dir, "initialized", None),
+                    init::InitOutcome::AlreadyInitialized { project_dir } => (project_dir, "already-initialized", None),
+                    init::InitOutcome::ConvertedExistingRustProject { project_dir } => (
+                        project_dir, "draft-conversion", Some("Review and accept the `.kvist` component intent and queue before task execution.")
+                    ),
+                    init::InitOutcome::AlreadyConvertedExistingRustProject { project_dir } => (
+                        project_dir, "already-converted", None
+                    ),
+                };
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "init", "project_path": project_path.to_string_lossy(),
+                    "outcome": outcome, "guidance": guidance,
+                })))
             }
             Command::Decision { component_dir, command } => {
                 let project = context::ProjectContext::resolve(None)?;
@@ -1336,7 +1325,8 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     output: serde_json::json!({"status":"error","command":"decision","error":error.to_string()}).to_string(),
                 })?;
                 Ok(CommandOutput::message(serde_json::json!({
-                    "status":"success","command":"decision","result":result,
+                    "status":"success","command":"decision",
+                    "component_dir": component.to_string_lossy(), "result":result.response(),
                 }).to_string()))
             }
             Command::Recover { component_dir, command, all, approve } => {
@@ -1467,16 +1457,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
-                let ready_task = task_commands::next(&project.project_dir, &component)?;
-                let ready_task = if ready_task == "no ready task" {
-                    "null".to_owned()
-                } else {
-                    format!("\"{ready_task}\"")
-                };
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-next\",\"component_dir\":\"{}\",\"ready_task_id\":{ready_task}}}",
-                    component.to_string_lossy().replace('\\', "\\\\"),
-                )))
+                let ready_task = task_commands::next_task_id(&project.project_dir, &component)?;
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-next",
+                    "component_dir": component.to_string_lossy(), "ready_task_id": ready_task,
+                })))
             }
             Command::Task { command: TaskCommand::Plan { component_dir, idea, import, review_exception } } => {
                 task_planning_output(&component_dir, |project, component| task_commands::decisions::planning::stage(
@@ -1497,20 +1482,18 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
-                let message = task_commands::transition(
+                task_commands::transition(
                     &project.project_dir,
                     &component,
                     &task_id,
                     status.into(),
                     reason.as_deref(),
                 )?;
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-transition\",\"component_dir\":\"{}\",\"task_id\":\"{}\",\"target_status\":\"{}\",\"message\":\"{}\"}}",
-                    component.to_string_lossy().replace('\\', "\\\\"),
-                    task_id,
-                    task_status_name(status.into()),
-                    message.replace('\n', "\\n").replace('"', "\\\"")
-                )))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-transition",
+                    "component_dir": component.to_string_lossy(), "task_id": task_id,
+                    "target_status": task_status_name(status.into()), "reason": reason,
+                })))
             }
             Command::Task {
                 command: TaskCommand::Run(RunArguments {
@@ -1521,7 +1504,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 }),
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let (component, message) = task_commands::run_selection(
+                let outcome = task_commands::run_selection(
                     &project,
                     component_dir.as_deref(),
                     task_id.as_deref(),
@@ -1531,9 +1514,10 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 Ok(CommandOutput::message(serde_json::json!({
                     "status": "success",
                     "command": "task-run",
-                    "component_dir": component.as_deref().map(Path::to_string_lossy),
+                    "component_dir": outcome.component.as_deref().map(Path::to_string_lossy),
                     "task_id": task_id,
-                    "message": message,
+                    "message": outcome.message,
+                    "remaining": outcome.workspace,
                 }).to_string()))
             }
             Command::Task {
@@ -1546,13 +1530,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
                 let log_content = task_commands::task_log(&project.project_dir, &component, &task_id)?;
-                let mut escaped_log = String::new();
-                json_string_escape(&mut escaped_log, &log_content);
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-log\",\"component_dir\":\"{}\",\"task_id\":\"{}\",\"log_content\":{escaped_log}}}",
-                    component.to_string_lossy().replace('\\', "\\\\"),
-                    task_id,
-                )))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-log",
+                    "component_dir": component.to_string_lossy(), "task_id": task_id,
+                    "log_content": log_content,
+                })))
             }
             Command::Task {
                 command: TaskCommand::Replay {
@@ -1560,25 +1542,22 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     max_turns,
                 },
             } => {
-                let replay_content =
-                    task_commands::replay_task_session(&session_file, max_turns)?;
-                let mut escaped_content = String::new();
-                json_string_escape(&mut escaped_content, &replay_content);
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-replay\",\"session_file\":\"{}\",\"replay\":{escaped_content}}}",
-                    session_file.to_string_lossy().replace('\\', "\\\\"),
-                )))
+                let replay = sav::replay_trajectory(&session_file, max_turns).map_err(KvistError::Sav)?;
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-replay",
+                    "session_file": session_file.to_string_lossy(), "replay": replay,
+                })))
             }
             Command::Task {
                 command: TaskCommand::ApprovePolicy { path },
             } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let message = task_commands::approve_policy(&project.project_dir)?;
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-approve-policy\",\"policy_path\":\"{}\",\"message\":\"{}\"}}",
-                    project.project_dir.to_string_lossy().replace('\\', "\\\\"),
-                    message.replace('\n', "\\n").replace('"', "\\\"")
-                )))
+                let approval = task_commands::approve_policy_digest(&project.project_dir)?;
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-approve-policy",
+                    "project_dir": project.project_dir.to_string_lossy(), "approval": approval,
+                    "guidance": "Use `kvist task run` to start approved work.",
+                })))
             }
             Command::Task {
                 command: TaskCommand::Unlock {
@@ -1589,11 +1568,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
                 let message = task_commands::unlock(&project.project_dir, &component, force)?;
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-unlock\",\"component_dir\":\"{}\",\"message\":\"{}\"}}",
-                    component.to_string_lossy().replace('\\', "\\\\"),
-                    message.replace('\n', "\\n").replace('"', "\\\"")
-                )))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-unlock", "message": message,
+                })))
             }
             Command::Task {
                 command:
@@ -1614,13 +1591,10 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     &attempt_id,
                     disposition,
                 )?;
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"task-recover\",\"component_dir\":\"{}\",\"task_id\":\"{}\",\"attempt_id\":\"{}\",\"message\":\"{}\"}}",
-                    component.to_string_lossy().replace('\\', "\\\\"),
-                    task_id,
-                    attempt_id,
-                    message.replace('\n', "\\n").replace('"', "\\\"")
-                )))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "task-recover", "message": message,
+                    "component_dir": component.to_string_lossy(), "task_id": task_id, "attempt_id": attempt_id,
+                })))
             }
             Command::Task {
                 command:
@@ -1652,19 +1626,10 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 command: ComponentCommand::New { component_dir },
             } => {
                 let generated = component_documents::create(&component_dir)?;
-                let paths = generated
-                    .paths
-                    .iter()
-                    .map(|path| {
-                        let mut encoded = String::new();
-                        json_string_escape(&mut encoded, &path.to_string_lossy());
-                        encoded
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"component-new\",\"document_paths\":[{paths}],\"message\":\"created component document templates\"}}"
-                )))
+                let paths = generated.paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>();
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "component-new", "document_paths": paths,
+                })))
             }
             Command::Component {
                 command: ComponentCommand::Validate { component_dir },
@@ -1676,9 +1641,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let mut diagnostics = Vec::new();
                 for (path, validation) in &validations {
                     for diagnostic in &validation.diagnostics {
-                        let message = component_documents::format_diagnostics(
-                            std::slice::from_ref(diagnostic),
-                        );
+                        let message = component_documents::diagnostic_message(&diagnostic.kind);
                         diagnostics.push(serde_json::json!({
                             "document": path,
                             "kind": format!("{:?}", diagnostic.kind),
@@ -1749,24 +1712,18 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 // Generated scripts are ASCII; a lossy conversion can only
                 // ever replace bytes that would not round-trip, and it never
                 // panics on a truncated or otherwise malformed buffer.
-                let script = String::from_utf8_lossy(&buffer).into_owned();
-                let mut escaped_script = String::new();
-                json_string_escape(&mut escaped_script, &script);
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"completions\",\"shell\":\"{shell:?}\",\"script\":{escaped_script}}}"
-                )))
+                let script = String::from_utf8_lossy(&buffer);
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "completions", "shell": format!("{shell:?}"),
+                    "script": script,
+                })))
             }
             Command::Help { topic } => {
                 let text = crate::help::render(topic);
-                let mut text_json = String::new();
-                json_string_escape(&mut text_json, &text);
-                let topic_json = match topic {
-                    Some(topic) => format!("\"{}\"", topic.name()),
-                    None => "null".to_owned(),
-                };
-                Ok(CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"help","topic":{topic_json},"text":{text_json}}}"#
-                )))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "help", "topic": topic.map(|topic| topic.name()),
+                    "text": text,
+                })))
             }
             Command::Utility(command) => crate::bark::commands::execute(command, true),
             Command::Run(_) => unreachable!("run was normalized"),
@@ -1810,7 +1767,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(Some(&component_dir))?;
                 task_commands::decisions::execute(&project.project_dir, &component, command)
-                    .map(|output| CommandOutput::message(output.message))
+                    .map(|output| CommandOutput::message(output.markdown(&component)))
             }
             Command::Convert { project_dir } => convert::convert(&project_dir)
                 .map(|outcome| CommandOutput::message(outcome.to_string())),
@@ -2221,7 +2178,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     stream,
                     allow_control,
                 )
-                .map(|(_, message)| CommandOutput::message(message))
+                .map(|report| CommandOutput::message(report.markdown()))
             }
             Command::Task {
                 command:
@@ -2483,6 +2440,17 @@ fn usage_error(message: String) -> KvistError {
     ))
 }
 
+pub(crate) fn cancelled_response() -> serde_json::Value {
+    serde_json::json!({"status": "cancelled"})
+}
+
+pub(crate) fn run_policy_cancelled_response() -> serde_json::Value {
+    json!({
+        "status": "cancelled", "command": "task-run",
+        "reason": "The execution policy was not approved.",
+    })
+}
+
 /// Parses a task-status literal, rejecting anything outside the closed set.
 fn status_argument_from(value: String) -> Result<TaskStatusArgument> {
     TaskStatusArgument::from_str(&value, true).map_err(|_| {
@@ -2652,11 +2620,13 @@ fn bare_invocation(json: bool) -> Result<CommandOutput> {
                 Ok(CommandOutput::message(text))
             }
         }
-        Err(_) => {
+        Err(KvistError::NotInProject { .. }) => {
             if json {
-                Ok(CommandOutput::message(
-                    r#"{"status":"error","reason":"not-in-project","hint":"run `kvist init <DIR>` to create a project, or pass an explicit PROJECT_DIR"}"#.to_owned(),
-                ))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "help",
+                    "usage": Cli::command().render_long_help().to_string(),
+                    "hint": "Run `kvist init <DIR>` to create a project."
+                })))
             } else {
                 Ok(CommandOutput::message(crate::presentation::document(
                     "Kvist",
@@ -2667,6 +2637,7 @@ fn bare_invocation(json: bool) -> Result<CommandOutput> {
                 )))
             }
         }
+        Err(error) => Err(error),
     }
 }
 
@@ -2720,31 +2691,10 @@ fn task_planning_output(
     let component = project.resolve_component(Some(component))?;
     let output = operation(&project.project_dir, &component)?;
     Ok(CommandOutput::message(if json {
-        serde_json::json!({"status":"success","component_dir":component,"plan":output}).to_string()
+        serde_json::json!({"status":"success","component_dir":component.to_string_lossy(),"plan":output.response()}).to_string()
     } else {
-        output.message
+        output.markdown(&component)
     }))
-}
-
-fn json_string_escape(output: &mut String, value: &str) {
-    output.push('"');
-    for character in value.chars() {
-        match character {
-            '"' => output.push_str("\\\""),
-            '\\' => output.push_str("\\\\"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            '\u{08}' => output.push_str("\\b"),
-            '\u{0c}' => output.push_str("\\f"),
-            '\0'..='\u{1f}' => {
-                use std::fmt::Write;
-                let _ = write!(output, "\\u{:04x}", character as u32);
-            }
-            _ => output.push(character),
-        }
-    }
-    output.push('"');
 }
 
 /// Resolve the standalone `skott` executable: an explicit path via the
@@ -2967,17 +2917,12 @@ fn execute_model_settings(command: &AgentCommand, json: bool) -> Result<CommandO
                         "model profile `{name}` is not configured; run `kvist agent setup`"
                     ))
                 })?;
-            let text = profile.details_markdown();
             if json {
-                Ok(CommandOutput::message(
-                    serde_json::json!({
-                        "status": "success", "command": "agent-show",
-                        "profile": profile, "output": text,
-                    })
-                    .to_string(),
-                ))
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "agent-show", "profile": profile,
+                })))
             } else {
-                Ok(CommandOutput::message(text))
+                Ok(CommandOutput::message(profile.details_markdown()))
             }
         }
         AgentCommand::Enable {
@@ -3021,13 +2966,13 @@ fn registry_mutation_output(
         model_settings::RegistryChange::Remove => "agent-remove",
     };
     if json {
-        Ok(CommandOutput::message(
-            serde_json::json!({
-                "status": "success", "command": command, "message": report.message,
-                "warnings": report.warnings, "mutation": report,
-            })
-            .to_string(),
-        ))
+        Ok(CommandOutput::json(json!({
+            "status": "success", "command": command, "message": report.message,
+            "warnings": report.warnings, "mutation": {
+                "fallback": report.fallback, "source": report.source.to_string_lossy(),
+                "previous_revision": report.previous_revision, "revision": report.revision,
+            },
+        })))
     } else {
         let warnings = report
             .warnings
@@ -3914,15 +3859,5 @@ mod tests {
         assert_eq!(in_progress, crate::task_queue::TaskStatus::InProgress);
         assert_eq!(blocked, crate::task_queue::TaskStatus::Blocked);
         assert_eq!(completed, crate::task_queue::TaskStatus::Completed);
-    }
-
-    #[test]
-    fn json_string_escape_handles_special_characters() {
-        let mut output = String::new();
-        json_string_escape(
-            &mut output,
-            r#"He said "Hello\nWorld"\t#);
-        assert_eq!(output, r#""He said \"Hello\nWorld\"\t"#,
-        );
     }
 }

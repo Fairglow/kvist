@@ -2473,7 +2473,7 @@ fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
     assert!(response["component_dir"].is_null());
     assert!(response["task_id"].is_null());
     assert!(
-        response["message"]
+        response["remaining"]["guidance"]
             .as_str()
             .unwrap()
             .contains("No more ready tasks")
@@ -3976,10 +3976,7 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
         message.contains("Component `z-peer` execution is complete"),
         "{message}"
     );
-    assert!(
-        message.contains("Project tasks awaiting decisions: 0."),
-        "{message}"
-    );
+    assert_eq!(response["remaining"]["awaiting_decision"], 0);
     assert_eq!(runs.load(Ordering::SeqCst), 2);
     let frames = frames.lock().unwrap();
     assert_eq!(frames[0], frames[1]);
@@ -4477,12 +4474,9 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
     assert!(response["component_dir"].is_null());
     assert!(response["task_id"].is_null());
     let message = response["message"].as_str().unwrap();
-    assert!(
-        message.contains("Skipped component `src`")
-            && message.contains("Project tasks awaiting decisions: 1.")
-            && message.contains("kvist decision src"),
-        "{message}"
-    );
+    assert!(message.contains("Skipped component `src`"), "{message}");
+    assert_eq!(response["remaining"]["awaiting_decision"], 1);
+    assert_eq!(response["remaining"]["decisions"][0]["component"], "src");
     assert_eq!(fs::read(ledger).unwrap(), before);
     assert_eq!(fs::read(path).unwrap(), queue_before);
 }
@@ -4631,10 +4625,7 @@ fn continuous_run_keeps_unactionable_review_requests_advisory() {
     let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let message = response["message"].as_str().unwrap();
     assert!(message.contains("execution is complete"), "{message}");
-    assert!(
-        message.contains("Project tasks awaiting decisions: 0."),
-        "{message}"
-    );
+    assert_eq!(response["remaining"]["awaiting_decision"], 0);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Decision not surfaced"), "{stderr}");
     let evidence = project.path().join("src/.kvist/continuous-reviews");
@@ -4887,13 +4878,7 @@ fn workspace_task_run_drains_ready_work_and_pools_preexisting_decisions() {
     let rerun = run_kvist(&project, &["--json", "task", "run"]);
     assert!(rerun.status.success(), "{rerun:?}");
     let response: serde_json::Value = serde_json::from_slice(&rerun.stdout).unwrap();
-    assert!(
-        response["message"]
-            .as_str()
-            .unwrap()
-            .contains("Project tasks awaiting decisions: 2"),
-        "{response}"
-    );
+    assert_eq!(response["remaining"]["awaiting_decision"], 2, "{response}");
 }
 
 #[test]

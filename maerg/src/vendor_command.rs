@@ -33,7 +33,8 @@ mod protected_tests;
 /// Rust reports the exact registry/Git/path dependency counts from its manifest
 /// machinery; the other languages report the lock-file catalogue plus
 /// vendored-content presence. Both carry the same core identity facts.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "strategy", rename_all = "kebab-case")]
 pub enum VendorReport {
     Rust(crate::vendoring::VendoringReport),
     Language(crate::language_vendoring::VendoringReport),

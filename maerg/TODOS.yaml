@@ -10,6 +10,70 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "bark-json-responses-implementation"
+    item: "bark-json-responses"
+    title: "Display JSON command responses as YAML in Bark"
+    description: "Select the machine routes from both shell hosts, structure report data, and project responses through Blad."
+    context: "Bark previously rendered captured reports and machine records as Markdown documents."
+    purpose: "Separate the machine protocol from human terminal presentation."
+    expected_outcome: "Captured commands preserve JSON types, approvals and independent diagnostics; Bark shows YAML with Markdown prose."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T11:10:52Z", completed_at: "2026-12-12T11:10:52Z"}
+  - id: "bark-json-responses-contract-tests"
+    item: "bark-json-responses"
+    title: "Verify the Bark command response contract independently"
+    description: "Exercise direct JSON and both shell renderers in a source-blind fixture."
+    context: "Use the documented command boundary and a disposable project."
+    purpose: "Pin the same structured results and failure status across shell hosts."
+    expected_outcome: "Independent assertions cover finite responses, streams, failures and the plain terminal projection."
+    kind: contract-test
+    status: pending
+    depends_on: ["bark-json-responses-implementation"]
+    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
+    regression_tests:
+      - "bare_kvist_hosts_completion_reports_and_restorable_component_history"
+      - "json_help_and_argument_errors_preserve_exit_and_stream_contract"
+      - "shell_on_a_pty_shows_the_banner_and_exits_cleanly"
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+  - id: "bark-json-responses-source-review"
+    item: "bark-json-responses"
+    title: "Record observed Bark response behavior"
+    description: "Derive a scoped implementation record from source and test evidence without access to intent."
+    context: "Observe both shell hosts and the CLI response boundary."
+    purpose: "Provide independent observations for compliance comparison."
+    expected_outcome: "The implementation record describes framing, projection and failure handling."
+    kind: source-review
+    status: pending
+    depends_on: ["bark-json-responses-contract-tests"]
+    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+  - id: "bark-json-responses-security-audit"
+    item: "bark-json-responses"
+    title: "Audit Bark response capture and approval boundaries"
+    description: "Independently observe command admission, frame validation, redaction and transcript persistence."
+    context: "Derive source observations without consulting intent artifacts."
+    purpose: "Retain source-derived evidence of the response boundary."
+    expected_outcome: "The audit records boundaries and evidence gaps without certifying the work."
+    kind: security-audit
+    status: pending
+    depends_on: ["bark-json-responses-source-review"]
+    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+  - id: "bark-json-responses-compliance-review"
+    item: "bark-json-responses"
+    title: "Compare Bark response evidence with approved intent"
+    description: "Use source-blind comparison of the independent implementation and test evidence."
+    context: "Follow the independent observation; do not infer acceptance."
+    purpose: "Flag discrepancies for operator arbitration."
+    expected_outcome: "Findings and coverage limits are recorded independently."
+    kind: compliance-review
+    status: pending
+    depends_on: ["bark-json-responses-security-audit"]
+    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
   - id: "current-decisions-review-evidence-implementation"
     item: "current-decisions-review-evidence"
     title: "Keep decisions current and equip independent reviewers"

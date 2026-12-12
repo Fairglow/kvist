@@ -73,15 +73,6 @@ pub(crate) fn report_redacted(text: &str, values: &[String]) -> String {
     }
 }
 
-pub(crate) fn structured_report(text: &str, mut value: Value, redactions: &[String]) -> String {
-    if redactions.is_empty() {
-        fence(text.trim(), "json")
-    } else {
-        redact_value(&mut value, redactions, 0);
-        fence(&value.to_string(), "json")
-    }
-}
-
 fn redact_value(value: &mut Value, values: &[String], depth: usize) {
     match value {
         Value::String(text) => {

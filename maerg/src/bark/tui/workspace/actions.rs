@@ -6,6 +6,10 @@ use super::{Overlay, Screen, TerminalGuard, Workspace};
 use crate::{bark, cli, presentation};
 
 impl Workspace {
+    pub(super) fn append_response(&mut self, value: serde_json::Value) -> io::Result<()> {
+        self.append_prepared(&bark::response::document(value, &self.redactions)?)
+    }
+
     pub(super) fn submit(&mut self, terminal: &mut Screen) -> io::Result<()> {
         if let Some(run) = &mut self.running {
             run.answer(&self.input.text)?;
@@ -40,7 +44,13 @@ impl Workspace {
         self.notice.clear();
         self.last_failed = false;
         self.follow = true;
-        let arguments = bark::command_arguments(&line).map_err(io::Error::other)?;
+        let arguments = match bark::command_arguments(&line) {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                self.last_failed = true;
+                return self.append_response(error.response());
+            }
+        };
         self.dispatch(arguments, terminal)
     }
 
@@ -51,14 +61,7 @@ impl Workspace {
             Ok(parsed) => parsed,
             Err(error) => {
                 self.last_failed = error.exit_code() != 0;
-                return self.append(&presentation::document(
-                    if self.last_failed {
-                        "Command syntax"
-                    } else {
-                        "Command help"
-                    },
-                    &presentation::fence(&error.to_string(), "text"),
-                ));
+                return self.append_response(crate::KvistError::from(error).response());
             }
         };
         let json = parsed.json;
@@ -72,27 +75,23 @@ impl Workspace {
                 let project = crate::context::ProjectContext {
                     project_dir: self.project.clone(),
                 };
-                let focus = bark::commands::resolve_focus(&project, component.as_deref())
-                    .map_err(io::Error::other)?;
-                let output = bark::commands::focus_output(&focus, json);
+                let focus = match bark::commands::resolve_focus(&project, component.as_deref()) {
+                    Ok(focus) => focus,
+                    Err(error) => {
+                        self.last_failed = true;
+                        return self.append_response(error.response());
+                    }
+                };
+                let output = bark::commands::focus_response(&focus);
                 self.change_focus(focus.component.map(|path| path.display().to_string()))?;
-                return self.append(&format!("{output}\n"));
+                return self.append_response(output);
             }
             Some(cli::Command::AuthoringApply { .. }) => {
                 return Err(io::Error::other(
                     "internal effect application is not a workspace command",
                 ));
             }
-            Some(cli::Command::Prompt { .. }) if !json => {
-                return self.foreground(&arguments, terminal);
-            }
-            Some(
-                cli::Command::Prompt { editor: true, .. }
-                | cli::Command::Prompt { task: Some(_), .. },
-            ) => {
-                return self.foreground(&arguments, terminal);
-            }
-            Some(cli::Command::Shell { .. }) | None if !json => {
+            _ if bark::launches_terminal(command.as_ref(), json) => {
                 return self.foreground(&arguments, terminal);
             }
             _ => {}
@@ -230,25 +229,13 @@ impl Workspace {
         Ok(())
     }
 
-    fn start_command(&mut self, arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
+    fn start_command(&mut self, mut arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
         self.ensure_can_start_command()?;
         self.capture_failed = false;
         self.follow = true;
-        let structured = bark::parse_arguments(&arguments).is_ok_and(|parsed| {
-            parsed.json
-                || matches!(
-                    parsed.command,
-                    Some(cli::Command::Status {
-                        format: crate::status::StatusFormat::Json,
-                        ..
-                    })
-                )
-        });
+        bark::json_arguments(&mut arguments);
         self.streams = std::array::from_fn(|index| {
-            super::super::process::Stream::with_redactions(
-                self.redactions.clone(),
-                index == 0 && structured,
-            )
+            super::super::process::Stream::with_redactions(self.redactions.clone(), index == 0)
         });
         self.running = Some(Running::spawn_with_feed(
             &self.command_directory,
