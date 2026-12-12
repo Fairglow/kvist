@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:5e69223bac4c8df7e01b015cf8cab0d10d3f9395b7d300c23e455da339d0b7e6"
-  contract_revision: "sha256:4dff8b52b9c3f57b73eb35baa381874e7e4684321ab59ad30373b12a84a5b723"
-  design_revision: "sha256:5a9398a4b06641f2fb2bfa90ede52b126479cf3900f42ae41897960373c4df13"
+  requirements_revision: "sha256:039295b09b097594cf6f3b355138d790fde745e164ed0378eb47a06720043522"
+  contract_revision: "sha256:9f061b7b96ca2974116b255608522ca8a34755dc543bec646d0e320537e3c29c"
+  design_revision: "sha256:816cc308136f513af1b7359cb96dd08bb8a38dc701da4d50c2dda778dc109b3b"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-11T10:03:32Z"
+    checked_at: "2026-12-12T13:11:58Z"
     stale_since: null
     causes: []
 tasks:
@@ -20,8 +20,14 @@ tasks:
     kind: implementation
     status: completed
     depends_on: []
-    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
-    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T11:10:52Z", completed_at: "2026-12-12T11:10:52Z"}
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T11:10:52Z"
+      completed_at: "2026-12-12T11:10:52Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "bark-json-responses-contract-tests"
     item: "bark-json-responses"
     title: "Verify the Bark command response contract independently"
@@ -31,13 +37,20 @@ tasks:
     expected_outcome: "Independent assertions cover finite responses, streams, failures and the plain terminal projection."
     kind: contract-test
     status: pending
-    depends_on: ["bark-json-responses-implementation"]
-    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
+    depends_on:
+      - "bark-json-responses-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
     regression_tests:
       - "bare_kvist_hosts_completion_reports_and_restorable_component_history"
       - "json_help_and_argument_errors_preserve_exit_and_stream_contract"
       - "shell_on_a_pty_shows_the_banner_and_exits_cleanly"
-    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+    timestamps:
+      created_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T10:53:27Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "bark-json-responses-source-review"
     item: "bark-json-responses"
     title: "Record observed Bark response behavior"
@@ -47,9 +60,16 @@ tasks:
     expected_outcome: "The implementation record describes framing, projection and failure handling."
     kind: source-review
     status: pending
-    depends_on: ["bark-json-responses-contract-tests"]
-    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
-    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+    depends_on:
+      - "bark-json-responses-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T10:53:27Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "bark-json-responses-security-audit"
     item: "bark-json-responses"
     title: "Audit Bark response capture and approval boundaries"
@@ -59,9 +79,16 @@ tasks:
     expected_outcome: "The audit records boundaries and evidence gaps without certifying the work."
     kind: security-audit
     status: pending
-    depends_on: ["bark-json-responses-source-review"]
-    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
-    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+    depends_on:
+      - "bark-json-responses-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T10:53:27Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "bark-json-responses-compliance-review"
     item: "bark-json-responses"
     title: "Compare Bark response evidence with approved intent"
@@ -71,9 +98,16 @@ tasks:
     expected_outcome: "Findings and coverage limits are recorded independently."
     kind: compliance-review
     status: pending
-    depends_on: ["bark-json-responses-security-audit"]
-    requirements: ["REQUIREMENTS.md#REQ-BARK-SHELL"]
-    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+    depends_on:
+      - "bark-json-responses-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+    timestamps:
+      created_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T10:53:27Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "current-decisions-review-evidence-implementation"
     item: "current-decisions-review-evidence"
     title: "Keep decisions current and equip independent reviewers"
@@ -11116,64 +11150,99 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: public-api-reference-implementation
-    item: public-api-reference
-    title: Document Maerg's public Rust API
+  - id: "public-api-reference-implementation"
+    item: "public-api-reference"
+    title: "Document Maerg's public Rust API"
     description: "Start at src/lib.rs and follow the public modules and re-exports. Resolve missing-docs diagnostics and fill substantive gaps for workflow, queue, and sandbox entry points, including caller authority and applicable errors."
     context: "Documentation only; preserve signatures and behavior. Use CONTRACT.md for workflow guarantees and keep private implementation out of the reference."
-    purpose: Make the Maerg API usable without reading its source.
+    purpose: "Make the Maerg API usable without reading its source."
     expected_outcome: "Maerg's library builds with missing_docs denied and runnable examples pass. The operator removes Maerg's temporary CI allowance with the accepted delivery."
     kind: implementation
     status: pending
     depends_on: []
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-contract-test
-    item: public-api-reference
-    title: Reconcile Maerg's consumer contract with the reference
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-contract-test"
+    item: "public-api-reference"
+    title: "Reconcile Maerg's consumer contract with the reference"
     description: "After backfill, compare the crate index and CONTRACT.md. Request exact operator-approved intent edits if the contract duplicates declarations or lacks a consumer workflow. Then independently verify queue phase validation at the public Rust boundary."
     context: "Start with task_queue_uses_implementation_then_contract_tests. Contract edits require the intent workflow; do not write intent in this phase or change existing expectations."
-    purpose: Verify a documented Maerg embedding workflow.
+    purpose: "Verify a documented Maerg embedding workflow."
     expected_outcome: "The linked contract explains integration without copying signatures; the queue case passes from the external suite."
     kind: contract-test
     status: pending
-    depends_on: [public-api-reference-implementation]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    regression_tests: [task_queue_uses_implementation_then_contract_tests]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-source-review
-    item: public-api-reference
-    title: Review Maerg's Rustdoc coverage and accuracy
+    depends_on:
+      - "public-api-reference-implementation"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    regression_tests:
+      - "task_queue_uses_implementation_then_contract_tests"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-source-review"
+    item: "public-api-reference"
+    title: "Review Maerg's Rustdoc coverage and accuracy"
     description: "Check descriptions, errors, and examples against source and the current external test result. Report placeholders and undocumented public methods."
     context: "Review source and published API only; do not certify intent."
-    purpose: Check documentation quality beyond the lint.
+    purpose: "Check documentation quality beyond the lint."
     expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
     kind: source-review
     status: pending
-    depends_on: [public-api-reference-contract-test]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-security-audit
-    item: public-api-reference
-    title: Audit Maerg API examples and authority claims
+    depends_on:
+      - "public-api-reference-contract-test"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-security-audit"
+    item: "public-api-reference"
+    title: "Audit Maerg API examples and authority claims"
     description: "Check that examples preserve required approvals and do not imply that inspecting evidence or performing offline verification authorizes effects."
     context: "Inspect documentation alongside observable source and tests without changing either."
-    purpose: Prevent misleading usage at the protected task boundary.
+    purpose: "Prevent misleading usage at the protected task boundary."
     expected_outcome: "Any unsupported authority claim is cited for remediation."
     kind: security-audit
     status: pending
-    depends_on: [public-api-reference-source-review]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-compliance-review
-    item: public-api-reference
-    title: Reassess Maerg's updated consumer contract
+    depends_on:
+      - "public-api-reference-source-review"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-compliance-review"
+    item: "public-api-reference"
+    title: "Reassess Maerg's updated consumer contract"
     description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
     context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
-    purpose: Recheck compliance after documentation and contract reconciliation.
+    purpose: "Recheck compliance after documentation and contract reconciliation."
     expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
     kind: compliance-review
     status: pending
-    depends_on: [public-api-reference-security-audit]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+    depends_on:
+      - "public-api-reference-security-audit"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
