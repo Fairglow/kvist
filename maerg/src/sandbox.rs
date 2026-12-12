@@ -2740,6 +2740,19 @@ pub(crate) fn check_rust_test_baseline(
             if result.cancelled || sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
+            if let Some(cause) = compiler_crash_cause(&result)
+                && !remaining.is_zero()
+            {
+                // A compiler crash (rustc/LLVM killed by a signal) is a
+                // transient environment failure, not a project verdict: it
+                // frequently follows a corrupted incremental scratch. Retry
+                // once from a clean scratch before fencing the component.
+                tracing::warn!(
+                    "Rust verification baseline hit a compiler crash ({cause}); retrying once from a clean scratch"
+                );
+                reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+                result = run(remaining, CargoParallelism::Normal)?;
+            }
             if let Some(reason) = cargo_storage_exhaustion(&result) {
                 let evidence = retain(&result);
                 return Err(storage_blocker(
@@ -2776,6 +2789,10 @@ fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
     } else if let Some(signal) = rust_test_baseline_signal(&result.output) {
         Some(if signal == nix::libc::SIGXFSZ {
             "a test process was killed by the file-size limit (SIGXFSZ)".into()
+        } else if signal == nix::libc::SIGSEGV {
+            format!(
+                "a verification process was terminated by a signal (signal: {signal}, SIGSEGV); this usually indicates a compiler crash - retry once, and if it recurs increase the compiler stack with RUST_MIN_STACK (e.g. 16777216)"
+            )
         } else {
             format!("a verification process was terminated by a signal (signal: {signal})")
         })
@@ -2869,6 +2886,20 @@ fn cargo_scratch(config: &SandboxConfig, project: Option<&Path>) -> Result<tempf
             error,
         ))
     })
+}
+
+/// A rustc/LLVM crash (killed by SIGSEGV/SIGABRT) in the baseline is a
+/// transient environment failure, not a project verdict, so it earns one
+/// clean-scratch retry before the component is fenced.
+fn compiler_crash_cause(result: &ExecutionResult) -> Option<&'static str> {
+    if result.timed_out || result.output_limit_exceeded || result.process_limit_exceeded() {
+        return None;
+    }
+    match rust_test_baseline_signal(&result.output) {
+        Some(nix::libc::SIGSEGV) => Some("rustc terminated by SIGSEGV (compiler crash)"),
+        Some(nix::libc::SIGABRT) => Some("rustc terminated by SIGABRT (compiler crash)"),
+        _ => None,
+    }
 }
 
 fn rust_test_baseline_signal(output: &std::process::Output) -> Option<i32> {
