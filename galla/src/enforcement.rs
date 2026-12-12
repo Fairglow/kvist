@@ -200,12 +200,29 @@ pub(crate) fn count_processes_in_pgid(child_pid: u32) -> u64 {
 
 /// Executes the request in a secure Bubblewrap sandbox, supervises its resources,
 /// and reaps the child process. Payload stdin is closed.
+///
+/// This is an enforcement entry point, not a validation one: it does not run
+/// [`crate::validation::validate`], so a caller passing a request must already
+/// have validated it. The runner still fails closed on its own guarantees
+/// before any payload runs (nesting guard, backend location and digest,
+/// approval-bound identities, mount origins, host-code protection) and while
+/// supervising the run.
+///
+/// Exit status: `0` on payload success; the payload's own status otherwise;
+/// `3` when enforcement prerequisites are unavailable, a bound is breached
+/// (wall time, output, or process count), or cache promotion was requested
+/// but no provider-owned generation-parent capability was supplied.
 pub fn run(request: SandboxRequest) -> ExitCode {
     run_with_io(request, IoMode::Captured)
 }
 
 /// Executes a validated debug command using a private controlling terminal.
 /// The debug CLI selects this only when all standard streams are terminals.
+///
+/// The command runs on a private PTY with live signal propagation, under the
+/// same fail-closed enforcement guarantees as [`run`]. Interactive execution
+/// additionally requires util-linux `setsid` on the host; its absence is a
+/// refusal (exit status 3), never a fallback to a non-interactive run.
 pub fn run_terminal(request: SandboxRequest) -> ExitCode {
     run_with_io(request, IoMode::Terminal)
 }
@@ -220,6 +237,18 @@ enum IoMode {
 }
 
 /// Enforces a validated ACP session with live stdin and distinct output streams.
+///
+/// This is the session-mode enforcement entry point for the `galla`
+/// executable. It fails closed with exit status 2 when the ACP stdin is not
+/// a pipe, and with exit status 3 when the launch does not match the session
+/// preconditions: authoring phase, denied network with no allowed sources,
+/// and an inference-relay descriptor (when an IPC capability is granted) that
+/// matches the grant and is a connected unnamed Unix socket pair. The runner
+/// owns and reaps the entire process group on every outcome, including
+/// run-scoped cancellation through `shutdown` and optional relay servicing
+/// through `relay`. Like [`run`], this entry point does not re-validate the
+/// request; the caller must have validated it via
+/// [`crate::session::parse_and_validate`].
 pub fn run_session(
     launch: crate::session::SessionLaunch,
     shutdown: Option<std::fs::File>,

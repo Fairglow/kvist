@@ -155,6 +155,14 @@ fn qualify_backend(backend: &Path) -> Result<(), String> {
 }
 
 /// Attempts to confirm the runner's production enforcement capabilities.
+///
+/// The probe is advisory: a confirmed outcome attests only that this
+/// invocation confirmed the capabilities by actually executing the backend
+/// under namespace isolation. It never enforces anything itself, and the
+/// enforcement path re-locates and re-validates the backend independently.
+/// When the `GALLA_TEST_BACKEND` override is set, the override is honored
+/// here only (never by enforcement) so tests can prove the probe executes
+/// the backend rather than inferring capabilities from `/proc/self/ns`.
 pub fn probe() -> ProbeOutcome {
     if let Err(reason) = crate::context::require_host() {
         return ProbeOutcome::Unavailable { reason };

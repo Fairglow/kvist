@@ -17,15 +17,24 @@ use nix::{
     },
 };
 
+/// The runner-internal argument that spawns the sandbox-local relay helper.
 pub const HELPER_ARGUMENT: &str = "--internal-session-relay";
+/// The fixed sandbox-loopback port the relay serves inside the session's
+/// private network namespace.
 pub const PORT: u16 = 27453;
+/// Maximum accepted inference request body size.
 pub const REQUEST_LIMIT: usize = 4 * 1024 * 1024;
+/// Maximum accepted inference reply size across one exchange.
 pub const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
+/// Maximum relayed inference exchanges before the relay stops.
 pub const MAX_EXCHANGES: usize = 64;
 const HEADER_LIMIT: usize = 8192;
 const CHUNK: usize = 8192;
 
 /// Check the descriptor is connected to a Unix peer, not a network socket.
+///
+/// The descriptor must name a connected, unnamed Unix socket pair; a
+/// filesystem-bound or abstract Unix socket, or any network peer, is refused.
 pub fn validate_descriptor(fd: i32) -> io::Result<()> {
     let peer = getpeername::<UnixAddr>(fd)?;
     let fd_path = std::fs::read_link(format!("/proc/self/fd/{fd}"))?;
@@ -40,6 +49,10 @@ pub fn validate_descriptor(fd: i32) -> io::Result<()> {
 
 /// Run the payload while a sandbox-local listener translates HTTP to the
 /// private, length-prefixed Unix channel. The host still validates each body.
+///
+/// The listener accepts only the exact inference route, bounded request and
+/// reply sizes, and at most [`MAX_EXCHANGES`] exchanges; the broker descriptor
+/// is closed in the payload. Returns the payload's exit code.
 pub fn run(
     fd: i32,
     argv: &[String],

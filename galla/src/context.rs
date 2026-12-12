@@ -1,6 +1,16 @@
+//! Nesting guard for the Galla sandbox.
+//!
+//! Every execution phase mounts a read-only tmpfs at the reserved
+//! `/.galla-sandbox` marker path. Inside a marked sandbox, all protocol modes
+//! refuse to run with a non-secret diagnostic and exit status 3 without
+//! reading stdin or probing Bubblewrap: a nested sandbox is invalid.
+
 use std::io;
 use std::path::Path;
 
+/// The reserved read-only marker path mounted in every sandboxed execution.
+/// Its mere existence (any directory entry, including a symlink) identifies
+/// the current process as running inside a Galla sandbox.
 pub const SANDBOX_MARKER: &str = "/.galla-sandbox";
 
 /// Diagnostic emitted when a runner invocation is refused inside Galla.

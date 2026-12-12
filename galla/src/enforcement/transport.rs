@@ -19,17 +19,29 @@ const DIAGNOSTIC_LIMIT: u64 = 16;
 
 /// CONNECT authorizes an opaque HTTPS authority; HTTP retains its visible path.
 pub enum ParsedRequestLine {
+    /// A plain-HTTP absolute-form request whose visible path is policy-checked.
     HttpAbsolute {
+        /// The parsed target host.
         host: String,
+        /// The parsed target port.
         port: u16,
+        /// The visible request path subject to policy.
         path: String,
     },
+    /// A `CONNECT` tunnel whose opaque HTTPS authority is policy-checked
+    /// without any path visibility.
     ConnectTunnel {
+        /// The opaque tunnel authority host.
         host: String,
+        /// The opaque tunnel authority port.
         port: u16,
     },
 }
 
+/// Parses the first line of a proxy request into a policy-checkable target.
+///
+/// Only `CONNECT` and absolute-form `GET`/`HEAD`/`POST` are recognized; every
+/// other shape is [`Failure::BadRequest`].
 pub fn parse_request_line(first_line: &str) -> Result<ParsedRequestLine, Failure> {
     let parts: Vec<&str> = first_line.split_whitespace().collect();
     if parts.len() != 3 {
@@ -97,6 +109,9 @@ fn validate_connect_host(host: &str) -> Result<(), Failure> {
 }
 
 impl ParsedRequestLine {
+    /// The canonical URL the origin policy is applied to: the tunnel's opaque
+    /// HTTPS authority for `CONNECT`, or the visible HTTP URL for an
+    /// absolute-form request.
     pub fn policy_target(&self) -> String {
         match self {
             Self::ConnectTunnel { host, port } => format!("https://{host}:{port}/"),
@@ -112,12 +127,22 @@ impl ParsedRequestLine {
     }
 }
 
+/// Bounded deadlines and admission caps for the private package transport.
+///
+/// [`start`](crate::enforcement::transport::start) rejects a client count
+/// outside `1..=16` or any zero deadline.
 #[derive(Clone, Copy)]
 pub struct Limits {
+    /// Maximum concurrent client workers (1..=16); excess connections receive
+    /// a bounded `503` instead of blocking admission.
     pub clients: usize,
+    /// Deadline for reading and validating request headers.
     pub header: Duration,
+    /// Deadline for one DNS resolution.
     pub resolve: Duration,
+    /// Deadline for establishing the upstream connection.
     pub connect: Duration,
+    /// Maximum upstream inactivity before the stream is closed.
     pub idle: Duration,
 }
 
@@ -133,6 +158,10 @@ impl Default for Limits {
     }
 }
 
+/// The ownership handle for a running package-source proxy.
+///
+/// Dropping the guard cancels the listener and every worker and joins the
+/// listener thread, so the transport cannot outlive its guard.
 pub struct Guard {
     port: u16,
     cancelled: Arc<AtomicBool>,
@@ -140,6 +169,7 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// The loopback port the proxy listens on.
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -156,14 +186,23 @@ impl Drop for Guard {
     }
 }
 
+/// A bounded reason the package transport refused or ended a request.
 #[derive(Debug)]
 pub enum Failure {
+    /// The request line or framing is malformed.
     BadRequest,
+    /// The source or a resolved address is not authorized.
     Forbidden,
+    /// The proxy header exceeds the 16 KiB limit.
     HeaderTooLarge,
+    /// A stage deadline (`header`, `resolution`, `connect`, or inactivity)
+    /// was exceeded.
     Timeout(&'static str),
+    /// An upstream stage (resolver, admission, or transfer) failed.
     Upstream(&'static str),
+    /// An I/O error at a named stage.
     Io(&'static str, io::Error),
+    /// The transport was cancelled through its [`Guard`](crate::enforcement::transport::Guard).
     Cancelled,
 }
 
@@ -294,10 +333,19 @@ fn wait_for_resolution(
     }
 }
 
+/// Starts the bounded loopback package-source proxy for the declared sources
+/// with the default [`Limits`].
+///
+/// An error string is a fail-closed refusal (invalid limits or source, or a
+/// resource the transport cannot secure), never a fallback to direct egress.
 pub fn start(sources: &[AllowedSource]) -> Result<Guard, String> {
     start_with_limits(sources, Limits::default())
 }
 
+/// Starts the bounded loopback package-source proxy with explicit limits.
+///
+/// The limits are validated strictly: a zero client count, a count above 16,
+/// or any zero deadline is refused.
 pub fn start_with_limits(sources: &[AllowedSource], limits: Limits) -> Result<Guard, String> {
     start_with_lookup(sources, limits, native_address_lookup)
 }

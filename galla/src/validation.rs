@@ -35,11 +35,31 @@ use crate::protocol::{
 };
 
 /// A precise, non-secret reason a request is refused.
+///
+/// A validation success attests only that the request is well-formed and
+/// within policy. It does **not** attest that host isolation was enforced:
+/// the runner still re-verifies installed digests, identities, mount
+/// origins, and host-code state at execution time, and enforcement can fail
+/// closed when its prerequisites are unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
-    TooLarge { size: usize, limit: usize },
-    Malformed { detail: String },
-    Invalid { detail: String },
+    /// The request exceeds the bounded size limit before parsing.
+    TooLarge {
+        /// The actual byte count.
+        size: usize,
+        /// The accepted byte limit.
+        limit: usize,
+    },
+    /// The bytes are not well-formed version-one JSON, or carry an unknown field.
+    Malformed {
+        /// A non-secret detail describing the shape problem.
+        detail: String,
+    },
+    /// The request is well-formed but violates a protocol invariant.
+    Invalid {
+        /// A non-secret detail describing the violated invariant.
+        detail: String,
+    },
 }
 
 impl fmt::Display for ProtocolError {
@@ -92,6 +112,19 @@ pub fn parse_request(bytes: &[u8]) -> Result<SandboxRequest, ProtocolError> {
 }
 
 /// Parses and validates a request in one fail-closed operation.
+///
+/// Use this at the request boundary. A successful result attests only that
+/// the request is well-formed and within policy; it does **not** attest that
+/// host isolation was enforced, and it must never be treated as a substitute
+/// for the runner's independent re-validation and enforcement.
+///
+/// ```
+/// let bytes = br#"{"protocol":"kvist-sandbox-request-v1","protocol_version":1,"unknown":true}"#;
+/// assert!(matches!(
+///     galla::validation::parse_and_validate(bytes),
+///     Err(galla::validation::ProtocolError::Malformed { .. })
+/// ));
+/// ```
 pub fn parse_and_validate(bytes: &[u8]) -> Result<SandboxRequest, ProtocolError> {
     let request = parse_request(bytes)?;
     validate(&request)?;

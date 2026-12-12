@@ -196,6 +196,177 @@ fn contract_deny_egress() {
     );
 }
 
+/// Independent, external verification of deny-only request admission.
+///
+/// CONTRACT.md:78-82 ("Provided interfaces") links the Rust API for "protocol
+/// types, validation, and embedding operations" and draws the distinction this
+/// lane verifies: "Use validation at the request boundary; successful parsing
+/// or validation does not attest that host isolation was enforced." CONTRACT.md
+/// :96-100 pins the public executable's request boundary: one bounded JSON
+/// request is read from standard input, strictly parsed and independently
+/// validated, and either rejected with an actionable non-secret diagnostic or
+/// enforced; the runner "never falls back to host execution and never reports
+/// an unconstrained request as enforced". CONTRACT.md:233-245 fixes the
+/// observable failure semantics: a rejected or invalid invocation writes a
+/// concise non-secret diagnostic to stderr, emits nothing on stdout, and exits
+/// nonzero — status 2 for parse, validation, or usage failures and status 3
+/// for a valid request whose enforcement prerequisites are unavailable. Inside
+/// a marked sandbox every protocol mode returns status 3 without reading stdin.
+///
+/// This test holds the request fixed and varies only the network declaration,
+/// exactly as `contract_deny_egress` does, then confirms admission from
+/// outside the Rust API as well: the deny-only baseline is admitted by the
+/// public validation API — request validation — yet the public executable
+/// never reports that admission as enforcement, because the request's grants
+/// and identities reference unapproved host paths. Both non-deny-only
+/// declarations are rejected at the request boundary itself. Every invocation
+/// runs in its own isolated working directory with isolated XDG roots, and no
+/// observable file may ever materialize: a rejected request leaves no trace.
+#[test]
+fn contract_deny_only_admission_fails_closed() {
+    let galla = env!("CARGO_BIN_EXE_galla");
+    let nested = std::path::Path::new("/.galla-sandbox").exists();
+
+    // Runs one bounded request through the public `galla` request mode inside
+    // a fresh isolated working directory with isolated XDG roots, so the only
+    // observable effect a run could have is a file appearing in that directory.
+    let run_request = |request: &Value| -> std::process::Output {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let sandbox = tempfile::tempdir().expect("create isolated workdir");
+        let workdir = sandbox.path().join("work");
+        std::fs::create_dir(&workdir).expect("create isolated workdir");
+        let mut child = Command::new(galla)
+            .arg("--kvist-sandbox-request-v1")
+            .current_dir(&workdir)
+            .env("XDG_STATE_HOME", sandbox.path().join("state"))
+            .env("XDG_DATA_HOME", sandbox.path().join("data"))
+            .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
+            .stdin(if nested {
+                // CONTRACT.md:235-238: inside a marked sandbox the nesting
+                // guard returns status 3 without reading stdin, so the
+                // request must not be fed.
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn the public galla binary");
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(&serde_json::to_vec(request).expect("request serializes"))
+                .expect("write bounded request to stdin");
+        }
+        let output = child.wait_with_output().expect("await galla exit");
+        assert!(
+            std::fs::read_dir(&workdir)
+                .expect("read isolated workdir")
+                .next()
+                .is_none(),
+            "a rejected request must never fall back to host execution or \
+             leave observable files behind"
+        );
+        output
+    };
+
+    // Asserts the documented outcome of one request-mode invocation: nothing
+    // on stdout, a non-secret diagnostic on stderr, and the contracted exit
+    // status (status 3 inside a marked sandbox, otherwise `statuses`).
+    let assert_fail_closed = |output: std::process::Output, statuses: &[i32], context: &str| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.stdout.is_empty(),
+            "{context}: a rejected or unenforced request emits nothing on \
+             stdout, got {output:?}"
+        );
+        assert!(
+            !output.status.success(),
+            "{context}: a request that is not actually enforced must never \
+             be reported as a success, got {output:?}"
+        );
+        assert!(
+            !stderr.is_empty(),
+            "{context}: a rejected request must carry an actionable \
+             non-secret diagnostic on stderr"
+        );
+        let code = output.status.code();
+        if nested {
+            // CONTRACT.md:235-238: every protocol mode returns status 3
+            // inside a marked sandbox, explaining that nesting is invalid.
+            assert_eq!(code, Some(3), "{context}: {stderr}");
+            assert!(stderr.to_ascii_lowercase().contains("nest"), "{stderr}");
+        } else {
+            assert!(
+                statuses.contains(&code.unwrap_or(i32::MIN)),
+                "{context}: unexpected exit status {code:?} ({stderr})"
+            );
+        }
+    };
+
+    let baseline = baseline_request();
+
+    // 1. Request validation: the deny-only baseline is admitted by the public
+    //    Rust validation API — this is the admission being independently
+    //    re-verified here.
+    assert_eq!(
+        admit(&baseline),
+        Ok(()),
+        "`deny` with no allowed sources is the only accepted network policy \
+         and must be admitted at the request boundary"
+    );
+
+    // 2. Validation is not authorization: the public executable never reports
+    //    this admission as enforcement. The request's grants and identities
+    //    reference unapproved host paths (`/host/...`) and digests that no
+    //    installed runner or backend matches, so the independently validating
+    //    runner must fail closed — status 2 for a validation rejection or
+    //    status 3 for unavailable enforcement prerequisites (CONTRACT.md
+    //    :243-244) — never success, and never host execution.
+    assert_fail_closed(
+        run_request(&baseline),
+        &[2, 3],
+        "a validated deny-only request whose grants and identities are not \
+         approved must fail closed instead of reporting enforcement",
+    );
+
+    // 3. A network mode other than `deny` is rejected at the request boundary
+    //    itself: strict parsing of the closed version-one profile fails with
+    //    status 2 and empty stdout.
+    let mut another_mode = baseline.clone();
+    another_mode["network"]["mode"] = json!("allow");
+    assert_only_network_varied(&baseline, &another_mode);
+    assert_fail_closed(
+        run_request(&another_mode),
+        &[2],
+        "a network mode other than `deny` must be rejected at the request boundary",
+    );
+
+    // 4. `deny` carrying a populated `allowed_sources` list — well-formed and
+    //    carrying the domain-separated registry identity published by
+    //    CONTRACT.md "Data and schemas" — is likewise rejected at the request
+    //    boundary, because only `deny` with no sources is admitted.
+    let name = "example";
+    let index = "https://index.example.invalid";
+    let download = "https://download.example.invalid";
+    let mut populated_sources = baseline.clone();
+    populated_sources["network"]["allowed_sources"] = json!([{
+        "kind": "cargo-registry",
+        "name": name,
+        "index_origin": index,
+        "download_origin": download,
+        "identity": digest(format!("kvist/cargo-registry/v1\0{name}{index}{download}"))
+    }]);
+    assert_only_network_varied(&baseline, &populated_sources);
+    assert_fail_closed(
+        run_request(&populated_sources),
+        &[2],
+        "deny with a populated source list must be rejected at the request boundary",
+    );
+}
+
 /// CONTRACT.md:60-69 ("Scope-Aware Runtime State Routing") routes runtime state
 /// by scope: project-scope runs write transcripts and logs under
 /// `<project>/.kvist/`, while standalone runs route state to

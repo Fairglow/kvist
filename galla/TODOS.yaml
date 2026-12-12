@@ -2436,14 +2436,14 @@ tasks:
     purpose: "Make the protocol library usable without reading its source."
     expected_outcome: "The public library builds with missing_docs denied, and examples pass. The operator removes Galla's temporary CI allowance with the accepted delivery."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-12T15:39:41Z"
+      completed_at: "2026-12-12T15:39:41Z"
     blocked_reason: null
     recovery_state: null
   - id: "public-api-reference-contract-test"
@@ -2454,7 +2454,7 @@ tasks:
     purpose: "Verify the documented distinction between request validation and authorization."
     expected_outcome: "The linked contract explains integration without copying signatures; the external admission case passes."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-implementation"
     requirements:
@@ -2463,8 +2463,8 @@ tasks:
       - "contract_deny_egress"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-12T15:44:45Z"
+      completed_at: "2026-12-12T15:44:45Z"
     blocked_reason: null
     recovery_state: null
   - id: "public-api-reference-source-review"
@@ -2475,15 +2475,15 @@ tasks:
     purpose: "Check documentation quality beyond the lint."
     expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-contract-test"
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-12T15:53:25Z"
+      completed_at: "2026-12-12T15:53:25Z"
     blocked_reason: null
     recovery_state: null
   - id: "public-api-reference-security-audit"
@@ -2494,15 +2494,15 @@ tasks:
     purpose: "Prevent misleading use of the runner boundary."
     expected_outcome: "Any unsupported authority claim is cited for remediation."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-source-review"
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-12T16:23:52Z"
+      completed_at: "2026-12-12T16:23:52Z"
     blocked_reason: null
     recovery_state: null
   - id: "public-api-reference-compliance-review"
@@ -2513,14 +2513,14 @@ tasks:
     purpose: "Recheck compliance after documentation and contract reconciliation."
     expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-security-audit"
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-12T16:42:59Z"
+      completed_at: "2026-12-12T16:42:59Z"
     blocked_reason: null
     recovery_state: null

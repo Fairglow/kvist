@@ -206,6 +206,12 @@ pub struct Network {
     /// Requested network mode.
     pub mode: NetworkMode,
     /// Sources the transport may contact in package-source mode.
+    ///
+    /// The list is capped at [`MAX_NETWORK_SOURCES`] entries (crates.io
+    /// included) and each entry must carry its derived
+    /// [`registry_identity`](crate::validation::registry_identity) or
+    /// [`git_identity`](crate::validation::git_identity) exactly. A deny-mode
+    /// request must leave this list empty; any populated list is rejected.
     pub allowed_sources: Vec<AllowedSource>,
 }
 
@@ -213,14 +219,27 @@ pub struct Network {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resources {
+    /// Wall-clock budget for the whole run in milliseconds; exceeding it
+    /// kills the process group. Capped at [`MAX_WALL_TIME_MS`].
     pub wall_time_ms: u64,
+    /// Combined stdout+stderr byte bound before the run is killed. Capped at
+    /// [`MAX_OUTPUT_BYTES`].
     pub max_output_bytes: u64,
+    /// Concurrent processes and threads in the run's process group. Capped
+    /// at [`MAX_PROCESSES`]; exceeding it exits with
+    /// [`PROCESS_LIMIT_EXIT`](crate::protocol::PROCESS_LIMIT_EXIT).
     pub max_processes: u64,
+    /// `RLIMIT_NOFILE` cap inherited by the payload. Capped at [`MAX_FILES`].
     pub max_files: u64,
-    /// Optional per-process file-write cap, not a quota on existing host files.
+    /// Optional per-process file-write cap (`RLIMIT_FSIZE`), not a quota on
+    /// existing host files. Omission means no payload file-size cap. Capped
+    /// at [`MAX_FILE_BYTES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_file_bytes: Option<u64>,
+    /// Bounded RAM budget enforced by the private `/tmp` and `/run` tmpfs
+    /// mounts. Capped at [`MAX_SCRATCH_BYTES`].
     pub max_scratch_bytes: u64,
+    /// Optional mediated Cargo-home storage bound. Capped at [`MAX_CACHE_BYTES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cache_bytes: Option<u64>,
 }
@@ -229,20 +248,39 @@ pub struct Resources {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendIdentity {
+    /// The enforcement backend family. Only [`BackendKind::Bubblewrap`] exists.
     pub kind: BackendKind,
+    /// Installed backend executable path.
     pub path: String,
+    /// `sha256:` digest of the installed backend the request was approved
+    /// against. The runner re-hashes the located backend before any payload
+    /// runs and refuses a mismatch.
     pub digest: String,
 }
 
 /// Approval-bound request identities.
+///
+/// Every field is an approval input the runner re-verifies against reality
+/// before execution: [`runner`](Self::runner) and
+/// [`backend`](Self::backend) against the installed binaries,
+/// [`command`](Self::command) against the request argv via
+/// [`command_identity`], and [`mount_plan`](Self::mount_plan) against the
+/// request grants via [`mount_plan_identity`]. A mismatch is a refusal, not a
+/// downgrade.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Identities {
+    /// `sha256:` digest of the approved runner executable.
     pub runner: String,
+    /// The approved enforcement backend identity.
     pub backend: BackendIdentity,
+    /// The approved policy identity.
     pub policy: String,
+    /// The approved toolchain identity.
     pub toolchain: String,
+    /// The approved command identity; see [`command_identity`].
     pub command: String,
+    /// The approved mount-plan identity; see [`mount_plan_identity`].
     pub mount_plan: String,
 }
 
@@ -251,6 +289,19 @@ pub struct Identities {
 /// element joined by NUL separators (the first element is not preceded by a
 /// separator). This is the exact byte sequence the runner re-digests to bind
 /// an approved command to the argv that actually runs.
+/// The canonical digest of an approval-bound command, recomputed from the
+/// request argv. The encoding is `command` followed by a NUL, then each argv
+/// element joined by NUL separators (the first element is not preceded by a
+/// separator). This is the exact byte sequence the runner re-digests to bind
+/// an approved command to the argv that actually runs.
+///
+/// ```
+/// let argv = vec!["/usr/bin/true".to_owned()];
+/// assert_eq!(
+///     galla::protocol::command_identity(&argv),
+///     galla::protocol::command_identity(&argv)
+/// );
+/// ```
 pub fn command_identity(argv: &[String]) -> String {
     let mut input = b"command\0".to_vec();
     for (index, argument) in argv.iter().enumerate() {
@@ -290,8 +341,12 @@ pub struct Grant {
     pub source: String,
     /// Fixed canonical absolute sandbox destination.
     pub destination: String,
+    /// Whether the destination is mounted read-only or read-write.
     pub access: Access,
+    /// The fixed purpose that determines which phases may mount this grant
+    /// and with which access.
     pub purpose: Purpose,
+    /// The approval-bound grant identity.
     pub identity: String,
 }
 
@@ -300,14 +355,22 @@ pub struct Grant {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Toolchain {
     /// A generic system toolchain rooted at an approval-bound immutable root.
-    System { identity: String, root: String },
+    System {
+        /// The approval-bound toolchain identity.
+        identity: String,
+        /// The canonical absolute immutable root of the toolchain.
+        root: String,
+    },
     /// A usable Cargo toolchain: an approval-bound immutable root that contains
     /// `cargo`, `rustc`, `rustlib`, and the linker dependencies, plus the exact
     /// `cargo` executable path beneath that root. The single read-only
     /// toolchain grant is the root, not the executable file alone.
     Cargo {
+        /// The approval-bound toolchain identity.
         identity: String,
+        /// The canonical absolute immutable root of the toolchain.
         root: String,
+        /// The exact `cargo` executable path beneath that root.
         cargo: String,
     },
 }
@@ -316,7 +379,9 @@ pub enum Toolchain {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CacheEndpoint {
+    /// Canonical absolute sandbox destination backed by exactly one grant.
     pub destination: String,
+    /// The approval-bound endpoint identity.
     pub identity: String,
 }
 
@@ -351,6 +416,7 @@ pub struct LockfileWorkspace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CachePromotion {
+    /// Whether immutable-generation promotion is intended after the fetch.
     pub enabled: bool,
     /// Must be the real writable Cargo home used by `cargo fetch`.
     pub source: String,
@@ -426,26 +492,56 @@ pub enum NativeRegistryProtocol {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scratch {
+    /// Canonical absolute sandbox destination for writable target/HOME scratch.
     pub destination: String,
+    /// The approval-bound scratch identity.
     pub identity: String,
 }
 
 /// The complete closed execution request.
+///
+/// The request is read as one bounded JSON document (at most
+/// [`MAX_REQUEST_BYTES`]) and every field is required unless marked
+/// optional; unknown fields are rejected. Parsing and validation are
+/// fail-closed and independent of the producer: a successfully validated
+/// request is *authorized*, not *enforced*. The runner still re-verifies
+/// installed binary digests, identities, mount origins, and host-code state
+/// before any payload runs, and enforcement can additionally fail closed
+/// (exit status 3) when its prerequisites are unavailable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxRequest {
+    /// Must be exactly [`REQUEST_PROTOCOL`].
     pub protocol: String,
+    /// Must be exactly [`PROTOCOL_VERSION`].
     pub protocol_version: u32,
+    /// The disjoint authority phase; determines which grant purposes, argv
+    /// forms, and cache topology are admissible.
     pub phase: Phase,
+    /// The exact payload argv, capped at [`MAX_ARGV_ENTRIES`] entries; the
+    /// first entry is a canonical absolute executable path.
     pub argv: Vec<String>,
+    /// The canonical absolute sandbox working directory, which must be one
+    /// of the grant destinations.
     pub working_directory: String,
+    /// The bounded environment (at most [`MAX_ENVIRONMENT_ENTRIES`] entries,
+    /// each value at most [`MAX_VALUE_BYTES`] bytes). Cargo phases enforce an
+    /// exact allowlisted environment.
     pub environment: BTreeMap<String, String>,
+    /// The requested network authority.
     pub network: Network,
+    /// Bounded resource limits for the run.
     pub resources: Resources,
+    /// The approval-bound identities the runner re-verifies before execution.
     pub identities: Identities,
+    /// Typed host-to-sandbox mount grants (at most [`MAX_GRANTS`]), with
+    /// non-overlapping destinations.
     pub grants: Vec<Grant>,
+    /// The approved toolchain (`system` or `cargo`).
     pub toolchain: Toolchain,
+    /// The Cargo-home topology, required only by Cargo phases.
     pub cache: Option<Cache>,
+    /// The writable target/HOME scratch endpoint, when the phase requires it.
     pub scratch: Option<Scratch>,
     /// The canonical absolute sandbox destination for the user home, mounted
     /// as a writable tmpfs. When `Some`, the enforcement mounts a tmpfs at
@@ -461,19 +557,31 @@ pub struct SandboxRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutableReference {
+    /// Canonical absolute executable path.
     pub path: String,
+    /// `sha256:` digest of the executable.
     pub digest: String,
 }
 
 /// Kernel namespace capabilities verified by a future probe.
+///
+/// Every field is confirmed by actually executing the backend with the
+/// corresponding isolation, not by inspecting the prober's own namespace
+/// state; any unconfirmed capability fails the whole probe closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Namespaces {
+    /// The mount namespace is isolated.
     pub mount: bool,
+    /// The network namespace is isolated.
     pub network: bool,
+    /// The PID namespace is isolated.
     pub pid: bool,
+    /// The IPC namespace is isolated.
     pub ipc: bool,
+    /// The UTS namespace is isolated.
     pub uts: bool,
+    /// The user namespace is isolated.
     pub user: bool,
 }
 
@@ -481,19 +589,31 @@ pub struct Namespaces {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
+    /// The verified kernel namespace types.
     pub namespaces: Namespaces,
+    /// Session creation (`setsid`) is confirmed.
     pub new_session: bool,
+    /// Parent-death signal binding is confirmed.
     pub parent_death_signal: bool,
 }
 
 /// Closed probe response shape retained for the later Linux backend.
+///
+/// The response is emitted only when every production enforcement
+/// capability is confirmed by real backend execution; a probe never reports
+/// an unverified capability as available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxProbe {
+    /// Exactly [`PROBE_PROTOCOL`].
     pub protocol: String,
+    /// Exactly [`PROTOCOL_VERSION`].
     pub protocol_version: u32,
+    /// The probed runner executable and its digest.
     pub runner: ExecutableReference,
+    /// The located, verified enforcement backend and its digest.
     pub backend: BackendReference,
+    /// The confirmed enforcement capabilities.
     pub capabilities: Capabilities,
 }
 
@@ -501,7 +621,10 @@ pub struct SandboxProbe {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendReference {
+    /// The kind of enforcement backend.
     pub kind: BackendKind,
+    /// Canonical absolute backend path (never a symlink).
     pub path: String,
+    /// `sha256:` digest of the installed backend.
     pub digest: String,
 }

@@ -58,8 +58,14 @@ pub struct ManifestEntry {
 /// Nonzero limits for one immutable-generation construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheBounds {
+    /// Maximum number of regular files in one generation; must be nonzero
+    /// and no greater than [`MAX_CACHE_MANIFEST_ENTRIES`](crate::protocol::MAX_CACHE_MANIFEST_ENTRIES).
     pub max_files: u64,
+    /// Maximum individual file size in bytes; must be nonzero and within the
+    /// protocol maximum.
     pub max_file_bytes: u64,
+    /// Maximum aggregate generation storage in bytes; must be nonzero and
+    /// within the protocol maximum.
     pub max_cache_bytes: u64,
 }
 
@@ -256,9 +262,13 @@ fn canonical_path_text<'path>(
 /// capabilities rather than caller-controlled mutable pathnames.
 #[derive(Debug)]
 pub struct PromotionPlan<'plan> {
+    /// Capability to the isolated, validated attempt cache root.
     pub attempt_root: &'plan IsolatedAttemptRoot,
+    /// Capability to the trusted parent directory of immutable generations.
     pub generation_parent: &'plan TrustedGenerationParent,
+    /// The exact manifest describing the attempt cache's expected contents.
     pub manifest: &'plan [ManifestEntry],
+    /// The traversal, count, and size bounds applied during promotion.
     pub bounds: CacheBounds,
     /// `Cargo.lock` identity before the exact fetch.
     pub lockfile_before_identity: String,
@@ -302,106 +312,181 @@ pub enum Durability {
 /// A precise reason inspection or immutable publication was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheError {
+    /// A root path is not absolute.
     NonAbsoluteRoot {
+        /// The offending root path.
         path: PathBuf,
     },
+    /// A root path is not canonical (`.`/`..`/empty components, duplicate or
+    /// trailing separators).
     NonCanonicalRoot {
+        /// The offending root path.
         path: PathBuf,
     },
+    /// A root path is not valid UTF-8.
     NonUtf8Root {
+        /// The offending root path.
         path: PathBuf,
     },
+    /// A root path exceeds the protocol byte limit.
     RootTooLong {
+        /// The offending root path.
         path: PathBuf,
+        /// The accepted byte limit.
         limit: usize,
     },
+    /// A root is empty or otherwise not a usable root for its role.
     InvalidRoot {
+        /// The root's role label (for example `generation parent`).
         label: &'static str,
+        /// The offending root path.
         path: PathBuf,
     },
+    /// A root is a symlink; roots must be real directories.
     SymlinkRoot {
+        /// The offending root path.
         path: PathBuf,
     },
+    /// A root is not a directory.
     RootNotDirectory {
+        /// The offending root path.
         path: PathBuf,
     },
+    /// A root changed device/inode identity while it was being opened.
     RootReplaced {
+        /// The offending root path.
         path: PathBuf,
     },
+    /// The attempt root and the trusted generation parent are equal or one
+    /// contains the other.
     RootsOverlap,
+    /// A configured bound is zero; every bound must be positive.
     ZeroBound {
+        /// The bound's name (for example `max_files`).
         name: &'static str,
     },
+    /// A configured bound exceeds the protocol maximum.
     BoundExceeds {
+        /// The bound's name.
         name: &'static str,
+        /// The protocol maximum.
         maximum: u64,
     },
+    /// A manifest path is not a safe canonical relative path.
     ManifestPath {
+        /// The offending manifest path.
         path: String,
     },
+    /// A manifest declares the same path more than once.
     ManifestDuplicate {
+        /// The duplicated manifest path.
         path: String,
     },
+    /// An identity or checksum value is not in its exact expected form.
     Digest {
+        /// A non-secret detail describing the malformed value.
         detail: String,
     },
+    /// An attempt cache entry is a symlink and was refused.
     SourceSymlink {
+        /// The offending cache-relative path.
         path: String,
     },
+    /// An attempt cache file has more than one hard link and was refused.
     SourceHardLink {
+        /// The offending cache-relative path.
         path: String,
+        /// The observed link count.
         links: u64,
     },
+    /// An attempt cache entry is neither a regular file nor a directory.
     SourceNonRegular {
+        /// The offending cache-relative path.
         path: String,
     },
+    /// An attempt cache entry changed while it was being validated.
     SourceReplaced {
+        /// The offending cache-relative path.
         path: String,
     },
+    /// The attempt cache contains more directories than the traversal bound.
     DirectoryCount {
+        /// The directory bound.
         limit: u64,
     },
+    /// The attempt cache nests deeper than the traversal bound.
     DirectoryDepth {
+        /// The depth bound.
         limit: u32,
     },
+    /// The generation contains more regular files than the bound.
     FileCount {
+        /// The file bound.
         limit: u64,
     },
+    /// A generation file exceeds the per-file size bound.
     FileSize {
+        /// The offending cache-relative path.
         path: String,
+        /// The per-file byte bound.
         limit: u64,
     },
+    /// The generation's aggregate size exceeds the bound.
     AggregateSize {
+        /// The aggregate byte bound.
         limit: u64,
     },
+    /// An attempt cache file is absent from the exact manifest.
     UnlistedFile {
+        /// The unlisted cache-relative path.
         path: String,
     },
+    /// A manifest file is absent from the attempt cache.
     MissingFile {
+        /// The missing manifest-declared path.
         path: String,
     },
+    /// A file's observed size does not match its manifest size.
     SizeMismatch {
+        /// The offending cache-relative path.
         path: String,
     },
+    /// A file's observed checksum does not match its manifest checksum.
     ChecksumMismatch {
+        /// The offending cache-relative path.
         path: String,
     },
+    /// A staged file did not rehash to its expected checksum after copying.
     StagedChecksumMismatch {
+        /// The offending cache-relative path.
         path: String,
     },
+    /// A generation of the same name already exists with different content
+    /// or provenance; immutable generations are never overwritten.
     GenerationCollision {
+        /// The colliding generation name.
         name: String,
     },
+    /// An existing same-named generation did not re-verify to its expected
+    /// identity, so it was not reused.
     GenerationMismatch {
+        /// The mismatched generation name.
         name: String,
     },
+    /// No unique private staging directory could be allocated.
     StagingExhausted,
+    /// Staging cleanup failed after a refusal.
     Cleanup {
+        /// A non-secret detail describing the cleanup failure.
         detail: String,
     },
+    /// A filesystem operation failed.
     Io {
+        /// The failed operation.
         operation: &'static str,
+        /// The path the failed operation targeted.
         path: PathBuf,
+        /// A non-secret detail describing the failure.
         detail: String,
     },
 }

@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![deny(missing_docs)]
 //! Independent Linux sandbox enforcement boundary for Kvist.
 //!
 //! This runner strictly parses and validates the redefined version-one
